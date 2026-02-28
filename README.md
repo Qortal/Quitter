@@ -1,63 +1,31 @@
-# React + TypeScript + Vite
+# Quitter
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+A decentralized social media application built on top of the [Qortal](https://qortal.org) blockchain network. Quitter runs as a Q-App inside the Qortal Hub and stores all posts, media, and social data on the Qortal Data Network (QDN) — no central servers, no accounts to create beyond a Qortal name.
 
-Currently, two official plugins are available:
+---
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react/README.md) uses [Babel](https://babeljs.io/) for Fast Refresh
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react-swc) uses [SWC](https://swc.rs/) for Fast Refresh
+## Features
 
-## Expanding the ESLint configuration
+- **Posts** — create, edit, delete text posts with rich formatting (Quill editor), images, and video
+- **Replies & Threads** — reply to any post; nested thread navigation
+- **Reposts** — share another user's post to your followers
+- **Likes** — like and unlike posts
+- **Follows** — follow/unfollow users; following list stored locally in IndexedDB for instant access
+- **User Profiles** — view posts, replies, followers, and following lists per user; edit your own bio and avatar
+- **Groups** — private, encrypted group posts visible only to group members
+- **Notifications** — real-time mention and reply notifications, polled every 80 seconds
+- **Search** — search users by name or browse posts by hashtag
+- **Trending** — trending hashtags displayed in the right sidebar
+- **Block list** — block users to hide their content
+- **Dark / light theme** — follows Qortal UI theme
+- **Responsive layout** — full mobile support with bottom navigation bar
+- **i18n** — internationalization-ready with i18next (English included, locale files under `src/i18n/locales/`)
+- **Optimized builds** — manual code-splitting, lazy loading, Gzip + Brotli compression
 
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
+---
 
-```js
-export default tseslint.config({
-  extends: [
-    // Remove ...tseslint.configs.recommended and replace with this
-    ...tseslint.configs.recommendedTypeChecked,
-    // Alternatively, use this for stricter rules
-    ...tseslint.configs.strictTypeChecked,
-    // Optionally, add this for stylistic rules
-    ...tseslint.configs.stylisticTypeChecked,
-  ],
-  languageOptions: {
-    // other options...
-    parserOptions: {
-      project: ['./tsconfig.node.json', './tsconfig.app.json'],
-      tsconfigRootDir: import.meta.dirname,
-    },
-  },
-});
-```
+## Requirements
 
-You can also install [eslint-plugin-react-x](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-dom) for React-specific lint rules:
-
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x';
-import reactDom from 'eslint-plugin-react-dom';
-
-export default tseslint.config({
-  plugins: {
-    // Add the react-x and react-dom plugins
-    'react-x': reactX,
-    'react-dom': reactDom,
-  },
-  rules: {
-    // other rules...
-    // Enable its recommended typescript rules
-    ...reactX.configs['recommended-typescript'].rules,
-    ...reactDom.configs.recommended.rules,
-  },
-});
-```
-
-## Internationalization of the app (I18N)
-
-This template supports internationalization (i18n) using [i18next](https://www.i18next.com/), allowing seamless translation of UI text into multiple languages.
-The setup includes modularized translation files (namespaces), language detection, context and runtime language switching.
-
-Files with translation are in `src/i18n/locales/<locale>` folder.
-
-`core` namespace is already present and active.
+- [Qortal Hub](https://github.com/Qortal/Qortal-Hub) — the app must run inside the Qortal Hub.
+- A **Qortal name** is required to publish posts, follow users, or interact with content
+- Node.js ≥ 18 and npm for local development
