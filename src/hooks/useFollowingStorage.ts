@@ -4,17 +4,14 @@ import {
   loadFollowingList,
   saveFollowingList,
   addFollowedUser,
-  getFollowedUserByIdentifier,
-  FollowedUser,
 } from '../utils/followingStorageDB';
 
 // Configuration
-const BATCH_SIZE = 5; // Number of names to fetch at a time
 const FETCH_INTERVAL_MS = 3 * 60 * 1000; // 3 minutes
 const VALIDATION_INTERVAL_MS = 30 * 60 * 1000; // 30 minutes
 
 /**
- * Hook to progressively sync followed user names in the background using IndexedDB.
+ * Hook to sync followed user names in the background using IndexedDB.
  *
  * This hook runs background sync operations and DOES NOT return any reactive state.
  * It will not cause re-renders in the component that uses it.
@@ -22,8 +19,7 @@ const VALIDATION_INTERVAL_MS = 30 * 60 * 1000; // 30 minutes
  * Use `useFollowingListDB` hook to read the synced names.
  *
  * Features:
- * - Fetches the real followed user names from resource data (not just metadata)
- * - Fetches 5 names at a time every 3 minutes
+ * - Fetches all followed user names in a single batched POST request
  * - Validates identifiers still exist every 30 minutes
  * - Persists data in IndexedDB keyed by authenticated user's name
  * - Automatically initializes on mount
@@ -72,93 +68,76 @@ export function useFollowingStorage(): void {
   );
 
   /**
-   * Fetches the actual data for a resource to get the followed name
+   * Fetches all pending identifiers in a single batched POST request,
+   * decodes each base64 data payload, and saves resolved names to IndexedDB.
    */
-  const fetchResourceData = useCallback(
-    async (
-      identifier: string,
-      publisherName: string
-    ): Promise<{ followedName: string } | null> => {
-      try {
-        const response = await fetch(
-          `/arbitrary/DOCUMENT/${publisherName}/${identifier}`
+  const fetchBatch = useCallback(async (userName: string) => {
+    if (!isMountedRef.current || isFetchingRef.current) return;
+
+    const pendingArray = Array.from(pendingIdentifiersRef.current);
+    if (pendingArray.length === 0) return;
+
+    isFetchingRef.current = true;
+
+    try {
+      const response = await fetch('/arbitrary/resources/onchain/data', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(
+          pendingArray.map((identifier) => ({
+            service: 'DOCUMENT',
+            name: userName,
+            identifier,
+          }))
+        ),
+      });
+
+      if (!response.ok) {
+        console.warn(
+          `Batch fetch failed: ${response.status} ${response.statusText}`
         );
+        return;
+      }
 
-        if (!response.ok) {
+      const results: Array<{
+        service: string;
+        name: string;
+        identifier: string;
+        data: string | null;
+        error: string | null;
+      }> = await response.json();
+
+      if (!isMountedRef.current) return;
+
+      const now = Date.now();
+
+      for (const result of results) {
+        if (!result.data || result.error) continue;
+
+        try {
+          const json = JSON.parse(atob(result.data));
+          if (!json.followedName) continue;
+
+          await addFollowedUser(userName, {
+            name: json.followedName,
+            identifier: result.identifier,
+            lastValidated: now,
+          });
+        } catch {
           console.warn(
-            `Failed to fetch resource data: ${response.status} ${response.statusText}`
+            'Failed to decode follow data for identifier:',
+            result.identifier
           );
-          return null;
         }
 
-        const data = await response.json();
-
-        if (!data.followedName) {
-          console.warn('Resource data missing followedName:', data);
-          return null;
-        }
-
-        return data;
-      } catch (error) {
-        console.error('Error fetching resource data:', error);
-        return null;
+        pendingIdentifiersRef.current.delete(result.identifier);
       }
-    },
-    []
-  );
-
-  /**
-   * Fetches a batch of names from pending identifiers
-   */
-  const fetchBatch = useCallback(
-    async (userName: string) => {
-      if (!isMountedRef.current || isFetchingRef.current) return;
-
-      // Get the next batch of identifiers to process
-      const pendingArray = Array.from(pendingIdentifiersRef.current);
-      if (pendingArray.length === 0) return;
-
-      isFetchingRef.current = true;
-
-      try {
-        const batch = pendingArray.slice(0, BATCH_SIZE);
-
-        for (const identifier of batch) {
-          if (!isMountedRef.current) break;
-
-          // Check if we already have this identifier
-          const existing = await getFollowedUserByIdentifier(
-            userName,
-            identifier
-          );
-
-          if (existing) {
-            pendingIdentifiersRef.current.delete(identifier);
-            continue;
-          }
-
-          // Fetch the actual data
-          const data = await fetchResourceData(identifier, userName);
-
-          if (data?.followedName && isMountedRef.current) {
-            await addFollowedUser(userName, {
-              name: data.followedName,
-              identifier,
-              lastValidated: Date.now(),
-            });
-          }
-
-          // Remove from pending
-          pendingIdentifiersRef.current.delete(identifier);
-        }
-      } catch (error) {
-        console.error('Error fetching batch:', error);
-      } finally {
-        isFetchingRef.current = false;
-      }
-    },
-    [fetchResourceData]
-  );
+    } catch (error) {
+      console.error('Error fetching batch:', error);
+    } finally {
+      isFetchingRef.current = false;
+    }
+  }, []);
 
   /**
    * Validates that stored identifiers still exist in the current resources

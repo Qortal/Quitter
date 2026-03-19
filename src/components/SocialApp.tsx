@@ -61,6 +61,8 @@ import {
   handleUnfollowUser,
 } from '../utils/followingHelpers';
 
+import { updateFollowingPostsNotification } from '../hooks/useMentionNotificationRegistration';
+
 // Declare qortalRequest as a global function (provided by Qortal runtime)
 
 /**
@@ -976,6 +978,12 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
         showSuccess(`You are now following @${targetUserName}`);
         // Refetch the follows list to update the UI
         await refetchFollows();
+        updateFollowingPostsNotification(
+          auth.name,
+          identifierOperations,
+          targetUserName,
+          'follow'
+        );
       } catch (error) {
         console.error('Error following user:', error);
         showError(
@@ -1015,6 +1023,12 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
         showSuccess(`You unfollowed @${targetUserName}`);
         // Refetch the follows list to update the UI
         await refetchFollows();
+        updateFollowingPostsNotification(
+          auth.name,
+          identifierOperations,
+          targetUserName,
+          'unfollow'
+        );
       } catch (error) {
         console.error('Error unfollowing user:', error);
         showError(

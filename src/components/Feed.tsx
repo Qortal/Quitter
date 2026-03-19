@@ -743,6 +743,7 @@ export function Feed({
               searchNewData={undefined}
               onNewData={onNewData}
               ref={helperListMethodsRef}
+              isLoading={isLoadingChangeFeedType}
             />
           </>
         ) : (
@@ -778,6 +779,7 @@ export function Feed({
             }
             onNewData={onNewData}
             ref={helperListMethodsRef}
+            isLoading={isLoadingChangeFeedType}
           />
         )}
       </PostsContainer>

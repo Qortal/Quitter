@@ -1,4 +1,5 @@
 import { atom } from 'jotai';
+import { atomWithStorage } from 'jotai/utils';
 
 export interface Notification {
   id: string;
@@ -40,3 +41,15 @@ export const shownNotificationIdsAtom = atom<string[]>([]);
 // Atom to track if there are unread notifications (for badge indicator)
 // Updated by Sidebar useEffect and cleared when notifications are viewed
 export const hasUnreadNotificationsAtom = atom<boolean>(false);
+
+// Atom to track if the user has granted notification permission (via Qortal NOTIFICATION_PERMISSION)
+export const notificationPermissionAtom = atom<boolean>(false);
+
+// Atom to track if the connected Qortal client supports the NOTIFICATION_PERMISSION action
+export const hubNotificationSupportedAtom = atom<boolean>(false);
+
+// Persisted map of address -> true for users who have declined the notification permission prompt.
+// Keyed by address so each account's choice is tracked independently.
+export const declinedNotificationPermissionAtom = atomWithStorage<
+  Record<string, boolean>
+>('quitter-declined-notification-permission', {});
