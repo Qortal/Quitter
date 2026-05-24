@@ -116,13 +116,18 @@ export function useFollowingStorage(): void {
 
         try {
           const json = JSON.parse(atob(result.data));
-          if (!json.followedName) continue;
+          const followedName =
+            typeof json.followedName === 'string'
+              ? json.followedName.trim()
+              : '';
 
-          await addFollowedUser(userName, {
-            name: json.followedName,
-            identifier: result.identifier,
-            lastValidated: now,
-          });
+          if (followedName && followedName !== userName) {
+            await addFollowedUser(userName, {
+              name: followedName,
+              identifier: result.identifier,
+              lastValidated: now,
+            });
+          }
         } catch {
           console.warn(
             'Failed to decode follow data for identifier:',
@@ -191,17 +196,25 @@ export function useFollowingStorage(): void {
         );
 
         // Find identifiers we haven't fetched yet
-        const storedIdentifiers = new Set(storedUsers.map((u) => u.identifier));
-        const newIdentifiers = Array.from(resourceIdentifiers).filter(
-          (id) => !storedIdentifiers.has(id as string)
-        ) as string[];
+        const storedUsersByIdentifier = new Map(
+          storedUsers.map((u) => [u.identifier, u])
+        );
+        const newIdentifiers = Array.from(resourceIdentifiers).filter((id) => {
+          const storedUser = storedUsersByIdentifier.get(id as string);
+          return (
+            !storedUser || !storedUser.name || storedUser.name === userName
+          );
+        }) as string[];
 
         // Add new identifiers to pending queue
         pendingIdentifiersRef.current = new Set(newIdentifiers);
 
         // Filter out stored users for identifiers that no longer exist
-        const validStoredUsers = storedUsers.filter((u) =>
-          resourceIdentifiers.has(u.identifier)
+        const validStoredUsers = storedUsers.filter(
+          (u) =>
+            resourceIdentifiers.has(u.identifier) &&
+            u.name &&
+            u.name !== userName
         );
 
         if (isMountedRef.current) {

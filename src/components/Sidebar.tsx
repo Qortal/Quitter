@@ -24,6 +24,7 @@ import {
   getLastViewedTimestamp,
   setLastViewedNotificationsTimestamp,
 } from '../utils/notificationTimestamp';
+import { DISABLE_SUBSCRIPTIONS } from '../constants/qdn';
 
 const SidebarContainer = styled('div')(({ theme }) => ({
   width: '290px',
@@ -410,14 +411,16 @@ export function Sidebar({
           <NavLabel>Blocked Users</NavLabel>
         </NavButton>
       )}
-      <NavButton
-        active={activePage === 'groups'}
-        onClick={() => onNavigate('groups')}
-        disabled={!auth?.name}
-      >
-        <GroupsIcon />
-        <NavLabel>Subscriptions</NavLabel>
-      </NavButton>
+      {!DISABLE_SUBSCRIPTIONS && (
+        <NavButton
+          active={activePage === 'groups'}
+          onClick={() => onNavigate('groups')}
+          disabled={!auth?.name}
+        >
+          <GroupsIcon />
+          <NavLabel>Subscriptions</NavLabel>
+        </NavButton>
+      )}
       {/* <NavButton onClick={() => onNavigate('more')}>
         <MoreHorizIcon />
         <NavLabel>More</NavLabel>

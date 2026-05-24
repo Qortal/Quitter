@@ -13,6 +13,53 @@ const SERVICE_DOCUMENT = 'DOCUMENT';
 const FOLLOWING_POSTS_NOTIFICATION_ID = (userName: string) =>
   `quitter-following-posts-${userName}`;
 
+type NotificationMessage = Record<string, string>;
+
+const MENTION_NOTIFICATION_MESSAGE: NotificationMessage = {
+  en: '{name} mentioned you in a post',
+  de: '{name} hat dich in einem Beitrag erwähnt',
+  ar: 'ذكرك {name} في منشور',
+  fi: '{name} mainitsi sinut julkaisussa',
+  it: '{name} ti ha menzionato in un post',
+  et: '{name} mainis sind postituses',
+  ru: '{name} упомянул(а) вас в публикации',
+  fr: '{name} vous a mentionné dans une publication',
+  pt: '{name} mencionou-te numa publicação',
+  es: '{name} te mencionó en una publicación',
+  ja: '{name} が投稿であなたをメンションしました',
+  zh: '{name} 在帖子中提到了你',
+};
+
+const REPLY_NOTIFICATION_MESSAGE: NotificationMessage = {
+  en: '{name} replied to your post',
+  de: '{name} hat auf deinen Beitrag geantwortet',
+  ar: 'رد {name} على منشورك',
+  fi: '{name} vastasi julkaisuusi',
+  it: '{name} ha risposto al tuo post',
+  et: '{name} vastas sinu postitusele',
+  ru: '{name} ответил(а) на вашу публикацию',
+  fr: '{name} a répondu à votre publication',
+  pt: '{name} respondeu à tua publicação',
+  es: '{name} respondió a tu publicación',
+  ja: '{name} があなたの投稿に返信しました',
+  zh: '{name} 回复了你的帖子',
+};
+
+const FOLLOWING_POST_NOTIFICATION_MESSAGE: NotificationMessage = {
+  en: '{name} posted',
+  de: '{name} hat gepostet',
+  ar: 'نشر {name}',
+  fi: '{name} julkaisi',
+  it: '{name} ha pubblicato',
+  et: '{name} postitas',
+  ru: '{name} опубликовал(а) запись',
+  fr: '{name} a publié',
+  pt: '{name} publicou',
+  es: '{name} publicó',
+  ja: '{name} が投稿しました',
+  zh: '{name} 发布了帖子',
+};
+
 /**
  * Updates the "following posts" push notification to match the current follow list.
  * Call after follow/unfollow. Pass targetUserName and action to include or exclude
@@ -51,7 +98,7 @@ export async function updateFollowingPostsNotification(
             notificationId: FOLLOWING_POSTS_NOTIFICATION_ID(userName),
             link: `qortal://APP/${APP_NAME}/post/{name}/{identifier}`,
             image: '/arbitrary/THUMBNAIL/Quitter/qortal_avatar?async=true',
-            message: { en: '{name} posted' },
+            message: FOLLOWING_POST_NOTIFICATION_MESSAGE,
             filters: {
               service: SERVICE_DOCUMENT,
               identifier: prefix,
@@ -131,14 +178,14 @@ export function useMentionNotificationRegistration() {
           notificationId: string;
           link: string;
           image: string;
-          message: { en: string };
+          message: NotificationMessage;
           filters: Record<string, unknown>;
         }> = [
           {
             notificationId: `quitter-mention-${userName}`,
             link: `qortal://APP/${APP_NAME}/post/{name}/{identifier}`,
             image: '/arbitrary/THUMBNAIL/Quitter/qortal_avatar?async=true',
-            message: { en: '{name} mentioned you in a post' },
+            message: MENTION_NOTIFICATION_MESSAGE,
             filters: {
               service: SERVICE_DOCUMENT,
               identifier: prefix,
@@ -151,7 +198,7 @@ export function useMentionNotificationRegistration() {
             notificationId: `quitter-reply-${userName}`,
             link: `qortal://APP/${APP_NAME}/post/{name}/{identifier}`,
             image: '/arbitrary/THUMBNAIL/Quitter/qortal_avatar?async=true',
-            message: { en: '{name} replied to your post' },
+            message: REPLY_NOTIFICATION_MESSAGE,
             filters: {
               service: SERVICE_DOCUMENT,
               identifier: replyPrefix,
@@ -167,7 +214,7 @@ export function useMentionNotificationRegistration() {
             notificationId: FOLLOWING_POSTS_NOTIFICATION_ID(userName),
             link: `qortal://APP/${APP_NAME}/post/{name}/{identifier}`,
             image: '/arbitrary/THUMBNAIL/Quitter/qortal_avatar?async=true',
-            message: { en: '{name} posted' },
+            message: FOLLOWING_POST_NOTIFICATION_MESSAGE,
             filters: {
               service: SERVICE_DOCUMENT,
               identifier: prefix,

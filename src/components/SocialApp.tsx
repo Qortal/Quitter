@@ -60,6 +60,7 @@ import {
   handleFollowUser,
   handleUnfollowUser,
 } from '../utils/followingHelpers';
+import { DISABLE_SUBSCRIPTIONS } from '../constants/qdn';
 
 import { updateFollowingPostsNotification } from '../hooks/useMentionNotificationRegistration';
 
@@ -355,6 +356,12 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
 
   // Auto-fetch blocked names when user authenticates
   useEffect(() => {
+    if (DISABLE_SUBSCRIPTIONS && location.pathname === '/groups') {
+      navigate('/', { replace: true });
+    }
+  }, [location.pathname, navigate]);
+
+  useEffect(() => {
     if (auth?.name && !hasBlockedNamesFetched) {
       refetchBlockedNames();
     }
@@ -460,7 +467,8 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
   const isSearchPage = location.pathname.startsWith('/search');
   const isNotificationsPage = location.pathname === '/notifications';
   const isBlockedUsersPage = location.pathname === '/blocked';
-  const isGroupsPage = location.pathname === '/groups';
+  const isGroupsPage =
+    !DISABLE_SUBSCRIPTIONS && location.pathname === '/groups';
   const isOwnProfile = isUserPage && params.userName === auth?.name;
   const isFeedPage =
     !isPostPage &&
@@ -485,7 +493,7 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
       navigate('/notifications');
     } else if (page === 'blocked') {
       navigate('/blocked');
-    } else if (page === 'groups') {
+    } else if (!DISABLE_SUBSCRIPTIONS && page === 'groups') {
       navigate('/groups');
     }
   };

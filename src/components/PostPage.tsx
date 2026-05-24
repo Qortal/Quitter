@@ -13,6 +13,7 @@ import {
   usePublish,
 } from 'qapp-core';
 import {
+  DISABLE_SUBSCRIPTIONS,
   ENTITY_POST,
   ENTITY_REPLY,
   ENTITY_REPLY_PRIVATE,
@@ -288,7 +289,7 @@ export function PostPage({
         resource.qortalMetadata.identifier,
         resource.qortalMetadata.name,
         content,
-        resource.data?.groupId // Pass groupId for encrypted replies
+        DISABLE_SUBSCRIPTIONS ? undefined : resource.data?.groupId
       );
     },
     [resource, onNewReply]
@@ -401,7 +402,9 @@ export function PostPage({
             userName={userName}
             isPublishing={isPublishing}
             placeholder="Post your reply..."
-            replyingToGroupId={currentPost?.groupId}
+            replyingToGroupId={
+              DISABLE_SUBSCRIPTIONS ? undefined : currentPost?.groupId
+            }
             isReplying={true}
           />
         </ReplyInputContainer>
@@ -425,7 +428,7 @@ export function PostPage({
           returnType="JSON"
           loaderList={loaderList}
           entityParams={{
-            entityType: currentPost?.groupId
+            entityType: !DISABLE_SUBSCRIPTIONS && currentPost?.groupId
               ? ENTITY_REPLY_PRIVATE
               : ENTITY_REPLY,
             parentId: postId,

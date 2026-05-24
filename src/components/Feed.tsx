@@ -15,6 +15,7 @@ import {
   ENTITY_REPLY,
   ENTITY_REPOST,
   ENTITY_ROOT,
+  DISABLE_SUBSCRIPTIONS,
   GROUP_PRIVATE,
   LIST_POSTS_FEED,
   LIST_POSTS_FEED_FOLLOWING_SUB,
@@ -317,7 +318,6 @@ export function Feed({
     null
   );
   const [followingNames, setFollowingNames] = useState<string[] | null>(null);
-
   // Access group owner primary names on the fly without dependency
   const groupOwnerNames = useAtomValue(groupOwnerPrimaryNamesAtom);
   const [primaryNamesGroup, setPrimaryNamesGroup] = useState<string[] | null>(
@@ -340,11 +340,10 @@ export function Feed({
     if (isLoadingGroupOwnerNames) return;
     const buildPrefix = async () => {
       if (!identifierOperations) return;
-      if (memberGroups === null) return;
+      if (!DISABLE_SUBSCRIPTIONS && memberGroups === null) return;
 
       try {
         const followedNames = await fetchFollowedNames();
-
         setFollowingNames(followedNames);
         const prefix = await identifierOperations.buildSearchPrefix(
           ENTITY_POST,
@@ -362,17 +361,24 @@ export function Feed({
           ENTITY_REPOST,
           ''
         );
+        setRepostSearchPrefix(repostPrefix);
+        if (DISABLE_SUBSCRIPTIONS) {
+          setGroupSearchPrefix(null);
+          setPrimaryNamesGroup([]);
+          setGroupSearchPrefixes([]);
+          return;
+        }
+
         const groupPrefix = await identifierOperations.buildSearchPrefix(
           null,
           '',
           GROUP_PRIVATE
         );
 
-        setRepostSearchPrefix(repostPrefix);
         setGroupSearchPrefix(groupPrefix);
         setPrimaryNamesGroup(groupOwnerNames);
 
-        const groupIds = Array.from(memberGroups.keys());
+        const groupIds = Array.from(memberGroups?.keys() || []);
         if (groupIds.length > 0) {
           const groupSearchPrefixesResponses = await Promise.all(
             groupIds.map(async (groupId) => {
@@ -391,7 +397,13 @@ export function Feed({
     };
 
     buildPrefix();
-  }, [identifierOperations, isLoadingGroupOwnerNames, memberGroups]);
+  }, [
+    fetchFollowedNames,
+    groupOwnerNames,
+    identifierOperations,
+    isLoadingGroupOwnerNames,
+    memberGroups,
+  ]);
 
   const loaderItem = useCallback(() => {
     return <LoaderItem />;
@@ -474,8 +486,7 @@ export function Feed({
       !followingNames ||
       !replySearchPrefix ||
       !repostSearchPrefix ||
-      !primaryNamesGroup ||
-      !groupSearchPrefix
+      (!DISABLE_SUBSCRIPTIONS && (!primaryNamesGroup || !groupSearchPrefix))
     )
       return undefined;
 
@@ -571,7 +582,7 @@ export function Feed({
     !intervalSearch ||
     !searchPrefix ||
     !replySearchPrefix ||
-    !groupSearchPrefix ||
+    (!DISABLE_SUBSCRIPTIONS && !groupSearchPrefix) ||
     !repostSearchPrefix
   ) {
     return (
@@ -698,7 +709,7 @@ export function Feed({
             disabled={!isAuthenticated}
           >
             <PeopleIcon />
-            Following & Subs
+            {DISABLE_SUBSCRIPTIONS ? 'Following' : 'Following & Subs'}
           </StyledToggleButton>
         </StyledToggleButtonGroup>
       </FilterContainer>

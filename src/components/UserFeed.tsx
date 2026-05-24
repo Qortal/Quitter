@@ -23,6 +23,7 @@ import {
 import { PostData } from './Post';
 import { PostWrapper } from './PostWrapper';
 import {
+  DISABLE_SUBSCRIPTIONS,
   ENTITY_POST,
   ENTITY_ROOT,
   ENTITY_REPLY,
@@ -406,7 +407,9 @@ export function UserFeed({
   // Determine active tab from route
   const getActiveTab = () => {
     if (location.pathname.endsWith('/replies')) return 'replies';
-    if (location.pathname.endsWith('/group-posts')) return 'group-posts';
+    if (!DISABLE_SUBSCRIPTIONS && location.pathname.endsWith('/group-posts')) {
+      return 'group-posts';
+    }
     if (location.pathname.endsWith('/followers')) return 'followers';
     if (location.pathname.endsWith('/following')) return 'following';
     return 'posts';
@@ -440,7 +443,7 @@ export function UserFeed({
   useEffect(() => {
     const buildGroupPostsPrefix = async () => {
       try {
-        if (!identifierOperations) return;
+        if (DISABLE_SUBSCRIPTIONS || !identifierOperations) return;
 
         const prefix = await identifierOperations.buildSearchPrefix(
           null,
@@ -790,12 +793,14 @@ export function UserFeed({
         >
           Replies
         </Tab>
-        <Tab
-          active={activeTab === 'group-posts'}
-          onClick={() => navigate(`/user/${userName}/group-posts`)}
-        >
-          Sub Posts
-        </Tab>
+        {!DISABLE_SUBSCRIPTIONS && (
+          <Tab
+            active={activeTab === 'group-posts'}
+            onClick={() => navigate(`/user/${userName}/group-posts`)}
+          >
+            Sub Posts
+          </Tab>
+        )}
         <Tab
           active={activeTab === 'followers'}
           onClick={() => navigate(`/user/${userName}/followers`)}
@@ -849,7 +854,7 @@ export function UserFeed({
           />
         )}
 
-        {activeTab === 'group-posts' && (
+        {!DISABLE_SUBSCRIPTIONS && activeTab === 'group-posts' && (
           <ResourceListDisplay
             styles={{
               gap: 20,

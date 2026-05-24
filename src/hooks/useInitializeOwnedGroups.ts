@@ -6,6 +6,7 @@ import {
   isLoadingOwnedGroupsAtom,
   ownedGroupsErrorAtom,
 } from '../state/global/profile';
+import { DISABLE_SUBSCRIPTIONS } from '../constants/qdn';
 
 /**
  * Hook to initialize owned groups from API
@@ -19,6 +20,13 @@ export const useInitializeOwnedGroups = () => {
 
   useEffect(() => {
     const fetchOwnedGroups = async () => {
+      if (DISABLE_SUBSCRIPTIONS) {
+        setOwnedGroups([]);
+        setError(null);
+        setIsLoading(false);
+        return;
+      }
+
       if (!auth?.address) {
         setOwnedGroups([]);
         setError(null);
