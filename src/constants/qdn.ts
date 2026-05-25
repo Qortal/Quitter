@@ -9,7 +9,7 @@ export const GROUP_PRIVATE = 'GROUP_PRIVATE';
 export const GROUP_VIDEO_PRIVATE = 'GROUP_VIDEO_PRIVATE';
 export const DISABLE_SUBSCRIPTIONS = true;
 // Video publishing constants
-export const useTestIdentifiers = true;
+export const useTestIdentifiers = false;
 export const QTUBE_VIDEO_BASE = useTestIdentifiers
   ? 'MYTEST3_vid_'
   : 'qtube_vid_';

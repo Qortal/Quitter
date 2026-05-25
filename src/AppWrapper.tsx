@@ -17,7 +17,7 @@ export const AppWrapper = () => {
   return (
     <GlobalProvider
       config={{
-        appName: 'quitter2', // change to your own
+        appName: 'quitter', // change to your own
         auth: {
           balanceSetting: {
             interval: 180000,
