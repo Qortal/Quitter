@@ -1,6 +1,10 @@
 import { useState, useEffect } from 'react';
 import { useGlobal } from 'qapp-core';
-import { ENTITY_REPLY, ENTITY_REPLY_PRIVATE } from '../constants/qdn';
+import {
+  DISABLE_SUBSCRIPTIONS,
+  ENTITY_REPLY,
+  ENTITY_REPLY_PRIVATE,
+} from '../constants/qdn';
 
 // Declare qortalRequest as a global function
 
@@ -38,7 +42,10 @@ export function useReplyCount(
 
         // For encrypted posts, search for ENTITY_REPLY_PRIVATE
         // For public posts, search for ENTITY_REPLY
-        const entityType = groupId ? ENTITY_REPLY_PRIVATE : ENTITY_REPLY;
+        const entityType =
+          !DISABLE_SUBSCRIPTIONS && groupId
+            ? ENTITY_REPLY_PRIVATE
+            : ENTITY_REPLY;
 
         // Build the identifier prefix for replies to this post
         const replyIdentifierPrefix =

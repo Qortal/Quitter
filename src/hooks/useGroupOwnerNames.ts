@@ -11,6 +11,7 @@ import {
   setCachedPrimaryName,
   cleanupExpiredPrimaryNames,
 } from '../utils/primaryNamesCache';
+import { DISABLE_SUBSCRIPTIONS } from '../constants/qdn';
 
 /**
  * Hook to fetch and store primary names of group owners
@@ -27,9 +28,17 @@ export function useGroupOwnerNames() {
 
   useEffect(() => {
     const fetchGroupOwnerNames = async () => {
+      if (DISABLE_SUBSCRIPTIONS) {
+        setGroupOwnerNames([]);
+        setMemberGroups(new Map());
+        setIsLoading(false);
+        return;
+      }
+
       // Only fetch if we have an authenticated address
       if (!auth?.address) {
         setGroupOwnerNames([]);
+        setMemberGroups(new Map());
         setIsLoading(false);
         return;
       }

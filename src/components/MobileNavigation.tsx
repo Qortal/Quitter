@@ -13,6 +13,7 @@ import { useState } from 'react';
 import { useAtomValue } from 'jotai';
 import { hasUnreadNotificationsAtom } from '../state/global/notifications';
 import { isPublicNodeAtom } from '../state/global/system';
+import { DISABLE_SUBSCRIPTIONS } from '../constants/qdn';
 import { useGlobal } from 'qapp-core';
 import { NameSwitcher } from './NameSwitcher';
 
@@ -174,7 +175,7 @@ export function MobileNavigation({
       page === 'profile' ||
       page === 'notifications' ||
       page === 'blocked' ||
-      page === 'groups'
+      (!DISABLE_SUBSCRIPTIONS && page === 'groups')
     ) {
       if (!auth?.name) return;
     }
@@ -195,7 +196,7 @@ export function MobileNavigation({
       page === 'profile' ||
       page === 'notifications' ||
       page === 'blocked' ||
-      page === 'groups'
+      (!DISABLE_SUBSCRIPTIONS && page === 'groups')
     ) {
       if (!auth?.name) return;
     }
@@ -312,17 +313,18 @@ export function MobileNavigation({
             </MenuButton>
           )}
 
-          <MenuButton
-            active={activePage === 'groups'}
-            onClick={() => handleMenuItemClick('groups')}
-            disabled={!auth?.name}
-          >
-            <GroupsIcon />
-            Subscriptions
-          </MenuButton>
+          {!DISABLE_SUBSCRIPTIONS && (
+            <MenuButton
+              active={activePage === 'groups'}
+              onClick={() => handleMenuItemClick('groups')}
+              disabled={!auth?.name}
+            >
+              <GroupsIcon />
+              Subscriptions
+            </MenuButton>
+          )}
         </DrawerContent>
       </Drawer>
     </>
   );
 }
-

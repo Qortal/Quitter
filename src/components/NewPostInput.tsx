@@ -32,6 +32,7 @@ import { showError } from 'qapp-core';
 import { useAtomValue } from 'jotai';
 import { attachedGroupsAtom, ownedGroupsAtom } from '../state/global/profile';
 import { AttachedGroup } from '../utils/profileQdn';
+import { DISABLE_SUBSCRIPTIONS } from '../constants/qdn';
 
 // Declare qortalRequest as a global function (provided by Qortal runtime)
 
@@ -444,11 +445,17 @@ export function NewPostInput({
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
   // Set initial visibility based on replyingToGroupId (for encrypted replies) or editingPostGroupId (for editing)
   const [visibility, setVisibility] = useState<string>(
-    replyingToGroupId?.toString() || editingPostGroupId?.toString() || 'public'
+    DISABLE_SUBSCRIPTIONS
+      ? 'public'
+      : replyingToGroupId?.toString() ||
+          editingPostGroupId?.toString() ||
+          'public'
   );
 
   // Enrich attached groups with groupName from ownedGroups if missing
   const enrichedAttachedGroups = useMemo(() => {
+    if (DISABLE_SUBSCRIPTIONS) return [];
+
     const groups = attachedGroups
       .filter((item) => !!ownedGroups.find((g) => g.groupId === item))
       .map((attachedGroup) => {
@@ -526,7 +533,9 @@ export function NewPostInput({
       setText(initialText);
       setMedia(initialMedia);
       // Set visibility based on editingPostGroupId
-      if (editingPostGroupId) {
+      if (DISABLE_SUBSCRIPTIONS) {
+        setVisibility('public');
+      } else if (editingPostGroupId) {
         setVisibility(editingPostGroupId.toString());
       } else {
         setVisibility('public');
@@ -668,7 +677,9 @@ export function NewPostInput({
       try {
         // Get groupId from visibility if it's not 'public'
         const selectedGroupId =
-          visibility !== 'public' ? parseInt(visibility) : undefined;
+          !DISABLE_SUBSCRIPTIONS && visibility !== 'public'
+            ? parseInt(visibility)
+            : undefined;
 
         await onPost({
           text,
@@ -1444,7 +1455,7 @@ export function NewPostInput({
             </MediaActions>
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
               {/* Only show visibility selector when creating a new post (not editing or replying) */}
-              {!isEditing && !isReplying && (
+              {!DISABLE_SUBSCRIPTIONS && !isEditing && !isReplying && (
                 <VisibilitySelector size="small">
                   <Select
                     value={visibility}

@@ -16,6 +16,8 @@ import { useGlobal } from 'qapp-core';
 import { useFollowingStorage } from '../hooks/useFollowingStorage';
 import { useNotificationStorage } from '../hooks/useNotificationStorage';
 import { useInitializePublicNode } from '../hooks/useInitializePublicNode';
+import { useInitializeNotificationPermission } from '../hooks/useInitializeNotificationPermission';
+import { useMentionNotificationRegistration } from '../hooks/useMentionNotificationRegistration';
 
 const LoadingContainer = styled(Box)(({ theme }) => ({
   display: 'flex',
@@ -56,9 +58,11 @@ const Layout = () => {
   // Initialize public node status
   useInitializePublicNode();
 
-  const [hasProfile] = useAtom(hasProfileAtom);
-  const [isLoadingProfile] = useAtom(isLoadingProfileAtom);
-  const [profileName] = useAtom(profileNameAtom);
+  // Request notification permission when user is authenticated
+  useInitializeNotificationPermission();
+
+  // Register for push notifications when someone mentions the user
+  useMentionNotificationRegistration();
 
   // Show loading indicator while authentication is in progress
   if (auth?.isLoadingUser) {

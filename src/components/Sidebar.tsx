@@ -5,13 +5,17 @@ import PersonIcon from '@mui/icons-material/Person';
 import NotificationsIcon from '@mui/icons-material/Notifications';
 import BlockIcon from '@mui/icons-material/Block';
 import GroupsIcon from '@mui/icons-material/Groups';
+import NotificationsActiveIcon from '@mui/icons-material/NotificationsActive';
 import { Badge } from '@mui/material';
 import { NameSwitcher } from './NameSwitcher';
 import { WhatsHappening } from './WhatsHappening';
-import { useAtom, useAtomValue } from 'jotai';
+import { useAtom, useAtomValue, useSetAtom } from 'jotai';
 import {
   notificationsAtom,
   hasUnreadNotificationsAtom,
+  hubNotificationSupportedAtom,
+  notificationPermissionAtom,
+  declinedNotificationPermissionAtom,
 } from '../state/global/notifications';
 import { isPublicNodeAtom } from '../state/global/system';
 import { useGlobal } from 'qapp-core';
@@ -20,6 +24,7 @@ import {
   getLastViewedTimestamp,
   setLastViewedNotificationsTimestamp,
 } from '../utils/notificationTimestamp';
+import { DISABLE_SUBSCRIPTIONS } from '../constants/qdn';
 
 const SidebarContainer = styled('div')(({ theme }) => ({
   width: '290px',
@@ -163,6 +168,88 @@ const TweetButtonIcon = styled('span')(({ theme }) => ({
   },
 }));
 
+const EnableNotificationsCard = styled('button')(({ theme }) => ({
+  display: 'flex',
+  alignItems: 'center',
+  gap: theme.spacing(1.5),
+  padding: theme.spacing(1.5, 2),
+  borderRadius: '16px',
+  border: `1px solid ${theme.palette.mode === 'dark' ? 'rgba(29, 155, 240, 0.35)' : 'rgba(29, 155, 240, 0.3)'}`,
+  background:
+    theme.palette.mode === 'dark'
+      ? 'linear-gradient(135deg, rgba(29,155,240,0.08) 0%, rgba(29,155,240,0.03) 100%)'
+      : 'linear-gradient(135deg, rgba(29,155,240,0.07) 0%, rgba(29,155,240,0.02) 100%)',
+  cursor: 'pointer',
+  textAlign: 'left',
+  width: '100%',
+  transition: 'all 0.25s ease',
+  '&:hover': {
+    borderColor: theme.palette.primary.main,
+    background:
+      theme.palette.mode === 'dark'
+        ? 'linear-gradient(135deg, rgba(29,155,240,0.18) 0%, rgba(29,155,240,0.08) 100%)'
+        : 'linear-gradient(135deg, rgba(29,155,240,0.14) 0%, rgba(29,155,240,0.06) 100%)',
+    transform: 'translateY(-1px)',
+    boxShadow:
+      theme.palette.mode === 'dark'
+        ? '0 4px 16px rgba(29,155,240,0.2)'
+        : '0 4px 16px rgba(29,155,240,0.15)',
+  },
+  '&:active': {
+    transform: 'scale(0.98)',
+  },
+  [theme.breakpoints.down('md')]: {
+    width: '52px',
+    height: '52px',
+    justifyContent: 'center',
+    padding: theme.spacing(1.5),
+    borderRadius: '50%',
+  },
+}));
+
+const EnableNotificationsIconWrap = styled('span')(() => ({
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  flexShrink: 0,
+  '@keyframes bellRing': {
+    '0%, 100%': { transform: 'rotate(0deg)' },
+    '15%': { transform: 'rotate(15deg)' },
+    '30%': { transform: 'rotate(-12deg)' },
+    '45%': { transform: 'rotate(10deg)' },
+    '60%': { transform: 'rotate(-8deg)' },
+    '75%': { transform: 'rotate(5deg)' },
+  },
+  '& svg': {
+    color: '#1d9bf0',
+    fontSize: '22px',
+    animation: 'bellRing 3s ease-in-out infinite',
+  },
+}));
+
+const EnableNotificationsText = styled('span')(({ theme }) => ({
+  display: 'flex',
+  flexDirection: 'column',
+  gap: '1px',
+  [theme.breakpoints.down('md')]: {
+    display: 'none',
+  },
+}));
+
+const EnableNotificationsTitle = styled('span')(({ theme }) => ({
+  fontSize: '14px',
+  fontWeight: 600,
+  color: theme.palette.primary.main,
+  lineHeight: 1.3,
+}));
+
+const EnableNotificationsSubtitle = styled('span')(({ theme }) => ({
+  fontSize: '11px',
+  fontWeight: 400,
+  color: theme.palette.text.secondary,
+  lineHeight: 1.3,
+}));
+
 interface SidebarProps {
   onNavigate?: (page: string) => void;
   onTweet?: () => void;
@@ -171,6 +258,8 @@ interface SidebarProps {
   onFollow?: (userId: string) => void;
   activePage?: string;
 }
+
+declare const qortalRequest: (params: any) => Promise<any>;
 
 export function Sidebar({
   onNavigate = () => {},
@@ -181,6 +270,31 @@ export function Sidebar({
   const notifications = useAtomValue(notificationsAtom);
   const [hasUnread, setHasUnread] = useAtom(hasUnreadNotificationsAtom);
   const isPublicNode = useAtomValue(isPublicNodeAtom);
+  const hubSupported = useAtomValue(hubNotificationSupportedAtom);
+  const notificationPermission = useAtomValue(notificationPermissionAtom);
+  const setNotificationPermission = useSetAtom(notificationPermissionAtom);
+  const [, setDeclinedMap] = useAtom(declinedNotificationPermissionAtom);
+
+  const address = auth?.address;
+  const showEnableNotifications =
+    hubSupported && !notificationPermission && !!address;
+
+  const handleEnableHubNotifications = async () => {
+    if (!address) return;
+    try {
+      const result = await qortalRequest({ action: 'NOTIFICATION_PERMISSION' });
+      if (result) {
+        setNotificationPermission(true);
+        setDeclinedMap((prev) => {
+          const next = { ...prev };
+          delete next[address];
+          return next;
+        });
+      }
+    } catch (error) {
+      console.error('Notification permission declined or errored:', error);
+    }
+  };
 
   // Check for unread notifications
   useEffect(() => {
@@ -297,14 +411,16 @@ export function Sidebar({
           <NavLabel>Blocked Users</NavLabel>
         </NavButton>
       )}
-      <NavButton
-        active={activePage === 'groups'}
-        onClick={() => onNavigate('groups')}
-        disabled={!auth?.name}
-      >
-        <GroupsIcon />
-        <NavLabel>Subscriptions</NavLabel>
-      </NavButton>
+      {!DISABLE_SUBSCRIPTIONS && (
+        <NavButton
+          active={activePage === 'groups'}
+          onClick={() => onNavigate('groups')}
+          disabled={!auth?.name}
+        >
+          <GroupsIcon />
+          <NavLabel>Subscriptions</NavLabel>
+        </NavButton>
+      )}
       {/* <NavButton onClick={() => onNavigate('more')}>
         <MoreHorizIcon />
         <NavLabel>More</NavLabel>
@@ -314,6 +430,22 @@ export function Sidebar({
         <TweetButtonText>Post</TweetButtonText>
         <TweetButtonIcon>+</TweetButtonIcon>
       </TweetButton>
+
+      {showEnableNotifications && (
+        <EnableNotificationsCard onClick={handleEnableHubNotifications}>
+          <EnableNotificationsIconWrap>
+            <NotificationsActiveIcon />
+          </EnableNotificationsIconWrap>
+          <EnableNotificationsText>
+            <EnableNotificationsTitle>
+              Enable Hub notifications
+            </EnableNotificationsTitle>
+            <EnableNotificationsSubtitle>
+              Get notified about mentions &amp; replies
+            </EnableNotificationsSubtitle>
+          </EnableNotificationsText>
+        </EnableNotificationsCard>
+      )}
 
       <Spacer />
 
