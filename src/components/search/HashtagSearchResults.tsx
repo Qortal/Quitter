@@ -36,8 +36,10 @@ interface HashtagSearchResultsProps {
   onShare?: (postId: string, postName: string) => void;
   onEdit?: (postId: string, post: PostData) => void;
   onDelete?: (post: PostData) => void;
-  onPin?: (postId: string) => void;
+  onPin?: (postId: string, postName: string) => void;
   pinnedPostIds?: Set<string>;
+  onFollow?: (userName: string) => void;
+  onUnfollow?: (userName: string) => void;
 }
 
 export function HashtagSearchResults({
@@ -51,6 +53,8 @@ export function HashtagSearchResults({
   onDelete,
   onPin,
   pinnedPostIds = new Set(),
+  onFollow,
+  onUnfollow,
 }: HashtagSearchResultsProps) {
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -122,6 +126,8 @@ export function HashtagSearchResults({
           onClick={onPostClick}
           onUserClick={onUserClick}
           onHashtagClick={handleHashtagClickInResults}
+          onFollow={onFollow}
+          onUnfollow={onUnfollow}
           isPinned={pinnedPostIds.has(item.qortalMetadata.identifier)}
         />
       );
@@ -136,6 +142,8 @@ export function HashtagSearchResults({
       onPin,
       onPostClick,
       onUserClick,
+      onFollow,
+      onUnfollow,
       pinnedPostIds,
       handleHashtagClickInResults,
     ]

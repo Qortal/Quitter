@@ -1,4 +1,5 @@
 import { styled } from '@mui/system';
+import { headerFill } from '../styles/theme/theme';
 import { useState } from 'react';
 import { useNavigate, useLocation, useSearchParams } from 'react-router-dom';
 import {
@@ -23,10 +24,7 @@ const PageContainer = styled('div')(({ theme }) => ({
   minHeight: '100vh',
   borderLeft: `1px solid ${theme.palette.divider}`,
   borderRight: `1px solid ${theme.palette.divider}`,
-  backgroundColor:
-    theme.palette.mode === 'dark'
-      ? 'rgba(21, 32, 43, 0.6)'
-      : 'rgba(255, 255, 255, 0.8)',
+  backgroundColor: headerFill(theme, 'chromeMuted'),
   // Mobile adjustments
   [theme.breakpoints.down('lg')]: {
     borderLeft: 'none',
@@ -38,10 +36,7 @@ const Header = styled('div')(({ theme }) => ({
   position: 'sticky',
   top: 0,
   zIndex: 10,
-  backgroundColor:
-    theme.palette.mode === 'dark'
-      ? 'rgba(21, 32, 43, 0.95)'
-      : 'rgba(255, 255, 255, 0.95)',
+  backgroundColor: headerFill(theme, 'chromeStrong'),
   backdropFilter: 'blur(12px)',
   borderBottom: `1px solid ${theme.palette.divider}`,
   padding: theme.spacing(2),
@@ -124,8 +119,10 @@ interface SearchPageProps {
   onShare?: (postId: string, postName: string) => void;
   onEdit?: (postId: string, post: PostData) => void;
   onDelete?: (post: PostData) => void;
-  onPin?: (postId: string) => void;
+  onPin?: (postId: string, postName: string) => void;
   pinnedPostIds?: Set<string>;
+  onFollow?: (userName: string) => void;
+  onUnfollow?: (userName: string) => void;
 }
 
 type SearchType = 'users' | 'hashtags';
@@ -142,6 +139,8 @@ export function SearchPage({
   onDelete,
   onPin,
   pinnedPostIds = new Set(),
+  onFollow,
+  onUnfollow,
 }: SearchPageProps) {
   const navigate = useNavigate();
   const location = useLocation();
@@ -232,6 +231,7 @@ export function SearchPage({
                   theme.palette.mode === 'dark'
                     ? 'rgba(255, 255, 255, 0.1)'
                     : 'rgba(0, 0, 0, 0.05)',
+                fontSize: { xs: 16, sm: 14 },
               },
             }}
           />
@@ -276,6 +276,8 @@ export function SearchPage({
             onDelete={onDelete}
             onPin={onPin}
             pinnedPostIds={pinnedPostIds}
+            onFollow={onFollow}
+            onUnfollow={onUnfollow}
           />
         )}
       </Content>

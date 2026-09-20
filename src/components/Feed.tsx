@@ -1,4 +1,5 @@
 import { styled } from '@mui/system';
+import { headerFill } from '../styles/theme/theme';
 import { PostData } from './Post';
 import { PostWrapper } from './PostWrapper';
 import { NewPostInput, PostContent } from './NewPostInput';
@@ -35,6 +36,8 @@ import ArrowDownwardIcon from '@mui/icons-material/ArrowDownward';
 import PublicIcon from '@mui/icons-material/Public';
 import PeopleIcon from '@mui/icons-material/People';
 import { useFollowedNamesDB } from '../hooks/useFollowingListDB';
+import { TorqBrandMark } from './TorqBrandMark';
+import { useHideOnScroll } from '../hooks/useHideOnScroll';
 import { useAtom, useAtomValue } from 'jotai';
 import {
   groupOwnerPrimaryNamesAtom,
@@ -42,10 +45,12 @@ import {
   memberGroupsAtom,
   feedFilterPreferencesAtom,
 } from '../state/global/profile';
+import { trendingEnabledAtom } from '../state/global/settings';
 
 const FeedContainer = styled('div')(({ theme }) => ({
   width: '100%',
   maxWidth: '650px',
+  margin: '0 auto',
   minHeight: '100vh',
   position: 'relative',
   // Expand when right sidebar is hidden
@@ -62,13 +67,12 @@ const FeedContainer = styled('div')(({ theme }) => ({
   },
 }));
 
-const FeedHeader = styled('div')(({ theme }) => ({
+const FeedHeader = styled('div', {
+  shouldForwardProp: (prop) => prop !== '$hidden',
+})<{ $hidden?: boolean }>(({ theme, $hidden }) => ({
   position: 'sticky',
   top: 0,
-  background:
-    theme.palette.mode === 'dark'
-      ? 'rgba(21, 32, 43, 0.85)'
-      : 'rgba(255, 255, 255, 0.85)',
+  background: headerFill(theme),
   backdropFilter: 'blur(20px) saturate(180%)',
   WebkitBackdropFilter: 'blur(20px) saturate(180%)',
   borderBottom: `1px solid ${theme.palette.divider}`,
@@ -78,6 +82,9 @@ const FeedHeader = styled('div')(({ theme }) => ({
       ? '0 1px 0 rgba(255, 255, 255, 0.05), 0 2px 8px rgba(0, 0, 0, 0.3)'
       : '0 1px 0 rgba(0, 0, 0, 0.05), 0 2px 8px rgba(0, 0, 0, 0.08)',
   minHeight: '70px',
+  transform: $hidden ? 'translateY(-110%)' : 'translateY(0)',
+  transition: 'transform 0.22s ease',
+  pointerEvents: $hidden ? 'none' : 'auto',
   // Mobile adjustments
   [theme.breakpoints.down('sm')]: {
     minHeight: '56px',
@@ -93,24 +100,13 @@ const FeedHeaderTitle = styled('div')(({ theme }) => ({
   alignItems: 'center',
   gap: theme.spacing(1),
   height: '70px', // Fixed height to prevent jumping
-  '&::before': {
-    content: '""',
-    width: '4px',
-    height: '24px',
-    background: `linear-gradient(135deg, ${theme.palette.primary.main}, ${theme.palette.secondary.main})`,
-    borderRadius: '4px',
-    flexShrink: 0,
-  },
+  overflow: 'hidden',
   // Mobile adjustments
   [theme.breakpoints.down('sm')]: {
     padding: theme.spacing(1.5),
     fontSize: '20px',
     gap: theme.spacing(0.75),
     height: '56px',
-    '&::before': {
-      width: '3px',
-      height: '20px',
-    },
   },
 }));
 
@@ -119,10 +115,7 @@ const FilterContainer = styled(Box)(({ theme }) => ({
   justifyContent: 'center',
   padding: theme.spacing(1.5, 2.5),
   borderBottom: `1px solid ${theme.palette.divider}`,
-  background:
-    theme.palette.mode === 'dark'
-      ? 'rgba(21, 32, 43, 0.5)'
-      : 'rgba(255, 255, 255, 0.5)',
+  background: headerFill(theme, 'chromeSoft'),
   // Mobile adjustments
   [theme.breakpoints.down('sm')]: {
     padding: theme.spacing(1.25, 1.5),
@@ -202,16 +195,16 @@ const AvatarGroup = styled(Box)({
   marginRight: '4px',
 });
 
-const StyledAvatar = styled(Avatar)({
+const StyledAvatar = styled(Avatar)(({ theme }) => ({
   width: 22,
   height: 22,
-  border: '2px solid rgb(29, 155, 240)',
+  border: `2px solid ${theme.palette.primary.main}`,
   marginLeft: '-6px',
   fontSize: '10px',
   '&:first-of-type': {
     marginLeft: 0,
   },
-});
+}));
 
 interface FeedProps {
   posts?: PostData[];
@@ -222,10 +215,12 @@ interface FeedProps {
   onShare?: (postId: string, postName: string) => void;
   onEdit?: (postId: string, post: PostData) => void;
   onDelete?: (post: PostData) => void;
-  onPin?: (postId: string) => void;
+  onPin?: (postId: string, postName: string) => void;
   onPostClick?: (postId: string, postName: string) => void;
   onUserClick?: (userName: string) => void;
   onHashtagClick?: (hashtag: string) => void;
+  onFollow?: (userName: string) => void;
+  onUnfollow?: (userName: string) => void;
   userAvatar?: string;
   userName?: string;
   isPublishing?: boolean;
@@ -245,6 +240,8 @@ export function Feed({
   onPostClick = () => {},
   onUserClick,
   onHashtagClick,
+  onFollow,
+  onUnfollow,
   userAvatar,
   userName = 'User',
   isPublishing = false,
@@ -257,6 +254,8 @@ export function Feed({
   );
   const [isLoadingChangeFeedType, setisLoadingChangeFeedType] = useState(false);
   const { identifierOperations, auth } = useGlobal();
+  const trendingEnabled = useAtomValue(trendingEnabledAtom);
+  const headerHidden = useHideOnScroll();
 
   // Check if user is authenticated
   const isAuthenticated = !!auth?.name;
@@ -559,6 +558,8 @@ export function Feed({
           onClick={onPostClick}
           onUserClick={onUserClick}
           onHashtagClick={onHashtagClick}
+          onFollow={onFollow}
+          onUnfollow={onUnfollow}
           isPinned={pinnedPostIds.has(item.qortalMetadata.identifier)}
         />
       );
@@ -573,6 +574,9 @@ export function Feed({
       onPin,
       onPostClick,
       onUserClick,
+      onHashtagClick,
+      onFollow,
+      onUnfollow,
       pinnedPostIds,
     ]
   );
@@ -587,8 +591,14 @@ export function Feed({
   ) {
     return (
       <FeedContainer>
-        <FeedHeader>
-          <FeedHeaderTitle>Home</FeedHeaderTitle>
+        <FeedHeader
+          $hidden={headerHidden}
+          data-testid="feed-top-panel"
+          data-hidden={headerHidden}
+        >
+          <FeedHeaderTitle>
+            <TorqBrandMark />
+          </FeedHeaderTitle>
         </FeedHeader>
         <Box
           sx={{
@@ -606,9 +616,13 @@ export function Feed({
 
   return (
     <FeedContainer>
-      <FeedHeader>
+      <FeedHeader
+        $hidden={headerHidden}
+        data-testid="feed-top-panel"
+        data-hidden={headerHidden}
+      >
         <FeedHeaderTitle>
-          Home
+          <TorqBrandMark />
           {/* New posts available button - right side of header */}
           {hasNewDataItem && (
             <ButtonBase
@@ -633,8 +647,10 @@ export function Feed({
                   alignItems: 'center',
                   gap: 0.75,
                   borderRadius: '9999px',
-                  background: 'rgb(29, 155, 240)',
-                  boxShadow: '0 2px 8px rgba(29, 155, 240, 0.4)',
+                  background: 'primary.main',
+                  color: 'primary.contrastText',
+                  boxShadow: (theme) =>
+                    `0 2px 8px ${theme.palette.primary.main}66`,
                 }}
               >
                 {namesOfNewData.length > 0 && (
@@ -675,7 +691,7 @@ export function Feed({
           )}
         </FeedHeaderTitle>
       </FeedHeader>
-      <TrendingBar onTrendClick={onHashtagClick} />
+      {trendingEnabled ? <TrendingBar onTrendClick={onHashtagClick} /> : null}
       {auth?.name && (
         <NewPostInput
           onPost={onNewPost}

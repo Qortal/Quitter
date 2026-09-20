@@ -2,6 +2,7 @@ import { Dialog, DialogContent, DialogTitle, IconButton } from '@mui/material';
 import { styled } from '@mui/system';
 import CloseIcon from '@mui/icons-material/Close';
 import { NewPostInput, PostContent, MediaAttachment } from './NewPostInput';
+import type { PostPoll } from '../utils/polls';
 
 const StyledDialog = styled(Dialog)(({ theme }) => ({
   '& .MuiDialog-paper': {
@@ -25,6 +26,7 @@ const StyledDialog = styled(Dialog)(({ theme }) => ({
       margin: 0,
       borderRadius: 0,
       border: 'none',
+      overflow: 'hidden',
     },
   },
   '& .MuiBackdrop-root': {
@@ -44,10 +46,13 @@ const StyledDialogTitle = styled(DialogTitle)(({ theme }) => ({
   display: 'flex',
   alignItems: 'center',
   justifyContent: 'space-between',
+  gap: theme.spacing(1),
+  minWidth: 0,
   padding: theme.spacing(2.5, 3),
   borderBottom: `1px solid ${theme.palette.divider}`,
   fontWeight: 700,
   fontSize: '20px',
+  overflow: 'hidden',
   background:
     theme.palette.mode === 'dark'
       ? 'linear-gradient(135deg, rgba(29, 155, 240, 0.1), rgba(120, 86, 255, 0.1))'
@@ -83,6 +88,7 @@ const StyledDialogContent = styled(DialogContent)(({ theme }) => ({
     WebkitOverflowScrolling: 'touch',
     display: 'flex',
     flexDirection: 'column',
+    paddingBottom: 'var(--torq-safe-bottom)',
   },
 }));
 
@@ -95,6 +101,7 @@ interface NewPostModalProps {
   isPublishing?: boolean;
   initialText?: string;
   initialMedia?: MediaAttachment[];
+  initialPoll?: PostPoll;
   isEditing?: boolean;
   isReplying?: boolean;
   replyToUsername?: string;
@@ -111,6 +118,7 @@ export function NewPostModal({
   isPublishing = false,
   initialText = '',
   initialMedia = [],
+  initialPoll,
   isEditing = false,
   isReplying = false,
   replyToUsername,
@@ -131,7 +139,16 @@ export function NewPostModal({
   return (
     <StyledDialog open={open} onClose={onClose} maxWidth="sm" fullWidth>
       <StyledDialogTitle>
-        {getModalTitle()}
+        <span
+          style={{
+            minWidth: 0,
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+            whiteSpace: 'nowrap',
+          }}
+        >
+          {getModalTitle()}
+        </span>
         <IconButton
           edge="end"
           color="inherit"
@@ -149,6 +166,7 @@ export function NewPostModal({
           isPublishing={isPublishing}
           initialText={initialText}
           initialMedia={initialMedia}
+          initialPoll={initialPoll}
           isEditing={isEditing}
           placeholder={isReplying ? 'Post your reply...' : undefined}
           editingPostGroupId={editingPostGroupId}

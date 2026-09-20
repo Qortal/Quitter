@@ -1,4 +1,5 @@
 import { styled } from '@mui/system';
+import { headerFill, primarySoft } from '../styles/theme/theme';
 import { Badge, IconButton, Drawer, Box } from '@mui/material';
 import HomeIcon from '@mui/icons-material/Home';
 import SearchIcon from '@mui/icons-material/Search';
@@ -7,26 +8,26 @@ import NotificationsIcon from '@mui/icons-material/Notifications';
 import MenuIcon from '@mui/icons-material/Menu';
 import AddIcon from '@mui/icons-material/Add';
 import CloseIcon from '@mui/icons-material/Close';
-import BlockIcon from '@mui/icons-material/Block';
+import SettingsIcon from '@mui/icons-material/Settings';
+import BookmarkIcon from '@mui/icons-material/Bookmark';
 import GroupsIcon from '@mui/icons-material/Groups';
 import { useState } from 'react';
 import { useAtomValue } from 'jotai';
 import { hasUnreadNotificationsAtom } from '../state/global/notifications';
-import { isPublicNodeAtom } from '../state/global/system';
 import { DISABLE_SUBSCRIPTIONS } from '../constants/qdn';
 import { useGlobal } from 'qapp-core';
 import { NameSwitcher } from './NameSwitcher';
+import { QortalAvatar } from './QortalAvatar';
 
 const MobileBottomNav = styled('div')<{ visible?: boolean }>(({ theme, visible = true }) => ({
   position: 'fixed',
   bottom: 0,
   left: 0,
   right: 0,
-  height: '60px',
-  backgroundColor:
-    theme.palette.mode === 'dark'
-      ? 'rgba(21, 32, 43, 0.95)'
-      : 'rgba(255, 255, 255, 0.95)',
+  minHeight: '60px',
+  height: 'calc(var(--torq-mobile-nav-height) + var(--torq-safe-bottom))',
+  paddingBottom: 'var(--torq-safe-bottom)',
+  backgroundColor: headerFill(theme, 'chromeStrong'),
   backdropFilter: 'blur(20px)',
   borderTop: `1px solid ${theme.palette.divider}`,
   display: 'none',
@@ -49,10 +50,7 @@ const NavIconButton = styled(IconButton)<{ active?: boolean }>(
     color: active ? theme.palette.primary.main : theme.palette.text.primary,
     padding: theme.spacing(1.5),
     '&:hover': {
-      backgroundColor:
-        theme.palette.mode === 'dark'
-          ? 'rgba(29, 155, 240, 0.15)'
-          : 'rgba(29, 155, 240, 0.1)',
+      backgroundColor: primarySoft(theme),
     },
     '& .MuiSvgIcon-root': {
       fontSize: '28px',
@@ -62,13 +60,13 @@ const NavIconButton = styled(IconButton)<{ active?: boolean }>(
 
 const FloatingPostButton = styled(IconButton)<{ visible?: boolean }>(({ theme, visible = true }) => ({
   position: 'fixed',
-  bottom: '80px',
+  bottom: 'calc(80px + var(--torq-safe-bottom))',
   right: theme.spacing(2),
   width: '56px',
   height: '56px',
   backgroundColor: theme.palette.primary.main,
-  color: '#fff',
-  boxShadow: '0 4px 12px rgba(29, 155, 240, 0.4)',
+  color: theme.palette.primary.contrastText,
+  boxShadow: `0 4px 12px ${theme.palette.primary.main}66`,
   zIndex: 1000,
   display: 'none',
   transform: visible ? 'scale(1)' : 'scale(0)',
@@ -92,10 +90,7 @@ const DrawerHeader = styled(Box)(({ theme }) => ({
   justifyContent: 'space-between',
   padding: theme.spacing(2),
   borderBottom: `1px solid ${theme.palette.divider}`,
-  backgroundColor:
-    theme.palette.mode === 'dark'
-      ? 'rgba(21, 32, 43, 0.95)'
-      : 'rgba(255, 255, 255, 0.95)',
+  backgroundColor: headerFill(theme, 'chromeStrong'),
 }));
 
 const DrawerContent = styled(Box)(({ theme }) => ({
@@ -105,10 +100,7 @@ const DrawerContent = styled(Box)(({ theme }) => ({
   gap: theme.spacing(2),
   height: '100%',
   overflow: 'auto', // Allow scrolling for content
-  backgroundColor:
-    theme.palette.mode === 'dark'
-      ? 'rgb(21, 32, 43)'
-      : 'rgb(255, 255, 255)',
+  backgroundColor: theme.palette.background.default,
 }));
 
 const MenuButton = styled('button')<{ active?: boolean }>(
@@ -119,11 +111,7 @@ const MenuButton = styled('button')<{ active?: boolean }>(
     padding: theme.spacing(1.5, 2),
     borderRadius: '12px',
     border: 'none',
-    backgroundColor: active
-      ? theme.palette.mode === 'dark'
-        ? 'rgba(29, 155, 240, 0.15)'
-        : 'rgba(29, 155, 240, 0.1)'
-      : 'transparent',
+    backgroundColor: active ? primarySoft(theme) : 'transparent',
     cursor: 'pointer',
     fontSize: '18px',
     fontWeight: active ? 600 : 400,
@@ -132,10 +120,7 @@ const MenuButton = styled('button')<{ active?: boolean }>(
     width: '100%',
     textAlign: 'left',
     '&:hover': {
-      backgroundColor:
-        theme.palette.mode === 'dark'
-          ? 'rgba(29, 155, 240, 0.15)'
-          : 'rgba(29, 155, 240, 0.1)',
+      backgroundColor: primarySoft(theme),
     },
     '&:disabled': {
       opacity: 0.5,
@@ -167,14 +152,13 @@ export function MobileNavigation({
 }: MobileNavigationProps) {
   const { auth } = useGlobal();
   const hasUnread = useAtomValue(hasUnreadNotificationsAtom);
-  const isPublicNode = useAtomValue(isPublicNodeAtom);
   const [drawerOpen, setDrawerOpen] = useState(false);
 
   const handleNavClick = (page: string) => {
     if (
       page === 'profile' ||
       page === 'notifications' ||
-      page === 'blocked' ||
+      page === 'bookmarks' ||
       (!DISABLE_SUBSCRIPTIONS && page === 'groups')
     ) {
       if (!auth?.name) return;
@@ -195,7 +179,7 @@ export function MobileNavigation({
     if (
       page === 'profile' ||
       page === 'notifications' ||
-      page === 'blocked' ||
+      page === 'bookmarks' ||
       (!DISABLE_SUBSCRIPTIONS && page === 'groups')
     ) {
       if (!auth?.name) return;
@@ -217,11 +201,19 @@ export function MobileNavigation({
         </NavIconButton>
 
         <NavIconButton
-          active={activePage === 'search'}
-          onClick={() => handleNavClick('search')}
-          aria-label="Search"
+          active={activePage === 'profile'}
+          onClick={() => handleNavClick('profile')}
+          disabled={!auth?.name}
+          aria-label="Profile"
         >
-          <SearchIcon />
+          <QortalAvatar
+            name={auth?.name}
+            alt=""
+            aria-hidden
+            sx={{ width: 26, height: 26, fontSize: '0.8rem' }}
+          >
+            {auth?.name?.[0]?.toUpperCase() || <PersonIcon fontSize="small" />}
+          </QortalAvatar>
         </NavIconButton>
 
         <NavIconButton
@@ -236,14 +228,14 @@ export function MobileNavigation({
             invisible={!hasUnread}
             sx={{
               '& .MuiBadge-dot': {
-                backgroundColor: '#1d9bf0',
+                backgroundColor: 'primary.main',
                 boxShadow: '0 0 0 2px rgba(0, 0, 0, 0.1)',
               },
             }}
           >
             <NotificationsIcon
               sx={{
-                color: hasUnread ? '#1d9bf0' : 'inherit',
+                color: hasUnread ? 'primary.main' : 'inherit',
                 transition: 'color 0.2s ease',
               }}
             />
@@ -251,12 +243,11 @@ export function MobileNavigation({
         </NavIconButton>
 
         <NavIconButton
-          active={activePage === 'profile'}
-          onClick={() => handleNavClick('profile')}
-          disabled={!auth?.name}
-          aria-label="Profile"
+          active={activePage === 'search'}
+          onClick={() => handleNavClick('search')}
+          aria-label="Search"
         >
-          <PersonIcon />
+          <SearchIcon />
         </NavIconButton>
 
         <NavIconButton onClick={handleDrawerToggle} aria-label="More options">
@@ -302,16 +293,21 @@ export function MobileNavigation({
           <Divider />
 
           {/* Additional Navigation Options */}
-          {!isPublicNode && (
-            <MenuButton
-              active={activePage === 'blocked'}
-              onClick={() => handleMenuItemClick('blocked')}
-              disabled={!auth?.name}
-            >
-              <BlockIcon />
-              Blocked Users
-            </MenuButton>
-          )}
+          <MenuButton
+            active={activePage === 'bookmarks'}
+            onClick={() => handleMenuItemClick('bookmarks')}
+            disabled={!auth?.name}
+          >
+            <BookmarkIcon />
+            Bookmarks
+          </MenuButton>
+          <MenuButton
+            active={activePage === 'settings'}
+            onClick={() => handleMenuItemClick('settings')}
+          >
+            <SettingsIcon />
+            Settings
+          </MenuButton>
 
           {!DISABLE_SUBSCRIPTIONS && (
             <MenuButton

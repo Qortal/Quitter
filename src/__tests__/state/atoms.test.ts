@@ -38,6 +38,29 @@ import {
 
 // --- nameValidation atom ---
 import { nameValidationCacheAtom } from '../../state/global/nameValidation';
+import { pinnedPostsByUserAtom } from '../../state/global/pins';
+import { bookmarksStoreAtom } from '../../state/global/bookmarks';
+import { emptyBookmarkStore } from '../../utils/bookmarkHelpers';
+import {
+  hiddenUsersAtom,
+  hiddenWordsAtom,
+  trendingEnabledAtom,
+  uiThemeAtom,
+  UI_THEME_HUB,
+  UI_THEME_QUITTER,
+} from '../../state/global/settings';
+import {
+  addOptimisticReply,
+  confirmOptimisticReply,
+  createOptimisticReply,
+  optimisticRepliesAtom,
+  removeOptimisticReply,
+} from '../../state/global/optimisticReplies';
+import {
+  clearOptimisticVote,
+  optimisticVotesAtom,
+  setOptimisticVote,
+} from '../../state/global/polls';
 
 const makeUser = (userName: string): FollowedUser => ({
   userName,
@@ -234,6 +257,123 @@ describe('nameValidationCacheAtom', () => {
     const storeB = createStore();
     storeA.set(nameValidationCacheAtom, new Map([['bob', { exists: true, data: null, timestamp: 0 }]]));
     expect(storeB.get(nameValidationCacheAtom).size).toBe(0);
+  });
+});
+
+describe('settings atoms', () => {
+  it('enables trending by default and can store hidden words', () => {
+    const store = createStore();
+    expect(store.get(trendingEnabledAtom)).toBe(true);
+    expect(store.get(hiddenWordsAtom)).toEqual([]);
+    store.set(trendingEnabledAtom, false);
+    store.set(hiddenWordsAtom, ['spam']);
+    expect(store.get(trendingEnabledAtom)).toBe(false);
+    expect(store.get(hiddenWordsAtom)).toEqual(['spam']);
+    expect(store.get(hiddenUsersAtom)).toEqual([]);
+    store.set(hiddenUsersAtom, ['bob']);
+    expect(store.get(hiddenUsersAtom)).toEqual(['bob']);
+    expect(store.get(uiThemeAtom)).toBe(UI_THEME_HUB);
+    store.set(uiThemeAtom, UI_THEME_QUITTER);
+    expect(store.get(uiThemeAtom)).toBe(UI_THEME_QUITTER);
+  });
+});
+
+describe('bookmarks atoms', () => {
+  it('bookmarksStoreAtom starts empty', () => {
+    const store = createStore();
+    expect(store.get(bookmarksStoreAtom)).toEqual(emptyBookmarkStore());
+  });
+});
+
+describe('pins atoms', () => {
+  it('pinnedPostsByUserAtom starts empty', () => {
+    const store = createStore();
+    expect(store.get(pinnedPostsByUserAtom)).toEqual({});
+  });
+
+  it('can store a fetched pin for a user', () => {
+    const store = createStore();
+    store.set(pinnedPostsByUserAtom, {
+      alice: {
+        pin: { postIdentifier: 'POST_1', postName: 'alice' },
+        fetched: true,
+      },
+    });
+    expect(store.get(pinnedPostsByUserAtom).alice?.pin?.postIdentifier).toBe(
+      'POST_1'
+    );
+  });
+});
+
+describe('optimistic replies', () => {
+  it('creates a text preview and can confirm or roll back', () => {
+    const store = createStore();
+    const reply = createOptimisticReply({
+      parentId: 'post-1',
+      userName: 'alice',
+      text: '  hey @{Jane Doe} ',
+      media: [{ type: 'image' }],
+    });
+
+    expect(reply.text).toBe('hey @Jane Doe');
+    expect(reply.mediaLabel).toBeUndefined();
+    expect(
+      createOptimisticReply({
+        parentId: 'post-1',
+        userName: 'alice',
+        text: '',
+        poll: {
+          options: [
+            { id: 'opt_1', text: 'Yes' },
+            { id: 'opt_2', text: 'No' },
+          ],
+        },
+      }).mediaLabel
+    ).toBe('Started a poll');
+    expect(
+      createOptimisticReply({
+        parentId: 'post-1',
+        userName: 'alice',
+        text: '',
+        media: [{ type: 'gif' }],
+      }).mediaLabel
+    ).toBe('Shared a GIF');
+
+    store.set(optimisticRepliesAtom, addOptimisticReply([], reply));
+    expect(store.get(optimisticRepliesAtom)).toHaveLength(1);
+
+    store.set(
+      optimisticRepliesAtom,
+      confirmOptimisticReply(store.get(optimisticRepliesAtom), reply.id, 'reply-1')
+    );
+    expect(store.get(optimisticRepliesAtom)[0].publishedId).toBe('reply-1');
+
+    store.set(
+      optimisticRepliesAtom,
+      removeOptimisticReply(store.get(optimisticRepliesAtom), reply.id)
+    );
+    expect(store.get(optimisticRepliesAtom)).toEqual([]);
+  });
+});
+
+describe('optimistic poll votes', () => {
+  it('records and clears a vote', () => {
+    const store = createStore();
+    store.set(
+      optimisticVotesAtom,
+      setOptimisticVote({}, {
+        postId: 'post-1',
+        optionId: 'opt_2',
+        previousOptionId: 'opt_1',
+        userName: 'alice',
+      })
+    );
+    expect(store.get(optimisticVotesAtom)['post-1'].optionId).toBe('opt_2');
+    store.set(
+      optimisticVotesAtom,
+      clearOptimisticVote(store.get(optimisticVotesAtom), 'post-1')
+    );
+    expect(store.get(optimisticVotesAtom)).toEqual({});
   });
 });
 

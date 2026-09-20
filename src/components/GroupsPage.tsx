@@ -1,4 +1,5 @@
 import { styled } from '@mui/system';
+import { headerFill } from '../styles/theme/theme';
 import { Typography, IconButton, Box, Modal } from '@mui/material';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
@@ -28,6 +29,7 @@ import {
 const PageContainer = styled('div')({
   width: '100%',
   maxWidth: '650px',
+  margin: '0 auto',
   minHeight: '100vh',
   position: 'relative',
   // Expand when right sidebar is hidden
@@ -40,9 +42,7 @@ const PageHeader = styled('div')(({ theme }) => ({
   position: 'sticky',
   top: 0,
   background:
-    theme.palette.mode === 'dark'
-      ? 'rgba(21, 32, 43, 0.85)'
-      : 'rgba(255, 255, 255, 0.85)',
+    headerFill(theme),
   backdropFilter: 'blur(20px) saturate(180%)',
   WebkitBackdropFilter: 'blur(20px) saturate(180%)',
   borderBottom: `1px solid ${theme.palette.divider}`,
@@ -171,10 +171,12 @@ interface GroupsPageProps {
   onShare?: (postId: string, postName: string) => void;
   onEdit?: (postId: string, post: PostData) => void;
   onDelete?: (post: PostData) => void;
-  onPin?: (postId: string) => void;
+  onPin?: (postId: string, postName: string) => void;
   onPostClick?: (postId: string, postName: string) => void;
   onUserClick?: (userName: string) => void;
   onHashtagClick?: (hashtag: string) => void;
+  onFollow?: (userName: string) => void;
+  onUnfollow?: (userName: string) => void;
 }
 
 export function GroupsPage({
@@ -188,6 +190,8 @@ export function GroupsPage({
   onPostClick = () => {},
   onUserClick,
   onHashtagClick,
+  onFollow,
+  onUnfollow,
 }: GroupsPageProps) {
   const navigate = useNavigate();
   const { identifierOperations } = useGlobal();
@@ -316,6 +320,8 @@ export function GroupsPage({
           onClick={onPostClick}
           onUserClick={onUserClick}
           onHashtagClick={onHashtagClick}
+          onFollow={onFollow}
+          onUnfollow={onUnfollow}
         />
       );
     },
@@ -330,6 +336,8 @@ export function GroupsPage({
       onPostClick,
       onUserClick,
       onHashtagClick,
+      onFollow,
+      onUnfollow,
     ]
   );
 

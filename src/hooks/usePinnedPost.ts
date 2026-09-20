@@ -1,0 +1,120 @@
+import { useEffect, useState } from 'react';
+import { useAtom, useAtomValue } from 'jotai';
+import { useGlobal, usePublish } from 'qapp-core';
+import { PostData } from '../components/Post';
+import {
+  pinnedPostsByUserAtom,
+  type PinnedPostRef,
+} from '../state/global/pins';
+import { fetchPinnedPost } from '../utils/pinQdn';
+
+export function usePinnedPostRef(userName?: string): {
+  pin: PinnedPostRef | null;
+  isLoading: boolean;
+} {
+  const { identifierOperations } = useGlobal();
+  const [entries, setEntries] = useAtom(pinnedPostsByUserAtom);
+  const entry = userName ? entries[userName] : undefined;
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const load = async () => {
+      if (!userName || !identifierOperations || entry?.fetched) return;
+
+      const pin = await fetchPinnedPost(userName, identifierOperations);
+      if (cancelled) return;
+
+      setEntries((prev) => {
+        if (prev[userName]?.fetched) return prev;
+        return {
+          ...prev,
+          [userName]: { pin, fetched: true },
+        };
+      });
+    };
+
+    load();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [userName, identifierOperations, entry?.fetched, setEntries]);
+
+  return {
+    pin: entry?.pin ?? null,
+    isLoading: Boolean(userName) && !entry?.fetched,
+  };
+}
+
+export function usePinnedPost(userName?: string): {
+  pin: PinnedPostRef | null;
+  post: PostData | null;
+  isLoading: boolean;
+} {
+  const { pin, isLoading: isLoadingRef } = usePinnedPostRef(userName);
+  const { fetchPublish } = usePublish();
+  const [post, setPost] = useState<PostData | null>(null);
+  const [isLoadingPost, setIsLoadingPost] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const loadPost = async () => {
+      if (!pin) {
+        setPost(null);
+        setIsLoadingPost(false);
+        return;
+      }
+
+      setIsLoadingPost(true);
+      try {
+        const response = await fetchPublish({
+          name: pin.postName,
+          service: 'DOCUMENT',
+          identifier: pin.postIdentifier,
+        });
+
+        if (cancelled) return;
+
+        if (response?.hasResource && response?.resource?.data) {
+          setPost({
+            qortalMetadata: {
+              name: pin.postName,
+              identifier: pin.postIdentifier,
+              service: 'DOCUMENT',
+              created:
+                response.resource.qortalMetadata?.created || Date.now(),
+            } as PostData['qortalMetadata'],
+            data: response.resource.data,
+          });
+        } else {
+          setPost(null);
+        }
+      } catch (error) {
+        console.error('Error fetching pinned post:', error);
+        if (!cancelled) setPost(null);
+      } finally {
+        if (!cancelled) setIsLoadingPost(false);
+      }
+    };
+
+    loadPost();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [pin?.postIdentifier, pin?.postName, fetchPublish]);
+
+  return {
+    pin,
+    post,
+    isLoading: isLoadingRef || isLoadingPost,
+  };
+}
+
+export function useIsPostPinned(postIdentifier?: string, userName?: string) {
+  const entries = useAtomValue(pinnedPostsByUserAtom);
+  if (!postIdentifier || !userName) return false;
+  return entries[userName]?.pin?.postIdentifier === postIdentifier;
+}

@@ -26,6 +26,8 @@
   margin: 0px;
   box-sizing: border-box;
   font-family: 'Inter';
+  --torq-mobile-nav-height: 60px;
+  --torq-safe-bottom: env(safe-area-inset-bottom, 0px);
 }
 
 /* Ensure all children respect viewport width */
@@ -76,7 +78,7 @@ video {
   --scrollbar-track-color: rgba(0, 0, 0, 0.03);
   --scrollbar-thumb-color: rgba(0, 0, 0, 0.15);
   --scrollbar-thumb-hover-color: rgba(0, 0, 0, 0.25);
-  --scrollbar-thumb-active-color: rgba(29, 155, 240, 0.4);
+  --scrollbar-thumb-active-color: var(--torq-accent, rgba(29, 155, 240, 0.4));
 }
 
 /* Webkit browsers (Chrome, Safari, Edge) - Dark Mode */
@@ -84,7 +86,7 @@ video {
   --scrollbar-track-color: rgba(255, 255, 255, 0.03);
   --scrollbar-thumb-color: rgba(255, 255, 255, 0.15);
   --scrollbar-thumb-hover-color: rgba(255, 255, 255, 0.25);
-  --scrollbar-thumb-active-color: rgba(29, 155, 240, 0.4);
+  --scrollbar-thumb-active-color: var(--torq-accent, rgba(29, 155, 240, 0.4));
 }
 
 /* Webkit Scrollbar */

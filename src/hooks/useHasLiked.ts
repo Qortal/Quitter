@@ -1,5 +1,9 @@
 import { useState, useEffect } from 'react';
 import { useGlobal, EnumCollisionStrength, useListReturn } from 'qapp-core';
+import {
+  cachedHashString,
+  searchQdnResources,
+} from '../utils/qdnResourceSearch';
 
 // Declare qortalRequest as a global function
 
@@ -43,11 +47,13 @@ export function useHasLiked(postIdentifier: string, shouldFetch: boolean = true)
         }
 
         // Create the like identifier by hashing separately and concatenating
-        const likeHash = await identifierOperations.hashString(
+        const likeHash = await cachedHashString(
+          identifierOperations,
           'like',
           EnumCollisionStrength.HIGH
         );
-        const postHash = await identifierOperations.hashString(
+        const postHash = await cachedHashString(
+          identifierOperations,
           postIdentifier,
           EnumCollisionStrength.HIGH
         );
@@ -60,16 +66,13 @@ export function useHasLiked(postIdentifier: string, shouldFetch: boolean = true)
         }
 
         const likeIdentifier = likeHash + postHash;
-        setLikeIdentifier(`${likeIdentifier}-${auth.name}`);
+        setLikeIdentifier(likeIdentifier);
 
-        // Try to fetch the like resource
-        const res = await lists.fetchResourcesResultsOnly({
+        const res = await searchQdnResources(lists, {
           identifier: likeIdentifier,
           service: 'DOCUMENT',
-          name: auth.name,
-          limit: 0,
         });
-        lists.addList(`${likeIdentifier}-${auth.name}`, res);
+        lists.addList(likeIdentifier, res);
         setIsLoading(false);
         setHasFetched(true);
       } catch (error) {
@@ -81,5 +84,13 @@ export function useHasLiked(postIdentifier: string, shouldFetch: boolean = true)
     checkIfLiked();
   }, [postIdentifier, identifierOperations, auth?.name, shouldFetch, hasFetched, lists]);
 
-  return { hasLiked: listReturn?.length > 0, isLoading };
+  const hasLiked = Boolean(
+    auth?.name &&
+      (listReturn || []).some((entry: { name?: string; qortalMetadata?: { name?: string } }) => {
+        const name = entry?.name || entry?.qortalMetadata?.name || '';
+        return name === auth.name;
+      })
+  );
+
+  return { hasLiked, isLoading };
 }

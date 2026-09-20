@@ -1,0 +1,103 @@
+import { describe, it, expect, vi } from 'vitest';
+import {
+  HASHTAG_TREND_PAGE_SIZE,
+  buildHashtagSearchUrl,
+  countHashtagsFromResources,
+  extractHashtagsFromText,
+  fetchHashtagResourcesPaged,
+  formatMentionCount,
+} from '../../utils/hashtagTrends';
+
+describe('extractHashtagsFromText', () => {
+  it('reads wrapped and raw hashtags, including when they are not first', () => {
+    expect(extractHashtagsFromText('~@abc~,~#Hidden~,~#torq~')).toEqual([
+      '#hidden',
+      '#torq',
+    ]);
+    expect(extractHashtagsFromText('#Qortal and #torq')).toEqual([
+      '#qortal',
+      '#torq',
+    ]);
+  });
+});
+
+describe('countHashtagsFromResources', () => {
+  it('counts each hashtag once per post and sorts by mentions', () => {
+    const resources = [
+      { metadata: { description: '~#Qortal~,~@abc~' } },
+      { metadata: { description: '~#qortal~,~#torq~' } },
+      { description: '~@name~,~#torq~' },
+      { metadata: { description: '~#torq~,~#torq~' } },
+      { metadata: { description: '~#once~' } },
+      { metadata: { description: 'no tags' } },
+      { metadata: {} },
+    ];
+
+    expect(countHashtagsFromResources(resources)).toEqual([
+      { topic: '#torq', posts: 3 },
+      { topic: '#qortal', posts: 2 },
+    ]);
+    expect(countHashtagsFromResources(resources).some((trend) => trend.topic === '#once')).toBe(
+      false
+    );
+  });
+
+  it('returns an empty list when nothing is tagged', () => {
+    expect(countHashtagsFromResources([])).toEqual([]);
+    expect(countHashtagsFromResources([{ metadata: {} }])).toEqual([]);
+  });
+});
+
+describe('formatMentionCount', () => {
+  it('uses singular and plural mention copy', () => {
+    expect(formatMentionCount(1)).toBe('1 mention');
+    expect(formatMentionCount(12)).toBe('12 mentions');
+  });
+});
+
+describe('fetchHashtagResourcesPaged', () => {
+  it('pages through a prefix until a short page and reports each batch', async () => {
+    const fullPage = Array.from({ length: HASHTAG_TREND_PAGE_SIZE }, (_, i) => ({
+      name: 'alice',
+      identifier: `POST_${i}`,
+      metadata: { description: '~#qortal~' },
+    }));
+    const shortPage = [
+      {
+        name: 'bob',
+        identifier: 'POST_old',
+        metadata: { description: '~#torq~' },
+      },
+    ];
+    const fetcher = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => fullPage,
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => shortPage,
+      });
+
+    const batches: number[] = [];
+    const resources = await fetchHashtagResourcesPaged(
+      ['post-prefix'],
+      (batch) => batches.push(batch.length),
+      fetcher as unknown as typeof fetch
+    );
+
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(fetcher).toHaveBeenNthCalledWith(
+      1,
+      buildHashtagSearchUrl('post-prefix', 0)
+    );
+    expect(fetcher).toHaveBeenNthCalledWith(
+      2,
+      buildHashtagSearchUrl('post-prefix', HASHTAG_TREND_PAGE_SIZE)
+    );
+    expect(resources).toHaveLength(HASHTAG_TREND_PAGE_SIZE + 1);
+    expect(batches[0]).toBe(HASHTAG_TREND_PAGE_SIZE);
+    expect(batches.at(-1)).toBe(HASHTAG_TREND_PAGE_SIZE + 1);
+  });
+});

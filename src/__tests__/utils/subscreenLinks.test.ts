@@ -1,0 +1,134 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import {
+  fetchSubscreenPlayable,
+  findSubscreenLinks,
+  parseSubscreenLink,
+} from '../../utils/subscreenLinks';
+
+const qortalRequestMock = vi.fn();
+
+describe('parseSubscreenLink', () => {
+  it('parses a title link with a Q-Tube metadata id', () => {
+    expect(
+      parseSubscreenLink(
+        'qortal://APP/Subscreen/title/DOCUMENT/Simon%20James/qtube_vid_hello_abc_metadata'
+      )
+    ).toEqual({
+      service: 'DOCUMENT',
+      name: 'Simon James',
+      identifier: 'qtube_vid_hello_abc_metadata',
+      episode: undefined,
+    });
+  });
+
+  it('parses a watch link and an episode query', () => {
+    expect(
+      parseSubscreenLink(
+        'qortal://APP/Subscreen/watch/PLAYLIST/Alice/qtube_playlist_show?episode=2'
+      )
+    ).toEqual({
+      service: 'PLAYLIST',
+      name: 'Alice',
+      identifier: 'qtube_playlist_show',
+      episode: 2,
+    });
+  });
+
+  it('ignores publisher and person links', () => {
+    expect(
+      parseSubscreenLink('qortal://APP/Subscreen/publisher/Alice')
+    ).toBeNull();
+    expect(
+      parseSubscreenLink('qortal://APP/Subscreen/person/Alice')
+    ).toBeNull();
+  });
+});
+
+describe('findSubscreenLinks', () => {
+  it('finds a complete Subscreen title link in surrounding text', () => {
+    const found = findSubscreenLinks(
+      'Watch qortal://APP/Subscreen/title/DOCUMENT/Alice/qtube_vid_hello_abc_metadata tonight'
+    );
+    expect(found).toHaveLength(1);
+    expect(found[0].ref.name).toBe('Alice');
+  });
+});
+
+describe('fetchSubscreenPlayable', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    (
+      global as unknown as { qortalRequest: typeof qortalRequestMock }
+    ).qortalRequest = qortalRequestMock;
+  });
+
+  it('resolves a movie document with videoReference', async () => {
+    qortalRequestMock.mockResolvedValue({
+      videoReference: {
+        name: 'Alice',
+        identifier: 'qtube_vid_hello_abc',
+        service: 'VIDEO',
+      },
+      title: 'Hello',
+    });
+
+    await expect(
+      fetchSubscreenPlayable({
+        name: 'Alice',
+        identifier: 'qtube_vid_hello_abc_metadata',
+        service: 'DOCUMENT',
+      })
+    ).resolves.toEqual({
+      name: 'Alice',
+      identifier: 'qtube_vid_hello_abc_metadata',
+      service: 'DOCUMENT',
+    });
+  });
+
+  it('resolves the requested playlist episode', async () => {
+    qortalRequestMock
+      .mockResolvedValueOnce({
+        title: 'A show',
+        videos: [
+          {
+            name: 'Alice',
+            identifier: 'qtube_vid_ep1',
+            service: 'VIDEO',
+          },
+          {
+            name: 'Alice',
+            identifier: 'qtube_vid_ep2',
+            service: 'VIDEO',
+          },
+        ],
+      })
+      .mockResolvedValueOnce({
+        videoReference: {
+          name: 'Alice',
+          identifier: 'qtube_vid_ep2',
+          service: 'VIDEO',
+        },
+        title: 'Episode 2',
+      });
+
+    await expect(
+      fetchSubscreenPlayable({
+        name: 'Alice',
+        identifier: 'qtube_playlist_show',
+        service: 'DOCUMENT',
+        episode: 1,
+      })
+    ).resolves.toEqual({
+      name: 'Alice',
+      identifier: 'qtube_vid_ep2_metadata',
+      service: 'DOCUMENT',
+    });
+
+    expect(qortalRequestMock).toHaveBeenNthCalledWith(2, {
+      action: 'FETCH_QDN_RESOURCE',
+      name: 'Alice',
+      service: 'DOCUMENT',
+      identifier: 'qtube_vid_ep2_metadata',
+    });
+  });
+});

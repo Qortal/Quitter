@@ -1,4 +1,5 @@
 import { styled } from '@mui/system';
+import { headerFill } from '../styles/theme/theme';
 import {
   Typography,
   IconButton,
@@ -6,31 +7,31 @@ import {
   ToggleButton,
   ToggleButtonGroup,
   Box,
-  Switch,
-  FormControlLabel,
 } from '@mui/material';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import PersonAddIcon from '@mui/icons-material/PersonAdd';
 import ReplyIcon from '@mui/icons-material/Reply';
 import AlternateEmailIcon from '@mui/icons-material/AlternateEmail';
 import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
-import NotificationsActiveIcon from '@mui/icons-material/NotificationsActive';
-import VolumeUpIcon from '@mui/icons-material/VolumeUp';
-import { useCallback, useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import { useAtom } from 'jotai';
 import { useGlobal } from 'qapp-core';
 import {
   notificationsAtom,
   isLoadingNotificationsAtom,
-  notificationSnackbarEnabledAtom,
-  notificationSoundEnabledAtom,
 } from '../state/global/notifications';
 import { setLastViewedNotificationsTimestamp } from '../utils/notificationTimestamp';
-import { testNotificationSound } from '../utils/notificationSound';
+import type { Notification } from '../state/global/notifications';
+import {
+  formatNotificationTimestamp,
+  sortNotificationsNewestFirst,
+} from '../utils/notifications';
+import { useOpenNotification } from '../hooks/useOpenNotification';
 
 const PageContainer = styled('div')(({ theme }) => ({
   width: '100%',
   maxWidth: '600px',
+  margin: '0 auto',
   minHeight: '100vh',
   position: 'relative',
   // Expand when right sidebar is hidden
@@ -43,9 +44,7 @@ const PageHeader = styled('div')(({ theme }) => ({
   position: 'sticky',
   top: 0,
   background:
-    theme.palette.mode === 'dark'
-      ? 'rgba(21, 32, 43, 0.85)'
-      : 'rgba(255, 255, 255, 0.85)',
+    headerFill(theme),
   backdropFilter: 'blur(20px) saturate(180%)',
   WebkitBackdropFilter: 'blur(20px) saturate(180%)',
   borderBottom: `1px solid ${theme.palette.divider}`,
@@ -260,52 +259,6 @@ const InfoBanner = styled(Box)(({ theme }) => ({
   }`,
 }));
 
-const SettingsSection = styled(Box)(({ theme }) => ({
-  padding: theme.spacing(2),
-  borderBottom: `1px solid ${theme.palette.divider}`,
-  backgroundColor:
-    theme.palette.mode === 'dark'
-      ? 'rgba(29, 155, 240, 0.03)'
-      : 'rgba(29, 155, 240, 0.02)',
-}));
-
-const SettingItem = styled(Box)(({ theme }) => ({
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'space-between',
-  padding: theme.spacing(1.5, 2),
-  borderRadius: theme.spacing(1),
-  transition: 'all 0.2s ease',
-  '&:hover': {
-    backgroundColor:
-      theme.palette.mode === 'dark'
-        ? 'rgba(29, 155, 240, 0.08)'
-        : 'rgba(29, 155, 240, 0.05)',
-  },
-}));
-
-const SettingInfo = styled(Box)(({ theme }) => ({
-  display: 'flex',
-  flexDirection: 'column',
-  gap: theme.spacing(0.5),
-}));
-
-const SettingTitle = styled(Typography)(({ theme }) => ({
-  fontSize: '15px',
-  fontWeight: 600,
-  color: theme.palette.text.primary,
-  display: 'flex',
-  alignItems: 'center',
-  gap: theme.spacing(1),
-}));
-
-const SettingDescription = styled(Typography)(({ theme }) => ({
-  fontSize: '13px',
-  color: theme.palette.text.secondary,
-}));
-
-import type { Notification } from '../state/global/notifications';
-
 interface NotificationsPageProps {
   onBack?: () => void;
   onUserClick?: (userName: string) => void;
@@ -314,36 +267,16 @@ interface NotificationsPageProps {
 
 type NotificationTab = 'all' | 'followers' | 'mentions' | 'replies';
 
-// Format timestamp to relative time string
-const formatTimestamp = (timestamp: number): string => {
-  const now = Date.now();
-  const diff = now - timestamp;
-  const seconds = Math.floor(diff / 1000);
-  const minutes = Math.floor(seconds / 60);
-  const hours = Math.floor(minutes / 60);
-  const days = Math.floor(hours / 24);
-  const weeks = Math.floor(days / 7);
-
-  if (weeks > 0) return `${weeks}w`;
-  if (days > 0) return `${days}d`;
-  if (hours > 0) return `${hours}h`;
-  if (minutes > 0) return `${minutes}m`;
-  return 'now';
-};
-
 export function NotificationsPage({
   onBack = () => {},
   onUserClick,
   onPostClick,
 }: NotificationsPageProps) {
   const { auth } = useGlobal();
-  const [notifications, setNotifications] = useAtom(notificationsAtom);
+  const [notifications] = useAtom(notificationsAtom);
   const [isLoading] = useAtom(isLoadingNotificationsAtom);
   const [activeTab, setActiveTab] = useState<NotificationTab>('all');
-  const [snackbarEnabled, setSnackbarEnabled] = useAtom(
-    notificationSnackbarEnabledAtom
-  );
-  const [soundEnabled, setSoundEnabled] = useAtom(notificationSoundEnabledAtom);
+  const openNotification = useOpenNotification(onUserClick, onPostClick);
 
   // Update last viewed timestamp when page mounts
   useEffect(() => {
@@ -379,28 +312,8 @@ export function NotificationsPage({
       });
     }
 
-    // Sort by timestamp (newest first)
-    return [...filtered].sort((a, b) => b.timestamp - a.timestamp);
+    return sortNotificationsNewestFirst(filtered);
   }, [notifications, activeTab]);
-
-  const handleNotificationClick = useCallback(
-    (notification: Notification) => {
-      // Mark notification as read
-      setNotifications((prev) =>
-        prev.map((n) =>
-          n.id === notification.id ? { ...n, unread: false } : n
-        )
-      );
-
-      // Navigate to the appropriate page
-      if (notification.type === 'follower') {
-        onUserClick?.(notification.userName);
-      } else if (notification.postId && notification.postName) {
-        onPostClick?.(notification.postId, notification.postName);
-      }
-    },
-    [onUserClick, onPostClick, setNotifications]
-  );
 
   const getNotificationIcon = (type: 'follower' | 'mention' | 'reply') => {
     switch (type) {
@@ -453,66 +366,6 @@ export function NotificationsPage({
           </ToggleButton>
         </StyledToggleButtonGroup>
       </PageHeader>
-
-      <SettingsSection>
-        <SettingItem>
-          <SettingInfo>
-            <SettingTitle>
-              <NotificationsActiveIcon fontSize="small" />
-              Notification Alerts
-            </SettingTitle>
-            <SettingDescription>
-              Show a popup alert when you receive new notifications
-            </SettingDescription>
-          </SettingInfo>
-          <FormControlLabel
-            control={
-              <Switch
-                checked={snackbarEnabled}
-                onChange={(e) => setSnackbarEnabled(e.target.checked)}
-                color="primary"
-              />
-            }
-            label=""
-            sx={{ m: 0 }}
-          />
-        </SettingItem>
-        <SettingItem>
-          <SettingInfo>
-            <SettingTitle>
-              <VolumeUpIcon fontSize="small" />
-              Notification Sound
-            </SettingTitle>
-            <SettingDescription>
-              Play a sound when new notifications arrive{' '}
-              <span
-                style={{
-                  textDecoration: 'underline',
-                  cursor: 'pointer',
-                  color: 'inherit',
-                }}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  testNotificationSound();
-                }}
-              >
-                (test sound)
-              </span>
-            </SettingDescription>
-          </SettingInfo>
-          <FormControlLabel
-            control={
-              <Switch
-                checked={soundEnabled}
-                onChange={(e) => setSoundEnabled(e.target.checked)}
-                color="primary"
-              />
-            }
-            label=""
-            sx={{ m: 0 }}
-          />
-        </SettingItem>
-      </SettingsSection>
 
       {(activeTab === 'mentions' || activeTab === 'replies') && (
         <InfoBanner>
@@ -569,7 +422,7 @@ export function NotificationsPage({
             <div key={notification.id}>
               <NotificationItem
                 unread={notification.unread}
-                onClick={() => handleNotificationClick(notification)}
+                onClick={() => openNotification(notification)}
               >
                 <NotificationIcon type={notification.type}>
                   {getNotificationIcon(notification.type)}
@@ -579,7 +432,7 @@ export function NotificationsPage({
                     {formatNotificationMessage(notification)}
                   </NotificationText>
                   <NotificationTime>
-                    {formatTimestamp(notification.timestamp)}
+                    {formatNotificationTimestamp(notification.timestamp)}
                   </NotificationTime>
                 </NotificationContent>
               </NotificationItem>

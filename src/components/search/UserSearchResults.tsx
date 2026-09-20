@@ -11,6 +11,7 @@ import PersonIcon from '@mui/icons-material/Person';
 import { useSearchUsers } from '../../hooks/useSearchUsers';
 import { useFetchProfile } from '../../hooks/useFetchProfile';
 import { useGlobal } from 'qapp-core';
+import { BioText } from '../BioText';
 
 const ResultsContainer = styled('div')(({ theme }) => ({
   display: 'flex',
@@ -185,9 +186,10 @@ function UserResultCard({
                 display: '-webkit-box',
                 WebkitLineClamp: 2,
                 WebkitBoxOrient: 'vertical',
+                whiteSpace: 'pre-wrap',
               }}
             >
-              {profile.bio}
+              <BioText text={profile.bio} />
             </Typography>
           )}
         </div>

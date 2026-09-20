@@ -49,8 +49,13 @@ export function makeGlobalMock(overrides: GlobalMockOverrides = {}) {
   } = overrides;
 
   const identifierOperations: MockIdentifierOperations = {
-    hashString: vi.fn(async () => hashStringResult),
-    buildSearchPrefix: vi.fn(async () => buildSearchPrefixResult),
+    hashString: vi.fn(async (value: string) =>
+      hashStringResult == null ? null : `${hashStringResult}${value}`
+    ),
+    buildSearchPrefix: vi.fn(
+      async (_entityType: string, parentId: string) =>
+        `${buildSearchPrefixResult}:${parentId}`
+    ),
   };
 
   const lists: MockLists = {
@@ -73,7 +78,7 @@ export function qappCoreModuleMock() {
   return {
     useGlobal: vi.fn(),
     useListReturn: vi.fn(() => []),
-    EnumCollisionStrength: { HIGH: 'HIGH', LOW: 'LOW', MEDIUM: 'MEDIUM' },
+    EnumCollisionStrength: { HIGH: 14, LOW: 8, MEDIUM: 11 },
     objectToBase64: vi.fn((obj: unknown) => btoa(JSON.stringify(obj))),
     QortalMetadata: {},
     showError: vi.fn(),

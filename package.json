@@ -12,6 +12,7 @@
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "preview": "vite preview",
+    "qortal": "rm -rf dist && npm run build && node scripts/zip-qortal.js",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:ui": "vitest --ui"

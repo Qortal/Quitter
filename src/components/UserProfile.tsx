@@ -7,6 +7,7 @@ import {
 } from '@mui/material';
 import { styled } from '@mui/system';
 import { useFetchProfile } from '../hooks/useFetchProfile';
+import { BioText } from './BioText';
 
 const ProfileContainer = styled(Paper)(({ theme }) => ({
   padding: theme.spacing(3),
@@ -74,7 +75,9 @@ export function UserProfile({ qortalName }: UserProfileProps) {
         <Typography variant="subtitle2" color="text.secondary" gutterBottom>
           Bio
         </Typography>
-        <Typography variant="body1">{profile.bio}</Typography>
+        <Typography variant="body1">
+          <BioText text={profile.bio} />
+        </Typography>
       </ProfileSection>
 
       <Button variant="outlined" onClick={refetch} fullWidth>

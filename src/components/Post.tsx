@@ -25,13 +25,18 @@ import EditIcon from '@mui/icons-material/Edit';
 import DeleteIcon from '@mui/icons-material/Delete';
 import PushPinIcon from '@mui/icons-material/PushPin';
 import BlockIcon from '@mui/icons-material/Block';
+import VisibilityOffIcon from '@mui/icons-material/VisibilityOff';
+import VisibilityIcon from '@mui/icons-material/Visibility';
+import PersonAddIcon from '@mui/icons-material/PersonAdd';
+import PersonRemoveIcon from '@mui/icons-material/PersonRemove';
+import BookmarkIcon from '@mui/icons-material/Bookmark';
+import BookmarkBorderIcon from '@mui/icons-material/BookmarkBorder';
 import CloseIcon from '@mui/icons-material/Close';
-import ArrowBackIosNewIcon from '@mui/icons-material/ArrowBackIosNew';
-import ArrowForwardIosIcon from '@mui/icons-material/ArrowForwardIos';
 import PlayCircleIcon from '@mui/icons-material/PlayCircle';
 import LockIcon from '@mui/icons-material/Lock';
 import ImageIcon from '@mui/icons-material/Image';
 import VideoLibraryIcon from '@mui/icons-material/VideoLibrary';
+import GifBoxOutlinedIcon from '@mui/icons-material/GifBoxOutlined';
 import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
 import {
   formatTimestamp,
@@ -40,6 +45,8 @@ import {
   VideoPlayer,
   Service,
   useBlockedNames as useBlockedNamesQapp,
+  showSuccess,
+  showError,
 } from 'qapp-core';
 import { Post as PostType, base64ToBytes } from '../utils/postQdn';
 import { copyToClipboard } from '../utils/clipboard';
@@ -47,12 +54,15 @@ import { copyToClipboard } from '../utils/clipboard';
 // Declare qortalRequest as a global function (provided by Qortal runtime)
 
 import { useState, useMemo, useCallback, useEffect, useRef } from 'react';
-import { useAtomValue } from 'jotai';
-import { useReplyCount } from '../hooks/useReplyCount';
-import { useRepostCount } from '../hooks/useRepostCount';
+import { useAtom, useAtomValue } from 'jotai';
+import { useReplies } from '../hooks/useReplies';
+import { useReplyThread } from '../hooks/useReplyThread';
+import { useReposts } from '../hooks/useReposts';
 import { useHasReposted } from '../hooks/useHasReposted';
 import { useHasLiked } from '../hooks/useHasLiked';
-import { useLikeCount } from '../hooks/useLikeCount';
+import { useLikes } from '../hooks/useLikes';
+import { LikedBy, ReactionUsers } from './LikedBy';
+import { QortalDisplayName } from './QortalDisplayName';
 import { useVideoMetadata } from '../hooks/useVideoMetadata';
 import { useParentPost } from '../hooks/useParentPost';
 import { useIntersectionObserver } from '../hooks/useIntersectionObserver';
@@ -61,6 +71,32 @@ import { userNamesAtom } from '../state/global/userNames';
 import { isPublicNodeAtom } from '../state/global/system';
 import { memberGroupsAtom } from '../state/global/profile';
 import { useBlockedNames } from '../hooks/useBlockedNames';
+import { useIsFollowingFromList } from '../hooks/useFollows';
+import { useBookmarksList, useIsBookmarked } from '../hooks/useBookmarks';
+import { BookmarkFolderPickerButton } from './BookmarkFolderPicker';
+import { bookmarkId } from '../utils/bookmarkHelpers';
+import { GroupInviteEmbeds } from './GroupInviteEmbed';
+import { SubwireArticleEmbeds } from './SubwireArticleEmbed';
+import { QortalAppEmbeds } from './QortalAppEmbed';
+import { QuotedPostEmbeds } from './QuotedPostEmbed';
+import { PostGifEmbeds } from './PostGifEmbeds';
+import { PostPoll } from './PostPoll';
+import {
+  gifsFromPostSources,
+  libraryGifResourceUrl,
+  type PostLibraryGif,
+} from '../utils/libraryGifs';
+import { isValidPoll, type PostPoll as PostPollData } from '../utils/polls';
+import { shouldHideQuitterCompatLink } from '../utils/quitterCompat';
+import { shouldIgnorePostNavigation } from '../utils/textSelection';
+import { ImageViewer } from './ImageViewer';
+import { hiddenUsersAtom } from '../state/global/settings';
+import {
+  addHiddenUsers,
+  isHiddenUser,
+  MAX_HIDDEN_USERS,
+  removeHiddenUser,
+} from '../utils/contentFilters';
 
 const StyledAvatar = styled(Avatar)(({ theme }) => ({
   transition: 'transform 0.2s ease',
@@ -263,36 +299,38 @@ const MediaContainer = styled('div')(({ theme }) => ({
   },
 }));
 
-const MediaGrid = styled('div')<{ count: number }>(({ theme, count }) => ({
-  display: 'grid',
-  gridTemplateColumns: count === 1 ? '1fr' : 'repeat(2, 1fr)',
-  gap: '2px',
-  maxHeight: count === 1 ? '500px' : count === 3 ? '450px' : '300px',
-  minHeight: count === 1 ? '300px' : '200px',
-  gridAutoRows: count === 3 ? '200px' : count === 1 ? '100%' : '200px',
-  maxWidth: '100%',
-  width: '100%',
-  // Better mobile handling for different image counts
-  '@media (max-width: 1000px)': {
+const MediaGrid = styled('div')<{ count: number }>(({ theme, count }) => {
+  const columns = count === 1 ? 1 : count <= 4 ? 2 : 3;
+  const compact = count > 4;
+  return {
+    display: 'grid',
+    gridTemplateColumns: `repeat(${columns}, 1fr)`,
+    gap: '2px',
     maxHeight:
-      count === 1
-        ? 'none'
-        : count === 2
-          ? '400px'
-          : count === 3
-            ? '450px'
-            : '300px',
-    minHeight: count === 1 ? 'auto' : '180px',
+      count === 1 ? '500px' : compact ? 'none' : count === 3 ? '450px' : '300px',
+    minHeight: count === 1 ? '300px' : compact ? '140px' : '200px',
     gridAutoRows:
-      count === 1
-        ? 'auto'
-        : count === 2
-          ? '200px'
-          : count === 3
-            ? '200px'
-            : '200px',
-  },
-}));
+      count === 1 ? '100%' : compact ? '140px' : count === 3 ? '200px' : '200px',
+    maxWidth: '100%',
+    width: '100%',
+    '@media (max-width: 1000px)': {
+      gridTemplateColumns: `repeat(${count === 1 ? 1 : 2}, 1fr)`,
+      maxHeight:
+        count === 1
+          ? 'none'
+          : compact
+            ? 'none'
+            : count === 2
+              ? '400px'
+              : count === 3
+                ? '450px'
+                : '300px',
+      minHeight: count === 1 ? 'auto' : compact ? '140px' : '180px',
+      gridAutoRows:
+        count === 1 ? 'auto' : compact ? '140px' : '200px',
+    },
+  };
+});
 
 const VideoContainer = styled('div')({
   position: 'relative',
@@ -377,15 +415,6 @@ const ImageViewerContent = styled('div')({
   height: '100vh',
 });
 
-const FullScreenImage = styled('img')({
-  maxWidth: '90vw',
-  maxHeight: '90vh',
-  objectFit: 'contain',
-  userSelect: 'none',
-  // Performance optimization
-  transform: 'translateZ(0)', // Force GPU acceleration
-});
-
 const CloseButton = styled(IconButton)(({ theme }) => ({
   position: 'absolute',
   top: theme.spacing(2),
@@ -398,40 +427,6 @@ const CloseButton = styled(IconButton)(({ theme }) => ({
   zIndex: 1,
 }));
 
-const NavigationButton = styled(IconButton)(({ theme }) => ({
-  position: 'absolute',
-  top: '50%',
-  transform: 'translateY(-50%)',
-  color: '#fff',
-  backgroundColor: 'rgba(0, 0, 0, 0.5)',
-  '&:hover': {
-    backgroundColor: 'rgba(0, 0, 0, 0.7)',
-  },
-  zIndex: 1,
-  padding: theme.spacing(2),
-}));
-
-const PrevButton = styled(NavigationButton)(({ theme }) => ({
-  left: theme.spacing(2),
-}));
-
-const NextButton = styled(NavigationButton)(({ theme }) => ({
-  right: theme.spacing(2),
-}));
-
-const ImageCounter = styled('div')(({ theme }) => ({
-  position: 'absolute',
-  bottom: theme.spacing(2),
-  left: '50%',
-  transform: 'translateX(-50%)',
-  color: '#fff',
-  backgroundColor: 'rgba(0, 0, 0, 0.7)',
-  padding: theme.spacing(1, 2),
-  borderRadius: theme.spacing(2),
-  fontSize: '14px',
-  fontWeight: 500,
-  zIndex: 1,
-}));
 
 const PinnedIndicator = styled('div')(({ theme }) => ({
   display: 'flex',
@@ -484,7 +479,7 @@ const RepostedByIndicator = styled('div')(({ theme }) => ({
   wordBreak: 'break-word',
   '& svg': {
     fontSize: '18px',
-    color: '#00ba7c',
+    color: 'var(--torq-repost, #00ba7c)',
     flexShrink: 0,
   },
 }));
@@ -788,10 +783,12 @@ interface PostProps {
   onShare?: (postId: string, postName: string) => void;
   onEdit?: (postId: string, post: PostData) => void;
   onDelete?: (post: PostData) => void;
-  onPin?: (postId: string) => void;
+  onPin?: (postId: string, postName: string) => void;
   onClick?: (postId: string, postName: string) => void;
   onUserClick?: (userName: string) => void;
   onHashtagClick?: (hashtag: string) => void;
+  onFollow?: (userName: string) => void;
+  onUnfollow?: (userName: string) => void;
   isPinned?: boolean;
   isReplyInThread?: boolean; // When true, hide the "Replying to" section for nested replies
 }
@@ -804,10 +801,12 @@ export function Post({
   onShare = () => {},
   onEdit,
   onDelete,
-  onPin: _onPin, // Unused but kept for API compatibility
+  onPin,
   onClick = () => {},
   onUserClick,
   onHashtagClick,
+  onFollow,
+  onUnfollow,
   isPinned = false,
   isReplyInThread = false,
 }: PostProps) {
@@ -817,6 +816,7 @@ export function Post({
   const userNames = useAtomValue(userNamesAtom);
   const isPublicNode = useAtomValue(isPublicNodeAtom);
   const memberGroups = useAtomValue(memberGroupsAtom);
+  const [hiddenUsers, setHiddenUsers] = useAtom(hiddenUsersAtom);
   const [anchorEl, setAnchorEl] = useState<null | HTMLElement>(null);
   const [blockMenuAnchorEl, setBlockMenuAnchorEl] =
     useState<null | HTMLElement>(null);
@@ -834,20 +834,38 @@ export function Post({
 
   // Ref for intersection observer to detect when post is visible
   const postRef = useRef<HTMLDivElement>(null);
+  const postPointerStartRef = useRef<{ x: number; y: number } | null>(null);
   const isVisible = useIntersectionObserver(postRef, {
     threshold: 0.1,
     rootMargin: '100px',
     triggerOnce: true,
   });
+  const [fetchSecondary, setFetchSecondary] = useState(false);
+
+  useEffect(() => {
+    if (!isVisible) return;
+    const timer = window.setTimeout(() => setFetchSecondary(true), 160);
+    return () => window.clearTimeout(timer);
+  }, [isVisible]);
 
   const menuOpen = Boolean(anchorEl);
   const blockMenuOpen = Boolean(blockMenuAnchorEl);
 
   // Only fetch counts when post becomes visible
-  const replyCount = useReplyCount(
+  const {
+    count: replyCount,
+    users: replyUsers,
+    isLoading: isLoadingReplies,
+  } = useReplies(post.qortalMetadata.identifier, post.data?.groupId, isVisible);
+  const [replyPeekOpen, setReplyPeekOpen] = useState(false);
+  const {
+    comments: replyComments,
+    ready: replyCommentsReady,
+    isLoading: isLoadingReplyComments,
+  } = useReplyThread(
     post.qortalMetadata.identifier,
     post.data?.groupId,
-    isVisible
+    replyPeekOpen && (replyCount || 0) > 0
   );
 
   // Decryption state for private group posts
@@ -855,7 +873,10 @@ export function Post({
     text: string;
     images?: any[];
     videos?: any[];
+    gifs?: PostLibraryGif[];
+    poll?: PostPollData;
   } | null>(null);
+  const [selectedGifIndex, setSelectedGifIndex] = useState<number | null>(null);
   const [isDecrypting, setIsDecrypting] = useState(false);
   const [decryptionFailed, setDecryptionFailed] = useState(false);
 
@@ -907,11 +928,15 @@ export function Post({
     ? post.data.repostMetadata?.originalPostName || post.qortalMetadata.name
     : post.qortalMetadata.name;
 
-  // Get repost count for this post (only when visible)
-  const repostCount = useRepostCount(
+  // Get reposts for this post (only when visible)
+  const {
+    count: repostCount,
+    users: repostUsers,
+    isLoading: isLoadingReposts,
+  } = useReposts(
     post.qortalMetadata.identifier,
     originalPostAuthor,
-    isVisible
+    fetchSecondary
   );
 
   // Check if the current user has already reposted this original post (only when visible)
@@ -919,7 +944,7 @@ export function Post({
     useHasReposted(
       post.qortalMetadata.identifier,
       originalPostAuthor,
-      isVisible
+      fetchSecondary
     );
 
   // For reposts, use the original post identifier for likes
@@ -934,8 +959,11 @@ export function Post({
     isVisible
   );
 
-  // Get like count for this post (or the original post for reposts) (only when visible)
-  const likeCount = useLikeCount(likeIdentifier, isVisible);
+  // Get likes for this post (or the original post for reposts) (only when visible)
+  const { count: likeCount, likers, isLoading: isLoadingLikers } = useLikes(
+    likeIdentifier,
+    isVisible
+  );
 
   // Disable repost button if:
   // 1. No auth.name (not logged in)
@@ -1002,6 +1030,83 @@ export function Post({
 
   // Check if the post author is one of the user's own names
   const isOwnName = userNames.includes(originalPostAuthor);
+  const isFollowingAuthor = useIsFollowingFromList(originalPostAuthor);
+  const canFollowAuthor = Boolean(
+    auth?.name &&
+      !isOwnName &&
+      !isPublicNode &&
+      (isFollowingAuthor ? onUnfollow : onFollow)
+  );
+  const canBlockAuthor = Boolean(
+    auth?.name && !isOwnName && !isPublicNode && hasFetched
+  );
+  const canHideAuthor = Boolean(originalPostAuthor && !isOwnName);
+  const authorIsHidden = isHiddenUser(originalPostAuthor, hiddenUsers);
+  const { toggleBookmark, store: bookmarkStore, moveToFolder } =
+    useBookmarksList();
+  const isBookmarked = useIsBookmarked(
+    originalPostAuthor,
+    post.qortalMetadata.identifier
+  );
+  const currentBookmark = bookmarkStore.bookmarks.find(
+    (bookmark) =>
+      bookmark.id ===
+      bookmarkId(originalPostAuthor, post.qortalMetadata.identifier)
+  );
+  const renderFolderPicker = () =>
+    isBookmarked ? (
+      <BookmarkFolderPickerButton
+        folders={bookmarkStore.folders}
+        currentFolderId={currentBookmark?.folderId ?? null}
+        onSelect={(folderId) =>
+          void moveToFolder(
+            bookmarkId(originalPostAuthor, post.qortalMetadata.identifier),
+            folderId
+          )
+        }
+      />
+    ) : null;
+  const canBookmark = Boolean(
+    auth?.name && originalPostAuthor && post.qortalMetadata.identifier
+  );
+  const showOtherUserMenu =
+    canFollowAuthor || canBlockAuthor || canBookmark || canHideAuthor;
+
+  const handleFollowToggle = (event: React.MouseEvent) => {
+    event.stopPropagation();
+    handleBlockMenuClose();
+    if (!originalPostAuthor) return;
+    if (isFollowingAuthor) {
+      onUnfollow?.(originalPostAuthor);
+    } else {
+      onFollow?.(originalPostAuthor);
+    }
+  };
+
+  const handleHideToggle = (event: React.MouseEvent) => {
+    event.stopPropagation();
+    handleBlockMenuClose();
+    if (!originalPostAuthor || isOwnName) return;
+    if (authorIsHidden) {
+      setHiddenUsers(removeHiddenUser(hiddenUsers, originalPostAuthor));
+      return;
+    }
+    if (hiddenUsers.length >= MAX_HIDDEN_USERS) {
+      showError(`You can hide up to ${MAX_HIDDEN_USERS} users`);
+      return;
+    }
+    setHiddenUsers(addHiddenUsers(hiddenUsers, originalPostAuthor));
+  };
+
+  const handleBookmarkToggle = (event: React.MouseEvent) => {
+    event.stopPropagation();
+    handleMenuClose();
+    handleBlockMenuClose();
+    if (!canBookmark || !originalPostAuthor) return;
+    const removing = isBookmarked;
+    void toggleBookmark(originalPostAuthor, post.qortalMetadata.identifier);
+    showSuccess(removing ? 'Removed from Bookmarks' : 'Saved to Bookmarks');
+  };
 
   const handleEdit = (event: React.MouseEvent) => {
     event.stopPropagation();
@@ -1027,15 +1132,25 @@ export function Post({
     onDelete?.(copyPost);
   };
 
-  // Commented out - Pin functionality not currently used
-  // const handlePin = (event: React.MouseEvent) => {
-  //   event.stopPropagation();
-  //   handleMenuClose();
-  //   onPin?.(post.qortalMetadata.identifier);
-  // };
+  const canPinPost = Boolean(
+    onPin &&
+      auth?.name &&
+      !isPublicNode &&
+      originalPostAuthor === auth.name &&
+      !post.data?.location &&
+      !post.data?.groupId
+  );
+
+  const handlePin = (event: React.MouseEvent) => {
+    event.stopPropagation();
+    handleMenuClose();
+    if (!canPinPost || !originalPostAuthor) return;
+    onPin?.(post.qortalMetadata.identifier, originalPostAuthor);
+  };
 
   const handleReplyToClick = (event: React.MouseEvent) => {
     event.stopPropagation();
+    if (shouldIgnorePostNavigation(event, postPointerStartRef.current)) return;
     if (post.data?.location?.identifier) {
       onClick(
         post.data.location.identifier,
@@ -1046,12 +1161,22 @@ export function Post({
 
   const handleParentPostClick = (event: React.MouseEvent) => {
     event.stopPropagation();
+    if (shouldIgnorePostNavigation(event, postPointerStartRef.current)) return;
     if (parentPost) {
       onClick(
         parentPost.qortalMetadata.identifier,
         parentPost.qortalMetadata.name
       );
     }
+  };
+
+  const handlePostPointerDown = (event: React.PointerEvent) => {
+    postPointerStartRef.current = { x: event.clientX, y: event.clientY };
+  };
+
+  const handlePostClick = (event: React.MouseEvent) => {
+    if (shouldIgnorePostNavigation(event, postPointerStartRef.current)) return;
+    onClick(post.qortalMetadata.identifier, post.qortalMetadata.name);
   };
 
   const handleUserClick = (event: React.MouseEvent) => {
@@ -1226,56 +1351,6 @@ export function Post({
     setSelectedImageIndex(null);
   }, []);
 
-  const handlePrevImage = useCallback((event?: React.MouseEvent) => {
-    if (event) {
-      event.stopPropagation();
-    }
-    setSelectedImageIndex((prev) => {
-      if (prev !== null && prev > 0) {
-        return prev - 1;
-      }
-      return prev;
-    });
-  }, []);
-
-  const handleNextImage = useCallback(
-    (event?: React.MouseEvent) => {
-      if (event) {
-        event.stopPropagation();
-      }
-      setSelectedImageIndex((prev) => {
-        if (prev !== null && prev < imageUrls.length - 1) {
-          return prev + 1;
-        }
-        return prev;
-      });
-    },
-    [imageUrls.length]
-  );
-
-  // Keyboard navigation for image viewer
-  useEffect(() => {
-    if (selectedImageIndex === null) return;
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'ArrowLeft') {
-        handlePrevImage();
-      } else if (event.key === 'ArrowRight') {
-        handleNextImage();
-      } else if (event.key === 'Escape') {
-        handleCloseImageViewer();
-      }
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [
-    selectedImageIndex,
-    handlePrevImage,
-    handleNextImage,
-    handleCloseImageViewer,
-  ]);
-
   // Video click handlers
   const handleVideoClick = useCallback(
     (event: React.MouseEvent, mediaIndex: number) => {
@@ -1307,6 +1382,15 @@ export function Post({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [selectedVideoIndex, handleCloseVideoViewer]);
 
+  const displayGifs = useMemo(
+    () =>
+      gifsFromPostSources({
+        gifs: decryptedContent?.gifs || post.data?.gifs,
+        text: decryptedContent?.text || post.data?.text,
+      }),
+    [decryptedContent?.gifs, decryptedContent?.text, post.data?.gifs, post.data?.text]
+  );
+
   // Parse text and render with clickable hashtags, mentions, and links
   const renderTextWithHashtags = useMemo(() => {
     // Use decrypted content if available, otherwise use original post text
@@ -1318,7 +1402,7 @@ export function Post({
     // Only match @ and # when preceded by whitespace or at start of text to avoid matching email addresses
     // Matches: #hashtag, @username, @{username with spaces}, http(s):// URLs, qortal:// URLs
     const combinedRegex =
-      /(^|[\s])(@\{[^}]+\}|@[a-zA-Z0-9_-]+|#\w+)|(https?:\/\/[^\s]+|qortal:\/\/[^\s]+)/g;
+      /(^|[\s])(@\{[^}]+\}|@[a-zA-Z0-9_\u2800-]+|#\w+)|(https?:\/\/[^\s]+|qortal:\/\/[^\s]+)/g;
 
     const elements: (string | React.ReactElement | null)[] = [];
     let lastIndex = 0;
@@ -1370,19 +1454,36 @@ export function Post({
             tag.startsWith('@{') && tag.endsWith('}')
               ? '@' + tag.slice(2, -1)
               : tag;
+          const mentionName = displayMention.startsWith('@')
+            ? displayMention.slice(1)
+            : displayMention;
           elements.push(
             <Mention
               key={matchIndex}
               onClick={(e) => handleMentionClick(e, tag)}
             >
-              {displayMention}
+              <QortalDisplayName name={mentionName} prefix="@" />
             </Mention>
           );
         }
         matchIndex++;
       } else if (url) {
-        // Check if it's a qortal:// URL (skip qortal://use-embed/ links)
         if (
+          shouldHideQuitterCompatLink(url, {
+            postName: originalPostAuthor,
+            postIdentifier: isRepost
+              ? post.data.repostMetadata?.originalPostIdentifier ||
+                post.qortalMetadata.identifier
+              : post.qortalMetadata.identifier,
+            hasPoll: isValidPoll(decryptedContent?.poll || post.data?.poll),
+            hasEmbeddedVideo: Boolean(
+              (decryptedContent?.videos || post.data?.videos)?.length
+            ),
+            hasEmbeddedGif: displayGifs.length > 0,
+          })
+        ) {
+          matchIndex++;
+        } else if (
           url.startsWith('qortal://') &&
           !url.startsWith('qortal://use-embed/')
         ) {
@@ -1422,7 +1523,15 @@ export function Post({
     return elements;
   }, [
     post.data?.text,
+    post.data?.poll,
+    post.data?.videos,
+    post.data?.repostMetadata?.originalPostIdentifier,
     decryptedContent?.text,
+    decryptedContent?.poll,
+    decryptedContent?.videos,
+    displayGifs.length,
+    originalPostAuthor,
+    isRepost,
     handleHashtagClick,
     handleMentionClick,
     handleLinkClick,
@@ -1431,8 +1540,11 @@ export function Post({
     isExpanded,
   ]);
 
-  const needsShowMore =
-    (decryptedContent?.text || post.data?.text || '').length > MAX_TEXT_LENGTH;
+  const postBodyText = decryptedContent?.text || post.data?.text || '';
+  const needsShowMore = postBodyText.length > MAX_TEXT_LENGTH;
+  const hasVisiblePostText = renderTextWithHashtags.some((element) =>
+    typeof element === 'string' ? element.trim().length > 0 : Boolean(element)
+  );
 
   // Fetch video metadata for new format videos
   // Use decrypted videos if available, otherwise use original post videos
@@ -1474,9 +1586,8 @@ export function Post({
   return (
     <PostContainer
       ref={postRef}
-      onClick={() =>
-        onClick(post.qortalMetadata.identifier, post.qortalMetadata.name)
-      }
+      onPointerDown={handlePostPointerDown}
+      onClick={handlePostClick}
     >
       <DesktopAvatar>
         <StyledAvatar
@@ -1516,9 +1627,13 @@ export function Post({
                 minWidth: 0,
               }}
             >
-              {isRepost && originalPostAuthor
-                ? originalPostAuthor
-                : post.qortalMetadata.name}
+              <QortalDisplayName
+                name={
+                  isRepost && originalPostAuthor
+                    ? originalPostAuthor
+                    : post.qortalMetadata.name
+                }
+              />
             </Typography>
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
               <Typography
@@ -1562,40 +1677,50 @@ export function Post({
                 ))}
             </Box>
           </MobileHeaderContent>
-          {isOwnPost ? (
-            <IconButton
-              size="small"
-              onClick={handleMenuClick}
-              aria-controls={menuOpen ? 'post-menu' : undefined}
-              aria-haspopup="true"
-              aria-expanded={menuOpen ? 'true' : undefined}
-              sx={{ marginLeft: 'auto', flexShrink: 0 }}
+          {(isBookmarked || isOwnPost || showOtherUserMenu) && (
+            <Box
+              sx={{
+                display: 'flex',
+                alignItems: 'center',
+                marginLeft: 'auto',
+                flexShrink: 0,
+              }}
             >
-              <MoreHorizIcon fontSize="small" />
-            </IconButton>
-          ) : (
-            auth?.name &&
-            !isOwnName &&
-            !isPublicNode &&
-            hasFetched && (
-              <IconButton
-                size="small"
-                onClick={handleBlockMenuClick}
-                aria-controls={blockMenuOpen ? 'block-menu' : undefined}
-                aria-haspopup="true"
-                aria-expanded={blockMenuOpen ? 'true' : undefined}
-                sx={{ marginLeft: 'auto', flexShrink: 0 }}
-              >
-                <MoreHorizIcon fontSize="small" />
-              </IconButton>
-            )
+              {renderFolderPicker()}
+              {isOwnPost ? (
+                <IconButton
+                  size="small"
+                  onClick={handleMenuClick}
+                  aria-label="Post actions"
+                  aria-controls={menuOpen ? 'post-menu' : undefined}
+                  aria-haspopup="true"
+                  aria-expanded={menuOpen ? 'true' : undefined}
+                >
+                  <MoreHorizIcon fontSize="small" />
+                </IconButton>
+              ) : showOtherUserMenu ? (
+                <IconButton
+                  size="small"
+                  onClick={handleBlockMenuClick}
+                  aria-label="More options"
+                  aria-controls={blockMenuOpen ? 'block-menu' : undefined}
+                  aria-haspopup="true"
+                  aria-expanded={blockMenuOpen ? 'true' : undefined}
+                >
+                  <MoreHorizIcon fontSize="small" />
+                </IconButton>
+              ) : null}
+            </Box>
           )}
         </MobilePostHeader>
         {isRepost && (
           <RepostedByIndicator>
             <RepeatIcon />
             <Typography variant="caption" sx={{ fontWeight: 500 }}>
-              {post.reposterName || post.qortalMetadata.name} reposted
+              <QortalDisplayName
+                name={post.reposterName || post.qortalMetadata.name}
+              />{' '}
+              reposted
             </Typography>
           </RepostedByIndicator>
         )}
@@ -1608,7 +1733,8 @@ export function Post({
         {!isReplyInThread && post.data?.location && (
           <ReplyingToIndicator onClick={handleReplyToClick}>
             <Typography variant="caption" sx={{ fontWeight: 500 }}>
-              Replying to @{post.data.location.name}
+              Replying to{' '}
+              <QortalDisplayName name={post.data.location.name} prefix="@" />
             </Typography>
           </ReplyingToIndicator>
         )}
@@ -1648,7 +1774,7 @@ export function Post({
                   fontWeight={600}
                   sx={{ color: 'text.primary' }}
                 >
-                  {parentPost.qortalMetadata.name}
+                  <QortalDisplayName name={parentPost.qortalMetadata.name} />
                 </Typography>
                 <Typography variant="caption">
                   · {formatTimestamp(parentPost.qortalMetadata.created)}
@@ -1706,9 +1832,13 @@ export function Post({
                 minWidth: 0,
               }}
             >
-              {isRepost && originalPostAuthor
-                ? originalPostAuthor
-                : post.qortalMetadata.name}
+              <QortalDisplayName
+                name={
+                  isRepost && originalPostAuthor
+                    ? originalPostAuthor
+                    : post.qortalMetadata.name
+                }
+              />
             </Typography>
             <Typography
               variant="body2"
@@ -1753,9 +1883,11 @@ export function Post({
             ))}
           {isOwnPost ? (
             <>
+              {renderFolderPicker()}
               <IconButton
                 size="small"
                 onClick={handleMenuClick}
+                aria-label="Post actions"
                 aria-controls={menuOpen ? 'post-menu' : undefined}
                 aria-haspopup="true"
                 aria-expanded={menuOpen ? 'true' : undefined}
@@ -1771,12 +1903,32 @@ export function Post({
                 transformOrigin={{ horizontal: 'right', vertical: 'top' }}
                 anchorOrigin={{ horizontal: 'right', vertical: 'bottom' }}
               >
-                {/* <MenuItem onClick={handlePin}>
-                  <ListItemIcon>
-                    <PushPinIcon fontSize="small" />
-                  </ListItemIcon>
-                  <ListItemText>{isPinned ? 'Unpin' : 'Pin'}</ListItemText>
-                </MenuItem> */}
+                {canBookmark ? (
+                  <MenuItem onClick={handleBookmarkToggle}>
+                    <ListItemIcon>
+                      {isBookmarked ? (
+                        <BookmarkIcon fontSize="small" />
+                      ) : (
+                        <BookmarkBorderIcon fontSize="small" />
+                      )}
+                    </ListItemIcon>
+                    <ListItemText>
+                      {isBookmarked
+                        ? 'Remove from Bookmarks'
+                        : 'Add to Bookmarks'}
+                    </ListItemText>
+                  </MenuItem>
+                ) : null}
+                {canPinPost ? (
+                  <MenuItem onClick={handlePin}>
+                    <ListItemIcon>
+                      <PushPinIcon fontSize="small" />
+                    </ListItemIcon>
+                    <ListItemText>
+                      {isPinned ? 'Unpin from profile' : 'Pin to profile'}
+                    </ListItemText>
+                  </MenuItem>
+                ) : null}
                 {!isRepost && (
                   <MenuItem onClick={handleEdit}>
                     <ListItemIcon>
@@ -1794,14 +1946,13 @@ export function Post({
               </Menu>
             </>
           ) : (
-            auth?.name &&
-            !isOwnName &&
-            !isPublicNode &&
-            hasFetched && (
+            showOtherUserMenu && (
               <>
+                {renderFolderPicker()}
                 <IconButton
                   size="small"
                   onClick={handleBlockMenuClick}
+                  aria-label="More options"
                   aria-controls={blockMenuOpen ? 'block-menu' : undefined}
                   aria-haspopup="true"
                   aria-expanded={blockMenuOpen ? 'true' : undefined}
@@ -1817,12 +1968,60 @@ export function Post({
                   transformOrigin={{ horizontal: 'right', vertical: 'top' }}
                   anchorOrigin={{ horizontal: 'right', vertical: 'bottom' }}
                 >
-                  <MenuItem onClick={handleBlock} sx={{ color: 'error.main' }}>
-                    <ListItemIcon>
-                      <BlockIcon fontSize="small" color="error" />
-                    </ListItemIcon>
-                    <ListItemText>Block @{originalPostAuthor}</ListItemText>
-                  </MenuItem>
+                  {canBookmark ? (
+                    <MenuItem onClick={handleBookmarkToggle}>
+                      <ListItemIcon>
+                        {isBookmarked ? (
+                          <BookmarkIcon fontSize="small" />
+                        ) : (
+                          <BookmarkBorderIcon fontSize="small" />
+                        )}
+                      </ListItemIcon>
+                      <ListItemText>
+                        {isBookmarked
+                          ? 'Remove from Bookmarks'
+                          : 'Add to Bookmarks'}
+                      </ListItemText>
+                    </MenuItem>
+                  ) : null}
+                  {canFollowAuthor ? (
+                    <MenuItem onClick={handleFollowToggle}>
+                      <ListItemIcon>
+                        {isFollowingAuthor ? (
+                          <PersonRemoveIcon fontSize="small" />
+                        ) : (
+                          <PersonAddIcon fontSize="small" />
+                        )}
+                      </ListItemIcon>
+                      <ListItemText>
+                        {isFollowingAuthor ? 'Unfollow' : 'Follow'} @
+                        {originalPostAuthor}
+                      </ListItemText>
+                    </MenuItem>
+                  ) : null}
+                  {canHideAuthor ? (
+                    <MenuItem onClick={handleHideToggle}>
+                      <ListItemIcon>
+                        {authorIsHidden ? (
+                          <VisibilityIcon fontSize="small" />
+                        ) : (
+                          <VisibilityOffIcon fontSize="small" />
+                        )}
+                      </ListItemIcon>
+                      <ListItemText>
+                        {authorIsHidden ? 'Unhide' : 'Hide'} @
+                        {originalPostAuthor}
+                      </ListItemText>
+                    </MenuItem>
+                  ) : null}
+                  {canBlockAuthor ? (
+                    <MenuItem onClick={handleBlock} sx={{ color: 'error.main' }}>
+                      <ListItemIcon>
+                        <BlockIcon fontSize="small" color="error" />
+                      </ListItemIcon>
+                      <ListItemText>Block @{originalPostAuthor}</ListItemText>
+                    </MenuItem>
+                  ) : null}
                 </Menu>
               </>
             )
@@ -1872,6 +2071,11 @@ export function Post({
                           <VideoLibraryIcon sx={{ fontSize: 16 }} />
                           <span>Video</span>
                         </>
+                      ) : type === 'gif' ? (
+                        <>
+                          <GifBoxOutlinedIcon sx={{ fontSize: 16 }} />
+                          <span>GIF</span>
+                        </>
                       ) : (
                         <span>{type}</span>
                       )}
@@ -1893,20 +2097,56 @@ export function Post({
         {(!post.data?.encryptedContent ||
           (decryptedContent && !decryptionFailed)) && (
           <>
-            <Typography
-              variant="body1"
-              sx={{ mb: 1, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}
-            >
-              {renderTextWithHashtags}
-              {needsShowMore && (
-                <>
-                  {!isExpanded && '... '}
-                  <ShowMoreButton onClick={handleShowMoreClick}>
-                    {isExpanded ? 'Show less' : 'Show more'}
-                  </ShowMoreButton>
-                </>
-              )}
-            </Typography>
+            {(hasVisiblePostText || needsShowMore) && (
+              <Typography
+                variant="body1"
+                sx={{ mb: 1, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}
+              >
+                {renderTextWithHashtags}
+                {needsShowMore && (
+                  <>
+                    {!isExpanded && '... '}
+                    <ShowMoreButton onClick={handleShowMoreClick}>
+                      {isExpanded ? 'Show less' : 'Show more'}
+                    </ShowMoreButton>
+                  </>
+                )}
+              </Typography>
+            )}
+
+            <GroupInviteEmbeds source={postBodyText} />
+            <SubwireArticleEmbeds source={postBodyText} />
+            <QortalAppEmbeds source={postBodyText} />
+            <QuotedPostEmbeds
+              source={postBodyText}
+              excludeName={originalPostAuthor}
+              excludeIdentifier={
+                isRepost
+                  ? post.data.repostMetadata?.originalPostIdentifier ||
+                    post.qortalMetadata.identifier
+                  : post.qortalMetadata.identifier
+              }
+              onOpen={onClick}
+            />
+            <PostGifEmbeds
+              gifs={displayGifs}
+              onOpen={(index) => setSelectedGifIndex(index)}
+            />
+
+                {isValidPoll(decryptedContent?.poll || post.data?.poll) && (
+              <PostPoll
+                postId={
+                  isRepost
+                    ? post.data.repostMetadata?.originalPostIdentifier ||
+                      post.qortalMetadata.identifier
+                    : post.qortalMetadata.identifier
+                }
+                poll={decryptedContent?.poll || post.data.poll!}
+                isAuthor={auth?.name === originalPostAuthor}
+                shouldFetch={isVisible}
+                onUserClick={onUserClick}
+              />
+            )}
 
             {allMedia.length > 0 && (
               <MediaContainer onClick={(e) => e.stopPropagation()}>
@@ -1980,99 +2220,137 @@ export function Post({
 
         {/* Only show actions if decryption didn't fail */}
         {!(post.data?.encryptedContent && decryptionFailed) && (
-          <PostActions>
+          <PostActions
+            data-post-actions
+            onClick={(event) => event.stopPropagation()}
+            onPointerDown={(event) => event.stopPropagation()}
+            onMouseDown={(event) => event.stopPropagation()}
+            onTouchStart={(event) => event.stopPropagation()}
+          >
             <ActionGroup>
-              <ActionButton
-                size="small"
-                onClick={(e) => {
-                  e.stopPropagation();
+              <ReactionUsers
+                kind="reply"
+                count={replyCount || 0}
+                users={replyUsers}
+                isLoading={isLoadingReplies}
+                comments={replyCommentsReady ? replyComments : null}
+                commentsLoading={isLoadingReplyComments}
+                onOpenChange={setReplyPeekOpen}
+                onQuickReply={() => {
                   if (!cannotReply) {
                     onReply(
                       post.qortalMetadata.identifier,
                       post.qortalMetadata.name,
-                      post.data?.groupId // Pass groupId if this is an encrypted post
+                      post.data?.groupId
                     );
                   }
                 }}
-                sx={cannotReply ? { opacity: 0.5, cursor: 'not-allowed' } : {}}
-                disabled={cannotReply}
+                onCommentReply={(comment) => {
+                  if (!cannotReply) {
+                    onReply(
+                      comment.identifier,
+                      comment.userName,
+                      post.data?.groupId
+                    );
+                  }
+                }}
+                quickReplyDisabled={cannotReply}
+                onUserClick={onUserClick}
               >
-                <ChatBubbleOutlineIcon fontSize="small" />
-              </ActionButton>
-              <Typography variant="body2" color="text.secondary">
-                {replyCount || 0}
-              </Typography>
+                <ActionButton
+                  size="small"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (!cannotReply) {
+                      onReply(
+                        post.qortalMetadata.identifier,
+                        post.qortalMetadata.name,
+                        post.data?.groupId // Pass groupId if this is an encrypted post
+                      );
+                    }
+                  }}
+                  sx={cannotReply ? { opacity: 0.5, cursor: 'not-allowed' } : {}}
+                  disabled={cannotReply}
+                >
+                  <ChatBubbleOutlineIcon fontSize="small" />
+                </ActionButton>
+              </ReactionUsers>
             </ActionGroup>
 
             {/* Hide repost button entirely for encrypted posts */}
             {!post.data?.groupId && (
               <ActionGroup>
-                <ActionButton
-                  size="small"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    // Prevent reposting own content or already retweeted content
-                    if (!cannotRepost && !isLoadingRepost) {
-                      onRetweet(post.qortalMetadata.identifier, post);
+                <ReactionUsers
+                  kind="repost"
+                  count={repostCount}
+                  users={repostUsers}
+                  isLoading={isLoadingReposts}
+                  accent={hasAlreadyReposted}
+                  onUserClick={onUserClick}
+                >
+                  <ActionButton
+                    size="small"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      // Prevent reposting own content or already retweeted content
+                      if (!cannotRepost && !isLoadingRepost) {
+                        onRetweet(post.qortalMetadata.identifier, post);
+                      }
+                    }}
+                    sx={
+                      hasAlreadyReposted
+                        ? { color: 'success.main' }
+                        : cannotRepost || isLoadingRepost
+                          ? { opacity: 0.5, cursor: 'not-allowed' }
+                          : {}
                     }
-                  }}
-                  sx={
-                    hasAlreadyReposted
-                      ? { color: '#00ba7c' }
-                      : cannotRepost || isLoadingRepost
-                        ? { opacity: 0.5, cursor: 'not-allowed' }
-                        : {}
-                  }
-                  disabled={cannotRepost || isLoadingRepost}
-                >
-                  {isLoadingRepost ? (
-                    <CircularProgress size={20} sx={{ color: 'inherit' }} />
-                  ) : (
-                    <RepeatIcon fontSize="small" />
-                  )}
-                </ActionButton>
-                <Typography
-                  variant="body2"
-                  color={hasAlreadyReposted ? '#00ba7c' : 'text.secondary'}
-                >
-                  {repostCount}
-                </Typography>
+                    disabled={cannotRepost || isLoadingRepost}
+                  >
+                    {isLoadingRepost ? (
+                      <CircularProgress size={20} sx={{ color: 'inherit' }} />
+                    ) : (
+                      <RepeatIcon fontSize="small" />
+                    )}
+                  </ActionButton>
+                </ReactionUsers>
               </ActionGroup>
             )}
 
             <ActionGroup>
-              <ActionButton
-                size="small"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  // For reposts, like the original post instead
-                  if (!cannotLike && !isLoadingLike) {
-                    onLike(likeIdentifier, hasLiked);
+              <LikedBy
+                count={likeCount}
+                likers={likers}
+                isLoading={isLoadingLikers}
+                accent={hasLiked}
+                onUserClick={onUserClick}
+              >
+                <ActionButton
+                  size="small"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    // For reposts, like the original post instead
+                    if (!cannotLike && !isLoadingLike) {
+                      onLike(likeIdentifier, hasLiked);
+                    }
+                  }}
+                  sx={
+                    hasLiked
+                      ? { color: 'error.main' }
+                      : cannotLike || isLoadingLike
+                        ? { opacity: 0.5, cursor: 'not-allowed' }
+                        : {}
                   }
-                }}
-                sx={
-                  hasLiked
-                    ? { color: '#f91880' }
-                    : cannotLike || isLoadingLike
-                      ? { opacity: 0.5, cursor: 'not-allowed' }
-                      : {}
-                }
-                disabled={cannotLike || isLoadingLike}
-              >
-                {isLoadingLike ? (
-                  <CircularProgress size={20} sx={{ color: 'inherit' }} />
-                ) : hasLiked ? (
-                  <FavoriteIcon fontSize="small" />
-                ) : (
-                  <FavoriteBorderIcon fontSize="small" />
-                )}
-              </ActionButton>
-              <Typography
-                variant="body2"
-                color={hasLiked ? '#f91880' : 'text.secondary'}
-              >
-                {likeCount}
-              </Typography>
+                  disabled={cannotLike || isLoadingLike}
+                >
+                  {isLoadingLike ? (
+                    <CircularProgress size={20} sx={{ color: 'inherit' }} />
+                  ) : hasLiked ? (
+                    <FavoriteIcon fontSize="small" />
+                  ) : (
+                    <FavoriteBorderIcon fontSize="small" />
+                  )}
+                </ActionButton>
+              </LikedBy>
             </ActionGroup>
 
             <ActionGroup>
@@ -2093,65 +2371,21 @@ export function Post({
         )}
       </PostContent>
 
-      {/* Image Viewer Dialog */}
-      <ImageViewerDialog
+      <ImageViewer
         open={selectedImageIndex !== null}
+        images={imageUrls}
+        index={selectedImageIndex ?? 0}
         onClose={() => handleCloseImageViewer()}
-        maxWidth={false}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <ImageViewerContent onClick={(e) => e.stopPropagation()}>
-          <CloseButton onClick={(e) => handleCloseImageViewer(e)}>
-            <CloseIcon />
-          </CloseButton>
+        onIndexChange={setSelectedImageIndex}
+      />
 
-          {selectedImageIndex !== null && imageUrls[selectedImageIndex] && (
-            <>
-              <FullScreenImage
-                src={imageUrls[selectedImageIndex]}
-                alt="Full screen view"
-                decoding="async"
-              />
-
-              {/* Navigation buttons - only show if there are multiple images */}
-              {imageUrls.length > 1 && (
-                <>
-                  <PrevButton
-                    onClick={(e) => handlePrevImage(e)}
-                    disabled={selectedImageIndex === 0}
-                    sx={{
-                      opacity: selectedImageIndex === 0 ? 0.3 : 1,
-                      cursor:
-                        selectedImageIndex === 0 ? 'not-allowed' : 'pointer',
-                    }}
-                  >
-                    <ArrowBackIosNewIcon />
-                  </PrevButton>
-
-                  <NextButton
-                    onClick={(e) => handleNextImage(e)}
-                    disabled={selectedImageIndex === imageUrls.length - 1}
-                    sx={{
-                      opacity:
-                        selectedImageIndex === imageUrls.length - 1 ? 0.3 : 1,
-                      cursor:
-                        selectedImageIndex === imageUrls.length - 1
-                          ? 'not-allowed'
-                          : 'pointer',
-                    }}
-                  >
-                    <ArrowForwardIosIcon />
-                  </NextButton>
-
-                  <ImageCounter>
-                    {selectedImageIndex + 1} / {imageUrls.length}
-                  </ImageCounter>
-                </>
-              )}
-            </>
-          )}
-        </ImageViewerContent>
-      </ImageViewerDialog>
+      <ImageViewer
+        open={selectedGifIndex !== null}
+        images={displayGifs.map((gif) => libraryGifResourceUrl(gif))}
+        index={selectedGifIndex ?? 0}
+        onClose={() => setSelectedGifIndex(null)}
+        onIndexChange={setSelectedGifIndex}
+      />
 
       {/* Video Viewer Dialog */}
       <ImageViewerDialog

@@ -1,0 +1,183 @@
+export const MENTION_SEARCH_LIMIT_PREFIX = 40;
+export const MENTION_SEARCH_LIMIT_CONTAINS = 80;
+export const MENTION_DISPLAY_LIMIT = 40;
+/** Braille blank used in some Qortal names: "⠀" */
+export const NAME_CANCEL_MARK = '\u2800';
+
+export function nameHasCancelMark(name: string): boolean {
+  return name.includes(NAME_CANCEL_MARK);
+}
+
+const MENTION_QUERY_REGEX = /(?:^|[\s])@(?!\{)([^\n@{}]*)$/;
+
+export function extractMentionQuery(textBeforeCursor: string): string | null {
+  const match = textBeforeCursor.match(MENTION_QUERY_REGEX);
+  if (!match) return null;
+
+  const raw = match[1];
+  if (/\s{2,}/.test(raw)) return null;
+
+  return raw;
+}
+
+export function parseNameSearchResults(response: unknown): string[] {
+  if (!Array.isArray(response)) return [];
+
+  const names: string[] = [];
+  response.forEach((entry) => {
+    if (typeof entry === 'string' && entry.trim()) {
+      names.push(entry);
+      return;
+    }
+    if (entry && typeof entry === 'object' && 'name' in entry) {
+      const name = (entry as { name?: unknown }).name;
+      if (typeof name === 'string' && name.trim()) {
+        names.push(name);
+      }
+    }
+  });
+  return names;
+}
+
+export function matchingFollowedNames(
+  followedNames: string[],
+  query: string
+): string[] {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return [...followedNames];
+  return followedNames.filter((name) => name.toLowerCase().includes(needle));
+}
+
+export function rankMentionSuggestions(
+  names: string[],
+  query: string,
+  followedNames: string[] = []
+): string[] {
+  const needle = query.trim().toLowerCase();
+  const followedSet = new Set(
+    followedNames.map((name) => name.toLowerCase()).filter(Boolean)
+  );
+  const unique = new Map<string, string>();
+
+  names.forEach((name) => {
+    if (!name?.trim()) return;
+    const key = name.toLowerCase();
+    if (!unique.has(key)) unique.set(key, name);
+  });
+
+  return [...unique.values()]
+    .map((name) => {
+      const lower = name.toLowerCase();
+      let score = 0;
+      if (needle) {
+        if (lower === needle) score += 1000;
+        else if (lower.startsWith(needle)) score += 500;
+        else if (lower.includes(needle)) score += 200;
+      } else {
+        score += 100;
+      }
+      if (followedSet.has(lower)) score += 50;
+      return { name, score, length: name.length };
+    })
+    .filter((item) => !needle || item.score >= 200)
+    .sort((a, b) => {
+      if (b.score !== a.score) return b.score - a.score;
+      if (a.length !== b.length) return a.length - b.length;
+      return a.name.localeCompare(b.name);
+    })
+    .slice(0, MENTION_DISPLAY_LIMIT)
+    .map((item) => item.name);
+}
+
+export function splitNameHighlight(
+  name: string,
+  query: string
+): Array<{ text: string; match: boolean }> {
+  const needle = query.trim();
+  if (!needle) return [{ text: name, match: false }];
+
+  const lower = name.toLowerCase();
+  const matchText = needle.toLowerCase();
+  const parts: Array<{ text: string; match: boolean }> = [];
+  let cursor = 0;
+
+  while (cursor < name.length) {
+    const found = lower.indexOf(matchText, cursor);
+    if (found === -1) {
+      parts.push({ text: name.slice(cursor), match: false });
+      break;
+    }
+    if (found > cursor) {
+      parts.push({ text: name.slice(cursor, found), match: false });
+    }
+    parts.push({
+      text: name.slice(found, found + matchText.length),
+      match: true,
+    });
+    cursor = found + matchText.length;
+  }
+
+  return parts;
+}
+
+export type QortalAvatarService = 'THUMBNAIL' | 'IMAGE';
+
+export function qortalAvatarUrl(
+  name: string,
+  service: QortalAvatarService = 'THUMBNAIL',
+  options: { async?: boolean } = {}
+): string {
+  const query = options.async === false ? '' : '?async=true';
+  return `/arbitrary/${service}/${encodeURIComponent(name)}/qortal_avatar${query}`;
+}
+
+export function qortalAvatarViewerSources(name: string): string[] {
+  return [
+    qortalAvatarUrl(name, 'THUMBNAIL'),
+    qortalAvatarUrl(name, 'THUMBNAIL', { async: false }),
+    qortalAvatarUrl(name, 'IMAGE', { async: false }),
+    qortalAvatarUrl(name, 'IMAGE'),
+  ];
+}
+
+async function searchNames(
+  query: string,
+  prefix: boolean,
+  limit: number
+): Promise<string[]> {
+  const response = await qortalRequest({
+    action: 'SEARCH_NAMES',
+    query,
+    limit,
+    offset: 0,
+    prefix,
+  });
+  return parseNameSearchResults(response);
+}
+
+export async function fetchMentionNameSuggestions(
+  query: string,
+  followedNames: string[] = []
+): Promise<string[]> {
+  const trimmed = query.trim();
+  const followedMatches = matchingFollowedNames(followedNames, trimmed);
+
+  if (!trimmed) {
+    return rankMentionSuggestions(followedMatches, '', followedNames);
+  }
+
+  const settled = await Promise.allSettled([
+    searchNames(trimmed, true, MENTION_SEARCH_LIMIT_PREFIX),
+    searchNames(trimmed, false, MENTION_SEARCH_LIMIT_CONTAINS),
+  ]);
+
+  const remoteNames = settled.flatMap((result) =>
+    result.status === 'fulfilled' ? result.value : []
+  );
+
+  return rankMentionSuggestions(
+    [...followedMatches, ...remoteNames],
+    trimmed,
+    followedNames
+  );
+}

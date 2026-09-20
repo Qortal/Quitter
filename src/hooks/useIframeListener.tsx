@@ -1,9 +1,14 @@
 import { useEffect } from 'react';
-import { To, useNavigate } from 'react-router-dom';
+import { To, useLocation, useNavigate } from 'react-router-dom';
 import { EnumTheme, themeAtom } from '../state/global/system';
 import { useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { supportedLanguages } from '../i18n/i18n';
+import {
+  markHubNavigationAsNonManual,
+  notifyHubDisplayedPath,
+  toAppPath,
+} from '../utils/hubLocation';
 
 type Language = 'ar' | 'de' | 'en' | 'es' | 'et' | 'fr' | 'it' | 'pt' | 'ru' | 'ja' | 'zh';
 type Theme = 'dark' | 'light';
@@ -17,8 +22,14 @@ const customWindow = window as unknown as CustomWindow;
 export const useIframe = () => {
   const setTheme = useSetAtom(themeAtom);
   const { i18n } = useTranslation();
+  const location = useLocation();
 
   const navigate = useNavigate();
+
+  useEffect(() => {
+    notifyHubDisplayedPath(`${location.pathname}${location.search}`);
+  }, [location.pathname, location.search]);
+
   useEffect(() => {
     const themeColorDefault = customWindow?._qdnTheme;
     if (themeColorDefault === 'dark') {
@@ -41,8 +52,11 @@ export const useIframe = () => {
         language: Language;
       };
     }) {
-      if (event.data?.action === 'NAVIGATE_TO_PATH' && event.data.path) {
-        navigate(event.data.path); // Navigate directly to the specified path
+      if (event.data?.action === 'PERFORMING_NON_MANUAL') {
+        markHubNavigationAsNonManual();
+      } else if (event.data?.action === 'NAVIGATE_TO_PATH' && event.data.path) {
+        const path = toAppPath(event.data.path);
+        navigate(path);
 
         // Send a response back to the parent window after navigation is handled
         window.parent.postMessage(

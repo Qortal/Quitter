@@ -1,4 +1,5 @@
 import { styled } from '@mui/system';
+import { headerFill } from '../styles/theme/theme';
 import {
   Typography,
   IconButton,
@@ -44,9 +45,7 @@ const PageHeader = styled('div')(({ theme }) => ({
   position: 'sticky',
   top: 0,
   background:
-    theme.palette.mode === 'dark'
-      ? 'rgba(21, 32, 43, 0.85)'
-      : 'rgba(255, 255, 255, 0.85)',
+    headerFill(theme),
   backdropFilter: 'blur(20px) saturate(180%)',
   WebkitBackdropFilter: 'blur(20px) saturate(180%)',
   borderBottom: `1px solid ${theme.palette.divider}`,

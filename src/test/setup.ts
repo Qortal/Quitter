@@ -1,5 +1,6 @@
 import '@testing-library/jest-dom';
 import { vi } from 'vitest';
+import { resetQdnResourceCaches } from '../utils/qdnResourceSearch';
 
 // ---------------------------------------------------------------------------
 // IndexedDB polyfill for jsdom (jsdom does not ship IDB by default)
@@ -38,6 +39,25 @@ Object.defineProperty(global, 'localStorage', {
 // ---------------------------------------------------------------------------
 // navigator.clipboard stub
 // ---------------------------------------------------------------------------
+if (typeof window.matchMedia !== 'function') {
+  Object.defineProperty(window, 'matchMedia', {
+    writable: true,
+    configurable: true,
+    value: (query: string) => ({
+      matches: false,
+      media: query,
+      onchange: null,
+      addListener() {},
+      removeListener() {},
+      addEventListener() {},
+      removeEventListener() {},
+      dispatchEvent() {
+        return false;
+      },
+    }),
+  });
+}
+
 Object.defineProperty(global.navigator, 'clipboard', {
   value: {
     writeText: vi.fn(() => Promise.resolve()),
@@ -89,4 +109,5 @@ vi.mock('localforage', () => {
 beforeEach(() => {
   vi.clearAllMocks();
   localStorageMock.clear();
+  resetQdnResourceCaches();
 });

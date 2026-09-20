@@ -14,7 +14,17 @@ import {
   GROUP_PRIVATE,
   GROUP_VIDEO_PRIVATE,
 } from '../constants/qdn';
+import { MAX_POST_GIFS, MAX_POST_IMAGES, MAX_POST_VIDEOS } from '../constants/media';
 import { PostData } from '../components/Post';
+import type { PostPoll } from './polls';
+import {
+  collectLibraryGifsFromMedia,
+  type PostLibraryGif,
+} from './libraryGifs';
+import {
+  applyQuitterCompatText,
+  collectEmbedSourceUrls,
+} from './quitterCompat';
 import Compressor from 'compressorjs';
 import ShortUniqueId from 'short-unique-id';
 
@@ -97,12 +107,15 @@ export interface VideoMetadataDocument {
 }
 
 export interface MediaAttachment {
-  type: 'image' | 'video';
+  type: 'image' | 'video' | 'gif';
   file: File;
   preview: string;
   videoMetadata?: VideoMetadata;
   // For existing videos when editing (not new uploads)
   existingVideo?: PostVideo;
+  // Original Q-Tube / Subscreen URL so Quitter can still show a link
+  sourceUrl?: string;
+  libraryGif?: PostLibraryGif;
 }
 
 export interface PostLocation {
@@ -134,7 +147,7 @@ export interface Post {
   text: string;
   timestamp: number;
   name: string;
-  images?: PostImage[]; // Base64 encoded images (max 2)
+  images?: PostImage[]; // Base64 encoded images (max MAX_POST_IMAGES)
   videos?: PostVideo[]; // Video references with metadata
   likes?: number;
   retweets?: number;
@@ -147,6 +160,8 @@ export interface Post {
   groupId?: number; // Group ID for private group posts
   resourcesTypes?: string[]; // Types of resources (e.g., ['image', 'image', 'video'])
   encryptedContent?: string; // Encrypted post content for private group posts
+  poll?: PostPoll;
+  gifs?: PostLibraryGif[];
 }
 
 export interface PostMetadata {
@@ -164,6 +179,7 @@ export interface PublishPostParams {
   publishMultipleResources: (resources: any[]) => Promise<any>;
   updateNewResources: (resources: any[]) => void;
   groupId?: number; // Optional group ID for private posts
+  poll?: PostPoll;
 }
 
 export interface PublishReplyParams {
@@ -176,6 +192,7 @@ export interface PublishReplyParams {
   replyToPostName: string; // The name (author) of the post being replied to
   publishMultipleResources: (resources: any[]) => Promise<any>;
   groupId?: number; // Optional group ID for encrypted replies
+  poll?: PostPoll;
 }
 
 export interface PublishRepostParams {
@@ -262,7 +279,7 @@ function normalizeKeywords(strings: string[]): string {
  * Publish a post with media attachments to the Qortal blockchain
  *
  * This function stores images as base64 inside the post:
- * 1. Converts image files to base64 (max 2 images)
+ * 1. Converts image files to base64 (max 10 images)
  * 2. Publishes videos as separate QDN resources (VIDEO service)
  * 3. Publishes the post metadata as a DOCUMENT resource
  *
@@ -278,6 +295,7 @@ export async function publishPost({
   publishMultipleResources,
   updateNewResources,
   groupId,
+  poll,
 }: PublishPostParams): Promise<string> {
   try {
     if (!userName) {
@@ -307,16 +325,27 @@ export async function publishPost({
     // Separate images and videos
     const imageMedia = media.filter((m) => m.type === 'image');
     const videoMedia = media.filter((m) => m.type === 'video');
+    const gifs = collectLibraryGifsFromMedia(media);
 
-    // Enforce max 2 images
-    if (imageMedia.length > 2) {
-      throw new Error('Maximum 2 images allowed per post');
+    if (imageMedia.length > MAX_POST_IMAGES) {
+      throw new Error(`Maximum ${MAX_POST_IMAGES} images allowed per post`);
     }
 
     // Enforce max 1 video
-    if (videoMedia.length > 1) {
+    if (videoMedia.length > MAX_POST_VIDEOS) {
       throw new Error('Maximum 1 video allowed per post');
     }
+
+    if (gifs.length > MAX_POST_GIFS) {
+      throw new Error(`Maximum ${MAX_POST_GIFS} GIFs allowed per post`);
+    }
+
+    const referencedVideos = videoMedia
+      .filter((attachment) => attachment.existingVideo)
+      .map((attachment) => attachment.existingVideo!);
+    const uploadVideos = videoMedia.filter(
+      (attachment) => !attachment.existingVideo
+    );
 
     // Compress and convert images to base64 and store in post
     for (const attachment of imageMedia) {
@@ -325,11 +354,13 @@ export async function publishPost({
       images.push({ src: base64 });
     }
 
-    // Process video attachments - each gets TWO resources:
+    videos.push(...referencedVideos);
+
+    // Process new video uploads - each gets TWO resources:
     // 1. VIDEO resource for the actual video file
     // 2. DOCUMENT resource for the metadata
-    for (let i = 0; i < videoMedia.length; i++) {
-      const attachment = videoMedia[i];
+    for (let i = 0; i < uploadVideos.length; i++) {
+      const attachment = uploadVideos[i];
 
       if (!attachment.videoMetadata) {
         throw new Error('Video metadata is required');
@@ -527,6 +558,14 @@ export async function publishPost({
       }
     }
 
+    const publishedText = applyQuitterCompatText({
+      text,
+      name: userName,
+      identifier: postIdentifier,
+      poll,
+      sourceUrls: collectEmbedSourceUrls(media),
+    });
+
     // Create post metadata
     let post: Post;
 
@@ -536,12 +575,15 @@ export async function publishPost({
       const resourcesTypes: string[] = [];
       imageMedia.forEach(() => resourcesTypes.push('image'));
       videoMedia.forEach(() => resourcesTypes.push('video'));
+      gifs.forEach(() => resourcesTypes.push('gif'));
 
       // Create the content to be encrypted (text + media)
       const contentToEncrypt = {
-        text,
+        text: publishedText,
         ...(images.length > 0 && { images }),
         ...(videos.length > 0 && { videos }),
+        ...(gifs.length > 0 && { gifs }),
+        ...(poll && { poll }),
       };
 
       // Convert to base64 for encryption
@@ -584,11 +626,13 @@ export async function publishPost({
     } else {
       // Standard public post
       post = {
-        text,
+        text: publishedText,
         timestamp: Date.now(),
         name: userName,
         ...(images.length > 0 && { images }),
         ...(videos.length > 0 && { videos }),
+        ...(gifs.length > 0 && { gifs }),
+        ...(poll && { poll }),
       };
     }
 
@@ -690,7 +734,7 @@ export async function publishPost({
  * This function is similar to publishPost but creates a reply instead:
  * 1. Uses ENTITY_REPLY instead of ENTITY_POST
  * 2. Uses the replied-to post's identifier as the parent instead of ENTITY_ROOT
- * 3. Stores images as base64 inside the reply (max 2 images)
+ * 3. Stores images as base64 inside the reply (max 10 images)
  * 4. Publishes videos as separate QDN resources (VIDEO service)
  * 5. Publishes the reply metadata as a DOCUMENT resource
  *
@@ -707,6 +751,7 @@ export async function publishReply({
   replyToPostName,
   publishMultipleResources,
   groupId,
+  poll,
 }: PublishReplyParams): Promise<string> {
   try {
     if (!userName) {
@@ -739,16 +784,27 @@ export async function publishReply({
     // Separate images and videos
     const imageMedia = media.filter((m) => m.type === 'image');
     const videoMedia = media.filter((m) => m.type === 'video');
+    const gifs = collectLibraryGifsFromMedia(media);
 
-    // Enforce max 2 images
-    if (imageMedia.length > 2) {
-      throw new Error('Maximum 2 images allowed per reply');
+    if (imageMedia.length > MAX_POST_IMAGES) {
+      throw new Error(`Maximum ${MAX_POST_IMAGES} images allowed per reply`);
     }
 
     // Enforce max 1 video
     if (videoMedia.length > 1) {
       throw new Error('Maximum 1 video allowed per reply');
     }
+
+    if (gifs.length > MAX_POST_GIFS) {
+      throw new Error(`Maximum ${MAX_POST_GIFS} GIFs allowed per reply`);
+    }
+
+    const referencedVideos = videoMedia
+      .filter((attachment) => attachment.existingVideo)
+      .map((attachment) => attachment.existingVideo!);
+    const uploadVideos = videoMedia.filter(
+      (attachment) => !attachment.existingVideo
+    );
 
     // Compress and convert images to base64 and store in reply
     for (const attachment of imageMedia) {
@@ -757,11 +813,13 @@ export async function publishReply({
       images.push({ src: base64 });
     }
 
-    // Process video attachments - each gets TWO resources:
+    videos.push(...referencedVideos);
+
+    // Process new video uploads - each gets TWO resources:
     // 1. VIDEO resource for the actual video file
     // 2. DOCUMENT resource for the metadata
-    for (let i = 0; i < videoMedia.length; i++) {
-      const attachment = videoMedia[i];
+    for (let i = 0; i < uploadVideos.length; i++) {
+      const attachment = uploadVideos[i];
 
       if (!attachment.videoMetadata) {
         throw new Error('Video metadata is required');
@@ -885,6 +943,14 @@ export async function publishReply({
       });
     }
 
+    const publishedText = applyQuitterCompatText({
+      text,
+      name: userName,
+      identifier: replyIdentifier,
+      poll,
+      sourceUrls: collectEmbedSourceUrls(media),
+    });
+
     // Create reply metadata (same structure as Post but with location)
     // For encrypted replies, we need to handle encryption similar to encrypted posts
     let reply: Post;
@@ -899,10 +965,13 @@ export async function publishReply({
       if (videos.length > 0) {
         videos.forEach(() => resourcesTypes!.push('video'));
       }
+      if (gifs.length > 0) {
+        gifs.forEach(() => resourcesTypes!.push('gif'));
+      }
 
       // Prepare content to encrypt (text, images, videos)
       const contentToEncrypt: any = {
-        text,
+        text: publishedText,
         timestamp: Date.now(),
         name: userName,
       };
@@ -913,6 +982,14 @@ export async function publishReply({
 
       if (videos.length > 0) {
         contentToEncrypt.videos = videos;
+      }
+
+      if (gifs.length > 0) {
+        contentToEncrypt.gifs = gifs;
+      }
+
+      if (poll) {
+        contentToEncrypt.poll = poll;
       }
 
       // Add location reference for encrypted replies
@@ -962,11 +1039,13 @@ export async function publishReply({
     } else {
       // Public reply
       reply = {
-        text,
+        text: publishedText,
         timestamp: Date.now(),
         name: userName,
         ...(images.length > 0 && { images }),
         ...(videos.length > 0 && { videos }),
+        ...(gifs.length > 0 && { gifs }),
+        ...(poll && { poll }),
         // Add location reference to the original post being replied to
         location: {
           name: replyToPostName,
@@ -1204,6 +1283,47 @@ export async function publishRepost({
 /**
  * Fetch a post from the Qortal blockchain
  */
+export function decodeFetchedPost(response: unknown): Post | null {
+  if (!response) return null;
+  if (typeof response === 'object' && response !== null && 'text' in response) {
+    return response as Post;
+  }
+  if (typeof response !== 'string') return null;
+
+  const raw = response.trim();
+  if (!raw) return null;
+
+  try {
+    return base64ToObject<Post>(raw);
+  } catch {
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && 'text' in parsed) {
+        return parsed as Post;
+      }
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+export function fetchedPostToPostData(
+  name: string,
+  identifier: string,
+  data: Post
+): PostData {
+  return {
+    data,
+    qortalMetadata: {
+      name,
+      identifier,
+      service: 'DOCUMENT',
+      created: data.timestamp || Date.now(),
+    } as QortalMetadata,
+  };
+}
+
 export async function fetchPost(
   userName: string,
   identifier: string
@@ -1216,11 +1336,7 @@ export async function fetchPost(
       identifier: identifier,
     });
 
-    if (!response) {
-      return null;
-    }
-
-    return base64ToObject<Post>(response);
+    return decodeFetchedPost(response);
   } catch (error) {
     console.error('Error fetching post:', error);
     return null;
@@ -1329,7 +1445,7 @@ export async function deletePost(
  * Update an existing post's text content and images
  *
  * This updates the post text and/or images.
- * Images are stored as base64 inside the post (max 2 images).
+ * Images are stored as base64 inside the post (max 10 images).
  *
  * @param userName - The name of the user who owns the post
  * @param identifier - The identifier of the post to update
@@ -1349,7 +1465,14 @@ export async function updatePost(
   post: PostData,
   publishMultipleResources: (resources: any[]) => Promise<any>,
   newMedia?: MediaAttachment[],
-  decryptedContent?: { text: string; images?: any[]; videos?: any[] }
+  decryptedContent?: {
+    text: string;
+    images?: any[];
+    videos?: any[];
+    gifs?: PostLibraryGif[];
+    poll?: PostPoll;
+  },
+  poll?: PostPoll | null
 ): Promise<void> {
   try {
     if (!userName) {
@@ -1419,9 +1542,8 @@ export async function updatePost(
       const imageMedia = newMedia.filter((m) => m.type === 'image');
       const videoMedia = newMedia.filter((m) => m.type === 'video');
 
-      // Enforce max 2 images
-      if (imageMedia.length > 2) {
-        throw new Error('Maximum 2 images allowed per post');
+      if (imageMedia.length > MAX_POST_IMAGES) {
+        throw new Error(`Maximum ${MAX_POST_IMAGES} images allowed per post`);
       }
 
       // Enforce max 1 video total (existing + new)
@@ -1667,6 +1789,24 @@ export async function updatePost(
       }
     }
 
+    const nextPoll =
+      poll === undefined
+        ? decryptedContent?.poll || post.data.poll
+        : poll;
+    const resolvedGifs = newMedia
+      ? collectLibraryGifsFromMedia(newMedia)
+      : decryptedContent?.gifs || post.data.gifs || [];
+    if (newMedia && resolvedGifs.length > MAX_POST_GIFS) {
+      throw new Error(`Maximum ${MAX_POST_GIFS} GIFs allowed per post`);
+    }
+    const publishedText = applyQuitterCompatText({
+      text: newText,
+      name: userName,
+      identifier,
+      poll: nextPoll,
+      sourceUrls: collectEmbedSourceUrls(newMedia),
+    });
+
     // Create updated post with new text, images, and videos
     let updatedPost: Post;
 
@@ -1674,7 +1814,7 @@ export async function updatePost(
     if (post.data.groupId) {
       // For encrypted posts, we need to encrypt the content
       const contentToEncrypt: any = {
-        text: newText,
+        text: publishedText,
       };
 
       // Add images if they exist
@@ -1685,6 +1825,14 @@ export async function updatePost(
       // Add videos if they exist
       if (videos && videos.length > 0) {
         contentToEncrypt.videos = videos;
+      }
+
+      if (nextPoll) {
+        contentToEncrypt.poll = nextPoll;
+      }
+
+      if (resolvedGifs.length > 0) {
+        contentToEncrypt.gifs = resolvedGifs;
       }
 
       // Convert to base64 for encryption
@@ -1706,6 +1854,7 @@ export async function updatePost(
         if (videos && videos.length > 0) {
           videos.forEach(() => resourcesTypes.push('video'));
         }
+        resolvedGifs.forEach(() => resourcesTypes.push('gif'));
 
         // Create encrypted post structure
         updatedPost = {
@@ -1733,10 +1882,12 @@ export async function updatePost(
       // Standard public post update
       updatedPost = {
         ...post.data,
-        text: newText,
+        text: publishedText,
         timestamp: Date.now(), // Update timestamp
         ...(images && images.length > 0 ? { images } : {}),
         ...(videos && videos.length > 0 ? { videos } : {}),
+        ...(resolvedGifs.length > 0 ? { gifs: resolvedGifs } : {}),
+        ...(nextPoll ? { poll: nextPoll } : {}),
       };
 
       // If no images, ensure the images property is removed
@@ -1747,6 +1898,14 @@ export async function updatePost(
       // If no videos, ensure the videos property is removed
       if (!videos || videos.length === 0) {
         delete updatedPost.videos;
+      }
+
+      if (resolvedGifs.length === 0) {
+        delete updatedPost.gifs;
+      }
+
+      if (!nextPoll) {
+        delete updatedPost.poll;
       }
     }
 

@@ -1,6 +1,10 @@
 import { useState, useEffect } from 'react';
 import { useGlobal } from 'qapp-core';
 import { ENTITY_REPOST } from '../constants/qdn';
+import {
+  cachedSearchPrefix,
+  searchQdnResources,
+} from '../utils/qdnResourceSearch';
 
 // Declare qortalRequest as a global function
 
@@ -55,22 +59,28 @@ export function useHasReposted(
           return;
         }
 
-        const repostIdentifier = await identifierOperations.buildSearchPrefix(
+        const repostIdentifier = await cachedSearchPrefix(
+          identifierOperations,
           ENTITY_REPOST,
           postId
         );
-        const response = await lists.fetchResourcesResultsOnly({
+        const response = await searchQdnResources(lists, {
           service: 'DOCUMENT',
           identifier: repostIdentifier,
-          name: auth.name, // Search only for resources published by current user
-          limit: 1,
           prefix: true,
         });
 
         if (isMounted && Array.isArray(response)) {
-          // If we find a resource with this identifier under the current user's name,
-          // they have reposted it
-          setHasReposted(response.length > 0);
+          setHasReposted(
+            response.some((entry) => {
+              const resource = entry as {
+                name?: string;
+                qortalMetadata?: { name?: string };
+              };
+              const name = resource.name || resource.qortalMetadata?.name || '';
+              return name === auth.name;
+            })
+          );
           setIsLoading(false);
           setHasFetched(true);
         }

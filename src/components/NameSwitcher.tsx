@@ -5,12 +5,11 @@ import {
   Menu,
   MenuItem,
   CircularProgress,
-  Avatar,
   Box,
   Chip,
 } from '@mui/material';
 import PersonIcon from '@mui/icons-material/Person';
-import KeyboardArrowDownIcon from '@mui/icons-material/KeyboardArrowDown';
+import KeyboardArrowUpIcon from '@mui/icons-material/KeyboardArrowUp';
 import CheckIcon from '@mui/icons-material/Check';
 import StarIcon from '@mui/icons-material/Star';
 import { useGlobal, showError, showSuccess, useAuth } from 'qapp-core';
@@ -22,6 +21,7 @@ import {
   isLoadingUserNamesAtom,
 } from '../state/global/userNames';
 import { LIST_POSTS_FEED } from '../constants/qdn';
+import { QortalAvatar } from './QortalAvatar';
 
 const NameSwitcherContainer = styled('div')(({ theme }) => ({
   padding: theme.spacing(2),
@@ -37,8 +37,9 @@ const NameSwitcherButton = styled('button')(({ theme }) => ({
   display: 'flex',
   alignItems: 'center',
   justifyContent: 'space-between',
-  gap: theme.spacing(2),
-  padding: theme.spacing(1.5, 2),
+  gap: theme.spacing(1),
+  padding: theme.spacing(1.25, 1.5),
+  minWidth: 0,
   borderRadius: '28px',
   border: 'none',
   backgroundColor:
@@ -63,43 +64,58 @@ const NameSwitcherButton = styled('button')(({ theme }) => ({
 const NameInfo = styled('div')({
   display: 'flex',
   alignItems: 'center',
-  gap: '12px',
+  gap: '10px',
   flex: 1,
+  minWidth: 0,
 });
 
 const NameAvatar = styled('div')(({ theme }) => ({
   width: '40px',
   height: '40px',
   borderRadius: '50%',
-  background: `linear-gradient(135deg, ${theme.palette.primary.main}, ${theme.palette.secondary.main})`,
+  background: 'transparent',
   display: 'flex',
   alignItems: 'center',
   justifyContent: 'center',
-  color: '#fff',
+  color: theme.palette.text.secondary,
   fontSize: '18px',
   fontWeight: 700,
-  boxShadow:
-    theme.palette.mode === 'dark'
-      ? '0 2px 8px rgba(0, 0, 0, 0.3)'
-      : '0 2px 8px rgba(0, 0, 0, 0.15)',
+  flexShrink: 0,
+  overflow: 'hidden',
 }));
 
-const NameDetails = styled('div')(({ theme }) => ({
+const NameDetails = styled('div')({
   display: 'flex',
   flexDirection: 'column',
   alignItems: 'flex-start',
+  minWidth: 0,
+  flex: 1,
+  overflow: 'hidden',
+});
+
+const CurrentName = styled(Typography)(({ theme }) => ({
+  fontSize: 15,
+  fontWeight: 700,
+  lineHeight: 1.25,
+  color: theme.palette.text.primary,
+  textAlign: 'left',
+  maxWidth: '100%',
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
+  whiteSpace: 'nowrap',
 }));
 
-const ArrowIcon = styled(KeyboardArrowDownIcon)(({ theme }) => ({
+const ArrowIcon = styled(KeyboardArrowUpIcon)({
+  flexShrink: 0,
   transition: 'transform 0.2s ease',
-}));
+});
 
 const StyledMenuItem = styled(MenuItem)(({ theme }) => ({
   display: 'flex',
   alignItems: 'center',
   justifyContent: 'space-between',
-  padding: theme.spacing(1.5, 2),
-  minWidth: '240px',
+  padding: theme.spacing(1.25, 2),
+  minWidth: '280px',
   '&:hover': {
     backgroundColor:
       theme.palette.mode === 'dark'
@@ -107,6 +123,15 @@ const StyledMenuItem = styled(MenuItem)(({ theme }) => ({
         : 'rgba(29, 155, 240, 0.1)',
   },
 }));
+
+const MenuNameAvatar = styled(QortalAvatar)({
+  width: 32,
+  height: 32,
+  flexShrink: 0,
+  fontSize: 14,
+  fontWeight: 700,
+  backgroundColor: 'transparent',
+});
 
 const PrimaryBadge = styled(Chip)(({ theme }) => ({
   height: '20px',
@@ -335,25 +360,20 @@ export function NameSwitcher() {
       <NameSwitcherButton onClick={handleMenuClick} disabled={isSwitching}>
         <NameInfo>
           <NameAvatar>
-            <Avatar
-              src={`/arbitrary/THUMBNAIL/${currentName}/qortal_avatar?async=true`}
+            <QortalAvatar
+              name={currentName}
               alt={`${currentName} avatar`}
+              preferOriginal
+              transparentBackground
+              sx={{ width: 40, height: 40 }}
             >
               <PersonIcon sx={{ fontSize: '20px' }} />
-            </Avatar>
+            </QortalAvatar>
           </NameAvatar>
           <NameDetails>
-            <Typography
-              variant="body1"
-              fontWeight={700}
-              sx={{
-                fontSize: '15px',
-                color: 'text.primary',
-                textAlign: 'left',
-              }}
-            >
+            <CurrentName title={`@${currentName}`}>
               @{currentName}
-            </Typography>
+            </CurrentName>
             <Typography
               variant="body2"
               sx={{
@@ -392,14 +412,18 @@ export function NameSwitcher() {
           vertical: 'bottom',
           horizontal: 'center',
         }}
-        PaperProps={{
-          sx: {
-            borderRadius: '16px',
-            boxShadow: (theme) =>
-              theme.palette.mode === 'dark'
-                ? '0 8px 24px rgba(0, 0, 0, 0.4)'
-                : '0 8px 24px rgba(0, 0, 0, 0.15)',
-            mt: -1,
+        slotProps={{
+          paper: {
+            sx: {
+              borderRadius: '16px',
+              maxHeight: 360,
+              overflowY: 'auto',
+              boxShadow: (theme) =>
+                theme.palette.mode === 'dark'
+                  ? '0 8px 24px rgba(0, 0, 0, 0.4)'
+                  : '0 8px 24px rgba(0, 0, 0, 0.15)',
+              mt: -1,
+            },
           },
         }}
       >
@@ -428,14 +452,32 @@ export function NameSwitcher() {
                   sx={{
                     display: 'flex',
                     alignItems: 'center',
-                    gap: 1,
+                    gap: 1.25,
                     flex: 1,
+                    minWidth: 0,
                   }}
                 >
+                  <MenuNameAvatar
+                    name={name}
+                    alt={`${name} avatar`}
+                    preferOriginal
+                    transparentBackground
+                  >
+                    {name[0]?.toUpperCase() || (
+                      <PersonIcon sx={{ fontSize: 18 }} />
+                    )}
+                  </MenuNameAvatar>
                   <Typography
                     variant="body1"
                     fontWeight={isCurrent ? 700 : 400}
-                    sx={{ fontSize: '15px' }}
+                    title={`@${name}`}
+                    sx={{
+                      fontSize: '15px',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                      minWidth: 0,
+                    }}
                   >
                     @{name}
                   </Typography>

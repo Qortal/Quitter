@@ -1,4 +1,5 @@
 import { styled } from '@mui/system';
+import { headerFill } from '../styles/theme/theme';
 import { Typography, IconButton, Divider } from '@mui/material';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import { Post, PostData } from './Post';
@@ -23,6 +24,7 @@ import { LoaderState, LoaderItem } from './LoaderState';
 const PageContainer = styled('div')(({ theme }) => ({
   width: '100%',
   maxWidth: '650px',
+  margin: '0 auto',
   minHeight: '100vh',
   position: 'relative',
   // Expand when right sidebar is hidden
@@ -34,10 +36,7 @@ const PageContainer = styled('div')(({ theme }) => ({
 const PageHeader = styled('div')(({ theme }) => ({
   position: 'sticky',
   top: 0,
-  background:
-    theme.palette.mode === 'dark'
-      ? 'rgba(21, 32, 43, 0.85)'
-      : 'rgba(255, 255, 255, 0.85)',
+  background: headerFill(theme),
   backdropFilter: 'blur(20px) saturate(180%)',
   WebkitBackdropFilter: 'blur(20px) saturate(180%)',
   borderBottom: `1px solid ${theme.palette.divider}`,
@@ -204,10 +203,12 @@ interface PostPageProps {
   onShare?: (postId: string, postName: string) => void;
   onEdit?: (postId: string, post: PostData) => void;
   onDelete?: (post: PostData) => void;
-  onPin?: (postId: string) => void;
+  onPin?: (postId: string, postName: string) => void;
   onPostClick?: (postId: string, postName: string) => void;
   onUserClick?: (userName: string) => void;
   onHashtagClick?: (hashtag: string) => void;
+  onFollow?: (userName: string) => void;
+  onUnfollow?: (userName: string) => void;
   userAvatar?: string;
   userName?: string;
   isPublishing?: boolean;
@@ -229,6 +230,8 @@ export function PostPage({
   onPostClick = () => {},
   onUserClick,
   onHashtagClick,
+  onFollow,
+  onUnfollow,
   userAvatar,
   userName = 'User',
   isPublishing = false,
@@ -309,6 +312,8 @@ export function PostPage({
           onClick={onPostClick}
           onUserClick={onUserClick}
           onHashtagClick={onHashtagClick}
+          onFollow={onFollow}
+          onUnfollow={onUnfollow}
           isReplyInThread={true}
         />
       );
@@ -322,6 +327,9 @@ export function PostPage({
       onDelete,
       onPostClick,
       onUserClick,
+      onHashtagClick,
+      onFollow,
+      onUnfollow,
     ]
   );
 
@@ -342,6 +350,7 @@ export function PostPage({
         ) : resource ? (
           <PostWrapper
             post={resource}
+            ignoreContentFilter
             onLike={onLike}
             onRetweet={onRetweet}
             onReply={onReply}
@@ -352,6 +361,8 @@ export function PostPage({
             onClick={onPostClick}
             onUserClick={onUserClick}
             onHashtagClick={onHashtagClick}
+            onFollow={onFollow}
+            onUnfollow={onUnfollow}
             isPinned={isPinned}
           />
         ) : hasResource === false ? (

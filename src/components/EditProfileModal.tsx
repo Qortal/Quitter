@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { styled } from '@mui/system';
 import {
   Dialog,
@@ -41,6 +41,14 @@ const StyledDialog = styled(Dialog)(({ theme }) => ({
     borderRadius: theme.spacing(2),
     maxWidth: '600px',
     width: '100%',
+    '@media (max-width: 1000px)': {
+      maxWidth: '100%',
+      width: '100%',
+      height: '100%',
+      maxHeight: '100%',
+      margin: 0,
+      borderRadius: 0,
+    },
   },
 }));
 
@@ -74,9 +82,16 @@ export function EditProfileModal({
   const [profileData, setProfileData] = useAtom(profileDataAtom);
   const [, setProfileName] = useAtom(profileNameAtom);
 
-  const [bio, setBio] = useState(currentProfile?.bio || '');
+  const existingBio = currentProfile?.bio || profileData?.bio || '';
+  const [bio, setBio] = useState(existingBio);
   const [bioError, setBioError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    setBio(existingBio);
+    setBioError('');
+  }, [open, existingBio]);
 
   const handleBioChange = (value: string) => {
     // Enforce 200 character limit
@@ -194,7 +209,7 @@ export function EditProfileModal({
   return (
     <StyledDialog open={open} onClose={onClose} maxWidth="sm" fullWidth>
       <StyledDialogTitle>
-        <Typography variant="h6" fontWeight={700}>
+        <Typography variant="h6" fontWeight={700} component="span">
           {currentProfile ? 'Edit Profile' : 'Create Profile'}
         </Typography>
         <IconButton onClick={onClose} size="small">
@@ -240,6 +255,11 @@ export function EditProfileModal({
           placeholder="Tell us about yourself..."
           required
           inputProps={{ maxLength: 200 }}
+          sx={{
+            '& .MuiInputBase-input': {
+              fontSize: { xs: 16, sm: 14 },
+            },
+          }}
         />
       </DialogContent>
 

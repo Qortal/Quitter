@@ -1,15 +1,20 @@
 import { styled } from '@mui/system';
+import { accentWash, primarySoft } from '../styles/theme/theme';
 import HomeIcon from '@mui/icons-material/Home';
 import SearchIcon from '@mui/icons-material/Search';
 import PersonIcon from '@mui/icons-material/Person';
 import NotificationsIcon from '@mui/icons-material/Notifications';
-import BlockIcon from '@mui/icons-material/Block';
+import SettingsIcon from '@mui/icons-material/Settings';
+import BookmarkIcon from '@mui/icons-material/Bookmark';
 import GroupsIcon from '@mui/icons-material/Groups';
 import NotificationsActiveIcon from '@mui/icons-material/NotificationsActive';
-import { Badge } from '@mui/material';
+import { Badge, Typography } from '@mui/material';
+import KeyboardArrowDownIcon from '@mui/icons-material/KeyboardArrowDown';
 import { NameSwitcher } from './NameSwitcher';
 import { WhatsHappening } from './WhatsHappening';
+import { NotificationsPreview } from './NotificationsPreview';
 import { useAtom, useAtomValue, useSetAtom } from 'jotai';
+import { trendingEnabledAtom } from '../state/global/settings';
 import {
   notificationsAtom,
   hasUnreadNotificationsAtom,
@@ -17,14 +22,14 @@ import {
   notificationPermissionAtom,
   declinedNotificationPermissionAtom,
 } from '../state/global/notifications';
-import { isPublicNodeAtom } from '../state/global/system';
 import { useGlobal } from 'qapp-core';
-import { useEffect } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   getLastViewedTimestamp,
   setLastViewedNotificationsTimestamp,
 } from '../utils/notificationTimestamp';
 import { DISABLE_SUBSCRIPTIONS } from '../constants/qdn';
+import { QortalAvatar } from './QortalAvatar';
 
 const SidebarContainer = styled('div')(({ theme }) => ({
   width: '290px',
@@ -57,13 +62,9 @@ const NavButton = styled('button')<{ active?: boolean; disabled?: boolean }>(
     alignItems: 'center',
     gap: theme.spacing(2),
     padding: theme.spacing(1.5, 2.5),
-    borderRadius: '28px',
+    borderRadius: theme.torq?.id === 'hub30' ? 10 : 28,
     border: 'none',
-    backgroundColor: active
-      ? theme.palette.mode === 'dark'
-        ? 'rgba(29, 155, 240, 0.15)'
-        : 'rgba(29, 155, 240, 0.1)'
-      : 'transparent',
+    backgroundColor: active ? primarySoft(theme) : 'transparent',
     cursor: disabled ? 'not-allowed' : 'pointer',
     fontSize: '20px',
     fontWeight: active ? 700 : 400,
@@ -87,16 +88,13 @@ const NavButton = styled('button')<{ active?: boolean; disabled?: boolean }>(
     '&:hover': disabled
       ? {}
       : {
-          backgroundColor:
-            theme.palette.mode === 'dark'
-              ? 'rgba(29, 155, 240, 0.15)'
-              : 'rgba(29, 155, 240, 0.1)',
+          backgroundColor: primarySoft(theme),
           transform: 'translateX(4px)',
-          '& svg': {
+          '& svg, & .MuiAvatar-root': {
             transform: 'scale(1.1)',
           },
         },
-    '& svg': {
+    '& svg, & .MuiAvatar-root': {
       transition: 'transform 0.2s ease',
     },
     [theme.breakpoints.down('md')]: {
@@ -114,12 +112,86 @@ const NavLabel = styled('span')(({ theme }) => ({
   },
 }));
 
+const NavAvatar = styled(QortalAvatar)({
+  width: 26,
+  height: 26,
+  fontSize: '0.8rem',
+});
+
+const NarrowOnlyNavButton = styled(NavButton)({
+  '@media (min-width: 1301px)': {
+    display: 'none',
+  },
+});
+
+const NotificationsPanel = styled('div')(({ theme }) => ({
+  display: 'flex',
+  flexDirection: 'column',
+  minHeight: 0,
+  maxHeight: 'calc(100vh - 32px)',
+  marginBottom: theme.spacing(2),
+  borderRadius: theme.spacing(2),
+  border: `1px solid ${theme.palette.divider}`,
+  backgroundColor: theme.palette.background.paper,
+  boxShadow:
+    theme.palette.mode === 'dark'
+      ? '0 2px 8px rgba(0, 0, 0, 0.3)'
+      : '0 2px 8px rgba(0, 0, 0, 0.06)',
+  overflow: 'hidden',
+}));
+
+const NotificationsCard = styled('button', {
+  shouldForwardProp: (prop) => prop !== '$active' && prop !== '$open',
+})<{
+  $active?: boolean;
+  $open?: boolean;
+  disabled?: boolean;
+}>(({ theme, $active, $open, disabled }) => ({
+  appearance: 'none',
+  width: '100%',
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'space-between',
+  gap: theme.spacing(1.5),
+  padding: theme.spacing(2),
+  flexShrink: 0,
+  border: 'none',
+  borderBottom: $open ? `1px solid ${theme.palette.divider}` : 'none',
+  backgroundColor:
+    $active || $open ? accentWash(theme, 0.1) : 'transparent',
+  color: theme.palette.text.primary,
+  cursor: disabled ? 'not-allowed' : 'pointer',
+  opacity: disabled ? 0.5 : 1,
+  textAlign: 'left',
+  transition: 'background-color 0.15s ease',
+  '&:hover': disabled
+    ? {}
+    : {
+        backgroundColor: accentWash(theme, 0.1),
+      },
+}));
+
+const NotificationsCardMeta = styled('span')(({ theme }) => ({
+  display: 'flex',
+  alignItems: 'center',
+  gap: theme.spacing(0.75),
+  flexShrink: 0,
+}));
+
+const PreviewChevron = styled(KeyboardArrowDownIcon, {
+  shouldForwardProp: (prop) => prop !== '$open',
+})<{ $open?: boolean }>(({ $open }) => ({
+  fontSize: 22,
+  transition: 'transform 0.2s ease',
+  transform: $open ? 'rotate(180deg)' : 'rotate(0deg)',
+}));
+
 const TweetButton = styled('button')<{ disabled?: boolean }>(
   ({ theme, disabled }) => ({
     background: theme.palette.primary.main,
-    color: '#fff',
+    color: theme.palette.primary.contrastText,
     border: 'none',
-    borderRadius: '28px',
+    borderRadius: theme.torq?.id === 'hub30' ? 8 : 28,
     padding: theme.spacing(2),
     fontWeight: 700,
     fontSize: '17px',
@@ -174,26 +246,17 @@ const EnableNotificationsCard = styled('button')(({ theme }) => ({
   gap: theme.spacing(1.5),
   padding: theme.spacing(1.5, 2),
   borderRadius: '16px',
-  border: `1px solid ${theme.palette.mode === 'dark' ? 'rgba(29, 155, 240, 0.35)' : 'rgba(29, 155, 240, 0.3)'}`,
-  background:
-    theme.palette.mode === 'dark'
-      ? 'linear-gradient(135deg, rgba(29,155,240,0.08) 0%, rgba(29,155,240,0.03) 100%)'
-      : 'linear-gradient(135deg, rgba(29,155,240,0.07) 0%, rgba(29,155,240,0.02) 100%)',
+  border: `1px solid ${accentWash(theme, 0.32)}`,
+  background: `linear-gradient(135deg, ${accentWash(theme, 0.08)} 0%, ${accentWash(theme, 0.03)} 100%)`,
   cursor: 'pointer',
   textAlign: 'left',
   width: '100%',
   transition: 'all 0.25s ease',
   '&:hover': {
     borderColor: theme.palette.primary.main,
-    background:
-      theme.palette.mode === 'dark'
-        ? 'linear-gradient(135deg, rgba(29,155,240,0.18) 0%, rgba(29,155,240,0.08) 100%)'
-        : 'linear-gradient(135deg, rgba(29,155,240,0.14) 0%, rgba(29,155,240,0.06) 100%)',
+    background: `linear-gradient(135deg, ${accentWash(theme, 0.16)} 0%, ${accentWash(theme, 0.07)} 100%)`,
     transform: 'translateY(-1px)',
-    boxShadow:
-      theme.palette.mode === 'dark'
-        ? '0 4px 16px rgba(29,155,240,0.2)'
-        : '0 4px 16px rgba(29,155,240,0.15)',
+    boxShadow: `0 4px 16px ${accentWash(theme, 0.18)}`,
   },
   '&:active': {
     transform: 'scale(0.98)',
@@ -221,7 +284,7 @@ const EnableNotificationsIconWrap = styled('span')(() => ({
     '75%': { transform: 'rotate(5deg)' },
   },
   '& svg': {
-    color: '#1d9bf0',
+    color: 'var(--torq-accent, #1d9bf0)',
     fontSize: '22px',
     animation: 'bellRing 3s ease-in-out infinite',
   },
@@ -269,7 +332,6 @@ export function Sidebar({
   const { auth } = useGlobal();
   const notifications = useAtomValue(notificationsAtom);
   const [hasUnread, setHasUnread] = useAtom(hasUnreadNotificationsAtom);
-  const isPublicNode = useAtomValue(isPublicNodeAtom);
   const hubSupported = useAtomValue(hubNotificationSupportedAtom);
   const notificationPermission = useAtomValue(notificationPermissionAtom);
   const setNotificationPermission = useSetAtom(notificationPermissionAtom);
@@ -354,13 +416,16 @@ export function Sidebar({
         <NavLabel>Home</NavLabel>
       </NavButton>
       <NavButton
-        active={activePage === 'search'}
-        onClick={() => onNavigate('search')}
+        active={activePage === 'profile'}
+        onClick={handleProfileClick}
+        disabled={!auth?.name}
       >
-        <SearchIcon />
-        <NavLabel>Search</NavLabel>
+        <NavAvatar name={auth?.name} alt="" aria-hidden>
+          {auth?.name?.[0]?.toUpperCase() || <PersonIcon fontSize="small" />}
+        </NavAvatar>
+        <NavLabel>Profile</NavLabel>
       </NavButton>
-      <NavButton
+      <NarrowOnlyNavButton
         active={activePage === 'notifications'}
         onClick={handleNotificationsClick}
         disabled={!auth?.name}
@@ -371,46 +436,35 @@ export function Sidebar({
           invisible={!hasUnread}
           sx={{
             '& .MuiBadge-dot': {
-              backgroundColor: '#1d9bf0',
+              backgroundColor: 'primary.main',
               boxShadow: '0 0 0 2px rgba(0, 0, 0, 0.1)',
             },
           }}
         >
           <NotificationsIcon
             sx={{
-              color: hasUnread ? '#1d9bf0' : 'inherit',
+              color: hasUnread ? 'primary.main' : 'inherit',
               transition: 'color 0.2s ease',
             }}
           />
         </Badge>
         <NavLabel>Notifications</NavLabel>
-      </NavButton>
-      {/* <NavButton active={activePage === 'messages'} onClick={() => onNavigate('messages')}>
-        <MailIcon />
-        <NavLabel>Messages</NavLabel>
-      </NavButton> */}
-      {/* <NavButton active={activePage === 'bookmarks'} onClick={() => onNavigate('bookmarks')}>
-        <BookmarkIcon />
-        <NavLabel>Bookmarks</NavLabel>
-      </NavButton> */}
+      </NarrowOnlyNavButton>
       <NavButton
-        active={activePage === 'profile'}
-        onClick={handleProfileClick}
+        active={activePage === 'bookmarks'}
+        onClick={() => onNavigate('bookmarks')}
         disabled={!auth?.name}
       >
-        <PersonIcon />
-        <NavLabel>Profile</NavLabel>
+        <BookmarkIcon />
+        <NavLabel>Bookmarks</NavLabel>
       </NavButton>
-      {!isPublicNode && (
-        <NavButton
-          active={activePage === 'blocked'}
-          onClick={() => onNavigate('blocked')}
-          disabled={!auth?.name}
-        >
-          <BlockIcon />
-          <NavLabel>Blocked Users</NavLabel>
-        </NavButton>
-      )}
+      <NavButton
+        active={activePage === 'settings'}
+        onClick={() => onNavigate('settings')}
+      >
+        <SettingsIcon />
+        <NavLabel>Settings</NavLabel>
+      </NavButton>
       {!DISABLE_SUBSCRIPTIONS && (
         <NavButton
           active={activePage === 'groups'}
@@ -421,15 +475,18 @@ export function Sidebar({
           <NavLabel>Subscriptions</NavLabel>
         </NavButton>
       )}
-      {/* <NavButton onClick={() => onNavigate('more')}>
-        <MoreHorizIcon />
-        <NavLabel>More</NavLabel>
-      </NavButton> */}
 
       <TweetButton onClick={handleTweetClick} disabled={!auth?.name}>
         <TweetButtonText>Post</TweetButtonText>
         <TweetButtonIcon>+</TweetButtonIcon>
       </TweetButton>
+      <NavButton
+        active={activePage === 'search'}
+        onClick={() => onNavigate('search')}
+      >
+        <SearchIcon />
+        <NavLabel>Search</NavLabel>
+      </NavButton>
 
       {showEnableNotifications && (
         <EnableNotificationsCard onClick={handleEnableHubNotifications}>
@@ -456,12 +513,118 @@ export function Sidebar({
 
 export function RightSidebar({
   onTrendClick = () => {},
+  onNavigate = () => {},
+  onUserClick,
+  onPostClick,
+  activePage,
 }: {
   onTrendClick?: (trend: string) => void;
+  onNavigate?: (page: string) => void;
+  onUserClick?: (userName: string) => void;
+  onPostClick?: (postId: string, postName: string) => void;
+  activePage?: string;
 }) {
+  const { auth } = useGlobal();
+  const trendingEnabled = useAtomValue(trendingEnabledAtom);
+  const hasUnread = useAtomValue(hasUnreadNotificationsAtom);
+  const setHasUnread = useSetAtom(hasUnreadNotificationsAtom);
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const usesPreview = !trendingEnabled;
+
+  useEffect(() => {
+    if (!usesPreview) setPreviewOpen(false);
+  }, [usesPreview]);
+
+  useEffect(() => {
+    if (!previewOpen) return;
+
+    const onPointerDown = (event: MouseEvent) => {
+      if (!panelRef.current?.contains(event.target as Node)) {
+        setPreviewOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setPreviewOpen(false);
+    };
+
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [previewOpen]);
+
+  const markNotificationsViewed = () => {
+    if (!auth?.name) return;
+    setLastViewedNotificationsTimestamp(auth.name);
+    setHasUnread(false);
+  };
+
+  const openFullNotifications = () => {
+    markNotificationsViewed();
+    setPreviewOpen(false);
+    onNavigate('notifications');
+  };
+
+  const handleNotificationsClick = () => {
+    if (!auth?.name) return;
+    markNotificationsViewed();
+    if (usesPreview) {
+      setPreviewOpen((open) => !open);
+      return;
+    }
+    onNavigate('notifications');
+  };
+
   return (
     <SidebarContainer>
-      <WhatsHappening onTrendClick={onTrendClick} />
+      <NotificationsPanel ref={panelRef}>
+        <NotificationsCard
+          type="button"
+          $active={activePage === 'notifications'}
+          $open={previewOpen}
+          disabled={!auth?.name}
+          onClick={handleNotificationsClick}
+          aria-label="Notifications"
+          aria-expanded={usesPreview ? previewOpen : undefined}
+          aria-haspopup={usesPreview ? true : undefined}
+        >
+          <Typography fontWeight={700} sx={{ fontSize: 20, lineHeight: 1.2 }}>
+            Notifications
+          </Typography>
+          <NotificationsCardMeta>
+            <Badge
+              color="primary"
+              variant="dot"
+              invisible={!hasUnread}
+              sx={{
+                '& .MuiBadge-dot': {
+                  backgroundColor: 'primary.main',
+                  boxShadow: '0 0 0 2px rgba(0, 0, 0, 0.1)',
+                },
+              }}
+            >
+              <NotificationsIcon
+                sx={{
+                  color: hasUnread ? 'primary.main' : 'inherit',
+                }}
+              />
+            </Badge>
+            {usesPreview ? <PreviewChevron $open={previewOpen} /> : null}
+          </NotificationsCardMeta>
+        </NotificationsCard>
+        {usesPreview && previewOpen ? (
+          <NotificationsPreview
+            onSeeAll={openFullNotifications}
+            onUserClick={onUserClick}
+            onPostClick={onPostClick}
+            onItemOpen={() => setPreviewOpen(false)}
+          />
+        ) : null}
+      </NotificationsPanel>
+      {trendingEnabled ? <WhatsHappening onTrendClick={onTrendClick} /> : null}
 
       {/* <WhoToFollowContainer>
         <WhoToFollowHeader>Who to follow</WhoToFollowHeader>
@@ -479,7 +642,7 @@ export function RightSidebar({
                     {user.name}
                   </Typography>
                   {user.verified && (
-                    <VerifiedIcon sx={{ fontSize: '18px', color: '#1d9bf0' }} />
+                    <VerifiedIcon sx={{ fontSize: '18px', color: 'primary.main' }} />
                   )}
                 </UserNameRow>
                 <Typography

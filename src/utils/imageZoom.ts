@@ -1,0 +1,113 @@
+export const MIN_IMAGE_ZOOM = 1;
+export const MAX_IMAGE_ZOOM = 5;
+export const IMAGE_ZOOM_STEP = 0.5;
+export const DOUBLE_TAP_ZOOM = 2.6;
+
+export interface ImageView {
+  scale: number;
+  x: number;
+  y: number;
+}
+
+export function clampNumber(value: number, min: number, max: number) {
+  return Math.min(max, Math.max(min, value));
+}
+
+export function clampScale(
+  scale: number,
+  min = MIN_IMAGE_ZOOM,
+  max = MAX_IMAGE_ZOOM
+) {
+  return clampNumber(scale, min, max);
+}
+
+/** Soft overflow so pinch/wheel can pass the limit, then snap back. */
+export function rubberBand(
+  value: number,
+  min: number,
+  max: number,
+  constant = 0.22
+) {
+  if (value < min) return min - (min - value) * constant;
+  if (value > max) return max + (value - max) * constant;
+  return value;
+}
+
+export function zoomToward(
+  view: ImageView,
+  nextScale: number,
+  focal: { x: number; y: number },
+  origin: { x: number; y: number }
+): ImageView {
+  const scale = Math.max(0.01, nextScale);
+  const ratio = scale / view.scale;
+  return {
+    scale,
+    x: view.x * ratio + (focal.x - origin.x) * (1 - ratio),
+    y: view.y * ratio + (focal.y - origin.y) * (1 - ratio),
+  };
+}
+
+export function clampOffset(
+  view: ImageView,
+  stage: { width: number; height: number }
+): ImageView {
+  if (view.scale <= MIN_IMAGE_ZOOM + 0.001) {
+    return { scale: MIN_IMAGE_ZOOM, x: 0, y: 0 };
+  }
+  const maxX = Math.max(80, (stage.width * (view.scale - 1)) / 2);
+  const maxY = Math.max(80, (stage.height * (view.scale - 1)) / 2);
+  return {
+    scale: view.scale,
+    x: clampNumber(view.x, -maxX, maxX),
+    y: clampNumber(view.y, -maxY, maxY),
+  };
+}
+
+export function settleView(
+  view: ImageView,
+  stage: { width: number; height: number }
+): ImageView {
+  return clampOffset(
+    { ...view, scale: clampScale(view.scale) },
+    stage
+  );
+}
+
+export function wheelZoomFactor(deltaY: number, pinchGesture: boolean) {
+  // Laptop two-finger pinch arrives as wheel + ctrl/meta. Regular
+  // two-finger scroll is a larger pixel delta without those modifiers.
+  const sensitivity = pinchGesture ? 0.012 : 0.0024;
+  return Math.exp(-deltaY * sensitivity);
+}
+
+export function wheelZoomDelta(event: {
+  deltaX: number;
+  deltaY: number;
+  ctrlKey?: boolean;
+  metaKey?: boolean;
+}) {
+  const pinchGesture = Boolean(event.ctrlKey || event.metaKey);
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX)
+    ? event.deltaY
+    : event.deltaX;
+  return { factor: wheelZoomFactor(delta, pinchGesture), pinchGesture };
+}
+
+export function pointerDistance(
+  a: { x: number; y: number },
+  b: { x: number; y: number }
+) {
+  return Math.hypot(b.x - a.x, b.y - a.y);
+}
+
+export function pointerMidpoint(
+  a: { x: number; y: number },
+  b: { x: number; y: number }
+) {
+  return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+}
+
+export function imageTransform({ scale, x, y }: ImageView) {
+  return `translate3d(${x}px, ${y}px, 0) scale(${scale})`;
+}

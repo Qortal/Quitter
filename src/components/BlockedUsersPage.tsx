@@ -1,4 +1,5 @@
 import { styled } from '@mui/system';
+import { headerFill } from '../styles/theme/theme';
 import {
   Typography,
   IconButton,
@@ -20,6 +21,7 @@ import { userNamesAtom } from '../state/global/userNames';
 const PageContainer = styled('div')(({ theme }) => ({
   width: '100%',
   maxWidth: '600px',
+  margin: '0 auto',
   minHeight: '100vh',
   position: 'relative',
   // Expand when right sidebar is hidden
@@ -32,9 +34,7 @@ const PageHeader = styled('div')(({ theme }) => ({
   position: 'sticky',
   top: 0,
   background:
-    theme.palette.mode === 'dark'
-      ? 'rgba(21, 32, 43, 0.85)'
-      : 'rgba(255, 255, 255, 0.85)',
+    headerFill(theme),
   backdropFilter: 'blur(20px) saturate(180%)',
   WebkitBackdropFilter: 'blur(20px) saturate(180%)',
   borderBottom: `1px solid ${theme.palette.divider}`,

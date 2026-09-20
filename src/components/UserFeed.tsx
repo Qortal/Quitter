@@ -1,4 +1,5 @@
 import { styled } from '@mui/system';
+import { headerFill } from '../styles/theme/theme';
 import {
   Typography,
   IconButton,
@@ -22,6 +23,8 @@ import {
 } from 'qapp-core';
 import { PostData } from './Post';
 import { PostWrapper } from './PostWrapper';
+import { QortalDisplayName } from './QortalDisplayName';
+import { HiddenUserNotice } from './HiddenUserNotice';
 import {
   DISABLE_SUBSCRIPTIONS,
   ENTITY_POST,
@@ -42,13 +45,20 @@ import { EditProfileModal } from './EditProfileModal';
 import EditIcon from '@mui/icons-material/Edit';
 import { useBlockedNames as useBlockedNamesQapp } from 'qapp-core';
 import { useBlockedNames } from '../hooks/useBlockedNames';
-import { useAtomValue } from 'jotai';
+import { useAtom, useAtomValue } from 'jotai';
 import { userNamesAtom } from '../state/global/userNames';
 import { isPublicNodeAtom } from '../state/global/system';
+import { hiddenUsersAtom } from '../state/global/settings';
+import { isHiddenUser, removeHiddenUser } from '../utils/contentFilters';
+import { usePinnedPost } from '../hooks/usePinnedPost';
+import { BioText } from './BioText';
+import { ProfileAvatarButton } from './ProfileAvatarButton';
+import { qortalAvatarUrl } from '../utils/mentionSearch';
 
 const PageContainer = styled('div')(({ theme }) => ({
   width: '100%',
   maxWidth: '650px',
+  margin: '0 auto',
   minHeight: '100vh',
   position: 'relative',
   // Expand when right sidebar is hidden
@@ -60,10 +70,7 @@ const PageContainer = styled('div')(({ theme }) => ({
 const PageHeader = styled('div')(({ theme }) => ({
   position: 'sticky',
   top: 0,
-  background:
-    theme.palette.mode === 'dark'
-      ? 'rgba(21, 32, 43, 0.85)'
-      : 'rgba(255, 255, 255, 0.85)',
+  background: headerFill(theme),
   backdropFilter: 'blur(20px) saturate(180%)',
   WebkitBackdropFilter: 'blur(20px) saturate(180%)',
   borderBottom: `1px solid ${theme.palette.divider}`,
@@ -195,15 +202,13 @@ const TabsContainer = styled('div')(({ theme }) => ({
   borderBottom: `1px solid ${theme.palette.divider}`,
   position: 'sticky',
   top: 69,
-  background:
-    theme.palette.mode === 'dark'
-      ? 'rgba(21, 32, 43, 0.85)'
-      : 'rgba(255, 255, 255, 0.85)',
+  background: headerFill(theme),
   backdropFilter: 'blur(20px) saturate(180%)',
   WebkitBackdropFilter: 'blur(20px) saturate(180%)',
   zIndex: 9,
   // Mobile adjustments - make scrollable
   [theme.breakpoints.down('sm')]: {
+    top: 57,
     overflowX: 'auto',
     overflowY: 'hidden',
     scrollbarWidth: 'none', // Firefox
@@ -259,6 +264,10 @@ const UserAvatar = styled(Avatar)(({ theme }) => ({
   height: 80,
   border: `3px solid ${theme.palette.primary.main}`,
   flexShrink: 0,
+  transition: 'transform 0.2s ease',
+  'button:hover &': {
+    transform: 'scale(1.04)',
+  },
   // Mobile adjustments
   [theme.breakpoints.down('sm')]: {
     width: 64,
@@ -296,6 +305,22 @@ const ErrorIcon = styled('div')(({ theme }) => ({
   marginBottom: theme.spacing(2),
 }));
 
+const HiddenVisitBanner = styled('div')(({ theme }) => ({
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'space-between',
+  flexWrap: 'wrap',
+  gap: theme.spacing(1.5),
+  margin: theme.spacing(2),
+  padding: theme.spacing(1.5, 2),
+  borderRadius: theme.spacing(1.5),
+  border: `1px solid ${theme.palette.divider}`,
+  backgroundColor:
+    theme.palette.mode === 'dark'
+      ? 'rgba(29, 155, 240, 0.08)'
+      : 'rgba(29, 155, 240, 0.06)',
+}));
+
 interface UserFeedProps {
   userName: string;
   onBack?: () => void;
@@ -305,7 +330,7 @@ interface UserFeedProps {
   onShare?: (postId: string, postName: string) => void;
   onEdit?: (postId: string, post: PostData) => void;
   onDelete?: (post: PostData) => void;
-  onPin?: (postId: string) => void;
+  onPin?: (postId: string, postName: string) => void;
   onPostClick?: (postId: string, postName: string) => void;
   onUserClick?: (userName: string) => void;
   onHashtagClick?: (hashtag: string) => void;
@@ -327,7 +352,6 @@ export function UserFeed({
   onPostClick = () => {},
   onUserClick,
   onHashtagClick,
-  pinnedPostIds = new Set(),
   onFollow,
   onUnfollow,
 }: UserFeedProps) {
@@ -351,7 +375,12 @@ export function UserFeed({
   const { addToBlockedList, removeFromBlockedList } = useBlockedNamesQapp();
   const userNames = useAtomValue(userNamesAtom);
   const isPublicNode = useAtomValue(isPublicNodeAtom);
+  const [hiddenUsers, setHiddenUsers] = useAtom(hiddenUsersAtom);
+  const [viewHiddenFeed, setViewHiddenFeed] = useState(false);
   const isBlocked = blockedNames.has(userName);
+  const isHidden = isHiddenUser(userName, hiddenUsers);
+  const showHiddenNotice = isHidden && !viewHiddenFeed && !isBlocked;
+  const showHiddenFeedThisVisit = isHidden && viewHiddenFeed && !isBlocked;
 
   // Check if the user is trying to view their own name
   const isOwnName = userNames.includes(userName);
@@ -362,10 +391,17 @@ export function UserFeed({
   const { followingCount } = useFollowingList(userName);
 
   // Fetch user profile for bio (only if not blocked)
+  useEffect(() => {
+    setViewHiddenFeed(false);
+  }, [userName]);
+
   const { profile, refetch: refetchProfile } = useFetchProfile(
-    isBlocked ? undefined : userName,
-    { fetchOnMount: !isBlocked }
+    isBlocked || showHiddenNotice ? undefined : userName,
+    { fetchOnMount: !isBlocked && !showHiddenNotice }
   );
+  const { pin: pinnedRef, post: pinnedPost, isLoading: isLoadingPinned } =
+    usePinnedPost(isBlocked || showHiddenNotice ? undefined : userName);
+  const pinnedPostId = pinnedRef?.postIdentifier;
 
   // Check if viewing own profile
   const isOwnProfile = auth?.name === userName;
@@ -530,9 +566,14 @@ export function UserFeed({
 
   const renderPost = useCallback(
     (item: { qortalMetadata: QortalMetadata; data: any }, _index: number) => {
+      if (pinnedPostId && item.qortalMetadata.identifier === pinnedPostId) {
+        return null;
+      }
+
       return (
         <PostWrapper
           post={item}
+          ignoreHiddenUserFilter={showHiddenFeedThisVisit}
           onLike={onLike}
           onRetweet={onRetweet}
           onReply={onReply}
@@ -543,7 +584,9 @@ export function UserFeed({
           onClick={onPostClick}
           onUserClick={onUserClick}
           onHashtagClick={onHashtagClick}
-          isPinned={pinnedPostIds.has(item.qortalMetadata.identifier)}
+          onFollow={onFollow}
+          onUnfollow={onUnfollow}
+          isPinned={false}
         />
       );
     },
@@ -557,7 +600,11 @@ export function UserFeed({
       onPin,
       onPostClick,
       onUserClick,
-      pinnedPostIds,
+      onHashtagClick,
+      onFollow,
+      onUnfollow,
+      pinnedPostId,
+      showHiddenFeedThisVisit,
     ]
   );
 
@@ -571,7 +618,7 @@ export function UserFeed({
           </BackButton>
           <div>
             <Typography variant="h6" fontWeight={700}>
-              {userName}
+              <QortalDisplayName name={userName} />
             </Typography>
             <Typography variant="caption" color="text.secondary">
               Loading...
@@ -595,7 +642,7 @@ export function UserFeed({
           </BackButton>
           <div>
             <Typography variant="h6" fontWeight={700}>
-              {userName}
+              <QortalDisplayName name={userName} />
             </Typography>
             <Typography variant="caption" color="text.secondary">
               Profile
@@ -619,6 +666,19 @@ export function UserFeed({
     );
   }
 
+  if (showHiddenNotice) {
+    return (
+      <HiddenUserNotice
+        userName={userName}
+        onBack={onBack}
+        onUnhide={() =>
+          setHiddenUsers(removeHiddenUser(hiddenUsers, userName))
+        }
+        onViewFeed={() => setViewHiddenFeed(true)}
+      />
+    );
+  }
+
   // Show blocked message if user is blocked
   if (isBlocked) {
     return (
@@ -629,7 +689,7 @@ export function UserFeed({
           </BackButton>
           <div>
             <Typography variant="h6" fontWeight={700}>
-              {userName}
+              <QortalDisplayName name={userName} />
             </Typography>
             <Typography variant="caption" color="text.secondary">
               Profile
@@ -669,7 +729,7 @@ export function UserFeed({
         </BackButton>
         <div>
           <Typography variant="h6" fontWeight={700}>
-            {userName}
+            <QortalDisplayName name={userName} />
           </Typography>
           <Typography variant="caption" color="text.secondary">
             {activeTab === 'posts' ? 'Posts' : 'Replies'}
@@ -677,14 +737,34 @@ export function UserFeed({
         </div>
       </PageHeader>
 
+      {showHiddenFeedThisVisit ? (
+        <HiddenVisitBanner>
+          <Typography variant="body2" color="text.secondary">
+            Viewing this hidden account for this visit. Their posts stay off
+            Home.
+          </Typography>
+          <Button
+            size="small"
+            variant="outlined"
+            onClick={() =>
+              setHiddenUsers(removeHiddenUser(hiddenUsers, userName))
+            }
+          >
+            Unhide
+          </Button>
+        </HiddenVisitBanner>
+      ) : null}
+
       <UserInfo>
         <UserInfoContent>
-          <UserAvatar
-            src={`/arbitrary/THUMBNAIL/${userName}/qortal_avatar?async=true`}
-            alt={`${userName} avatar`}
-          >
-            {userName[0]}
-          </UserAvatar>
+          <ProfileAvatarButton name={userName}>
+            <UserAvatar
+              src={qortalAvatarUrl(userName)}
+              alt={`${userName} avatar`}
+            >
+              {userName[0]}
+            </UserAvatar>
+          </ProfileAvatarButton>
           <div style={{ flex: 1, minWidth: 0 }}>
             <Typography 
               variant="h5" 
@@ -693,7 +773,7 @@ export function UserFeed({
                 fontSize: { xs: '1.25rem', sm: '1.5rem' }
               }}
             >
-              {userName}
+              <QortalDisplayName name={userName} />
             </Typography>
             <Typography 
               variant="body2" 
@@ -702,7 +782,7 @@ export function UserFeed({
                 fontSize: { xs: '0.875rem', sm: '0.875rem' }
               }}
             >
-              @{userName}
+              <QortalDisplayName name={userName} prefix="@" />
             </Typography>
             <Typography
               variant="caption"
@@ -722,23 +802,29 @@ export function UserFeed({
                 sx={{ 
                   mt: 1.5, 
                   wordBreak: 'break-word',
+                  whiteSpace: 'pre-wrap',
                   fontSize: { xs: '0.875rem', sm: '0.875rem' },
                   lineHeight: 1.5
                 }}
               >
-                {profile.bio}
+                <BioText text={profile.bio} />
               </Typography>
             )}
           </div>
         </UserInfoContent>
         {isOwnProfile ? (
-          <FollowButton
-            variant="outlined"
+          <IconButton
             onClick={() => setIsEditProfileOpen(true)}
-            startIcon={<EditIcon />}
+            aria-label="Edit Profile"
+            size="small"
+            sx={{
+              border: 1,
+              borderColor: 'divider',
+              alignSelf: 'flex-start',
+            }}
           >
-            Edit Profile
-          </FollowButton>
+            <EditIcon fontSize="small" />
+          </IconButton>
         ) : (
           <ButtonContainer>
             <FollowButton
@@ -817,6 +903,29 @@ export function UserFeed({
 
       <PostsContainer>
         {activeTab === 'posts' && (
+          <>
+            {isLoadingPinned && !pinnedPost ? <LoaderItem /> : null}
+            {pinnedPost ? (
+              <div style={{ marginBottom: 20 }}>
+                <PostWrapper
+                  post={pinnedPost}
+                  ignoreHiddenUserFilter={showHiddenFeedThisVisit}
+                  onLike={onLike}
+                  onRetweet={onRetweet}
+                  onReply={onReply}
+                  onShare={onShare}
+                  onEdit={onEdit}
+                  onDelete={onDelete}
+                  onPin={onPin}
+                  onClick={onPostClick}
+                  onUserClick={onUserClick}
+                  onHashtagClick={onHashtagClick}
+                  onFollow={onFollow}
+                  onUnfollow={onUnfollow}
+                  isPinned={true}
+                />
+              </div>
+            ) : null}
           <ResourceListDisplay
             styles={{
               gap: 20,
@@ -835,6 +944,7 @@ export function UserFeed({
             listItem={renderPost}
             loaderItem={loaderItem}
           />
+          </>
         )}
 
         {activeTab === 'replies' && (

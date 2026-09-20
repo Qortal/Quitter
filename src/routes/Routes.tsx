@@ -1,30 +1,11 @@
-import { lazy, Suspense } from 'react';
 import { createBrowserRouter, RouterProvider } from 'react-router-dom';
-import { CircularProgress, Box } from '@mui/material';
 import { AppWrapper } from '../AppWrapper';
+import App from '../App';
+import { resolveQdnBase } from '../utils/hubLocation';
 
-// Lazy load the main App component
-const App = lazy(() => import('../App'));
+const baseUrl = resolveQdnBase();
 
-// Loading fallback component
-const LoadingFallback = () => (
-  <Box
-    sx={{
-      display: 'flex',
-      justifyContent: 'center',
-      alignItems: 'center',
-      minHeight: '100vh',
-    }}
-  >
-    <CircularProgress size={48} />
-  </Box>
-);
-
-interface CustomWindow extends Window {
-  _qdnBase: string;
-}
-const customWindow = window as unknown as CustomWindow;
-const baseUrl = customWindow?._qdnBase || '';
+const appRoute = { element: <App /> };
 
 export function Routes() {
   const router = createBrowserRouter(
@@ -35,99 +16,59 @@ export function Routes() {
         children: [
           {
             index: true,
-            element: (
-              <Suspense fallback={<LoadingFallback />}>
-                <App />
-              </Suspense>
-            ),
+            ...appRoute,
           },
           {
             path: 'post/:name/:postId',
-            element: (
-              <Suspense fallback={<LoadingFallback />}>
-                <App />
-              </Suspense>
-            ),
+            ...appRoute,
           },
           {
             path: 'user/:userName',
-            element: (
-              <Suspense fallback={<LoadingFallback />}>
-                <App />
-              </Suspense>
-            ),
+            ...appRoute,
           },
           {
             path: 'user/:userName/replies',
-            element: (
-              <Suspense fallback={<LoadingFallback />}>
-                <App />
-              </Suspense>
-            ),
+            ...appRoute,
           },
           {
             path: 'user/:userName/followers',
-            element: (
-              <Suspense fallback={<LoadingFallback />}>
-                <App />
-              </Suspense>
-            ),
+            ...appRoute,
           },
           {
             path: 'user/:userName/following',
-            element: (
-              <Suspense fallback={<LoadingFallback />}>
-                <App />
-              </Suspense>
-            ),
+            ...appRoute,
           },
           {
             path: 'user/:userName/group-posts',
-            element: (
-              <Suspense fallback={<LoadingFallback />}>
-                <App />
-              </Suspense>
-            ),
+            ...appRoute,
           },
           {
             path: 'search/users',
-            element: (
-              <Suspense fallback={<LoadingFallback />}>
-                <App />
-              </Suspense>
-            ),
+            ...appRoute,
           },
           {
             path: 'search/hashtags',
-            element: (
-              <Suspense fallback={<LoadingFallback />}>
-                <App />
-              </Suspense>
-            ),
+            ...appRoute,
           },
           {
             path: 'notifications',
-            element: (
-              <Suspense fallback={<LoadingFallback />}>
-                <App />
-              </Suspense>
-            ),
+            ...appRoute,
+          },
+          {
+            path: 'bookmarks',
+            ...appRoute,
+          },
+          {
+            path: 'settings',
+            ...appRoute,
           },
           {
             path: 'blocked',
-            element: (
-              <Suspense fallback={<LoadingFallback />}>
-                <App />
-              </Suspense>
-            ),
+            ...appRoute,
           },
           {
             path: 'groups',
-            element: (
-              <Suspense fallback={<LoadingFallback />}>
-                <App />
-              </Suspense>
-            ),
+            ...appRoute,
           },
         ],
       },

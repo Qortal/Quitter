@@ -1,0 +1,85 @@
+import { useEffect, useState } from 'react';
+import { useGlobal } from 'qapp-core';
+import { ENTITY_REPOST } from '../constants/qdn';
+import { collectReactionUsers, type ReactionUser } from './reactionUsers';
+import {
+  cachedSearchPrefix,
+  searchQdnResources,
+} from '../utils/qdnResourceSearch';
+
+export interface UseRepostsResult {
+  count: number;
+  users: ReactionUser[];
+  isLoading: boolean;
+}
+
+export function useReposts(
+  postId: string,
+  originalAuthor: string,
+  shouldFetch: boolean = true
+): UseRepostsResult {
+  const [users, setUsers] = useState<ReactionUser[]>([]);
+  const [hasFetched, setHasFetched] = useState(false);
+  const { identifierOperations, lists } = useGlobal();
+
+  useEffect(() => {
+    setHasFetched(false);
+    setUsers([]);
+  }, [postId, originalAuthor]);
+
+  useEffect(() => {
+    if (!shouldFetch || hasFetched) return;
+
+    let isMounted = true;
+
+    const fetchReposts = async () => {
+      try {
+        if (!postId || !originalAuthor) return;
+
+        const repostIdentifier = await cachedSearchPrefix(
+          identifierOperations,
+          ENTITY_REPOST,
+          postId
+        );
+
+        const response = await searchQdnResources(lists, {
+          service: 'DOCUMENT',
+          identifier: repostIdentifier,
+          prefix: true,
+        });
+
+        if (isMounted && Array.isArray(response)) {
+          setUsers(
+            collectReactionUsers(response, { excludeName: originalAuthor })
+          );
+          setHasFetched(true);
+        }
+      } catch (error) {
+        console.error('Error fetching reposts:', error);
+        if (isMounted) {
+          setUsers([]);
+          setHasFetched(true);
+        }
+      }
+    };
+
+    void fetchReposts();
+
+    return () => {
+      isMounted = false;
+    };
+  }, [
+    postId,
+    originalAuthor,
+    shouldFetch,
+    hasFetched,
+    identifierOperations,
+    lists,
+  ]);
+
+  return {
+    count: users.length,
+    users,
+    isLoading: Boolean(shouldFetch && !hasFetched),
+  };
+}

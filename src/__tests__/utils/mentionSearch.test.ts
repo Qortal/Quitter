@@ -1,0 +1,165 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import {
+  NAME_CANCEL_MARK,
+  extractMentionQuery,
+  fetchMentionNameSuggestions,
+  matchingFollowedNames,
+  nameHasCancelMark,
+  parseNameSearchResults,
+  qortalAvatarUrl,
+  qortalAvatarViewerSources,
+  rankMentionSuggestions,
+  splitNameHighlight,
+} from '../../utils/mentionSearch';
+
+const qortalRequestMock = vi.fn();
+(global as any).qortalRequest = qortalRequestMock;
+
+describe('extractMentionQuery', () => {
+  it('reads a simple @name at the start or after a space', () => {
+    expect(extractMentionQuery('@Qortal')).toBe('Qortal');
+    expect(extractMentionQuery('hello @Qortal')).toBe('Qortal');
+  });
+
+  it('keeps typing a spaced name like Qortal Justin', () => {
+    expect(extractMentionQuery('@Qortal Justin')).toBe('Qortal Justin');
+    expect(extractMentionQuery('hi @Qortal J')).toBe('Qortal J');
+  });
+
+  it('stays open after a single trailing space', () => {
+    expect(extractMentionQuery('@Qortal ')).toBe('Qortal ');
+  });
+
+  it('closes after two spaces or when the mention is already wrapped', () => {
+    expect(extractMentionQuery('@Qortal Justin  ')).toBeNull();
+    expect(extractMentionQuery('thanks @{Qortal Justin}')).toBeNull();
+  });
+
+  it('returns an empty query for a bare @', () => {
+    expect(extractMentionQuery('@')).toBe('');
+    expect(extractMentionQuery('say @')).toBe('');
+  });
+
+  it('does not treat email-style text as a mention', () => {
+    expect(extractMentionQuery('user@Qortal')).toBeNull();
+  });
+});
+
+describe('parseNameSearchResults', () => {
+  it('accepts objects and plain strings', () => {
+    expect(
+      parseNameSearchResults([{ name: 'Qortal' }, 'Qortal Justin', { name: '' }])
+    ).toEqual(['Qortal', 'Qortal Justin']);
+  });
+
+  it('returns an empty list for a non-array response', () => {
+    expect(parseNameSearchResults(null)).toEqual([]);
+  });
+});
+
+describe('rankMentionSuggestions', () => {
+  const names = [
+    'AlphaQortal',
+    'Qortal',
+    'QortalHub',
+    'Qortal Justin',
+    'Other',
+  ];
+
+  it('surfaces spaced names that start with the query instead of dropping them', () => {
+    expect(rankMentionSuggestions(names, 'Qortal')).toEqual([
+      'Qortal',
+      'QortalHub',
+      'Qortal Justin',
+      'AlphaQortal',
+    ]);
+  });
+
+  it('boosts followed names and exact matches', () => {
+    expect(
+      rankMentionSuggestions(names, 'Qortal', ['Qortal Justin'])
+    ).toEqual(['Qortal', 'Qortal Justin', 'QortalHub', 'AlphaQortal']);
+  });
+
+  it('filters followed names by query', () => {
+    expect(matchingFollowedNames(['Qortal Justin', 'bob'], 'qortal')).toEqual([
+      'Qortal Justin',
+    ]);
+  });
+});
+
+describe('splitNameHighlight and avatar url', () => {
+  it('highlights the matching part of a spaced name', () => {
+    expect(splitNameHighlight('Qortal Justin', 'Qortal')).toEqual([
+      { text: 'Qortal', match: true },
+      { text: ' Justin', match: false },
+    ]);
+  });
+
+  it('encodes spaces in avatar paths', () => {
+    expect(qortalAvatarUrl('Qortal Justin')).toBe(
+      '/arbitrary/THUMBNAIL/Qortal%20Justin/qortal_avatar?async=true'
+    );
+    expect(qortalAvatarUrl('Qortal Justin', 'IMAGE')).toBe(
+      '/arbitrary/IMAGE/Qortal%20Justin/qortal_avatar?async=true'
+    );
+    expect(qortalAvatarUrl('Qortal Justin', 'THUMBNAIL', { async: false })).toBe(
+      '/arbitrary/THUMBNAIL/Qortal%20Justin/qortal_avatar'
+    );
+    expect(qortalAvatarViewerSources('alice')[0]).toBe(qortalAvatarUrl('alice'));
+  });
+
+  it('detects the Braille blank cancel mark in a name', () => {
+    expect(nameHasCancelMark(`Qortal${NAME_CANCEL_MARK}Justin`)).toBe(true);
+    expect(nameHasCancelMark('Qortal Justin')).toBe(false);
+  });
+});
+
+describe('fetchMentionNameSuggestions', () => {
+  beforeEach(() => {
+    qortalRequestMock.mockReset();
+  });
+
+  it('merges prefix and contains searches so names like Qortal Justin stay visible', async () => {
+    qortalRequestMock.mockImplementation(async (request: { prefix?: boolean }) => {
+      if (request.prefix) {
+        return [
+          { name: 'Qortal' },
+          { name: 'QortalDemo' },
+          { name: 'QortalHub' },
+        ];
+      }
+      return [
+        { name: 'Qortal Justin' },
+        { name: 'AlphaQortal' },
+      ];
+    });
+
+    const names = await fetchMentionNameSuggestions('Qortal', []);
+
+    expect(qortalRequestMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'SEARCH_NAMES',
+        query: 'Qortal',
+        prefix: false,
+        limit: 80,
+      })
+    );
+    expect(qortalRequestMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'SEARCH_NAMES',
+        query: 'Qortal',
+        prefix: true,
+        limit: 40,
+      })
+    );
+    expect(names).toContain('Qortal Justin');
+    expect(names[0]).toBe('Qortal');
+  });
+
+  it('returns followed names without calling the API for a bare @', async () => {
+    const names = await fetchMentionNameSuggestions('', ['alice', 'bob']);
+    expect(qortalRequestMock).not.toHaveBeenCalled();
+    expect(names).toEqual(['bob', 'alice']);
+  });
+});

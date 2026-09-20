@@ -1,55 +1,91 @@
 import {
-  Avatar,
   IconButton,
   Box,
   useTheme,
   CircularProgress,
-  Paper,
-  List,
-  ListItem,
-  ListItemButton,
-  ListItemText,
-  TextField,
   Select,
   MenuItem,
   FormControl,
 } from '@mui/material';
 import { styled } from '@mui/system';
+import { accentWash } from '../styles/theme/theme';
 import ImageIcon from '@mui/icons-material/Image';
 import VideoLibraryIcon from '@mui/icons-material/VideoLibrary';
+import GifBoxOutlinedIcon from '@mui/icons-material/GifBoxOutlined';
 import EmojiEmotionsIcon from '@mui/icons-material/EmojiEmotions';
 import CloseIcon from '@mui/icons-material/Close';
+import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
+import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import PublicIcon from '@mui/icons-material/Public';
 import LockIcon from '@mui/icons-material/Lock';
-import { useState, useRef, useEffect, useMemo, lazy, Suspense } from 'react';
+import { useState, useRef, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
-import { EmojiClickData, EmojiStyle, Theme } from 'emoji-picker-react';
-import { VideoMetadata as VideoMetadataType } from './VideoMetadataDialog';
+import EmojiPicker, { EmojiClickData, EmojiStyle, Theme } from 'emoji-picker-react';
+import {
+  VideoMetadataDialog,
+  VideoMetadata as VideoMetadataType,
+} from './VideoMetadataDialog';
 import { useVideoMetadata } from '../hooks/useVideoMetadata';
-import { MediaAttachment } from '../utils/postQdn';
+import { fetchPost, MediaAttachment } from '../utils/postQdn';
 import { useMediaInfo } from '../hooks/useMediaInfo';
-import { showError } from 'qapp-core';
+import { showError, showSuccess } from 'qapp-core';
 import { useAtomValue } from 'jotai';
 import { attachedGroupsAtom, ownedGroupsAtom } from '../state/global/profile';
 import { AttachedGroup } from '../utils/profileQdn';
 import { DISABLE_SUBSCRIPTIONS } from '../constants/qdn';
+import { MAX_POST_GIFS, MAX_POST_IMAGES } from '../constants/media';
+import { GifImage } from './GifImage';
+import { GifPicker } from './GifPicker';
+import {
+  createLibraryGifAttachment,
+  findLibraryGifEmbeds,
+  libraryGifKey,
+  type LibraryGif,
+} from '../utils/libraryGifs';
+import { moveItem } from '../utils/mediaOrder';
+import {
+  fetchPastedVideoMetadata,
+  findPastedVideoLink,
+  pastedVideoLabel,
+} from '../utils/embeddableVideoLinks';
+import { qTubeAttachmentKey, removeUrlFromText } from '../utils/qtubeLinks';
+import { followedUsersAtom } from '../state/global/follows';
+import { extractMentionQuery } from '../utils/mentionSearch';
+import {
+  elementToPlainText,
+  getPlainTextOffset,
+  htmlToPlainText,
+  insertPlainTextAtCursor,
+} from '../utils/contentEditableText';
+import { useMentionSearch } from '../hooks/useMentionSearch';
+import { MentionAutocomplete } from './MentionAutocomplete';
+import { QortalAvatar } from './QortalAvatar';
+import { GroupInviteEmbeds } from './GroupInviteEmbed';
+import { SubwireArticleEmbeds } from './SubwireArticleEmbed';
+import { PollComposer } from './PollComposer';
+import PollIcon from '@mui/icons-material/Poll';
+import {
+  createEmptyPollDraft,
+  draftFromPoll,
+  isValidPoll,
+  normalizePoll,
+  type PollDraftOption,
+  type PostPoll,
+} from '../utils/polls';
+import {
+  appendLinkIfMissing,
+  extraTextWithoutPostLinks,
+  findTorqPostLinks,
+  shouldPublishAsRepost,
+  type TorqPostLink,
+} from '../utils/quitterCompat';
+import {
+  previewFromQuotedPost,
+  QuotedPostCard,
+  type QuotedPostPreview,
+} from './QuotedPostEmbed';
 
-// Declare qortalRequest as a global function (provided by Qortal runtime)
-
-// Lazy load heavy components
-const EmojiPicker = lazy(() =>
-  import('emoji-picker-react').then((module) => ({
-    default: module.default,
-  }))
-);
-
-const VideoMetadataDialog = lazy(() =>
-  import('./VideoMetadataDialog').then((module) => ({
-    default: module.VideoMetadataDialog,
-  }))
-);
-
-const StyledAvatar = styled(Avatar)(({ theme }) => ({
+const StyledAvatar = styled(QortalAvatar)(({ theme }) => ({
   transition: 'transform 0.2s ease',
   boxShadow:
     theme.palette.mode === 'dark'
@@ -86,6 +122,8 @@ export interface PostContent {
   text: string;
   media: MediaAttachment[];
   groupId?: number; // Optional group ID for private posts
+  poll?: PostPoll | null;
+  quotedPost?: TorqPostLink | null;
 }
 
 const NewPostContainer = styled('div')(({ theme }) => ({
@@ -105,8 +143,8 @@ const NewPostContainer = styled('div')(({ theme }) => ({
     borderColor: theme.palette.primary.main,
     boxShadow:
       theme.palette.mode === 'dark'
-        ? `0 0 0 3px rgba(29, 155, 240, 0.2), 0 4px 12px rgba(0, 0, 0, 0.4)`
-        : `0 0 0 3px rgba(29, 155, 240, 0.15), 0 4px 12px rgba(0, 0, 0, 0.1)`,
+        ? `0 0 0 3px ${accentWash(theme, 0.2)}, 0 4px 12px rgba(0, 0, 0, 0.4)`
+        : `0 0 0 3px ${accentWash(theme, 0.15)}, 0 4px 12px rgba(0, 0, 0, 0.1)`,
     transform: 'translateY(-2px)',
   },
   // Mobile adjustments - change to column layout
@@ -162,6 +200,9 @@ const MediaActions = styled('div')(({ theme }) => ({
   // Mobile adjustments
   '@media (max-width: 1000px)': {
     gap: '4px',
+    '& button:hover': {
+      transform: 'none',
+    },
   },
 }));
 
@@ -242,30 +283,48 @@ const PostButton = styled('button')<{ disabled?: boolean }>(
     '&:active': {
       transform: disabled ? 'none' : 'translateY(0) scale(0.98)',
     },
+    '@media (max-width: 1000px)': {
+      padding: '8px 18px',
+      fontSize: '14px',
+    },
   })
 );
 
 const MediaPreviewContainer = styled('div')(({ theme }) => ({
-  display: 'flex',
+  display: 'grid',
+  gridTemplateColumns: 'repeat(auto-fill, minmax(120px, 1fr))',
   gap: theme.spacing(1),
-  flexWrap: 'wrap',
   marginTop: theme.spacing(1),
+  minWidth: 0,
+  width: '100%',
+  '@media (max-width: 1000px)': {
+    gridTemplateColumns: 'repeat(auto-fill, minmax(96px, 1fr))',
+  },
 }));
 
-const MediaPreviewItem = styled('div')(({ theme }) => ({
+const MediaPreviewItem = styled('div', {
+  shouldForwardProp: (prop) => prop !== '$dragging',
+})<{ $dragging?: boolean }>(({ theme, $dragging }) => ({
   position: 'relative',
   borderRadius: theme.spacing(2),
   overflow: 'hidden',
-  width: '200px',
-  height: '200px',
+  aspectRatio: '1',
+  width: '100%',
+  maxWidth: '160px',
+  minWidth: 0,
+  '@media (max-width: 1000px)': {
+    maxWidth: 'none',
+  },
   border: `2px solid ${theme.palette.divider}`,
   boxShadow:
     theme.palette.mode === 'dark'
       ? '0 4px 12px rgba(0, 0, 0, 0.3)'
       : '0 4px 12px rgba(0, 0, 0, 0.08)',
-  transition: 'transform 0.2s ease',
+  transition: 'transform 0.2s ease, opacity 0.2s ease',
+  cursor: 'grab',
+  opacity: $dragging ? 0.45 : 1,
   '&:hover': {
-    transform: 'scale(1.02)',
+    transform: $dragging ? 'none' : 'scale(1.02)',
     borderColor: theme.palette.primary.main,
   },
 }));
@@ -311,6 +370,30 @@ const RemoveMediaButton = styled(IconButton)(({ theme }) => ({
     transform: 'scale(1.1) rotate(90deg)',
   },
 }));
+
+const ReorderBar = styled('div')(({ theme }) => ({
+  position: 'absolute',
+  left: theme.spacing(0.5),
+  right: theme.spacing(0.5),
+  bottom: theme.spacing(0.5),
+  display: 'flex',
+  justifyContent: 'space-between',
+  pointerEvents: 'none',
+}));
+
+const ReorderButton = styled(IconButton)({
+  pointerEvents: 'auto',
+  backgroundColor: 'rgba(0, 0, 0, 0.75)',
+  color: '#fff',
+  padding: '4px',
+  '&:hover': {
+    backgroundColor: 'rgba(0, 0, 0, 0.9)',
+  },
+  '&.Mui-disabled': {
+    backgroundColor: 'rgba(0, 0, 0, 0.35)',
+    color: 'rgba(255, 255, 255, 0.4)',
+  },
+});
 
 const EmojiPickerContainer = styled('div')(({ theme }) => ({
   position: 'fixed',
@@ -362,6 +445,9 @@ const StyledContentEditable = styled('div')(({ theme }) => ({
   '&:focus:empty:before': {
     opacity: 0.4,
   },
+  '& > div + div': {
+    marginTop: '0.75em',
+  },
   '& .hashtag': {
     color: theme.palette.primary.main,
     fontWeight: 700,
@@ -384,21 +470,6 @@ const StyledContentEditable = styled('div')(({ theme }) => ({
   },
 }));
 
-const MentionPopover = styled(Paper)(({ theme }) => ({
-  position: 'absolute',
-  zIndex: 1000,
-  minWidth: '200px',
-  maxWidth: '300px',
-  boxShadow:
-    theme.palette.mode === 'dark'
-      ? '0 8px 32px rgba(0, 0, 0, 0.6)'
-      : '0 8px 32px rgba(0, 0, 0, 0.15)',
-  borderRadius: theme.spacing(1),
-  display: 'flex',
-  flexDirection: 'column',
-  maxHeight: '300px',
-}));
-
 interface NewPostInputProps {
   onPost?: (content: PostContent) => void | Promise<void>;
   placeholder?: string;
@@ -407,6 +478,7 @@ interface NewPostInputProps {
   isPublishing?: boolean;
   initialText?: string;
   initialMedia?: MediaAttachment[];
+  initialPoll?: PostPoll;
   isEditing?: boolean;
   editingPostGroupId?: number; // Group ID of the post being edited (for encrypted posts)
   replyingToGroupId?: number; // Group ID of the post being replied to (for encrypted replies)
@@ -430,6 +502,7 @@ export function NewPostInput({
   isPublishing = false,
   initialText = '',
   initialMedia = [],
+  initialPoll,
   isEditing = false,
   editingPostGroupId,
   replyingToGroupId,
@@ -440,9 +513,32 @@ export function NewPostInput({
   const { isHEVC } = useMediaInfo();
   const attachedGroups = useAtomValue(attachedGroupsAtom);
   const ownedGroups = useAtomValue(ownedGroupsAtom);
+  const followedUsers = useAtomValue(followedUsersAtom);
+  const followedNames = useMemo(
+    () => followedUsers.map((user) => user.userName).filter(Boolean),
+    [followedUsers]
+  );
+  const {
+    suggestions: mentionSuggestions,
+    isSearching: isMentionSearching,
+    search: searchMentionUsers,
+    reset: resetMentionSearch,
+  } = useMentionSearch(followedNames);
   const [text, setText] = useState(initialText);
   const [media, setMedia] = useState<MediaAttachment[]>(initialMedia);
+  const [dragIndex, setDragIndex] = useState<number | null>(null);
+  const [isAttachingQTube, setIsAttachingQTube] = useState(false);
+  const [quotedPost, setQuotedPost] = useState<TorqPostLink | null>(null);
+  const [quotedPreview, setQuotedPreview] = useState<QuotedPostPreview | null>(
+    null
+  );
+  const [isAttachingQuotedPost, setIsAttachingQuotedPost] = useState(false);
+  const [pollOptions, setPollOptions] = useState<PollDraftOption[] | null>(
+    initialPoll && isValidPoll(initialPoll) ? draftFromPoll(initialPoll) : null
+  );
+  const poll = pollOptions ? normalizePoll(pollOptions) : null;
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
+  const [showGifPicker, setShowGifPicker] = useState(false);
   // Set initial visibility based on replyingToGroupId (for encrypted replies) or editingPostGroupId (for editing)
   const [visibility, setVisibility] = useState<string>(
     DISABLE_SUBSCRIPTIONS
@@ -501,11 +597,16 @@ export function NewPostInput({
   const contentEditableRef = useRef<HTMLDivElement>(null);
   const emojiPickerRef = useRef<HTMLDivElement>(null);
   const mentionPopoverRef = useRef<HTMLDivElement>(null);
-  const mentionSearchTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(
-    null
-  );
-  const mentionSearchInputRef = useRef<HTMLInputElement>(null);
   const mentionPopoverPositionSetRef = useRef(false);
+  const isComposingRef = useRef(false);
+  const skipDomSyncRef = useRef(false);
+  const paragraphHandledRef = useRef(false);
+  const attachingQTubeRef = useRef(false);
+  const attachingQuotedRef = useRef(false);
+  const attachingGifRef = useRef(false);
+  const attachedQTubeKeysRef = useRef<Set<string>>(new Set());
+  const mediaRef = useRef(media);
+  mediaRef.current = media;
 
   // Mention autocomplete state
   const [showMentionPopover, setShowMentionPopover] = useState(false);
@@ -513,9 +614,7 @@ export function NewPostInput({
     top: 0,
     left: 0,
   });
-  const [mentionSuggestions, setMentionSuggestions] = useState<string[]>([]);
   const [selectedMentionIndex, setSelectedMentionIndex] = useState(0);
-  const [isMentionSearching, setIsMentionSearching] = useState(false);
   const [mentionSearchQuery, setMentionSearchQuery] = useState('');
 
   // Fetch metadata for existing videos
@@ -530,8 +629,18 @@ export function NewPostInput({
   // Initialize text, media, and visibility once when entering edit mode
   useEffect(() => {
     if (isEditing && !hasInitialized) {
+      skipDomSyncRef.current = true;
       setText(initialText);
+      if (contentEditableRef.current) {
+        contentEditableRef.current.innerHTML =
+          formatTextWithHashtags(initialText);
+      }
       setMedia(initialMedia);
+      setPollOptions(
+        initialPoll && isValidPoll(initialPoll)
+          ? draftFromPoll(initialPoll)
+          : null
+      );
       // Set visibility based on editingPostGroupId
       if (DISABLE_SUBSCRIPTIONS) {
         setVisibility('public');
@@ -551,6 +660,7 @@ export function NewPostInput({
     hasInitialized,
     initialText,
     initialMedia,
+    initialPoll,
     editingPostGroupId,
   ]);
 
@@ -586,6 +696,7 @@ export function NewPostInput({
         setShowMentionPopover(false);
         setMentionSearchQuery('');
         mentionPopoverPositionSetRef.current = false;
+        resetMentionSearch();
       }
     };
 
@@ -596,16 +707,7 @@ export function NewPostInput({
     return () => {
       document.removeEventListener('mousedown', handleClickOutside);
     };
-  }, [showMentionPopover]);
-
-  // Cleanup mention search timeout on unmount
-  useEffect(() => {
-    return () => {
-      if (mentionSearchTimeoutRef.current) {
-        clearTimeout(mentionSearchTimeoutRef.current);
-      }
-    };
-  }, []);
+  }, [showMentionPopover, resetMentionSearch]);
 
   // Handle focus on mobile - scroll input into view when keyboard appears
   useEffect(() => {
@@ -673,7 +775,10 @@ export function NewPostInput({
   }, []);
 
   const handlePost = async () => {
-    if (text.trim() || media.length > 0) {
+    const publishText = quotedPost
+      ? appendLinkIfMissing(text, quotedPost.url)
+      : text;
+    if (publishText.trim() || media.length > 0 || poll || quotedPost) {
       try {
         // Get groupId from visibility if it's not 'public'
         const selectedGroupId =
@@ -682,13 +787,22 @@ export function NewPostInput({
             : undefined;
 
         await onPost({
-          text,
+          text: publishText,
           media,
           groupId: selectedGroupId,
+          poll: poll || (isEditing ? null : undefined),
+          quotedPost: quotedPost || undefined,
         });
         // Clear the form only after successful post
+        skipDomSyncRef.current = true;
         setText('');
+        if (contentEditableRef.current) {
+          contentEditableRef.current.innerHTML = '';
+        }
         setMedia([]);
+        setPollOptions(null);
+        setQuotedPost(null);
+        setQuotedPreview(null);
         setVisibility('public'); // Reset to public
       } catch (error) {
         // Don't clear fields if there's an error
@@ -703,10 +817,10 @@ export function NewPostInput({
 
     // Count current images
     const currentImageCount = media.filter((m) => m.type === 'image').length;
-    const remainingSlots = 2 - currentImageCount;
+    const remainingSlots = MAX_POST_IMAGES - currentImageCount;
 
     if (remainingSlots <= 0) {
-      alert('Maximum 2 images allowed per post');
+      alert(`Maximum ${MAX_POST_IMAGES} images allowed per post`);
       if (imageInputRef.current) {
         imageInputRef.current.value = '';
       }
@@ -737,7 +851,7 @@ export function NewPostInput({
       );
     } else if (addedCount < files.length) {
       alert(
-        `Only ${remainingSlots} more image(s) can be added. Maximum is 2 images per post.`
+        `Only ${remainingSlots} more image(s) can be added. Maximum is ${MAX_POST_IMAGES} images per post.`
       );
     }
 
@@ -850,10 +964,73 @@ export function NewPostInput({
     }
 
     const newMedia = [...media];
-    URL.revokeObjectURL(newMedia[index].preview);
+    if (mediaItem.existingVideo) {
+      attachedQTubeKeysRef.current.delete(
+        qTubeAttachmentKey(mediaItem.existingVideo)
+      );
+    }
+    if (mediaItem.preview.startsWith('blob:')) {
+      URL.revokeObjectURL(newMedia[index].preview);
+    }
     newMedia.splice(index, 1);
     setMedia(newMedia);
   };
+
+  const gifCount = media.filter((item) => item.type === 'gif').length;
+
+  const handleSelectGif = (gif: LibraryGif) => {
+    const key = libraryGifKey(gif);
+    if (
+      media.some(
+        (item) =>
+          item.type === 'gif' &&
+          item.libraryGif &&
+          libraryGifKey(item.libraryGif) === key
+      )
+    ) {
+      setShowGifPicker(false);
+      return;
+    }
+    if (gifCount >= MAX_POST_GIFS) {
+      alert(`Maximum ${MAX_POST_GIFS} GIFs allowed per post`);
+      return;
+    }
+    setMedia((current) => [...current, createLibraryGifAttachment(gif)]);
+    setShowGifPicker(false);
+  };
+
+  const handleMoveMedia = (from: number, to: number) => {
+    setMedia((current) => moveItem(current, from, to));
+  };
+
+  const handleMediaDragStart = (
+    event: React.DragEvent<HTMLDivElement>,
+    index: number
+  ) => {
+    setDragIndex(index);
+    event.dataTransfer.effectAllowed = 'move';
+    event.dataTransfer.setData('text/plain', String(index));
+  };
+
+  const handleMediaDragOver = (event: React.DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'move';
+  };
+
+  const handleMediaDrop = (
+    event: React.DragEvent<HTMLDivElement>,
+    index: number
+  ) => {
+    event.preventDefault();
+    const from =
+      dragIndex ?? Number(event.dataTransfer.getData('text/plain'));
+    if (Number.isFinite(from)) {
+      handleMoveMedia(from, index);
+    }
+    setDragIndex(null);
+  };
+
+  const imageCount = media.filter((item) => item.type === 'image').length;
 
   // Format text with hashtag and mention styling
   const formatTextWithHashtags = (plainText: string): string => {
@@ -867,7 +1044,7 @@ export function NewPostInput({
     // Only match @ and # when preceded by whitespace or at start of text
     // Matches: #hashtag (with word boundary), @username, @{username with spaces}
     return escaped.replace(
-      /(^|[\s])(@\{[^}]+\}|@[a-zA-Z0-9_-]+|#\w+)/g,
+      /(^|[\s])(@\{[^}]+\}|@[a-zA-Z0-9_\u2800-]+|#\w+)/g,
       (match, prefix, tag) => {
         if (tag.startsWith('#')) {
           return `${prefix}<span class="hashtag">${tag}</span>`;
@@ -879,34 +1056,157 @@ export function NewPostInput({
     );
   };
 
-  // Extract plain text from HTML
-  const extractPlainText = (html: string): string => {
-    const div = document.createElement('div');
-    div.innerHTML = html;
-    return div.textContent || div.innerText || '';
-  };
+  useEffect(() => {
+    if (isComposingRef.current) return;
+    if (!text.includes('qortal://')) return;
+    if (attachingQTubeRef.current) return;
+    if (mediaRef.current.some((item) => item.type === 'video')) return;
 
-  // Calculate cursor position in plain text
-  const getCursorPosition = (element: HTMLElement, range: Range): number => {
-    let position = 0;
-    const walker = document.createTreeWalker(
-      element,
-      NodeFilter.SHOW_TEXT,
-      null
-    );
+    const found = findPastedVideoLink(text);
+    if (!found) return;
 
-    let node;
-    while ((node = walker.nextNode())) {
-      if (node === range.startContainer) {
-        position += range.startOffset;
-        return position;
+    const pendingKey =
+      found.source === 'qtube'
+        ? qTubeAttachmentKey(found.ref)
+        : `${found.ref.name}:${found.ref.identifier}`;
+    if (attachedQTubeKeysRef.current.has(pendingKey)) return;
+
+    const label = pastedVideoLabel(found.source);
+    attachingQTubeRef.current = true;
+    setIsAttachingQTube(true);
+
+    void (async () => {
+      try {
+        const metadataRef = await fetchPastedVideoMetadata(found);
+        if (!metadataRef) {
+          showError(`Could not find that ${label}`);
+          return;
+        }
+
+        if (mediaRef.current.some((item) => item.type === 'video')) {
+          return;
+        }
+
+        attachedQTubeKeysRef.current.add(qTubeAttachmentKey(metadataRef));
+        const placeholder = new File([''], 'embedded-video.mp4', {
+          type: 'video/mp4',
+        });
+        setMedia((current) => {
+          if (current.some((item) => item.type === 'video')) {
+            return current;
+          }
+          return [
+            ...current,
+            {
+              type: 'video',
+              file: placeholder,
+              preview: '',
+              existingVideo: metadataRef,
+              sourceUrl: found.url,
+            },
+          ];
+        });
+
+        const nextText = removeUrlFromText(text, found.url);
+        skipDomSyncRef.current = true;
+        setText(nextText);
+        if (contentEditableRef.current) {
+          contentEditableRef.current.innerHTML =
+            formatTextWithHashtags(nextText);
+          setCursorPosition(
+            contentEditableRef.current,
+            nextText.length
+          );
+        }
+        showSuccess(`${label} attached`);
+      } catch (error) {
+        console.error(`Failed to attach ${label}:`, error);
+        showError(`Could not attach that ${label}`);
+      } finally {
+        attachingQTubeRef.current = false;
+        setIsAttachingQTube(false);
       }
-      position += node.textContent?.length || 0;
-    }
+    })();
+  }, [text]);
 
-    // If not found, return the total length
-    return extractPlainText(element.innerHTML).length;
-  };
+  useEffect(() => {
+    if (isComposingRef.current) return;
+    if (!text.includes('qortal://')) return;
+    if (attachingQuotedRef.current) return;
+    if (quotedPost) return;
+
+    const found = findTorqPostLinks(text)[0];
+    if (!found) return;
+
+    attachingQuotedRef.current = true;
+    setIsAttachingQuotedPost(true);
+
+    void (async () => {
+      try {
+        const post = await fetchPost(found.name, found.identifier);
+        if (!post) {
+          showError('Could not find that post');
+          return;
+        }
+
+        setQuotedPost(found);
+        setQuotedPreview(previewFromQuotedPost(post));
+
+        const nextText = extraTextWithoutPostLinks(text);
+        skipDomSyncRef.current = true;
+        setText(nextText);
+        if (contentEditableRef.current) {
+          contentEditableRef.current.innerHTML =
+            formatTextWithHashtags(nextText);
+          setCursorPosition(contentEditableRef.current, nextText.length);
+        }
+        showSuccess('Post attached');
+      } catch (error) {
+        console.error('Failed to attach post:', error);
+        showError('Could not attach that post');
+      } finally {
+        attachingQuotedRef.current = false;
+        setIsAttachingQuotedPost(false);
+      }
+    })();
+  }, [quotedPost, text]);
+
+  useEffect(() => {
+    if (isComposingRef.current) return;
+    if (!text.includes('qortal://use-embed/IMAGE')) return;
+    if (attachingGifRef.current) return;
+
+    const remainingSlots = MAX_POST_GIFS - gifCount;
+    if (remainingSlots <= 0) return;
+
+    const already = new Set(
+      media
+        .filter((item) => item.type === 'gif' && item.libraryGif)
+        .map((item) => libraryGifKey(item.libraryGif!))
+    );
+    const found = findLibraryGifEmbeds(text).find(
+      (item) => !already.has(libraryGifKey(item.gif))
+    );
+    if (!found) return;
+
+    attachingGifRef.current = true;
+    setMedia((current) => [...current, createLibraryGifAttachment(found.gif)]);
+    const nextText = removeUrlFromText(text, found.url);
+    skipDomSyncRef.current = true;
+    setText(nextText);
+    if (contentEditableRef.current) {
+      contentEditableRef.current.innerHTML = formatTextWithHashtags(nextText);
+    }
+    attachingGifRef.current = false;
+  }, [gifCount, media, text]);
+
+  const extractPlainText = (source: HTMLElement | string): string =>
+    typeof source === 'string'
+      ? htmlToPlainText(source)
+      : elementToPlainText(source);
+
+  const getCursorPosition = (element: HTMLElement, range: Range): number =>
+    getPlainTextOffset(element, range);
 
   // Set cursor position in formatted HTML
   const setCursorPosition = (element: HTMLElement, position: number) => {
@@ -953,158 +1253,94 @@ export function NewPostInput({
     }
   };
 
-  // Function to search for users by name
-  const searchMentionUsers = (
-    searchTerm: string,
-    showLoader: boolean = true
-  ) => {
-    // Clear any existing search timeout
-    if (mentionSearchTimeoutRef.current) {
-      clearTimeout(mentionSearchTimeoutRef.current);
+  useEffect(() => {
+    setSelectedMentionIndex(0);
+  }, [mentionSuggestions]);
+
+  // Handle contentEditable input.
+  // Never rebuild innerHTML while the user is typing. Android WebView / Gboard
+  // keep a composing word and replace it on each prediction. If we rewrite the
+  // DOM, the IME cannot replace that word and concatenates instead
+  // ("notif" + "notificat" + "notification").
+  const handleContentEditableInput = () => {
+    if (!contentEditableRef.current) return;
+
+    const selection = window.getSelection();
+    const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
+    const rangeInEditor =
+      !!range &&
+      contentEditableRef.current.contains(range.commonAncestorContainer);
+
+    const cursorPosition =
+      rangeInEditor && range
+        ? getCursorPosition(contentEditableRef.current, range)
+        : extractPlainText(contentEditableRef.current).length;
+
+    const plainText = extractPlainText(contentEditableRef.current);
+    skipDomSyncRef.current = true;
+    setText(plainText);
+
+    const textBeforeCursor = plainText.substring(0, cursorPosition);
+    const mentionQuery = extractMentionQuery(textBeforeCursor);
+
+    if (mentionQuery !== null) {
+      if (!mentionPopoverPositionSetRef.current && range) {
+        const rect = range.getBoundingClientRect();
+        setMentionPopoverPosition({
+          top: rect.bottom + 8,
+          left: rect.left,
+        });
+        mentionPopoverPositionSetRef.current = true;
+      }
+
+      setShowMentionPopover(true);
+      setMentionSearchQuery(mentionQuery);
+      searchMentionUsers(mentionQuery);
+    } else if (mentionQuery === null) {
+      setShowMentionPopover(false);
+      setMentionSearchQuery('');
+      mentionPopoverPositionSetRef.current = false;
+      resetMentionSearch();
+    }
+  };
+
+  const applyHighlights = (restoreCursor = false) => {
+    const element = contentEditableRef.current;
+    if (!element || isComposingRef.current) return;
+
+    const plainText = extractPlainText(element);
+    const formatted = formatTextWithHashtags(plainText);
+    if (element.innerHTML === formatted) return;
+
+    let cursorPosition = plainText.length;
+    if (restoreCursor) {
+      const selection = window.getSelection();
+      const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
+      if (range && element.contains(range.commonAncestorContainer)) {
+        cursorPosition = getCursorPosition(element, range);
+      }
     }
 
-    if (!searchTerm) {
-      setMentionSuggestions([]);
-      setIsMentionSearching(false);
+    element.innerHTML = formatted;
+    if (restoreCursor) {
+      setCursorPosition(element, cursorPosition);
+    }
+  };
+
+  // Sync the editor only for external text changes (edit mode, mention insert).
+  // Never clobber a focused editor — IME text can be newer than React state.
+  useEffect(() => {
+    if (skipDomSyncRef.current) {
+      skipDomSyncRef.current = false;
       return;
     }
 
-    // Show loader immediately if requested
-    if (showLoader) {
-      setIsMentionSearching(true);
-    }
+    const element = contentEditableRef.current;
+    if (!element) return;
+    if (document.activeElement === element) return;
+    if (extractPlainText(element) === text) return;
 
-    // Use setTimeout for debouncing the actual API call
-    mentionSearchTimeoutRef.current = setTimeout(async () => {
-      try {
-        const response = await qortalRequest({
-          action: 'SEARCH_NAMES',
-          query: searchTerm,
-          limit: 10,
-          prefix: true,
-        });
-
-        const users: string[] = [];
-        if (response && Array.isArray(response)) {
-          response.forEach((nameData: any) => {
-            const name = nameData.name || nameData;
-            if (name) {
-              users.push(name);
-            }
-          });
-        }
-
-        setMentionSuggestions(users);
-        setSelectedMentionIndex(0);
-        setIsMentionSearching(false);
-      } catch (error) {
-        console.error('Error searching users:', error);
-        setIsMentionSearching(false);
-      }
-    }, 500); // 500ms debounce
-  };
-
-  // Handle contentEditable input
-  const handleContentEditableInput = () => {
-    if (contentEditableRef.current) {
-      const selection = window.getSelection();
-      const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
-
-      // Calculate cursor position in plain text BEFORE reformatting
-      const cursorPosition = range
-        ? getCursorPosition(contentEditableRef.current, range)
-        : extractPlainText(contentEditableRef.current.innerHTML).length;
-
-      const plainText = extractPlainText(contentEditableRef.current.innerHTML);
-      setText(plainText);
-
-      // Check for @ mention to show autocomplete
-      const textBeforeCursor = plainText.substring(0, cursorPosition);
-      // Match @ preceded by start of string or whitespace, followed by any alphanumeric/hyphen/underscore characters
-      // This ensures there's no character right behind the @
-      const mentionMatch = textBeforeCursor.match(/(?:^|\s)@([a-zA-Z0-9_-]*)$/);
-
-      if (mentionMatch) {
-        const searchTerm = mentionMatch[1];
-
-        // Don't show popover if user typed a space after @ (search term would be empty and they hit space)
-        // Check if the last character before cursor is a space after @
-        if (searchTerm === '' && textBeforeCursor.endsWith('@ ')) {
-          setShowMentionPopover(false);
-          mentionPopoverPositionSetRef.current = false;
-        } else if (searchTerm.length > 0) {
-          // Only calculate position once when first opening the popover
-          // This prevents the popover from moving as the user types
-          if (!mentionPopoverPositionSetRef.current && range) {
-            const rect = range.getBoundingClientRect();
-            const popoverPos = {
-              top: rect.bottom + window.scrollY + 5,
-              left: rect.left + window.scrollX,
-            };
-            setMentionPopoverPosition(popoverPos);
-            mentionPopoverPositionSetRef.current = true;
-          }
-
-          // Show popover and set initial search query
-          setShowMentionPopover(true);
-          setMentionSearchQuery(searchTerm);
-
-          // Show loader immediately while we wait for debounced search
-          setIsMentionSearching(true);
-
-          // Search for users using the search function
-          searchMentionUsers(searchTerm, false);
-        } else {
-          // If searchTerm is empty (just typed @), don't show popover yet
-          setShowMentionPopover(false);
-          mentionPopoverPositionSetRef.current = false;
-        }
-      } else {
-        setShowMentionPopover(false);
-        setMentionSearchQuery('');
-        mentionPopoverPositionSetRef.current = false;
-      }
-
-      // Re-format with hashtags and mentions, then restore cursor
-      requestAnimationFrame(() => {
-        if (contentEditableRef.current) {
-          contentEditableRef.current.innerHTML =
-            formatTextWithHashtags(plainText);
-
-          // Restore cursor position
-          setCursorPosition(contentEditableRef.current, cursorPosition);
-        }
-      });
-    }
-  };
-
-  // Update contentEditable when text changes externally (e.g., from emoji picker)
-  useEffect(() => {
-    if (contentEditableRef.current) {
-      const currentPlainText = extractPlainText(
-        contentEditableRef.current.innerHTML
-      );
-      if (currentPlainText !== text) {
-        const wasFocused =
-          document.activeElement === contentEditableRef.current;
-        const selection = window.getSelection();
-        const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
-
-        // Calculate cursor position before updating
-        const cursorPosition =
-          range && wasFocused
-            ? getCursorPosition(contentEditableRef.current, range)
-            : text.length;
-
-        contentEditableRef.current.innerHTML = formatTextWithHashtags(text);
-
-        // Restore focus and cursor if it was focused
-        if (wasFocused) {
-          contentEditableRef.current.focus();
-          setCursorPosition(contentEditableRef.current, cursorPosition);
-        }
-      }
-    }
+    element.innerHTML = formatTextWithHashtags(text);
   }, [text]);
 
   const handleEmojiClick = (emojiData: EmojiClickData) => {
@@ -1132,9 +1368,7 @@ export function NewPostInput({
     if (contentEditableRef.current) {
       const selection = window.getSelection();
       if (selection?.rangeCount) {
-        const plainText = extractPlainText(
-          contentEditableRef.current.innerHTML
-        );
+        const plainText = extractPlainText(contentEditableRef.current);
         const cursorPosition = getCursorPosition(
           contentEditableRef.current,
           selection.getRangeAt(0)
@@ -1157,9 +1391,9 @@ export function NewPostInput({
             ' ' +
             plainText.substring(cursorPosition);
 
+          skipDomSyncRef.current = true;
           setText(newText);
 
-          // Update the contentEditable
           contentEditableRef.current.innerHTML =
             formatTextWithHashtags(newText);
 
@@ -1174,68 +1408,66 @@ export function NewPostInput({
     }
 
     setShowMentionPopover(false);
-    setMentionSuggestions([]);
     setMentionSearchQuery('');
     mentionPopoverPositionSetRef.current = false;
+    resetMentionSearch();
   };
 
-  // Handle mention search input change
-  const handleMentionSearchChange = (
-    e: React.ChangeEvent<HTMLInputElement>
-  ) => {
-    const query = e.target.value;
-    setMentionSearchQuery(query);
-
-    // Show loader immediately while we wait for debounced search
-    if (query) {
-      setIsMentionSearching(true);
-    } else {
-      // If query is empty, clear results and hide loader
-      setMentionSuggestions([]);
-      setIsMentionSearching(false);
-    }
-
-    searchMentionUsers(query, false); // Don't show loader again since we already set it
+  const insertParagraphGap = (softBreak = false) => {
+    if (paragraphHandledRef.current) return;
+    paragraphHandledRef.current = true;
+    insertPlainTextAtCursor(softBreak ? '\n' : '\n\n');
+    handleContentEditableInput();
+    queueMicrotask(() => {
+      paragraphHandledRef.current = false;
+    });
   };
 
-  // Handle keyboard navigation in mention popover
+  const handleBeforeInput = (e: React.FormEvent<HTMLDivElement>) => {
+    const inputType = (e.nativeEvent as InputEvent).inputType;
+    const isParagraphInput =
+      inputType === 'insertParagraph' || inputType === 'insertLineBreak';
+    if (!isParagraphInput || isComposingRef.current) return;
+
+    e.preventDefault();
+    if (showMentionPopover) return;
+    insertParagraphGap(inputType === 'insertLineBreak');
+  };
+
+  // Handle keyboard navigation in mention popover, and Enter as a paragraph gap
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (showMentionPopover && mentionSuggestions.length > 0) {
-      // Don't handle arrow keys if focus is in the search input
-      const isSearchInputFocused =
-        document.activeElement === mentionSearchInputRef.current;
-
+    if (showMentionPopover) {
       if (e.key === 'ArrowDown') {
+        if (mentionSuggestions.length === 0) return;
         e.preventDefault();
-        if (!isSearchInputFocused) {
-          setSelectedMentionIndex((prev) =>
-            prev < mentionSuggestions.length - 1 ? prev + 1 : prev
-          );
-        } else {
-          // Move focus from input to list
-          setSelectedMentionIndex(0);
-        }
+        setSelectedMentionIndex((prev) =>
+          prev < mentionSuggestions.length - 1 ? prev + 1 : prev
+        );
       } else if (e.key === 'ArrowUp') {
+        if (mentionSuggestions.length === 0) return;
         e.preventDefault();
-        if (!isSearchInputFocused) {
-          setSelectedMentionIndex((prev) => (prev > 0 ? prev - 1 : 0));
-        }
-      } else if (e.key === 'Enter') {
-        if (!isSearchInputFocused && mentionSuggestions.length > 0) {
-          e.preventDefault();
-          handleMentionSelect(mentionSuggestions[selectedMentionIndex]);
-        }
-      } else if (e.key === 'Tab') {
-        if (mentionSuggestions.length > 0) {
-          e.preventDefault();
-          handleMentionSelect(mentionSuggestions[selectedMentionIndex]);
-        }
+        setSelectedMentionIndex((prev) => (prev > 0 ? prev - 1 : 0));
+      } else if (e.key === 'Enter' || e.key === 'Tab') {
+        if (mentionSuggestions.length === 0) return;
+        e.preventDefault();
+        handleMentionSelect(mentionSuggestions[selectedMentionIndex]);
       } else if (e.key === 'Escape') {
         e.preventDefault();
         setShowMentionPopover(false);
         setMentionSearchQuery('');
         mentionPopoverPositionSetRef.current = false;
+        resetMentionSearch();
       }
+      return;
+    }
+
+    if (
+      e.key === 'Enter' &&
+      !e.nativeEvent.isComposing &&
+      !isComposingRef.current
+    ) {
+      e.preventDefault();
+      insertParagraphGap(e.shiftKey);
     }
   };
 
@@ -1244,7 +1476,7 @@ export function NewPostInput({
       <NewPostContainer>
         {/* Desktop Avatar */}
         <DesktopAvatar>
-          <StyledAvatar src={userAvatar} alt={userName}>
+          <StyledAvatar name={userName} src={userAvatar} alt={userName}>
             {userName[0]}
           </StyledAvatar>
         </DesktopAvatar>
@@ -1252,7 +1484,7 @@ export function NewPostInput({
         <InputSection>
           {/* Mobile Header - Avatar inline with placeholder */}
           <MobileHeader>
-            <StyledAvatar src={userAvatar} alt={userName}>
+            <StyledAvatar name={userName} src={userAvatar} alt={userName}>
               {userName[0]}
             </StyledAvatar>
           </MobileHeader>
@@ -1261,8 +1493,31 @@ export function NewPostInput({
             <StyledContentEditable
               ref={contentEditableRef}
               contentEditable
+              data-testid="new-post-composer"
               data-placeholder={placeholder}
               onInput={handleContentEditableInput}
+              onBeforeInput={handleBeforeInput}
+              onCompositionStart={() => {
+                isComposingRef.current = true;
+              }}
+              onCompositionEnd={() => {
+                isComposingRef.current = false;
+                handleContentEditableInput();
+              }}
+              onBlur={() => {
+                requestAnimationFrame(() => {
+                  if (
+                    document.activeElement === contentEditableRef.current ||
+                    (mentionPopoverRef.current &&
+                      mentionPopoverRef.current.contains(
+                        document.activeElement
+                      ))
+                  ) {
+                    return;
+                  }
+                  applyHighlights();
+                });
+              }}
               onKeyDown={handleKeyDown}
               onPaste={(e) => {
                 // Check if there are any image files in the clipboard
@@ -1289,11 +1544,11 @@ export function NewPostInput({
                       const currentImageCount = media.filter(
                         (m) => m.type === 'image'
                       ).length;
-                      const remainingSlots = 2 - currentImageCount;
+                      const remainingSlots = MAX_POST_IMAGES - currentImageCount;
 
                       if (remainingSlots <= 0) {
                         e.preventDefault();
-                        alert('Maximum 2 images allowed per post');
+                        alert(`Maximum ${MAX_POST_IMAGES} images allowed per post`);
                         return;
                       }
 
@@ -1335,7 +1590,36 @@ export function NewPostInput({
             />
           </TextFieldWrapper>
 
+          {isAttachingQTube && (
+            <Box sx={{ fontSize: 13, color: 'text.secondary' }}>
+              Attaching video…
+            </Box>
+          )}
+          {isAttachingQuotedPost && (
+            <Box sx={{ fontSize: 13, color: 'text.secondary' }}>
+              Attaching post…
+            </Box>
+          )}
+          {quotedPost && (
+            <QuotedPostCard
+              link={quotedPost}
+              preview={quotedPreview}
+              onRemove={() => {
+                setQuotedPost(null);
+                setQuotedPreview(null);
+              }}
+            />
+          )}
+
+          <GroupInviteEmbeds source={text} />
+          <SubwireArticleEmbeds source={text} />
+
+          {pollOptions && (
+            <PollComposer options={pollOptions} onChange={setPollOptions} />
+          )}
+
           {media.length > 0 && (
+            <>
             <MediaPreviewContainer>
               {media.map((item, index) => {
                 // For existing videos, find the metadata
@@ -1349,23 +1633,62 @@ export function NewPostInput({
                     : null;
 
                 return (
-                  <MediaPreviewItem key={index}>
+                  <MediaPreviewItem
+                    key={`${item.preview}-${index}`}
+                    $dragging={dragIndex === index}
+                    draggable
+                    onDragStart={(event) => handleMediaDragStart(event, index)}
+                    onDragOver={handleMediaDragOver}
+                    onDrop={(event) => handleMediaDrop(event, index)}
+                    onDragEnd={() => setDragIndex(null)}
+                  >
                     {item.type === 'image' ? (
-                      <MediaPreview src={item.preview} alt="Preview" />
-                    ) : item.existingVideo && existingVideoMetadata ? (
-                      // Existing video from editing
+                      <MediaPreview
+                        src={item.preview}
+                        alt={item.file.name || `Image ${index + 1}`}
+                      />
+                    ) : item.type === 'gif' && item.libraryGif ? (
                       <>
-                        <MediaPreview
-                          src={
-                            existingVideoMetadata.metadata.videoImage ||
-                            '/default-video-thumb.png'
-                          }
-                          alt="Video Preview"
+                        <GifImage
+                          eager
+                          fill
+                          fit="cover"
+                          gif={item.libraryGif}
+                          spinnerSize={16}
                         />
-                        <VideoMetadataOverlay>
-                          {existingVideoMetadata.metadata.title}
-                        </VideoMetadataOverlay>
+                        <VideoMetadataOverlay>GIF</VideoMetadataOverlay>
                       </>
+                    ) : item.existingVideo ? (
+                      existingVideoMetadata ? (
+                        <>
+                          <MediaPreview
+                            src={
+                              existingVideoMetadata.metadata.videoImage ||
+                              '/default-video-thumb.png'
+                            }
+                            alt={
+                              existingVideoMetadata.metadata.title ||
+                              'Q-Tube video'
+                            }
+                          />
+                          <VideoMetadataOverlay>
+                            {existingVideoMetadata.metadata.title}
+                          </VideoMetadataOverlay>
+                        </>
+                      ) : (
+                        <Box
+                          sx={{
+                            width: '100%',
+                            height: '100%',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            bgcolor: 'action.hover',
+                          }}
+                        >
+                          <CircularProgress size={24} />
+                        </Box>
+                      )
                     ) : (
                       // New video upload
                       <>
@@ -1379,14 +1702,44 @@ export function NewPostInput({
                     )}
                     <RemoveMediaButton
                       size="small"
+                      aria-label={`Remove ${item.type} ${index + 1}`}
+                      onMouseDown={(event) => event.stopPropagation()}
                       onClick={() => handleRemoveMedia(index)}
                     >
                       <CloseIcon fontSize="small" />
                     </RemoveMediaButton>
+                    {media.length > 1 && (
+                      <ReorderBar>
+                        <ReorderButton
+                          size="small"
+                          aria-label={`Move ${item.type} left`}
+                          disabled={index === 0}
+                          onMouseDown={(event) => event.stopPropagation()}
+                          onClick={() => handleMoveMedia(index, index - 1)}
+                        >
+                          <ChevronLeftIcon fontSize="small" />
+                        </ReorderButton>
+                        <ReorderButton
+                          size="small"
+                          aria-label={`Move ${item.type} right`}
+                          disabled={index === media.length - 1}
+                          onMouseDown={(event) => event.stopPropagation()}
+                          onClick={() => handleMoveMedia(index, index + 1)}
+                        >
+                          <ChevronRightIcon fontSize="small" />
+                        </ReorderButton>
+                      </ReorderBar>
+                    )}
                   </MediaPreviewItem>
                 );
               })}
             </MediaPreviewContainer>
+            {media.length > 1 && (
+              <Box sx={{ fontSize: 12, color: 'text.secondary' }}>
+                Drag or use the arrows to rearrange
+              </Box>
+            )}
+            </>
           )}
 
           <ActionsBar>
@@ -1403,7 +1756,18 @@ export function NewPostInput({
                 size="small"
                 color="primary"
                 onClick={() => imageInputRef.current?.click()}
-                title="Add images"
+                title={
+                  imageCount >= MAX_POST_IMAGES
+                    ? `Maximum ${MAX_POST_IMAGES} images per post`
+                    : `Add images (${imageCount}/${MAX_POST_IMAGES})`
+                }
+                disabled={imageCount >= MAX_POST_IMAGES}
+                sx={{
+                  '&.Mui-disabled': {
+                    opacity: 0.4,
+                    cursor: 'not-allowed',
+                  },
+                }}
               >
                 <ImageIcon />
               </IconButton>
@@ -1415,6 +1779,31 @@ export function NewPostInput({
                 style={{ display: 'none' }}
                 onChange={handleVideoSelect}
               />
+              <IconButton
+                size="small"
+                color="primary"
+                onClick={() => {
+                  setShowEmojiPicker(false);
+                  setShowGifPicker(true);
+                }}
+                title={
+                  gifCount >= MAX_POST_GIFS
+                    ? `Maximum ${MAX_POST_GIFS} GIFs per post`
+                    : `Add GIF (${gifCount}/${MAX_POST_GIFS})`
+                }
+                disabled={gifCount >= MAX_POST_GIFS}
+                aria-label="Add GIF"
+                sx={{
+                  ...(showGifPicker ? { bgcolor: 'action.selected' } : {}),
+                  '&.Mui-disabled': {
+                    opacity: 0.4,
+                    cursor: 'not-allowed',
+                  },
+                }}
+              >
+                <GifBoxOutlinedIcon />
+              </IconButton>
+
               <IconButton
                 size="small"
                 color="primary"
@@ -1433,6 +1822,24 @@ export function NewPostInput({
                 }}
               >
                 <VideoLibraryIcon />
+              </IconButton>
+
+              <IconButton
+                size="small"
+                color="primary"
+                onClick={() =>
+                  setPollOptions((current) =>
+                    current ? null : createEmptyPollDraft()
+                  )
+                }
+                title={pollOptions ? 'Remove poll' : 'Add poll'}
+                sx={
+                  pollOptions
+                    ? { bgcolor: 'action.selected' }
+                    : undefined
+                }
+              >
+                <PollIcon />
               </IconButton>
 
               <IconButton
@@ -1491,10 +1898,27 @@ export function NewPostInput({
                 </VisibilitySelector>
               )}
               <PostButton
-                disabled={(!text.trim() && media.length === 0) || isPublishing}
+                disabled={
+                  (!text.trim() &&
+                    media.length === 0 &&
+                    !poll &&
+                    !quotedPost) ||
+                  isPublishing
+                }
                 onClick={handlePost}
               >
-                {isPublishing ? 'Publishing...' : 'Post'}
+                {isPublishing
+                  ? 'Publishing...'
+                  : shouldPublishAsRepost({
+                        isReply: isReplying,
+                        isEdit: isEditing,
+                        quotedPost,
+                        text,
+                        hasMedia: media.length > 0,
+                        hasPoll: Boolean(poll),
+                      })
+                    ? 'Repost'
+                    : 'Post'}
               </PostButton>
             </Box>
           </ActionsBar>
@@ -1517,21 +1941,6 @@ export function NewPostInput({
               onClick={() => setShowEmojiPicker(false)}
             />
             <EmojiPickerContainer ref={emojiPickerRef}>
-              <Suspense
-                fallback={
-                  <Box
-                    sx={{
-                      display: 'flex',
-                      justifyContent: 'center',
-                      alignItems: 'center',
-                      height: 400,
-                      width: 350,
-                    }}
-                  >
-                    <CircularProgress />
-                  </Box>
-                }
-              >
                 <EmojiPicker
                   onEmojiClick={handleEmojiClick}
                   autoFocusSearch={false}
@@ -1539,18 +1948,22 @@ export function NewPostInput({
                   theme={
                     theme.palette.mode === 'dark' ? Theme.DARK : Theme.LIGHT
                   }
-                  height={400}
-                  width={350}
+                  height={Math.min(400, window.innerHeight - 48)}
+                  width={Math.min(350, window.innerWidth - 24)}
                   lazyLoadEmojis={true}
                 />
-              </Suspense>
             </EmojiPickerContainer>
           </>,
           document.body
         )}
 
+      <GifPicker
+        open={showGifPicker}
+        onClose={() => setShowGifPicker(false)}
+        onSelect={handleSelectGif}
+      />
+
       {showVideoMetadataDialog && (
-        <Suspense fallback={<CircularProgress />}>
           <VideoMetadataDialog
             open={showVideoMetadataDialog}
             videoFile={pendingVideo?.file || null}
@@ -1559,90 +1972,22 @@ export function NewPostInput({
             onCancel={handleVideoMetadataCancel}
             isEncrypted={visibility !== 'public'}
           />
-        </Suspense>
       )}
 
       {showMentionPopover &&
         createPortal(
-          <MentionPopover
+          <MentionAutocomplete
             ref={mentionPopoverRef}
-            sx={{
-              position: 'fixed',
-              top: `${mentionPopoverPosition.top}px`,
-              left: `${mentionPopoverPosition.left}px`,
-            }}
-          >
-            {/* Search input at the top - fixed, not scrollable */}
-            <Box
-              sx={{
-                padding: 1,
-                borderBottom: 1,
-                borderColor: 'divider',
-                flexShrink: 0,
-              }}
-            >
-              <TextField
-                inputRef={mentionSearchInputRef}
-                size="small"
-                fullWidth
-                placeholder="Search users..."
-                value={mentionSearchQuery}
-                onChange={handleMentionSearchChange}
-                autoComplete="off"
-                sx={{
-                  '& .MuiOutlinedInput-root': {
-                    fontSize: '14px',
-                  },
-                }}
-              />
-            </Box>
-
-            {/* Results list - scrollable area */}
-            <Box sx={{ overflowY: 'auto', flexGrow: 1, minHeight: 0 }}>
-              {isMentionSearching ? (
-                <Box
-                  sx={{
-                    display: 'flex',
-                    justifyContent: 'center',
-                    alignItems: 'center',
-                    padding: 2,
-                  }}
-                >
-                  <CircularProgress size={20} />
-                </Box>
-              ) : mentionSuggestions.length > 0 ? (
-                <List dense sx={{ padding: 0 }}>
-                  {mentionSuggestions.map((name, index) => (
-                    <ListItem key={name} disablePadding>
-                      <ListItemButton
-                        selected={index === selectedMentionIndex}
-                        onClick={() => handleMentionSelect(name)}
-                        sx={{
-                          '&.Mui-selected': {
-                            backgroundColor: theme.palette.primary.main,
-                            color: theme.palette.primary.contrastText,
-                            '&:hover': {
-                              backgroundColor: theme.palette.primary.dark,
-                            },
-                          },
-                        }}
-                      >
-                        <ListItemText primary={`@${name}`} />
-                      </ListItemButton>
-                    </ListItem>
-                  ))}
-                </List>
-              ) : (
-                <Box
-                  sx={{ padding: 2, color: 'text.secondary', fontSize: '14px' }}
-                >
-                  {mentionSearchQuery
-                    ? 'No users found'
-                    : 'Type to search users'}
-                </Box>
-              )}
-            </Box>
-          </MentionPopover>,
+            query={mentionSearchQuery}
+            suggestions={mentionSuggestions}
+            followedNames={followedNames}
+            selectedIndex={selectedMentionIndex}
+            isSearching={isMentionSearching}
+            top={mentionPopoverPosition.top}
+            left={mentionPopoverPosition.left}
+            onSelect={handleMentionSelect}
+            onHoverIndex={setSelectedMentionIndex}
+          />,
           document.body
         )}
     </>
