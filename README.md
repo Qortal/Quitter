@@ -1,31 +1,170 @@
-# Quitter
+# Torq
 
-A decentralized social media application built on top of the [Qortal](https://qortal.org) blockchain network. Quitter runs as a Q-App inside the Qortal Hub and stores all posts, media, and social data on the Qortal Data Network (QDN) — no central servers, no accounts to create beyond a Qortal name.
+Torq is a Quitter-compatible social Q-App for [Qortal](https://qortal.org). It runs in Qortal Hub and Qortal GO, and it stores posts, follows, likes, and media on QDN. There is no central server and no extra account beyond a Qortal name.
+
+Quitter was missing daily essentials: a reliable mobile composer, real paragraph breaks, playable embeds, polls, GIFs, bookmarks, and a feed that felt at home in Hub 3.0. Torq keeps the same QDN identity as Quitter so existing posts and follows still appear, then adds those pieces on top.
+
+Open it as `qortal://APP/Torq` after you publish the zip from this repo.
 
 ---
 
-## Features
+## Quitter compatibility
 
-- **Posts** — create, edit, delete text posts with rich formatting (Quill editor), images, and video
-- **Replies & Threads** — reply to any post; nested thread navigation
-- **Reposts** — share another user's post to your followers
-- **Likes** — like and unlike posts
-- **Follows** — follow/unfollow users; following list stored locally in IndexedDB for instant access
-- **User Profiles** — view posts, replies, followers, and following lists per user; edit your own bio and avatar
-- **Groups** — private, encrypted group posts visible only to group members
-- **Notifications** — real-time mention and reply notifications, polled every 80 seconds
-- **Search** — search users by name or browse posts by hashtag
-- **Trending** — trending hashtags displayed in the right sidebar
-- **Block list** — block users to hide their content
-- **Dark / light theme** — follows Qortal UI theme
-- **Responsive layout** — full mobile support with bottom navigation bar
-- **i18n** — internationalization-ready with i18next (English included, locale files under `src/i18n/locales/`)
-- **Optimized builds** — manual code-splitting, lazy loading, Gzip + Brotli compression
+Torq does **not** start a new social network. It reads and writes the same Quitter resources on QDN.
+
+- App identity stays `quitter` so Hub, GO, and older Quitter clients keep finding the same data.
+- Post, reply, repost, follow, and like identifiers stay on the original Quitter scheme.
+- A post published in Torq is a Quitter post. A follow in Torq is a Quitter follow.
+- Features Quitter cannot render still publish as extra JSON and, where needed, a `qortal://APP/Torq/...` link so the post remains readable there.
+
+If someone is still on original Quitter, they see the text, images, videos, and the Torq link. On Torq they see the poll, embeds, GIFs, and the rest.
+
+---
+
+## What Torq adds
+
+### Composer that works on mobile
+
+Quitter’s composer was unreliable on phones: focus glitches, IME issues, and Enter not making a real paragraph. Torq uses a content-editable composer that:
+
+- keeps the software keyboard stable
+- inserts a visible paragraph gap when you press Enter
+- supports mentions with `@` autocomplete
+- lets you paste a Torq/Quitter post link to quote it, or publish a clean repost when the reply is only that link
+
+### Media
+
+- Up to **10 images** per post, rearrangable before publish (drag or arrows)
+- **1 video** per post, including Q-Tube uploads
+- Fullscreen image viewer: pinch / two-finger touchpad zoom, save, and swipe through a set
+- Profile avatars open fullscreen from the user’s page
+
+### Embeds
+
+Paste a supported link into a post and Torq turns it into a card or player. The same post still carries a plain `qortal://` URL for Quitter.
+
+| Link | On Torq | On Quitter |
+|------|---------|------------|
+| Q-Tube video | Playable player | Video link |
+| Subscreen | Playable / playlist preview | Link |
+| Subwire article | Article card that opens in a new tab | Link |
+| Q-Chat group | Group invite card | Link |
+| Q-App or website, including deep links | Avatar, description, Hub-compatible rating | Link |
+| Torq / Quitter post | Quoted post card, or a repost | Link |
+| GIFs Q-App embed | Animated GIF | `qortal://use-embed/IMAGE...` link |
+
+Deep links such as `qortal://APP/Subscreen/title/PLAYLIST/...` still preview the parent app, not a raw URL.
+
+### GIFs
+
+The composer has a GIF button that opens a picker against the community **GIFs** Q-App (`qortal://APP/GIFs/`), the same library used in GO 3.0 chat.
+
+- Search and tag chips are client-side after one catalog fetch
+- Masonry grid, most-used row, moderation list
+- Selecting a GIF stores a QDN pointer (`IMAGE` + `gif-…`), not a re-upload
+- The animation plays in the feed for other Torq users
+- Up to 4 GIFs per post; pasting a GIFs embed link also attaches it
+
+### Polls
+
+Create a multi-option poll on a post. Votes are optimistic in the UI and stored on QDN.
+
+- Live percentages and voter avatars
+- Hover on desktop, long-press on mobile, for who voted
+- On Torq the poll is interactive
+- On Quitter the post shows a Torq link instead of a broken poll
+
+### Bookmarks
+
+Save posts to QDN-backed bookmarks, organize them into folders, and open them from the Bookmarks page. Folder marks show on the post menu.
+
+### Profiles, bios, and names
+
+- Profile button uses the **current account avatar**, not a generic person icon
+- Name switcher in the corner, with transparent avatars for the chosen name
+- Longer names ellipsis in the picker; the menu arrow points up
+- Click a profile avatar to view it fullscreen
+- Bios keep paragraph breaks
+- `qortal://` bio links open in a new tab; `https://` bio links copy so they can be opened in a web2 browser
+- Cancelled names render as cancelled instead of looking like a normal account
+
+### Feed, hide, and settings
+
+Settings is a first-class page (Hub 3.0 theme is the default; Quitter theme is still available).
+
+- Hide words and hide users **inside Torq only** — this is not a Qortal-wide block
+- Hide a user from that user’s post menu
+- View a hidden profile for this visit when you choose to
+- Hidden posts do not leave holes in the feed
+- Turn trending on or off
+- Notification popup and sound toggles
+- Blocked users remain available from Settings
+
+When trending is off, Notifications opens a scrollable preview under the right-rail button. **See all** opens the full Notifications page in the main column.
+
+Copying text on a post selects the text. It does not open the post. Opening who liked, who replied, or poll voters also does not navigate away from the card. On mobile those panels drag down to close.
+
+### Layout and Hub 3.0 look
+
+- Hub 3.0 theme by default (Hub chat surfaces and soft blue); Quitter charcoal/Twitter-blue remains in Settings
+- Main feed centered between the left and right rails
+- Home header hides after you scroll down
+- Subtle rotating slogans next to the Torq mark; click a slogan for the Torq manifesto
+- Transparent home logo
+- Mobile bottom navigation and composer chrome sized for GO / small Hub windows
+
+### Speed on Qortal
+
+Likes, replies, poll votes, and deep-link opens are tuned for Hub and GO: coalesced QDN searches, short session caches, and fewer unlimited searches. The goal is that a phone on GO 3.0 feels as fast as original Quitter, not slower.
+
+---
+
+## What stays from Quitter
+
+These already lived on QDN and still do:
+
+- Public posts, replies, and reposts
+- Likes and follows
+- User profiles, followers, and following
+- Hashtag search and trending
+- Private encrypted group posts
+- Block list
+- Light / dark mode from the host UI
+- `qortal://APP/Quitter/post/{name}/{id}` links, which Torq also understands
 
 ---
 
 ## Requirements
 
-- [Qortal Hub](https://github.com/Qortal/Qortal-Hub) — the app must run inside the Qortal Hub.
-- A **Qortal name** is required to publish posts, follow users, or interact with content
+- [Qortal Hub](https://github.com/Qortal/Qortal-Hub) or [GO 3.0](https://gitea.qortal.link/simon/GO-3.0) — Torq is a Q-App, not a standalone website
+- A **Qortal name** to publish, follow, like, vote, or bookmark
 - Node.js ≥ 18 and npm for local development
+
+---
+
+## Develop and publish
+
+```bash
+npm install
+npm run dev
+npm test
+npm run qortal
+```
+
+`npm run qortal` writes `/Torq.zip` with `index.html` at the zip root. Publish that zip in Hub as the **Torq** app. Do not run `npm run initialize` unless `src/qapp-config.ts` is present — that file holds the shared Quitter salt.
+
+Deep links:
+
+```
+qortal://APP/Torq
+qortal://APP/Torq/post/{name}/{identifier}
+qortal://APP/Torq/user/{name}
+```
+
+Quitter post URLs keep working in Torq.
+
+---
+
+## License and lineage
+
+Torq is built from [Quitter](https://github.com/Qortal/Quitter). The social graph on QDN remains the Quitter graph. New Torq-only fields (polls, GIFs, bookmarks, pins, hide lists, theme) are additive so older clients can ignore them.
