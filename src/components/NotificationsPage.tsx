@@ -1,5 +1,5 @@
 import { styled } from '@mui/system';
-import { headerFill } from '../styles/theme/theme';
+import { accentWash, headerFill } from '../styles/theme/theme';
 import {
   Typography,
   IconButton,
@@ -10,8 +10,11 @@ import {
 } from '@mui/material';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import PersonAddIcon from '@mui/icons-material/PersonAdd';
+import PersonRemoveIcon from '@mui/icons-material/PersonRemove';
 import ReplyIcon from '@mui/icons-material/Reply';
 import AlternateEmailIcon from '@mui/icons-material/AlternateEmail';
+import FavoriteIcon from '@mui/icons-material/Favorite';
+import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutline';
 import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
 import { useState, useMemo, useEffect } from 'react';
 import { useAtom } from 'jotai';
@@ -21,18 +24,26 @@ import {
   isLoadingNotificationsAtom,
 } from '../state/global/notifications';
 import { setLastViewedNotificationsTimestamp } from '../utils/notificationTimestamp';
+import { isPhoneWidth } from '../utils/notificationBell';
+import { scrollPageToTop } from '../utils/pageScroll';
 import type { Notification } from '../state/global/notifications';
 import {
   formatNotificationTimestamp,
   sortNotificationsNewestFirst,
 } from '../utils/notifications';
 import { useOpenNotification } from '../hooks/useOpenNotification';
+import {
+  notificationIsFresh,
+  useMarkNotificationsPreviewed,
+  useSeenNotifications,
+} from '../hooks/useSeenNotifications';
+import { NotificationMessageText } from './NotificationMessageText';
 
 const PageContainer = styled('div')(({ theme }) => ({
   width: '100%',
   maxWidth: '600px',
   margin: '0 auto',
-  minHeight: '100vh',
+  minHeight: 'var(--torq-app-height)',
   position: 'relative',
   // Expand when right sidebar is hidden
   '@media (max-width: 1300px)': {
@@ -43,8 +54,7 @@ const PageContainer = styled('div')(({ theme }) => ({
 const PageHeader = styled('div')(({ theme }) => ({
   position: 'sticky',
   top: 0,
-  background:
-    headerFill(theme),
+  background: headerFill(theme),
   backdropFilter: 'blur(20px) saturate(180%)',
   WebkitBackdropFilter: 'blur(20px) saturate(180%)',
   borderBottom: `1px solid ${theme.palette.divider}`,
@@ -92,35 +102,39 @@ const NotificationsList = styled('div')({
   flexDirection: 'column',
 });
 
-const NotificationItem = styled('div')<{ unread?: boolean }>(
-  ({ theme, unread }) => ({
-    display: 'flex',
-    gap: theme.spacing(2),
-    padding: theme.spacing(2.5),
-    borderBottom: `1px solid ${theme.palette.divider}`,
-    cursor: 'pointer',
-    transition: 'all 0.2s ease',
-    backgroundColor: unread
-      ? theme.palette.mode === 'dark'
-        ? 'rgba(29, 155, 240, 0.05)'
-        : 'rgba(29, 155, 240, 0.03)'
-      : 'transparent',
-    '&:hover': {
-      backgroundColor:
-        theme.palette.mode === 'dark'
-          ? 'rgba(255, 255, 255, 0.05)'
-          : 'rgba(0, 0, 0, 0.02)',
-    },
-  })
-);
+const NotificationItem = styled('div', {
+  shouldForwardProp: (prop) => prop !== '$fresh',
+})<{ $fresh?: boolean }>(({ theme, $fresh }) => ({
+  display: 'flex',
+  gap: theme.spacing(2),
+  padding: theme.spacing(2.5),
+  borderBottom: `1px solid ${theme.palette.divider}`,
+  cursor: 'pointer',
+  transition: 'background-color 0.2s ease',
+  backgroundColor: $fresh ? accentWash(theme, 0.14) : 'transparent',
+  boxShadow: $fresh ? `inset 3px 0 0 ${theme.palette.primary.main}` : 'none',
+  '&:hover': {
+    backgroundColor: $fresh
+      ? accentWash(theme, 0.22)
+      : theme.palette.mode === 'dark'
+        ? 'rgba(255, 255, 255, 0.04)'
+        : 'rgba(0, 0, 0, 0.03)',
+  },
+}));
 
-const NotificationIcon = styled('div')<{
-  type: 'follower' | 'mention' | 'reply';
-}>(({ theme, type }) => {
+const NotificationIcon = styled('div', {
+  shouldForwardProp: (prop) => prop !== '$fresh' && prop !== 'type',
+})<{
+  type: Notification['type'];
+  $fresh?: boolean;
+}>(({ theme, type, $fresh }) => {
   const colors = {
     follower: theme.palette.primary.main,
+    unfollow: theme.palette.text.secondary,
     mention: theme.palette.warning.main,
     reply: theme.palette.success.main,
+    like: '#f91880',
+    post: theme.palette.primary.main,
   };
   return {
     width: '48px',
@@ -133,6 +147,7 @@ const NotificationIcon = styled('div')<{
       theme.palette.mode === 'dark' ? `${colors[type]}20` : `${colors[type]}15`,
     color: colors[type],
     flexShrink: 0,
+    opacity: $fresh ? 1 : 0.45,
   };
 });
 
@@ -144,13 +159,16 @@ const NotificationContent = styled('div')({
   gap: '4px',
 });
 
-const NotificationText = styled(Typography)(({ theme }) => ({
+const NotificationText = styled(Typography, {
+  shouldForwardProp: (prop) => prop !== '$fresh',
+})<{ $fresh?: boolean }>(({ theme, $fresh }) => ({
   fontSize: '15px',
   lineHeight: 1.5,
-  color: theme.palette.text.primary,
+  fontWeight: $fresh ? 500 : 400,
+  color: $fresh ? theme.palette.text.primary : theme.palette.text.secondary,
   '& strong': {
     fontWeight: 700,
-    color: theme.palette.text.primary,
+    color: $fresh ? theme.palette.text.primary : theme.palette.text.secondary,
   },
 }));
 
@@ -192,26 +210,26 @@ const EmptyIcon = styled('div')(({ theme }) => ({
 const StyledToggleButtonGroup = styled(ToggleButtonGroup)(({ theme }) => ({
   width: '100%',
   display: 'flex !important',
-  // Mobile adjustments - make scrollable
+  overflowX: 'auto',
+  overflowY: 'hidden',
+  flexWrap: 'nowrap',
+  scrollbarWidth: 'none',
+  '&::-webkit-scrollbar': {
+    display: 'none',
+  },
   [theme.breakpoints.down('sm')]: {
-    overflowX: 'auto',
-    overflowY: 'hidden',
-    scrollbarWidth: 'none', // Firefox
-    '&::-webkit-scrollbar': {
-      display: 'none', // Chrome, Safari, Edge
-    },
-    '-ms-overflow-style': 'none', // IE and Edge
+    overflow: 'hidden',
     flexWrap: 'nowrap',
   },
   '& .MuiToggleButton-root': {
     border: `1px solid ${theme.palette.divider}`,
     color: theme.palette.text.secondary,
-    padding: theme.spacing(1, 2),
+    padding: theme.spacing(0.75, 1.25),
     textTransform: 'none',
     fontWeight: 500,
-    gap: theme.spacing(1),
-    flex: '1 1 0',
-    minWidth: 0,
+    fontSize: '0.8125rem',
+    gap: theme.spacing(0.75),
+    flex: '0 0 auto',
     whiteSpace: 'nowrap',
     overflow: 'visible',
     '&.Mui-selected': {
@@ -229,13 +247,14 @@ const StyledToggleButtonGroup = styled(ToggleButtonGroup)(({ theme }) => ({
     },
     // Mobile adjustments
     [theme.breakpoints.down('sm')]: {
-      flex: '0 0 auto !important',
-      minWidth: 'fit-content',
-      padding: theme.spacing(1, 1.5),
-      fontSize: '0.813rem',
-      gap: theme.spacing(0.5),
+      flex: '1 1 0',
+      minWidth: 0,
+      justifyContent: 'center',
+      padding: '6px 3px',
+      fontSize: '11.5px',
+      gap: '3px',
       '& .MuiSvgIcon-root': {
-        fontSize: '1.1rem',
+        fontSize: '15px',
       },
     },
   },
@@ -265,7 +284,7 @@ interface NotificationsPageProps {
   onPostClick?: (postId: string, postName: string) => void;
 }
 
-type NotificationTab = 'all' | 'followers' | 'mentions' | 'replies';
+type NotificationTab = 'all' | 'followers' | 'mentions' | 'replies' | 'likes';
 
 export function NotificationsPage({
   onBack = () => {},
@@ -277,6 +296,7 @@ export function NotificationsPage({
   const [isLoading] = useAtom(isLoadingNotificationsAtom);
   const [activeTab, setActiveTab] = useState<NotificationTab>('all');
   const openNotification = useOpenNotification(onUserClick, onPostClick);
+  const seen = useSeenNotifications(auth?.name);
 
   // Update last viewed timestamp when page mounts
   useEffect(() => {
@@ -284,6 +304,17 @@ export function NotificationsPage({
       setLastViewedNotificationsTimestamp(auth.name);
     }
   }, [auth?.name]);
+
+  useEffect(() => {
+    if (!isPhoneWidth()) return;
+    scrollPageToTop();
+    const frame = window.requestAnimationFrame(scrollPageToTop);
+    const later = window.setTimeout(scrollPageToTop, 250);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.clearTimeout(later);
+    };
+  }, []);
 
   const handleTabChange = (
     _event: React.MouseEvent<HTMLElement>,
@@ -301,11 +332,16 @@ export function NotificationsPage({
       filtered = notifications.filter((notification) => {
         switch (activeTab) {
           case 'followers':
-            return notification.type === 'follower';
+            return (
+              notification.type === 'follower' ||
+              notification.type === 'unfollow'
+            );
           case 'mentions':
             return notification.type === 'mention';
           case 'replies':
             return notification.type === 'reply';
+          case 'likes':
+            return notification.type === 'like';
           default:
             return true;
         }
@@ -315,24 +351,38 @@ export function NotificationsPage({
     return sortNotificationsNewestFirst(filtered);
   }, [notifications, activeTab]);
 
-  const getNotificationIcon = (type: 'follower' | 'mention' | 'reply') => {
+  useMarkNotificationsPreviewed(auth?.name, filteredNotifications);
+
+  const getNotificationIcon = (type: Notification['type']) => {
     switch (type) {
       case 'follower':
         return <PersonAddIcon />;
+      case 'unfollow':
+        return <PersonRemoveIcon />;
       case 'mention':
         return <AlternateEmailIcon />;
       case 'reply':
         return <ReplyIcon />;
+      case 'like':
+        return <FavoriteIcon />;
+      case 'post':
+        return <ChatBubbleOutlineIcon />;
     }
   };
 
-  const formatNotificationMessage = (notification: Notification) => {
-    const { type, userName, message } = notification;
-    return (
-      <>
-        <strong>@{userName}</strong> {message}
-      </>
-    );
+  const emptyMessage = (tab: NotificationTab) => {
+    switch (tab) {
+      case 'followers':
+        return "When someone follows or unfollows you, you'll see it here.";
+      case 'mentions':
+        return "When someone mentions you in a post, you'll see it here.";
+      case 'replies':
+        return "When someone replies to your posts, you'll see it here.";
+      case 'likes':
+        return "When someone likes your posts, you'll see it here.";
+      default:
+        return "When someone follows you, unfollows you, mentions you, replies, or likes your posts, you'll see it here.";
+    }
   };
 
   return (
@@ -354,7 +404,18 @@ export function NotificationsPage({
           <ToggleButton value="all">ALL</ToggleButton>
           <ToggleButton value="followers">
             <PersonAddIcon fontSize="small" />
-            New Followers
+            <Box
+              component="span"
+              sx={{ display: { xs: 'none', sm: 'inline' } }}
+            >
+              New Followers
+            </Box>
+            <Box
+              component="span"
+              sx={{ display: { xs: 'inline', sm: 'none' } }}
+            >
+              Followers
+            </Box>
           </ToggleButton>
           <ToggleButton value="mentions">
             <AlternateEmailIcon fontSize="small" />
@@ -363,6 +424,10 @@ export function NotificationsPage({
           <ToggleButton value="replies">
             <ReplyIcon fontSize="small" />
             Replies
+          </ToggleButton>
+          <ToggleButton value="likes">
+            <FavoriteIcon fontSize="small" />
+            Likes
           </ToggleButton>
         </StyledToggleButtonGroup>
       </PageHeader>
@@ -407,38 +472,36 @@ export function NotificationsPage({
             color="text.secondary"
             sx={{ lineHeight: 1.6 }}
           >
-            {activeTab === 'all'
-              ? "When someone follows you, mentions you, or replies to your posts, you'll see it here."
-              : activeTab === 'followers'
-                ? "When someone follows you, you'll see it here."
-                : activeTab === 'mentions'
-                  ? "When someone you follow mentions you in a post, you'll see it here."
-                  : "When someone you follow replies to your posts, you'll see it here."}
+            {emptyMessage(activeTab)}
           </Typography>
         </EmptyState>
       ) : (
         <NotificationsList>
-          {filteredNotifications.map((notification, index) => (
-            <div key={notification.id}>
-              <NotificationItem
-                unread={notification.unread}
-                onClick={() => openNotification(notification)}
-              >
-                <NotificationIcon type={notification.type}>
-                  {getNotificationIcon(notification.type)}
-                </NotificationIcon>
-                <NotificationContent>
-                  <NotificationText>
-                    {formatNotificationMessage(notification)}
-                  </NotificationText>
-                  <NotificationTime>
-                    {formatNotificationTimestamp(notification.timestamp)}
-                  </NotificationTime>
-                </NotificationContent>
-              </NotificationItem>
-              {index < filteredNotifications.length - 1 && <Divider />}
-            </div>
-          ))}
+          {filteredNotifications.map((notification, index) => {
+            const fresh = notificationIsFresh(notification, seen);
+            return (
+              <div key={notification.id}>
+                <NotificationItem
+                  $fresh={fresh}
+                  data-seen={fresh ? 'false' : 'true'}
+                  onClick={() => openNotification(notification)}
+                >
+                  <NotificationIcon type={notification.type} $fresh={fresh}>
+                    {getNotificationIcon(notification.type)}
+                  </NotificationIcon>
+                  <NotificationContent>
+                    <NotificationText $fresh={fresh}>
+                      <NotificationMessageText notification={notification} />
+                    </NotificationText>
+                    <NotificationTime>
+                      {formatNotificationTimestamp(notification.timestamp)}
+                    </NotificationTime>
+                  </NotificationContent>
+                </NotificationItem>
+                {index < filteredNotifications.length - 1 && <Divider />}
+              </div>
+            );
+          })}
         </NotificationsList>
       )}
     </PageContainer>

@@ -42,8 +42,12 @@ import { pinnedPostsByUserAtom } from '../../state/global/pins';
 import { bookmarksStoreAtom } from '../../state/global/bookmarks';
 import { emptyBookmarkStore } from '../../utils/bookmarkHelpers';
 import {
+  expandNestedRepliesAtom,
   hiddenUsersAtom,
   hiddenWordsAtom,
+  rightPanelNotificationsEnabledAtom,
+  shouldHideRightPanel,
+  sidePanelsHideOnScrollAtom,
   trendingEnabledAtom,
   uiThemeAtom,
   UI_THEME_HUB,
@@ -261,9 +265,9 @@ describe('nameValidationCacheAtom', () => {
 });
 
 describe('settings atoms', () => {
-  it('enables trending by default and can store hidden words', () => {
+  it('leaves trending off by default and can store hidden words', () => {
     const store = createStore();
-    expect(store.get(trendingEnabledAtom)).toBe(true);
+    expect(store.get(trendingEnabledAtom)).toBe(false);
     expect(store.get(hiddenWordsAtom)).toEqual([]);
     store.set(trendingEnabledAtom, false);
     store.set(hiddenWordsAtom, ['spam']);
@@ -275,6 +279,31 @@ describe('settings atoms', () => {
     expect(store.get(uiThemeAtom)).toBe(UI_THEME_HUB);
     store.set(uiThemeAtom, UI_THEME_QUITTER);
     expect(store.get(uiThemeAtom)).toBe(UI_THEME_QUITTER);
+  });
+
+  it('shows right-panel notifications by default and hides the panel only when both widgets are off', () => {
+    const store = createStore();
+    expect(store.get(rightPanelNotificationsEnabledAtom)).toBe(true);
+    store.set(rightPanelNotificationsEnabledAtom, false);
+    expect(store.get(rightPanelNotificationsEnabledAtom)).toBe(false);
+    expect(shouldHideRightPanel(true, false)).toBe(false);
+    expect(shouldHideRightPanel(false, true)).toBe(false);
+    expect(shouldHideRightPanel(false, false)).toBe(true);
+  });
+
+  it('hides side panels on scroll by default', () => {
+    localStorage.setItem('torq-side-panels-hide-on-scroll', 'true');
+    const store = createStore();
+    expect(store.get(sidePanelsHideOnScrollAtom)).toBe(true);
+    store.set(sidePanelsHideOnScrollAtom, false);
+    expect(store.get(sidePanelsHideOnScrollAtom)).toBe(false);
+  });
+
+  it('expands nested reply threads by default', () => {
+    const store = createStore();
+    expect(store.get(expandNestedRepliesAtom)).toBe(true);
+    store.set(expandNestedRepliesAtom, false);
+    expect(store.get(expandNestedRepliesAtom)).toBe(false);
   });
 });
 

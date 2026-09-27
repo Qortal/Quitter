@@ -42,6 +42,7 @@ export function ProfileAvatarButton({ name, children }: ProfileAvatarButtonProps
         open={open}
         images={[sources[sourceIndex] || sources[0]]}
         index={0}
+        authorName={name}
         onClose={() => setOpen(false)}
         onIndexChange={() => undefined}
         onImageError={() => {

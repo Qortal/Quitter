@@ -1,25 +1,30 @@
 import { styled } from '@mui/system';
 import { headerFill, primarySoft } from '../styles/theme/theme';
+import { alpha } from '@mui/material/styles';
 import { Badge, IconButton, Drawer, Box } from '@mui/material';
 import HomeIcon from '@mui/icons-material/Home';
-import SearchIcon from '@mui/icons-material/Search';
+import ExploreIcon from '@mui/icons-material/Explore';
 import PersonIcon from '@mui/icons-material/Person';
 import NotificationsIcon from '@mui/icons-material/Notifications';
 import MenuIcon from '@mui/icons-material/Menu';
 import AddIcon from '@mui/icons-material/Add';
+import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import CloseIcon from '@mui/icons-material/Close';
 import SettingsIcon from '@mui/icons-material/Settings';
 import BookmarkIcon from '@mui/icons-material/Bookmark';
 import GroupsIcon from '@mui/icons-material/Groups';
 import { useState } from 'react';
+import { useHideBackDuringReply } from '../hooks/useHideBackDuringReply';
 import { useAtomValue } from 'jotai';
 import { hasUnreadNotificationsAtom } from '../state/global/notifications';
-import { DISABLE_SUBSCRIPTIONS } from '../constants/qdn';
+import { subscriptionsEnabledAtom } from '../state/global/settings';
 import { useGlobal } from 'qapp-core';
 import { NameSwitcher } from './NameSwitcher';
 import { QortalAvatar } from './QortalAvatar';
 
-const MobileBottomNav = styled('div')<{ visible?: boolean }>(({ theme, visible = true }) => ({
+const MobileBottomNav = styled('div', {
+  shouldForwardProp: (prop) => prop !== '$visible',
+})<{ $visible?: boolean }>(({ theme, $visible = true }) => ({
   position: 'fixed',
   bottom: 0,
   left: 0,
@@ -38,51 +43,75 @@ const MobileBottomNav = styled('div')<{ visible?: boolean }>(({ theme, visible =
     theme.palette.mode === 'dark'
       ? '0 -2px 10px rgba(0, 0, 0, 0.3)'
       : '0 -2px 10px rgba(0, 0, 0, 0.1)',
-  transform: visible ? 'translateY(0)' : 'translateY(100%)',
-  transition: 'transform 0.3s ease-in-out',
+  transform: $visible ? 'translateY(0)' : 'translateY(110%)',
+  transition: 'transform 0.28s cubic-bezier(0.4, 0, 0.2, 1)',
+  pointerEvents: $visible ? 'auto' : 'none',
+  willChange: 'transform',
   '@media (max-width: 1000px)': {
     display: 'flex',
   },
 }));
 
-const NavIconButton = styled(IconButton)<{ active?: boolean }>(
-  ({ theme, active }) => ({
-    color: active ? theme.palette.primary.main : theme.palette.text.primary,
-    padding: theme.spacing(1.5),
-    '&:hover': {
-      backgroundColor: primarySoft(theme),
-    },
-    '& .MuiSvgIcon-root': {
-      fontSize: '28px',
-    },
-  })
-);
-
-const FloatingPostButton = styled(IconButton)<{ visible?: boolean }>(({ theme, visible = true }) => ({
-  position: 'fixed',
-  bottom: 'calc(80px + var(--torq-safe-bottom))',
-  right: theme.spacing(2),
-  width: '56px',
-  height: '56px',
-  backgroundColor: theme.palette.primary.main,
-  color: theme.palette.primary.contrastText,
-  boxShadow: `0 4px 12px ${theme.palette.primary.main}66`,
-  zIndex: 1000,
-  display: 'none',
-  transform: visible ? 'scale(1)' : 'scale(0)',
-  opacity: visible ? 1 : 0,
-  transition: 'transform 0.3s ease-in-out, opacity 0.3s ease-in-out',
+const NavIconButton = styled(IconButton, {
+  shouldForwardProp: (prop) => prop !== 'active',
+})<{ active?: boolean }>(({ theme, active }) => ({
+  color: active ? theme.palette.primary.main : theme.palette.text.primary,
+  padding: theme.spacing(1.5),
   '&:hover': {
-    backgroundColor: theme.palette.primary.dark,
-    transform: visible ? 'scale(1.05)' : 'scale(0)',
+    backgroundColor: primarySoft(theme),
   },
-  '&:active': {
-    transform: 'scale(0.95)',
-  },
-  '@media (max-width: 1000px)': {
-    display: 'flex',
+  '& .MuiSvgIcon-root': {
+    fontSize: '28px',
   },
 }));
+
+const FloatingPostButton = styled(IconButton, {
+  shouldForwardProp: (prop) => prop !== '$visible' && prop !== '$park',
+})<{ $visible?: boolean; $park?: 'away' | 'lower' }>(({
+  theme,
+  $visible = true,
+  $park = 'away',
+}) => {
+  const away = 'translateY(calc(100% + 96px + var(--torq-safe-bottom)))';
+  const lower = 'translateY(var(--torq-mobile-nav-height))';
+  const parked = $park === 'lower' ? lower : away;
+  const hoverParked =
+    $park === 'lower'
+      ? 'translateY(calc(var(--torq-mobile-nav-height) - 2px))'
+      : away;
+  const activeParked =
+    $park === 'lower'
+      ? 'translateY(calc(var(--torq-mobile-nav-height) + 1px))'
+      : away;
+  return {
+    position: 'fixed',
+    bottom: 'calc(80px + var(--torq-safe-bottom))',
+    right: theme.spacing(2),
+    width: '56px',
+    height: '56px',
+    backgroundColor: alpha(theme.palette.primary.main, 0.55),
+    color: theme.palette.primary.contrastText,
+    boxShadow: `0 2px 10px ${alpha(theme.palette.primary.main, 0.22)}`,
+    zIndex: 1000,
+    display: 'none',
+    transform: $visible ? 'translateY(0)' : parked,
+    opacity: 1,
+    pointerEvents: $visible || $park === 'lower' ? 'auto' : 'none',
+    transition: 'transform 0.28s cubic-bezier(0.4, 0, 0.2, 1)',
+    willChange: 'transform',
+    '&:hover': {
+      backgroundColor: alpha(theme.palette.primary.main, 0.78),
+      transform: $visible ? 'translateY(-2px)' : hoverParked,
+    },
+    '&:active': {
+      backgroundColor: alpha(theme.palette.primary.main, 0.9),
+      transform: $visible ? 'translateY(1px)' : activeParked,
+    },
+    '@media (max-width: 1000px)': {
+      display: 'flex',
+    },
+  };
+});
 
 const DrawerHeader = styled(Box)(({ theme }) => ({
   display: 'flex',
@@ -103,31 +132,31 @@ const DrawerContent = styled(Box)(({ theme }) => ({
   backgroundColor: theme.palette.background.default,
 }));
 
-const MenuButton = styled('button')<{ active?: boolean }>(
-  ({ theme, active }) => ({
-    display: 'flex',
-    alignItems: 'center',
-    gap: theme.spacing(2),
-    padding: theme.spacing(1.5, 2),
-    borderRadius: '12px',
-    border: 'none',
-    backgroundColor: active ? primarySoft(theme) : 'transparent',
-    cursor: 'pointer',
-    fontSize: '18px',
-    fontWeight: active ? 600 : 400,
-    color: active ? theme.palette.primary.main : theme.palette.text.primary,
-    transition: 'all 0.2s ease',
-    width: '100%',
-    textAlign: 'left',
-    '&:hover': {
-      backgroundColor: primarySoft(theme),
-    },
-    '&:disabled': {
-      opacity: 0.5,
-      cursor: 'not-allowed',
-    },
-  })
-);
+const MenuButton = styled('button', {
+  shouldForwardProp: (prop) => prop !== 'active',
+})<{ active?: boolean }>(({ theme, active }) => ({
+  display: 'flex',
+  alignItems: 'center',
+  gap: theme.spacing(2),
+  padding: theme.spacing(1.5, 2),
+  borderRadius: '12px',
+  border: 'none',
+  backgroundColor: active ? primarySoft(theme) : 'transparent',
+  cursor: 'pointer',
+  fontSize: '18px',
+  fontWeight: active ? 600 : 400,
+  color: active ? theme.palette.primary.main : theme.palette.text.primary,
+  transition: 'all 0.2s ease',
+  width: '100%',
+  textAlign: 'left',
+  '&:hover': {
+    backgroundColor: primarySoft(theme),
+  },
+  '&:disabled': {
+    opacity: 0.5,
+    cursor: 'not-allowed',
+  },
+}));
 
 const Divider = styled('div')(({ theme }) => ({
   height: '1px',
@@ -141,6 +170,8 @@ interface MobileNavigationProps {
   onTweet: () => void;
   visible?: boolean;
   showFloatingButton?: boolean; // Control whether to show the floating post button
+  showBackButton?: boolean;
+  onBack?: () => void;
 }
 
 export function MobileNavigation({
@@ -149,17 +180,21 @@ export function MobileNavigation({
   onTweet,
   visible = true,
   showFloatingButton = true,
+  showBackButton = false,
+  onBack = () => {},
 }: MobileNavigationProps) {
   const { auth } = useGlobal();
+  const subscriptionsEnabled = useAtomValue(subscriptionsEnabledAtom);
   const hasUnread = useAtomValue(hasUnreadNotificationsAtom);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const hideBackDuringReply = useHideBackDuringReply();
 
   const handleNavClick = (page: string) => {
     if (
       page === 'profile' ||
       page === 'notifications' ||
       page === 'bookmarks' ||
-      (!DISABLE_SUBSCRIPTIONS && page === 'groups')
+      (subscriptionsEnabled && page === 'groups')
     ) {
       if (!auth?.name) return;
     }
@@ -180,7 +215,7 @@ export function MobileNavigation({
       page === 'profile' ||
       page === 'notifications' ||
       page === 'bookmarks' ||
-      (!DISABLE_SUBSCRIPTIONS && page === 'groups')
+      (subscriptionsEnabled && page === 'groups')
     ) {
       if (!auth?.name) return;
     }
@@ -191,7 +226,7 @@ export function MobileNavigation({
   return (
     <>
       {/* Bottom Navigation Bar */}
-      <MobileBottomNav visible={visible}>
+      <MobileBottomNav $visible={visible}>
         <NavIconButton
           active={activePage === 'home'}
           onClick={() => handleNavClick('home')}
@@ -221,6 +256,7 @@ export function MobileNavigation({
           onClick={() => handleNavClick('notifications')}
           disabled={!auth?.name}
           aria-label="Notifications"
+          data-torq-notification-bell=""
         >
           <Badge
             color="primary"
@@ -245,9 +281,9 @@ export function MobileNavigation({
         <NavIconButton
           active={activePage === 'search'}
           onClick={() => handleNavClick('search')}
-          aria-label="Search"
+          aria-label="Discover"
         >
-          <SearchIcon />
+          <ExploreIcon />
         </NavIconButton>
 
         <NavIconButton onClick={handleDrawerToggle} aria-label="More options">
@@ -258,12 +294,22 @@ export function MobileNavigation({
       {/* Floating Post Button - only show when showFloatingButton is true */}
       {showFloatingButton && (
         <FloatingPostButton
-          visible={visible}
+          $visible={visible}
           onClick={handleTweetClick}
           disabled={!auth?.name}
           aria-label="Create post"
         >
           <AddIcon />
+        </FloatingPostButton>
+      )}
+      {showBackButton && !hideBackDuringReply && (
+        <FloatingPostButton
+          $visible={visible}
+          $park="lower"
+          onClick={onBack}
+          aria-label="Back"
+        >
+          <ArrowBackIcon />
         </FloatingPostButton>
       )}
 
@@ -309,7 +355,7 @@ export function MobileNavigation({
             Settings
           </MenuButton>
 
-          {!DISABLE_SUBSCRIPTIONS && (
+          {subscriptionsEnabled && (
             <MenuButton
               active={activePage === 'groups'}
               onClick={() => handleMenuItemClick('groups')}

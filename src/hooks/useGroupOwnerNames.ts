@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { useAtom, useSetAtom } from 'jotai';
+import { useAtom, useAtomValue, useSetAtom } from 'jotai';
 import { useGlobal } from 'qapp-core';
 import {
   groupOwnerPrimaryNamesAtom,
@@ -11,7 +11,7 @@ import {
   setCachedPrimaryName,
   cleanupExpiredPrimaryNames,
 } from '../utils/primaryNamesCache';
-import { DISABLE_SUBSCRIPTIONS } from '../constants/qdn';
+import { subscriptionsEnabledAtom } from '../state/global/settings';
 
 /**
  * Hook to fetch and store primary names of group owners
@@ -25,10 +25,11 @@ export function useGroupOwnerNames() {
   );
   const [isLoading, setIsLoading] = useAtom(isLoadingGroupOwnerNamesAtom);
   const setMemberGroups = useSetAtom(memberGroupsAtom);
+  const subscriptionsEnabled = useAtomValue(subscriptionsEnabledAtom);
 
   useEffect(() => {
     const fetchGroupOwnerNames = async () => {
-      if (DISABLE_SUBSCRIPTIONS) {
+      if (!subscriptionsEnabled) {
         setGroupOwnerNames([]);
         setMemberGroups(new Map());
         setIsLoading(false);
@@ -133,5 +134,11 @@ export function useGroupOwnerNames() {
     };
 
     fetchGroupOwnerNames();
-  }, [auth?.address, setGroupOwnerNames, setIsLoading, setMemberGroups]);
+  }, [
+    auth?.address,
+    setGroupOwnerNames,
+    setIsLoading,
+    setMemberGroups,
+    subscriptionsEnabled,
+  ]);
 }

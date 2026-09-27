@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ThemeProvider, createTheme } from '@mui/material/styles';
 
 vi.mock('qapp-core', () => ({
@@ -81,5 +81,83 @@ describe('NewPostInput mention menu', () => {
         prefix: false,
       })
     );
+  });
+
+  it('stops searching and highlights the name after it is chosen', async () => {
+    const Wrapper = jotaiWrapper(createTestStore());
+
+    render(
+      <Wrapper>
+        <ThemeProvider theme={createTheme({ palette: { mode: 'dark' } })}>
+          <NewPostInput userName="alice" />
+        </ThemeProvider>
+      </Wrapper>
+    );
+
+    typeMention('@Qor');
+    const options = await screen.findAllByRole('option');
+    const qortal = options.find(
+      (option) => option.textContent?.split('@').pop()?.trim() === 'Qortal'
+    );
+    expect(qortal).toBeTruthy();
+
+    const editor = screen.getByTestId('new-post-composer');
+    const typed = editor.firstChild as Text;
+    const range = document.createRange();
+    range.setStart(typed, typed.textContent?.length || 0);
+    range.collapse(true);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+
+    const callsBefore = qortalRequestMock.mock.calls.length;
+    fireEvent.mouseDown(qortal!);
+
+    expect(editor.querySelector('.mention')?.textContent).toBe('@Qortal');
+    expect(
+      screen.queryByRole('listbox', { name: 'Mention suggestions' })
+    ).not.toBeInTheDocument();
+
+    const tail = editor.querySelector('.mention')?.nextSibling as Text;
+    tail.textContent = ' hello there';
+    range.setStart(tail, tail.textContent.length);
+    range.collapse(true);
+    selection.removeAllRanges();
+    selection.addRange(range);
+    fireEvent.input(editor);
+
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(qortalRequestMock).toHaveBeenCalledTimes(callsBefore);
+    expect(
+      screen.queryByRole('listbox', { name: 'Mention suggestions' })
+    ).not.toBeInTheDocument();
+  });
+
+  it('highlights a finished hashtag in the composer', async () => {
+    const Wrapper = jotaiWrapper(createTestStore());
+
+    render(
+      <Wrapper>
+        <ThemeProvider theme={createTheme()}>
+          <NewPostInput userName="alice" />
+        </ThemeProvider>
+      </Wrapper>
+    );
+
+    const editor = screen.getByTestId('new-post-composer');
+    editor.textContent = 'see #torq next';
+    const text = editor.firstChild as Text;
+    const range = document.createRange();
+    range.setStart(text, 'see #torq '.length);
+    range.collapse(true);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    fireEvent.input(editor);
+
+    await waitFor(() => {
+      expect(editor.querySelector('.hashtag')?.textContent).toBe('#torq');
+    });
+    expect(editor.textContent).toBe('see #torq next');
   });
 });

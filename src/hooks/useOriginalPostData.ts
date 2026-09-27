@@ -1,83 +1,89 @@
-import { useState, useEffect } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
-import { usePublish } from 'qapp-core';
 import { PostData } from '../components/Post';
+import { useCachedFetchPublish } from './useCachedFetchPublish';
+import { isNameBlocked } from '../utils/blockedNames';
 
-// Declare qortalRequest as a global function
+const ORIGINAL_LOOKUP_MS = 8000;
+
+export type OriginalPostLookup = {
+  post: PostData | null;
+  pending: boolean;
+};
 
 /**
- * Hook to fetch the original post data when viewing a repost
- * @param post - The post that might be a repost
- * @returns The original post data if this is a repost, otherwise the post itself
+ * Original post behind a repost. A blocked or missing original must not stay pending,
+ * or the feed keeps a loading card after Core has already refused the read.
  */
-export function useOriginalPostData(post: PostData): PostData | null {
-  const [originalPostData, setOriginalPostData] = useState<PostData | null>(
-    null
-  );
-  const [isLoading, setIsLoading] = useState(false);
-  const { fetchPublish } = usePublish();
+export function useOriginalPostData(post: PostData): OriginalPostLookup {
+  const [originalPostData, setOriginalPostData] = useState<PostData | null>(null);
+  const [pending, setPending] = useState(false);
+  const fetchPublish = useCachedFetchPublish();
+  const fetchPublishRef = useRef(fetchPublish);
+  fetchPublishRef.current = fetchPublish;
+  const repost = post.data?.repostMetadata;
 
   useEffect(() => {
+    if (!repost) {
+      setPending(false);
+      setOriginalPostData(null);
+      return;
+    }
+
+    if (isNameBlocked(repost.originalPostName)) {
+      setPending(false);
+      setOriginalPostData(null);
+      return;
+    }
+
     let isMounted = true;
+    setPending(true);
+    const timer = window.setTimeout(() => {
+      if (isMounted) setPending(false);
+    }, ORIGINAL_LOOKUP_MS);
 
     const fetchOriginalPost = async () => {
       try {
-        // Check if this post has repostMetadata (meaning it's a repost)
-        const isRepost = !!post.data?.repostMetadata;
-
-        if (!isRepost) {
-          // Not a repost, just use the post as-is
-
-          return;
-        }
-
-        // This is a repost, fetch the original post data
-        const {
-          originalPostName,
-          originalPostIdentifier,
-          originalPostService,
-        } = post.data.repostMetadata!;
-
-        setIsLoading(true);
-
-        const response = await fetchPublish({
-          name: originalPostName,
-          service: originalPostService,
-          identifier: originalPostIdentifier,
+        const response = await fetchPublishRef.current({
+          name: repost.originalPostName,
+          service: repost.originalPostService,
+          identifier: repost.originalPostIdentifier,
         });
 
-        if (isMounted && response.hasResource && response?.resource?.data) {
-          // Parse the response data
-
-          // Create the original post data structure
-          const originalPost: PostData = {
+        if (!isMounted) return;
+        if (response?.hasResource && response?.resource?.data) {
+          setOriginalPostData({
             qortalMetadata: {
-              name: originalPostName,
-              identifier: originalPostIdentifier,
-              service: originalPostService,
+              name: repost.originalPostName,
+              identifier: repost.originalPostIdentifier,
+              service: repost.originalPostService,
               created: response.resource.qortalMetadata?.created || Date.now(),
             },
-            data: response?.resource?.data,
-          };
-
-          setOriginalPostData(originalPost);
+            data: response.resource.data,
+          });
+        } else {
+          setOriginalPostData(null);
         }
       } catch (error) {
         console.error('Error fetching original post data:', error);
-        // error
+        if (isMounted) setOriginalPostData(null);
       } finally {
-        if (isMounted) {
-          setIsLoading(false);
-        }
+        window.clearTimeout(timer);
+        if (isMounted) setPending(false);
       }
     };
 
-    fetchOriginalPost();
+    void fetchOriginalPost();
+    return () => {
+      isMounted = false;
+      window.clearTimeout(timer);
+    };
   }, [
-    post.data?.repostMetadata?.originalPostIdentifier,
-    post.data?.repostMetadata?.originalPostName,
-    post.data?.repostMetadata?.originalPostService,
+    repost?.originalPostIdentifier,
+    repost?.originalPostName,
+    repost?.originalPostService,
   ]);
 
-  return !post?.data?.repostMetadata ? post : originalPostData;
+  if (!repost) return { post, pending: false };
+  return { post: originalPostData, pending };
 }

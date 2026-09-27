@@ -6,7 +6,7 @@ import {
   ownedGroupsErrorAtom,
   type OwnedGroup,
 } from '../state/global/profile';
-import { DISABLE_SUBSCRIPTIONS } from '../constants/qdn';
+import { subscriptionsEnabledAtom } from '../state/global/settings';
 
 // Re-export the interface for backwards compatibility
 export type { OwnedGroup };
@@ -18,6 +18,7 @@ export type { OwnedGroup };
  */
 export function useOwnedGroups() {
   const { auth } = useGlobal();
+  const subscriptionsEnabled = useAtomValue(subscriptionsEnabledAtom);
   const groups = useAtomValue(ownedGroupsAtom);
   const isLoading = useAtomValue(isLoadingOwnedGroupsAtom);
   const error = useAtomValue(ownedGroupsErrorAtom);
@@ -26,7 +27,7 @@ export function useOwnedGroups() {
   const [, setError] = useAtom(ownedGroupsErrorAtom);
 
   const refetch = async () => {
-    if (DISABLE_SUBSCRIPTIONS) {
+    if (!subscriptionsEnabled) {
       setOwnedGroups([]);
       setError(null);
       setIsLoading(false);

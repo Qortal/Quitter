@@ -61,7 +61,8 @@ describe('useLikeCount', () => {
         expect.objectContaining({
           identifier: 'HlikeHpost-xyz',
           service: 'DOCUMENT',
-          limit: 20,
+          limit: 0,
+          mode: 'LATEST',
         })
       );
     });

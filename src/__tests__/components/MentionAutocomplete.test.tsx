@@ -46,6 +46,30 @@ describe('MentionAutocomplete', () => {
     );
   });
 
+  it('stays on the page so a blurred layout cannot shift it', () => {
+    const { container } = render(
+      <ThemeProvider theme={createTheme({ palette: { mode: 'dark' } })}>
+        <div style={{ backdropFilter: 'blur(10px)' }}>
+          <MentionAutocomplete
+            query="qor"
+            suggestions={['Qortal']}
+            followedNames={[]}
+            selectedIndex={0}
+            isSearching={false}
+            top={420}
+            left={80}
+            onSelect={vi.fn()}
+            onHoverIndex={vi.fn()}
+          />
+        </div>
+      </ThemeProvider>
+    );
+
+    const list = screen.getByRole('listbox', { name: 'Mention suggestions' });
+    expect(container.contains(list)).toBe(false);
+    expect(list.parentElement).toBe(document.body);
+  });
+
   it('selects a spaced name on mouse down', () => {
     const { onSelect } = renderMentions();
     fireEvent.mouseDown(screen.getByRole('option', { name: /Qortal Justin/i }));

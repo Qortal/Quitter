@@ -5,11 +5,13 @@ import TagIcon from '@mui/icons-material/Tag';
 import { useHashtagTrends } from '../hooks/useHashtagTrends';
 import { formatMentionCount } from '../utils/hashtagTrends';
 
-const TrendsContainer = styled('div')(({ theme }) => ({
+const TrendsContainer = styled('div', {
+  shouldForwardProp: (prop) => prop !== '$page',
+})<{ $page?: boolean }>(({ theme, $page }) => ({
   backgroundColor: theme.palette.background.paper,
   borderRadius: theme.spacing(2),
   overflow: 'hidden',
-  marginBottom: theme.spacing(2),
+  marginBottom: $page ? 0 : theme.spacing(2),
   border: `1px solid ${theme.palette.divider}`,
   boxShadow:
     theme.palette.mode === 'dark'
@@ -17,7 +19,7 @@ const TrendsContainer = styled('div')(({ theme }) => ({
       : '0 2px 8px rgba(0, 0, 0, 0.06)',
   display: 'flex',
   flexDirection: 'column',
-  maxHeight: 420,
+  maxHeight: $page ? 'none' : 420,
 }));
 
 const TrendsHeader = styled('div')(({ theme }) => ({
@@ -29,12 +31,14 @@ const TrendsHeader = styled('div')(({ theme }) => ({
   flexShrink: 0,
 }));
 
-const TrendsList = styled('div')(({ theme }) => ({
-  overflowY: 'auto',
+const TrendsList = styled('div', {
+  shouldForwardProp: (prop) => prop !== '$page',
+})<{ $page?: boolean }>(({ theme, $page }) => ({
+  overflowY: $page ? 'visible' : 'auto',
   overflowX: 'hidden',
   flex: '1 1 auto',
   minHeight: 0,
-  maxHeight: 356,
+  maxHeight: $page ? 'none' : 356,
   scrollbarWidth: 'thin',
   scrollbarColor: `${accentWash(theme, 0.42)} transparent`,
   '&::-webkit-scrollbar': {
@@ -87,16 +91,20 @@ const EmptyState = styled(Box)(({ theme }) => ({
 
 interface WhatsHappeningProps {
   onTrendClick?: (trend: string) => void;
+  heading?: string;
+  layout?: 'panel' | 'page';
 }
 
 export function WhatsHappening({
   onTrendClick = () => {},
+  heading = "What's happening",
+  layout = 'panel',
 }: WhatsHappeningProps) {
   const { trends, isLoading, error } = useHashtagTrends();
 
   return (
-    <TrendsContainer>
-      <TrendsHeader>What's happening</TrendsHeader>
+    <TrendsContainer $page={layout === 'page'}>
+      <TrendsHeader>{heading}</TrendsHeader>
 
       {isLoading ? (
         <LoadingContainer>
@@ -119,6 +127,7 @@ export function WhatsHappening({
         </EmptyState>
       ) : (
         <TrendsList
+          $page={layout === 'page'}
           data-testid="whats-happening-list"
           aria-label="Trending hashtags"
         >

@@ -16,7 +16,7 @@ export const useInitializeName = () => {
   const [preferredNamesMap, setPreferredNamesMap] = useAtom(
     preferredNamesMapAtom
   );
-  const [isCheckingName, setIsCheckingName] = useState(true);
+  const [isCheckingName, setIsCheckingName] = useState(false);
   const [hasChecked, setHasChecked] = useState(false);
 
   // Get preferred name for current address
@@ -45,6 +45,8 @@ export const useInitializeName = () => {
         setIsCheckingName(false);
         return;
       }
+
+      setIsCheckingName(true);
 
       try {
         // Fetch the user's registered names to validate the preferred name

@@ -14,6 +14,7 @@ import {
   type TorqPostLink,
 } from '../utils/quitterCompat';
 import { fetchPost, type Post } from '../utils/postQdn';
+import { isPlainQortalLink } from '../utils/plainQortalLinks';
 import { embedFill } from '../styles/theme/theme';
 
 const SNIPPET_LENGTH = 180;
@@ -25,7 +26,9 @@ export interface QuotedPostPreview {
   hasPoll?: boolean;
 }
 
-export function previewFromQuotedPost(post: Post | null): QuotedPostPreview | null {
+export function previewFromQuotedPost(
+  post: Post | null
+): QuotedPostPreview | null {
   if (!post) return null;
   const text =
     post.encryptedContent && !post.text
@@ -50,7 +53,7 @@ export function QuotedPostCard({
   preview?: QuotedPostPreview | null;
   loading?: boolean;
   onRemove?: () => void;
-  onOpen?: (identifier: string, name: string) => void;
+  onOpen?: (identifier: string, name: string, focusId?: string) => void;
 }) {
   const theme = useTheme();
   const snippet = (preview?.text || '').replace(/\s+/g, ' ').trim();
@@ -61,12 +64,17 @@ export function QuotedPostCard({
 
   const handleOpen = (event: MouseEvent) => {
     event.stopPropagation();
-    onOpen?.(link.identifier, link.name);
+    if (link.focusId) onOpen?.(link.identifier, link.name, link.focusId);
+    else onOpen?.(link.identifier, link.name);
   };
 
   return (
     <Box
       data-testid="quoted-post-card"
+      data-post-control=""
+      onPointerDown={(event) => event.stopPropagation()}
+      onMouseDown={(event) => event.stopPropagation()}
+      onTouchStart={(event) => event.stopPropagation()}
       onClick={handleOpen}
       sx={{
         bgcolor: 'background.paper',
@@ -101,7 +109,9 @@ export function QuotedPostCard({
           px: 1.5,
         }}
       >
-          <RepeatRoundedIcon sx={{ fontSize: 16, mr: 0.75, color: 'primary.main' }} />
+        <RepeatRoundedIcon
+          sx={{ fontSize: 16, mr: 0.75, color: 'primary.main' }}
+        />
         REPOST
       </Box>
       {onRemove && (
@@ -145,9 +155,7 @@ export function QuotedPostCard({
               {clipped}
             </Typography>
           ) : (
-            <Typography
-              sx={{ color: 'text.secondary', fontSize: 13, mt: 0.4 }}
-            >
+            <Typography sx={{ color: 'text.secondary', fontSize: 13, mt: 0.4 }}>
               {preview?.hasPoll
                 ? 'Poll'
                 : preview?.hasImages
@@ -187,7 +195,7 @@ function QuotedPostEmbed({
   onOpen,
 }: {
   link: TorqPostLink;
-  onOpen?: (identifier: string, name: string) => void;
+  onOpen?: (identifier: string, name: string, focusId?: string) => void;
 }) {
   const [preview, setPreview] = useState<QuotedPostPreview | null>(null);
   const [loading, setLoading] = useState(true);
@@ -219,17 +227,20 @@ export function QuotedPostEmbeds({
   source,
   excludeName,
   excludeIdentifier,
+  plainLinks,
   onOpen,
 }: {
   source: string;
   excludeName?: string;
   excludeIdentifier?: string;
-  onOpen?: (identifier: string, name: string) => void;
+  plainLinks?: string[];
+  onOpen?: (identifier: string, name: string, focusId?: string) => void;
 }) {
   const links = useMemo(
     () =>
       findTorqPostLinks(source).filter(
         (link) =>
+          !isPlainQortalLink(link.url, plainLinks) &&
           !(
             excludeName &&
             excludeIdentifier &&
@@ -237,7 +248,7 @@ export function QuotedPostEmbeds({
             link.identifier === excludeIdentifier
           )
       ),
-    [excludeIdentifier, excludeName, source]
+    [excludeIdentifier, excludeName, plainLinks, source]
   );
 
   if (!links.length) return null;

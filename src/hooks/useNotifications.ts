@@ -1,5 +1,10 @@
 import { useEffect, useRef, useCallback } from 'react';
 import { useGlobal, EnumCollisionStrength } from 'qapp-core';
+import {
+  cachedHashString,
+  cachedSearchPrefix,
+  searchQdnResources,
+} from '../utils/qdnResourceSearch';
 import { useAtom } from 'jotai';
 import {
   notificationsAtom,
@@ -9,7 +14,30 @@ import {
   Notification,
 } from '../state/global/notifications';
 import { useFollowedNamesDB } from './useFollowingListDB';
-import { ENTITY_POST, ENTITY_ROOT } from '../constants/qdn';
+import { ENTITY_POST, ENTITY_REPLY, ENTITY_ROOT } from '../constants/qdn';
+import { loadLikeNotifications } from '../utils/likeNotifications';
+import { prefetchNotificationPosts } from '../utils/notificationPosts';
+import { withPreservedReadState } from '../utils/notifications';
+import {
+  followedPostNotificationSearch,
+  mentionNotificationSearch,
+  isOwnReply,
+  replyNotificationSearch,
+} from '../utils/notificationQueries';
+import {
+  readKnownFollowers,
+  syncFollowerMemory,
+  writeKnownFollowers,
+} from '../utils/followerNotifications';
+import { subscribeNotificationRefresh } from '../utils/homeFeedRefresh';
+import { useCachedFetchPublish } from './useCachedFetchPublish';
+
+type NotificationResource = {
+  name?: string;
+  identifier?: string;
+  updated?: number;
+  created?: number;
+};
 
 // Declare qortalRequest as a global function
 
@@ -24,9 +52,10 @@ export function useNotifications(): {
   notifications: Notification[];
   isLoading: boolean;
   error: string | null;
-  refetch: () => Promise<void>;
+  refetch: (fresh?: boolean) => Promise<void>;
 } {
   const { identifierOperations, auth, lists } = useGlobal();
+  const fetchPublish = useCachedFetchPublish();
   const [notifications, setNotifications] = useAtom(notificationsAtom);
   const [, setNotificationsUserName] = useAtom(notificationsUserNameAtom);
   const [isLoading, setIsLoading] = useAtom(isLoadingNotificationsAtom);
@@ -35,8 +64,12 @@ export function useNotifications(): {
 
   const intervalRef = useRef<number | null>(null);
   const previousNameRef = useRef<string | undefined>(auth?.name);
+  const notificationsRef = useRef(notifications);
+  notificationsRef.current = notifications;
 
-  const fetchNotifications = useCallback(async () => {
+  const fetchNotifications = useCallback(async (fresh = false) => {
+    const search = (params: Parameters<typeof searchQdnResources>[1]) =>
+      searchQdnResources(lists, params, { fresh });
     try {
       if (!auth?.name || !identifierOperations) {
         setNotifications([]);
@@ -44,11 +77,11 @@ export function useNotifications(): {
         return;
       }
 
-      setIsLoading(true);
+      if (notificationsRef.current.length === 0) setIsLoading(true);
       setError(null);
 
       // Get current notifications to preserve unread status
-      const currentNotifications = notifications;
+      const currentNotifications = notificationsRef.current;
       const existingNotificationsMap = new Map<string, Notification>();
       currentNotifications.forEach((n) => {
         existingNotificationsMap.set(n.id, n);
@@ -58,11 +91,13 @@ export function useNotifications(): {
 
       // 1. Fetch new followers
       try {
-        const followHash = await identifierOperations.hashString(
+        const followHash = await cachedHashString(
+          identifierOperations,
           'follow',
           EnumCollisionStrength.HIGH
         );
-        const userHash = await identifierOperations.hashString(
+        const userHash = await cachedHashString(
+          identifierOperations,
           auth.name,
           EnumCollisionStrength.HIGH
         );
@@ -70,14 +105,22 @@ export function useNotifications(): {
         if (followHash && userHash) {
           const followIdentifier = followHash + userHash;
 
-          const followResources = await lists.fetchResourcesResultsOnly({
+          const followResources = (await search({
             identifier: followIdentifier,
             service: 'DOCUMENT',
             limit: 0,
             prefix: true,
             reverse: true,
-          });
-          for (const resource of followResources) {
+          })) as NotificationResource[];
+          const newestFollows = followResources
+            .filter((resource) => resource?.name)
+            .sort(
+              (left, right) =>
+                (right.updated || right.created || 0) -
+                (left.updated || left.created || 0)
+            )
+            .slice(0, 40);
+          for (const resource of newestFollows) {
             if (resource && resource.name) {
               const notificationId = `follower-${resource.name}-${resource.identifier}`;
               const existingNotification =
@@ -96,36 +139,55 @@ export function useNotifications(): {
               });
             }
           }
+          const noticedAt = Date.now();
+          const followerMemory = syncFollowerMemory(
+            readKnownFollowers(auth.name),
+            followResources
+              .map((resource) => resource?.name || '')
+              .filter(Boolean),
+            noticedAt
+          );
+          writeKnownFollowers(auth.name, followerMemory);
+          for (const unfollow of followerMemory.unfollows) {
+            const notificationId = `unfollow-${unfollow.name}`;
+            const existingNotification =
+              existingNotificationsMap.get(notificationId);
+            allNotifications.push({
+              id: notificationId,
+              type: 'unfollow',
+              userName: unfollow.name,
+              message: 'unfollowed you',
+              timestamp: unfollow.at,
+              unread: existingNotification ? existingNotification.unread : true,
+            });
+          }
         }
       } catch (err) {
         console.error('Error fetching followers:', err);
       }
-      const prefix = await identifierOperations.buildSearchPrefix(
+      const prefix = await cachedSearchPrefix(
+        identifierOperations,
         ENTITY_POST,
         ENTITY_ROOT
       );
+      const replyPrefix = await cachedSearchPrefix(
+        identifierOperations,
+        ENTITY_REPLY,
+        ''
+      );
       const followedUsers = await fetchFollowedNames();
-      const hashedName = await identifierOperations.hashString(
+      const hashedName = await cachedHashString(
+        identifierOperations,
         auth.name,
         EnumCollisionStrength.HIGH
       );
 
-      // 2. Fetch mentions from followed users
-      if (followedUsers.length > 0) {
-        const followedNames = followedUsers;
-
+      // Mentions from anyone. Hub's Quitter alert uses this same marker.
+      if (prefix && hashedName) {
         try {
-          // Fetch mentions using description field
-          const mentions = await lists.fetchResourcesResultsOnly({
-            service: 'DOCUMENT',
-            identifier: prefix,
-            names: followedNames,
-            exactMatchNames: true,
-            prefix: true,
-            description: encodeURIComponent(`~@${hashedName}~`),
-            limit: 20,
-            reverse: true,
-          });
+          const mentions = (await search(
+            mentionNotificationSearch(prefix, hashedName)
+          )) as NotificationResource[];
 
           // Process mentions
           for (const mention of mentions) {
@@ -154,25 +216,16 @@ export function useNotifications(): {
         }
       }
 
-      // 3. Fetch replies to user's posts from followed users
-      if (followedUsers.length > 0) {
-        const followedNames = followedUsers;
-
+      // Replies from anyone, not only people you follow.
+      if (replyPrefix && hashedName) {
         try {
-          // Fetch replies using description field
-          const replies = await lists.fetchResourcesResultsOnly({
-            service: 'DOCUMENT',
-            identifier: '',
-            names: followedNames,
-            exactMatchNames: true,
-            description: encodeURIComponent(`~rply${hashedName}~`),
-            limit: 20,
-            reverse: true,
-          });
+          const replies = (await search(
+            replyNotificationSearch(replyPrefix, hashedName)
+          )) as NotificationResource[];
 
           // Process replies
           for (const reply of replies) {
-            if (reply && reply.name) {
+            if (reply && reply.name && !isOwnReply(reply.name, auth.name)) {
               const notificationId = `reply-${reply.identifier}`;
               const existingNotification =
                 existingNotificationsMap.get(notificationId);
@@ -197,6 +250,58 @@ export function useNotifications(): {
         }
       }
 
+      if (prefix && followedUsers.length > 0) {
+        try {
+          const posts = (await search(
+            followedPostNotificationSearch(prefix, followedUsers)
+          )) as NotificationResource[];
+          for (const post of posts) {
+            if (!post?.name || !post.identifier) continue;
+            const notificationId = `post-${post.identifier}`;
+            const existingNotification =
+              existingNotificationsMap.get(notificationId);
+            allNotifications.push({
+              id: notificationId,
+              type: 'post',
+              userName: post.name,
+              message: 'posted',
+              timestamp: post.updated || post.created || 0,
+              unread: existingNotification ? existingNotification.unread : true,
+              postId: post.identifier,
+              postName: post.name,
+            });
+          }
+        } catch (err) {
+          console.error('Error fetching posts from people you follow:', err);
+        }
+      }
+
+      try {
+        const likeNotifications = await loadLikeNotifications({
+          userName: auth.name,
+          postPrefix: prefix || '',
+          replyPrefix: replyPrefix || '',
+          search: (params) =>
+            search(params) as Promise<
+              Array<{
+                name?: string;
+                identifier?: string;
+                created?: number;
+                updated?: number;
+              }>
+            >,
+          hash: (value) =>
+            cachedHashString(
+              identifierOperations,
+              value,
+              EnumCollisionStrength.HIGH
+            ),
+        });
+        allNotifications.push(...likeNotifications);
+      } catch (err) {
+        console.error('Error fetching likes:', err);
+      }
+
       // Create a map of all fetched notifications by ID to handle duplicates
       const fetchedNotificationsMap = new Map<string, Notification>();
       allNotifications.forEach((n) => {
@@ -209,13 +314,19 @@ export function useNotifications(): {
 
       // Keep existing notifications that weren't fetched (in case they're no longer relevant)
       // But for now, we'll replace all with the fetched ones
-      const finalNotifications = Array.from(fetchedNotificationsMap.values());
+      const latest = new Map(
+        notificationsRef.current.map((notification) => [notification.id, notification])
+      );
+      const finalNotifications = Array.from(fetchedNotificationsMap.values()).map(
+        (notification) => withPreservedReadState(latest.get(notification.id), notification)
+      );
 
       // Sort by timestamp (newest first)
       finalNotifications.sort((a, b) => b.timestamp - a.timestamp);
 
       setNotifications(finalNotifications);
       setNotificationsUserName(auth.name);
+      void prefetchNotificationPosts(finalNotifications, fetchPublish);
     } catch (err) {
       console.error('Error fetching notifications:', err);
       setError(
@@ -233,6 +344,7 @@ export function useNotifications(): {
     setIsLoading,
     setError,
     fetchFollowedNames,
+    fetchPublish,
   ]);
 
   // Clear notifications when user name changes
@@ -257,6 +369,12 @@ export function useNotifications(): {
     setError,
   ]);
 
+  useEffect(() => {
+    return subscribeNotificationRefresh(() => {
+      void fetchNotifications(true);
+    });
+  }, [fetchNotifications]);
+
   // Fetch notifications when user's name becomes available
   useEffect(() => {
     if (auth?.name && identifierOperations) {
@@ -265,6 +383,7 @@ export function useNotifications(): {
 
       // Set up polling every 80 seconds
       intervalRef.current = setInterval(() => {
+        if (typeof document !== 'undefined' && document.hidden) return;
         fetchNotifications();
       }, 80000);
 

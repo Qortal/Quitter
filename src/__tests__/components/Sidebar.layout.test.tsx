@@ -5,6 +5,12 @@ import { ThemeProvider, createTheme } from '@mui/material/styles';
 
 vi.mock('qapp-core', () => ({
   useGlobal: () => ({ auth: { name: 'alice', address: 'ADDR' } }),
+  useResourceStatus: () => ({
+    status: 'SEARCHING',
+    percentLoaded: 0,
+    isReady: false,
+  }),
+  VideoPlayer: () => null,
 }));
 
 vi.mock('../../components/WhatsHappening', () => ({
@@ -17,23 +23,34 @@ vi.mock('../../components/NameSwitcher', () => ({
 
 import { RightSidebar, Sidebar } from '../../components/Sidebar';
 import { createTestStore, jotaiWrapper } from '../../test/jotaiTestHelpers';
-import { trendingEnabledAtom } from '../../state/global/settings';
+import {
+  rightPanelNotificationsEnabledAtom,
+  trendingEnabledAtom,
+} from '../../state/global/settings';
 import { notificationsAtom } from '../../state/global/notifications';
+import { backgroundVideosAtom } from '../../state/global/backgroundVideos';
+import type { BackgroundVideo } from '../../utils/backgroundVideos';
 import { qortalAvatarUrl } from '../../utils/mentionSearch';
 
 function wrap(
   ui: ReactElement,
   {
     trending = true,
+    rightPanelNotifications = true,
     notifications = [],
+    videos = [],
   }: {
     trending?: boolean;
+    rightPanelNotifications?: boolean;
     notifications?: Array<Record<string, unknown>>;
+    videos?: BackgroundVideo[];
   } = {}
 ) {
   const store = createTestStore([
     [trendingEnabledAtom, trending],
+    [rightPanelNotificationsEnabledAtom, rightPanelNotifications],
     [notificationsAtom, notifications],
+    [backgroundVideosAtom, videos],
   ]);
   const Wrapper = jotaiWrapper(store);
   return {
@@ -47,13 +64,13 @@ function wrap(
 }
 
 describe('home layout', () => {
-  it('puts Profile under Home and Search under Post on the left', () => {
+  it('puts Profile under Home and Discover under Post on the left', () => {
     wrap(<Sidebar />);
 
     const home = screen.getByRole('button', { name: 'Home' });
     const profile = screen.getByRole('button', { name: 'Profile' });
     const post = screen.getByRole('button', { name: 'Post' });
-    const search = screen.getByRole('button', { name: 'Search' });
+    const search = screen.getByRole('button', { name: 'Discover' });
 
     expect(home.compareDocumentPosition(profile)).toBe(
       Node.DOCUMENT_POSITION_FOLLOWING
@@ -121,5 +138,60 @@ describe('home layout', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Notifications' }));
     expect(onNavigate).toHaveBeenCalledWith('notifications');
     expect(screen.queryByLabelText('Notification preview')).not.toBeInTheDocument();
+  });
+
+  it('moves notifications onto the Profile button when the right panel card is hidden', () => {
+    const onNavigate = vi.fn();
+    wrap(<Sidebar onNavigate={onNavigate} />, {
+      rightPanelNotifications: false,
+    });
+
+    expect(screen.getByTestId('profile-notifications')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('profile-notifications'));
+    expect(onNavigate).toHaveBeenCalledWith('notifications');
+    fireEvent.click(screen.getByRole('button', { name: 'Profile' }));
+    expect(onNavigate).toHaveBeenCalledWith('profile');
+  });
+
+  it('hides the right-panel notifications card when that setting is off', () => {
+    wrap(<RightSidebar />, { rightPanelNotifications: false });
+
+    expect(
+      screen.queryByRole('button', { name: 'Notifications' })
+    ).not.toBeInTheDocument();
+    expect(screen.getByText("What's happening")).toBeInTheDocument();
+  });
+
+  it('renders nothing in the right sidebar when notifications and trending are both hidden', () => {
+    wrap(<RightSidebar />, {
+      trending: false,
+      rightPanelNotifications: false,
+    });
+
+    expect(screen.queryByText("What's happening")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Notifications' })
+    ).not.toBeInTheDocument();
+  });
+
+  it('leaves the column to the pinned video stack when the other cards are hidden', () => {
+    const { container } = wrap(<RightSidebar />, {
+      trending: false,
+      rightPanelNotifications: false,
+      videos: [
+        {
+          id: 'VIDEO:alice:sunset',
+          name: 'alice',
+          service: 'VIDEO',
+          identifier: 'sunset',
+          title: 'Sunset',
+          status: 'DOWNLOADING',
+          percent: 10,
+          addedAt: 1,
+        },
+      ],
+    });
+
+    expect(container).toBeEmptyDOMElement();
   });
 });

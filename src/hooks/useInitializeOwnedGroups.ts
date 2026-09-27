@@ -1,12 +1,12 @@
 import { useEffect } from 'react';
-import { useAtom } from 'jotai';
+import { useAtom, useAtomValue } from 'jotai';
 import { useGlobal } from 'qapp-core';
 import {
   ownedGroupsAtom,
   isLoadingOwnedGroupsAtom,
   ownedGroupsErrorAtom,
 } from '../state/global/profile';
-import { DISABLE_SUBSCRIPTIONS } from '../constants/qdn';
+import { subscriptionsEnabledAtom } from '../state/global/settings';
 
 /**
  * Hook to initialize owned groups from API
@@ -17,10 +17,11 @@ export const useInitializeOwnedGroups = () => {
   const [, setOwnedGroups] = useAtom(ownedGroupsAtom);
   const [, setIsLoading] = useAtom(isLoadingOwnedGroupsAtom);
   const [, setError] = useAtom(ownedGroupsErrorAtom);
+  const subscriptionsEnabled = useAtomValue(subscriptionsEnabledAtom);
 
   useEffect(() => {
     const fetchOwnedGroups = async () => {
-      if (DISABLE_SUBSCRIPTIONS) {
+      if (!subscriptionsEnabled) {
         setOwnedGroups([]);
         setError(null);
         setIsLoading(false);
@@ -63,5 +64,11 @@ export const useInitializeOwnedGroups = () => {
     };
 
     fetchOwnedGroups();
-  }, [auth?.address, setOwnedGroups, setIsLoading, setError]);
+  }, [
+    auth?.address,
+    setError,
+    setIsLoading,
+    setOwnedGroups,
+    subscriptionsEnabled,
+  ]);
 };

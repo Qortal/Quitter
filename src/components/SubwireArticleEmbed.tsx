@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Avatar,
   Box,
   Button,
   Skeleton,
@@ -17,6 +16,10 @@ import {
   type SubwireArticlePreview,
   type SubwireArticleRef,
 } from '../utils/subwireLinks';
+import { SubwireArticleReader } from './SubwireArticleReader';
+import { OpenInSubwireLabel, SubwireAvatar } from './SubwireAvatar';
+import { isPlainQortalLink } from '../utils/plainQortalLinks';
+import { EmbedDismissButton } from './EmbedDismissButton';
 import { embedFill } from '../styles/theme/theme';
 
 const SUBWIRE_ACCENT = '#7257d9';
@@ -47,14 +50,20 @@ async function openArticle(url: string) {
 function ArticleShell({
   children,
   minHeight = 220,
+  onDismiss,
 }: {
   children: React.ReactNode;
   minHeight?: number;
+  onDismiss?: () => void;
 }) {
   const theme = useTheme();
   return (
     <Box
+      data-post-control=""
       onClick={(event) => event.stopPropagation()}
+      onPointerDown={(event) => event.stopPropagation()}
+      onMouseDown={(event) => event.stopPropagation()}
+      onTouchStart={(event) => event.stopPropagation()}
       sx={{
         bgcolor: 'background.paper',
         backgroundImage: embedFill(theme),
@@ -70,9 +79,11 @@ function ArticleShell({
         minHeight,
         mt: 1,
         overflow: 'hidden',
+        position: 'relative',
         width: 'min(730px, 100%)',
       }}
     >
+      {onDismiss ? <EmbedDismissButton onDismiss={onDismiss} /> : null}
       {children}
     </Box>
   );
@@ -88,21 +99,7 @@ function SubWireHeader() {
         minHeight: 28,
       }}
     >
-      <Avatar
-        alt=""
-        src="/arbitrary/THUMBNAIL/SubWire/qortal_avatar?async=true"
-        variant="rounded"
-        sx={{
-          bgcolor: 'rgba(114, 87, 217, 0.16)',
-          borderRadius: '6px',
-          fontSize: 12,
-          fontWeight: 800,
-          height: 24,
-          width: 24,
-        }}
-      >
-        S
-      </Avatar>
+      <SubwireAvatar />
       <Typography
         sx={{ color: 'text.secondary', fontSize: 11.5, fontWeight: 650 }}
       >
@@ -112,12 +109,19 @@ function SubWireHeader() {
   );
 }
 
-function ArticleCard({ article }: { article: SubwireArticleRef }) {
+function ArticleCard({
+  article,
+  onDismiss,
+}: {
+  article: SubwireArticleRef;
+  onDismiss?: () => void;
+}) {
   const [preview, setPreview] = useState<SubwireArticlePreview | null>(null);
   const [state, setState] = useState<'loading' | 'ready' | 'missing' | 'error'>(
     'loading'
   );
   const [coverFailed, setCoverFailed] = useState(false);
+  const [reading, setReading] = useState(false);
 
   const load = useCallback(
     async (force = false) => {
@@ -139,18 +143,15 @@ function ArticleCard({ article }: { article: SubwireArticleRef }) {
     void load();
   }, [load]);
 
-  const open = useCallback(
-    (event?: React.MouseEvent) => {
-      event?.stopPropagation();
-      event?.preventDefault();
-      void openArticle(article.url);
-    },
-    [article.url]
-  );
+  const open = useCallback((event?: React.MouseEvent) => {
+    event?.stopPropagation();
+    event?.preventDefault();
+    setReading(true);
+  }, []);
 
   if (state === 'loading') {
     return (
-      <ArticleShell>
+      <ArticleShell onDismiss={onDismiss}>
         <Box sx={{ p: 1.6 }}>
           <Skeleton height={26} width={92} />
           <Box
@@ -164,7 +165,11 @@ function ArticleCard({ article }: { article: SubwireArticleRef }) {
               mt: 1.15,
             }}
           >
-            <Skeleton height={146} sx={{ borderRadius: 1 }} variant="rectangular" />
+            <Skeleton
+              height={146}
+              sx={{ borderRadius: 1 }}
+              variant="rectangular"
+            />
             <Box>
               <Skeleton height={26} width="72%" />
               <Skeleton height={18} width="48%" />
@@ -180,7 +185,7 @@ function ArticleCard({ article }: { article: SubwireArticleRef }) {
 
   if (state !== 'ready' || !preview) {
     return (
-      <ArticleShell minHeight={180}>
+      <ArticleShell minHeight={180} onDismiss={onDismiss}>
         <Box sx={{ p: 1.6 }}>
           <SubWireHeader />
           <Typography sx={{ fontSize: 14, fontWeight: 750, mt: 1.4 }}>
@@ -210,8 +215,12 @@ function ArticleCard({ article }: { article: SubwireArticleRef }) {
             </Button>
             {state !== 'missing' && (
               <Button
+                aria-label="Open in Subwire"
                 endIcon={<OpenInNewRoundedIcon />}
-                onClick={open}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  void openArticle(article.url);
+                }}
                 size="small"
                 sx={{
                   borderColor: 'divider',
@@ -219,10 +228,11 @@ function ArticleCard({ article }: { article: SubwireArticleRef }) {
                   color: 'text.primary',
                   minHeight: 32,
                   textTransform: 'none',
+                  whiteSpace: 'nowrap',
                 }}
                 variant="outlined"
               >
-                Open in SubWire
+                <OpenInSubwireLabel />
               </Button>
             )}
           </Box>
@@ -235,7 +245,7 @@ function ArticleCard({ article }: { article: SubwireArticleRef }) {
   const hasCover = Boolean(preview.coverImage && !coverFailed);
 
   return (
-    <ArticleShell>
+    <ArticleShell onDismiss={onDismiss}>
       <Box sx={{ p: 1.6 }}>
         <SubWireHeader />
         <Box
@@ -253,7 +263,7 @@ function ArticleCard({ article }: { article: SubwireArticleRef }) {
         >
           {hasCover && (
             <Box
-              aria-label={`Read ${preview.title} in SubWire`}
+              aria-label={`Read ${preview.title}`}
               onClick={open}
               role="button"
               sx={{
@@ -325,19 +335,30 @@ function ArticleCard({ article }: { article: SubwireArticleRef }) {
                 {preview.excerpt}
               </Typography>
             )}
-            <Box sx={{ mt: 'auto', pt: 1.8 }}>
+            <Box
+              sx={{
+                alignItems: 'center',
+                display: 'flex',
+                flexWrap: 'nowrap',
+                gap: 0.75,
+                mt: 'auto',
+                pt: 1.8,
+              }}
+            >
               <Button
-                endIcon={<OpenInNewRoundedIcon />}
                 onClick={open}
                 size="small"
                 sx={{
                   borderColor: 'divider',
                   borderRadius: '6px',
                   color: 'text.primary',
+                  flexShrink: 0,
                   fontSize: 12,
                   fontWeight: 650,
                   minHeight: 32,
+                  px: 1.1,
                   textTransform: 'none',
+                  whiteSpace: 'nowrap',
                   '&:hover': {
                     borderColor: 'text.secondary',
                     bgcolor: 'action.hover',
@@ -347,21 +368,71 @@ function ArticleCard({ article }: { article: SubwireArticleRef }) {
               >
                 Read article
               </Button>
+              <Button
+                aria-label="Open in Subwire"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  void openArticle(article.url);
+                }}
+                size="small"
+                sx={{
+                  borderColor: 'divider',
+                  borderRadius: '6px',
+                  color: 'text.primary',
+                  flexShrink: 0,
+                  fontSize: 12,
+                  fontWeight: 650,
+                  minHeight: 32,
+                  px: 1.1,
+                  textTransform: 'none',
+                  whiteSpace: 'nowrap',
+                  '&:hover': {
+                    borderColor: 'text.secondary',
+                    bgcolor: 'action.hover',
+                  },
+                }}
+                variant="outlined"
+              >
+                <OpenInSubwireLabel />
+              </Button>
             </Box>
           </Box>
         </Box>
       </Box>
+      <SubwireArticleReader
+        article={article}
+        open={reading}
+        onClose={() => setReading(false)}
+      />
     </ArticleShell>
   );
 }
 
-export function SubwireArticleEmbeds({ source }: { source: string }) {
-  const articles = useMemo(() => findSubwireArticleLinks(source), [source]);
+export function SubwireArticleEmbeds({
+  source,
+  plainLinks,
+  onDismiss,
+}: {
+  source: string;
+  plainLinks?: string[];
+  onDismiss?: (url: string) => void;
+}) {
+  const articles = useMemo(
+    () =>
+      findSubwireArticleLinks(source).filter(
+        (article) => !isPlainQortalLink(article.url, plainLinks)
+      ),
+    [plainLinks, source]
+  );
   if (articles.length === 0) return null;
   return (
     <>
       {articles.map((article) => (
-        <ArticleCard article={article} key={article.url} />
+        <ArticleCard
+          article={article}
+          key={article.url}
+          onDismiss={onDismiss ? () => onDismiss(article.url) : undefined}
+        />
       ))}
     </>
   );

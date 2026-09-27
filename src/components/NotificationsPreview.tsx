@@ -1,10 +1,14 @@
 import { styled } from '@mui/system';
 import { CircularProgress, Typography } from '@mui/material';
 import PersonAddIcon from '@mui/icons-material/PersonAdd';
+import PersonRemoveIcon from '@mui/icons-material/PersonRemove';
 import ReplyIcon from '@mui/icons-material/Reply';
 import AlternateEmailIcon from '@mui/icons-material/AlternateEmail';
+import FavoriteIcon from '@mui/icons-material/Favorite';
+import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutline';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import { useAtomValue } from 'jotai';
+import { useGlobal } from 'qapp-core';
 import {
   isLoadingNotificationsAtom,
   notificationsAtom,
@@ -16,6 +20,12 @@ import {
   previewNotifications,
 } from '../utils/notifications';
 import { useOpenNotification } from '../hooks/useOpenNotification';
+import {
+  notificationIsFresh,
+  useMarkNotificationsPreviewed,
+  useSeenNotifications,
+} from '../hooks/useSeenNotifications';
+import { NotificationMessageText } from './NotificationMessageText';
 
 const PreviewBody = styled('div')({
   display: 'flex',
@@ -39,8 +49,10 @@ const PreviewList = styled('div')(({ theme }) => ({
   },
 }));
 
-const PreviewItem = styled('button')<{ $unread?: boolean }>(
-  ({ theme, $unread }) => ({
+const PreviewItem = styled('button', {
+  shouldForwardProp: (prop) => prop !== '$fresh',
+})<{ $fresh?: boolean }>(
+  ({ theme, $fresh }) => ({
     appearance: 'none',
     width: '100%',
     display: 'flex',
@@ -49,24 +61,33 @@ const PreviewItem = styled('button')<{ $unread?: boolean }>(
     padding: theme.spacing(1.25, 2),
     border: 'none',
     borderBottom: `1px solid ${theme.palette.divider}`,
-    backgroundColor: $unread ? accentWash(theme, 0.06) : 'transparent',
-    color: theme.palette.text.primary,
+    backgroundColor: $fresh ? accentWash(theme, 0.14) : 'transparent',
+    boxShadow: $fresh ? `inset 3px 0 0 ${theme.palette.primary.main}` : 'none',
+    color: $fresh ? theme.palette.text.primary : theme.palette.text.secondary,
     cursor: 'pointer',
     textAlign: 'left',
     transition: 'background-color 0.15s ease',
     '&:hover': {
-      backgroundColor: accentWash(theme, 0.1),
+      backgroundColor: $fresh
+        ? accentWash(theme, 0.22)
+        : accentWash(theme, 0.06),
     },
   })
 );
 
-const PreviewIcon = styled('div')<{
+const PreviewIcon = styled('div', {
+  shouldForwardProp: (prop) => prop !== '$fresh' && prop !== '$type',
+})<{
   $type: Notification['type'];
-}>(({ theme, $type }) => {
+  $fresh?: boolean;
+}>(({ theme, $type, $fresh }) => {
   const colors = {
     follower: theme.palette.primary.main,
+    unfollow: theme.palette.text.secondary,
+    post: theme.palette.primary.main,
     mention: theme.palette.warning.main,
     reply: theme.palette.success.main,
+    like: '#f91880',
   };
   return {
     width: 32,
@@ -78,6 +99,7 @@ const PreviewIcon = styled('div')<{
     flexShrink: 0,
     backgroundColor: `${colors[$type]}20`,
     color: colors[$type],
+    opacity: $fresh ? 1 : 0.45,
     '& svg': {
       fontSize: 18,
     },
@@ -119,7 +141,10 @@ const SeeAllButton = styled('button')(({ theme }) => ({
 
 function notificationIcon(type: Notification['type']) {
   if (type === 'follower') return <PersonAddIcon />;
+  if (type === 'unfollow') return <PersonRemoveIcon />;
   if (type === 'mention') return <AlternateEmailIcon />;
+  if (type === 'like') return <FavoriteIcon />;
+  if (type === 'post') return <ChatBubbleOutlineIcon />;
   return <ReplyIcon />;
 }
 
@@ -136,9 +161,12 @@ export function NotificationsPreview({
   onPostClick,
   onItemOpen,
 }: NotificationsPreviewProps) {
+  const { auth } = useGlobal();
   const notifications = useAtomValue(notificationsAtom);
   const isLoading = useAtomValue(isLoadingNotificationsAtom);
   const items = previewNotifications(notifications);
+  const seen = useSeenNotifications(auth?.name);
+  useMarkNotificationsPreviewed(auth?.name, items);
   const openNotification = useOpenNotification(onUserClick, onPostClick);
 
   return (
@@ -154,17 +182,20 @@ export function NotificationsPreview({
         </PreviewState>
       ) : (
         <PreviewList aria-label="Notification preview">
-          {items.map((notification) => (
+          {items.map((notification) => {
+            const fresh = notificationIsFresh(notification, seen);
+            return (
             <PreviewItem
               key={notification.id}
               type="button"
-              $unread={notification.unread}
+              $fresh={fresh}
+              data-seen={fresh ? 'false' : 'true'}
               onClick={() => {
                 openNotification(notification);
                 onItemOpen?.();
               }}
             >
-              <PreviewIcon $type={notification.type}>
+              <PreviewIcon $type={notification.type} $fresh={fresh}>
                 {notificationIcon(notification.type)}
               </PreviewIcon>
               <div style={{ minWidth: 0, flex: 1 }}>
@@ -173,14 +204,15 @@ export function NotificationsPreview({
                   sx={{
                     fontSize: 13,
                     lineHeight: 1.4,
+                    fontWeight: fresh ? 600 : 400,
+                    color: fresh ? 'text.primary' : 'text.secondary',
                     overflow: 'hidden',
                     display: '-webkit-box',
                     WebkitLineClamp: 2,
                     WebkitBoxOrient: 'vertical',
                   }}
                 >
-                  <strong>@{notification.userName}</strong>{' '}
-                  {notification.message}
+                  <NotificationMessageText notification={notification} />
                 </Typography>
                 <Typography
                   variant="caption"
@@ -191,7 +223,8 @@ export function NotificationsPreview({
                 </Typography>
               </div>
             </PreviewItem>
-          ))}
+            );
+          })}
         </PreviewList>
       )}
       <SeeAllButton type="button" onClick={onSeeAll}>

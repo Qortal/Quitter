@@ -4,10 +4,12 @@ import {
   addHiddenWords,
   currentHiddenUserQuery,
   isHiddenUser,
+  isReplyUnderUser,
   parseHiddenUserInput,
   parseHiddenWordInput,
   postContainsHiddenWord,
   postIsFromHiddenUser,
+  sameUserName,
   removeHiddenUser,
   removeHiddenWord,
   stripLastHiddenUserToken,
@@ -76,5 +78,18 @@ describe('contentFilters', () => {
         ['bob']
       )
     ).toBe(true);
+  });
+
+  it('treats a reply whose parent author is the viewer as under that user', () => {
+    expect(sameUserName('Alice', 'alice')).toBe(true);
+    expect(
+      isReplyUnderUser(
+        { data: { location: { name: 'alice' } } },
+        'Alice'
+      )
+    ).toBe(true);
+    expect(
+      isReplyUnderUser({ data: { location: { name: 'bob' } } }, 'alice')
+    ).toBe(false);
   });
 });

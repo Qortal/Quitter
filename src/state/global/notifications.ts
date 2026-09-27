@@ -3,8 +3,10 @@ import { atomWithStorage } from 'jotai/utils';
 
 export interface Notification {
   id: string;
-  type: 'follower' | 'mention' | 'reply';
+  type: 'follower' | 'unfollow' | 'mention' | 'reply' | 'like' | 'post';
   userName: string;
+  /** People included in a combined like notification, newest first. */
+  actorNames?: string[];
   userAvatar?: string;
   message: string;
   timestamp: number;
@@ -43,7 +45,7 @@ export const shownNotificationIdsAtom = atom<string[]>([]);
 export const hasUnreadNotificationsAtom = atom<boolean>(false);
 
 // Atom to track if the user has granted notification permission (via Qortal NOTIFICATION_PERMISSION)
-export const notificationPermissionAtom = atom<boolean>(false);
+export const notificationPermissionAtom = atom<boolean | null>(null);
 
 // Atom to track if the connected Qortal client supports the NOTIFICATION_PERMISSION action
 export const hubNotificationSupportedAtom = atom<boolean>(false);

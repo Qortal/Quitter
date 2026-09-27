@@ -1,4 +1,5 @@
 import { forwardRef, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Avatar,
   Box,
@@ -184,6 +185,7 @@ export interface MentionAutocompleteProps {
   isSearching: boolean;
   top: number;
   left: number;
+  width?: number;
   onSelect: (name: string) => void;
   onHoverIndex: (index: number) => void;
   title?: string;
@@ -203,6 +205,7 @@ export const MentionAutocomplete = forwardRef<
     isSearching,
     top,
     left,
+    width,
     onSelect,
     onHoverIndex,
     title = 'Mention someone',
@@ -223,7 +226,10 @@ export const MentionAutocomplete = forwardRef<
     });
   }, [selectedIndex, suggestions]);
 
-  const popoverWidth = Math.min(320, window.innerWidth - 24);
+  const popoverWidth = Math.min(
+    width && width > 0 ? width : 320,
+    window.innerWidth - 24
+  );
   const clampedLeft = Math.max(
     12,
     Math.min(left, window.innerWidth - popoverWidth - 12)
@@ -234,7 +240,7 @@ export const MentionAutocomplete = forwardRef<
     ? Math.max(12, top - 388)
     : Math.min(top, window.innerHeight - 120);
 
-  return (
+  const popover = (
     <MentionPopover
       ref={ref}
       id={id}
@@ -375,4 +381,6 @@ export const MentionAutocomplete = forwardRef<
       </ResultsList>
     </MentionPopover>
   );
+
+  return createPortal(popover, document.body);
 });

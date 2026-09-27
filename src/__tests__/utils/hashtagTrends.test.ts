@@ -6,6 +6,7 @@ import {
   extractHashtagsFromText,
   fetchHashtagResourcesPaged,
   formatMentionCount,
+  suggestHashtags,
 } from '../../utils/hashtagTrends';
 
 describe('extractHashtagsFromText', () => {
@@ -45,6 +46,34 @@ describe('countHashtagsFromResources', () => {
   it('returns an empty list when nothing is tagged', () => {
     expect(countHashtagsFromResources([])).toEqual([]);
     expect(countHashtagsFromResources([{ metadata: {} }])).toEqual([]);
+  });
+});
+
+describe('suggestHashtags', () => {
+  const trends = [
+    { topic: '#news', posts: 8 },
+    { topic: '#newswire', posts: 4 },
+    { topic: '#qortal', posts: 20 },
+    { topic: '#torq', posts: 2 },
+  ];
+
+  it('puts an exact tag ahead of a longer one, then ranks by mentions', () => {
+    expect(suggestHashtags(trends, 'news').map((trend) => trend.topic)).toEqual([
+      '#news',
+      '#newswire',
+    ]);
+    expect(suggestHashtags(trends, '#Qor').map((trend) => trend.topic)).toEqual([
+      '#qortal',
+    ]);
+  });
+
+  it('offers the most mentioned tags when the query is only a hash', () => {
+    expect(suggestHashtags(trends, '#').map((trend) => trend.topic)).toEqual([
+      '#qortal',
+      '#news',
+      '#newswire',
+      '#torq',
+    ]);
   });
 });
 

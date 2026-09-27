@@ -29,6 +29,11 @@ describe('qortalAppLinks', () => {
     ).toBeNull();
     expect(
       parseQortalAppOrWebsiteLink(
+        'qortal://APP/Q-Tube/channel/Dane%20Wigington/videos'
+      )
+    ).toBeNull();
+    expect(
+      parseQortalAppOrWebsiteLink(
         'qortal://APP/Subscreen/title/PLAYLIST/subscreen/subscreen_series_peakyblinders'
       )
     ).toEqual({
@@ -43,6 +48,11 @@ describe('qortalAppLinks', () => {
     ).toBeNull();
     expect(
       parseQortalAppOrWebsiteLink('qortal://APP/Torq/post/bob/POST_1')
+    ).toBeNull();
+    expect(
+      parseQortalAppOrWebsiteLink(
+        'qortal://WEBSITE/alice/library#folder-file-pdf'
+      )
     ).toBeNull();
     expect(
       parseQortalAppOrWebsiteLink(
@@ -80,6 +90,11 @@ describe('qortalAppLinks', () => {
     expect(
       isQortalAppOrWebsiteLink(
         'qortal://APP/Q-Tube/video/Alice/qtube_vid_hello_abc_metadata'
+      )
+    ).toBe(false);
+    expect(
+      isQortalAppOrWebsiteLink(
+        'qortal://APP/Q-Share/share/PixelMage/qshare_file_abc_metadata'
       )
     ).toBe(false);
   });

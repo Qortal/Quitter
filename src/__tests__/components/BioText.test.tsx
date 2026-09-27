@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ThemeProvider, createTheme } from '@mui/material/styles';
+import { releaseCopiedWebLink } from '../../utils/copiedLinkNotice';
 
 const showSuccess = vi.fn();
 const showError = vi.fn();
@@ -31,9 +32,11 @@ function renderBio(text: string) {
 describe('BioText', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    releaseCopiedWebLink();
     qortalRequestMock.mockResolvedValue(undefined);
-    (global as unknown as { qortalRequest: typeof qortalRequestMock }).qortalRequest =
-      qortalRequestMock;
+    (
+      global as unknown as { qortalRequest: typeof qortalRequestMock }
+    ).qortalRequest = qortalRequestMock;
   });
 
   it('highlights qortal and https links', () => {
@@ -70,13 +73,17 @@ describe('BioText', () => {
     expect(bio?.textContent).toBe('Hello\n  world');
   });
 
-  it('copies https:// links so they can be opened in a web browser', async () => {
+  it('copies https:// links and shows the copied notice once', async () => {
     const user = userEvent.setup();
     renderBio('See https://example.com/path');
 
-    await user.click(screen.getByText('https://example.com/path'));
+    const link = screen.getByText('https://example.com/path');
+    await user.click(link);
+    await user.click(link);
 
+    expect(copyToClipboard).toHaveBeenCalledTimes(1);
     expect(copyToClipboard).toHaveBeenCalledWith('https://example.com/path');
+    expect(showSuccess).toHaveBeenCalledTimes(1);
     expect(showSuccess).toHaveBeenCalledWith(
       'Link copied. Open it in a web browser.'
     );

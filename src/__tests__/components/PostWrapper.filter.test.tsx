@@ -3,6 +3,7 @@ import { render, screen } from '@testing-library/react';
 
 vi.mock('qapp-core', () => ({
   usePublish: () => ({ fetchPublish: vi.fn() }),
+  useGlobal: () => ({ auth: { name: 'alice' } }),
 }));
 
 vi.mock('../../components/Post', () => ({
@@ -14,6 +15,11 @@ vi.mock('../../components/Post', () => ({
 import { PostWrapper } from '../../components/PostWrapper';
 import { createTestStore, jotaiWrapper } from '../../test/jotaiTestHelpers';
 import { hiddenUsersAtom, hiddenWordsAtom } from '../../state/global/settings';
+import {
+  saveOptimisticEdit,
+  optimisticEditsAtom,
+} from '../../utils/optimisticEdit';
+import { blockedNamesAtom } from '../../state/global/blockedNames';
 import { HIDDEN_POST_MARKER } from '../../utils/contentFilters';
 
 const post = {
@@ -86,6 +92,20 @@ describe('PostWrapper content filter', () => {
     expect(screen.queryByText('This is spam today')).not.toBeInTheDocument();
   });
 
+  it('hides posts from a Qortal blocked name instead of leaving a loader', () => {
+    const store = createTestStore([[blockedNamesAtom, new Set(['bob'])]]);
+    const Wrapper = jotaiWrapper(store);
+
+    render(
+      <Wrapper>
+        <PostWrapper post={post} />
+      </Wrapper>
+    );
+
+    expect(screen.queryByText('This is spam today')).not.toBeInTheDocument();
+    expect(document.querySelector(`[${HIDDEN_POST_MARKER}]`)).toBeTruthy();
+  });
+
   it('hides posts from a hidden user', () => {
     const store = createTestStore([[hiddenUsersAtom, ['bob']]]);
     const Wrapper = jotaiWrapper(store);
@@ -98,5 +118,59 @@ describe('PostWrapper content filter', () => {
 
     expect(screen.queryByText('This is spam today')).not.toBeInTheDocument();
     expect(document.querySelector(`[${HIDDEN_POST_MARKER}]`)).toBeTruthy();
+  });
+
+  it("still shows a hidden user reply under the viewer's own post", () => {
+    const store = createTestStore([[hiddenUsersAtom, ['bob']]]);
+    const Wrapper = jotaiWrapper(store);
+    const reply = {
+      data: {
+        text: 'Nice post alice',
+        timestamp: 2,
+        name: 'bob',
+        location: {
+          name: 'alice',
+          identifier: 'POST_1',
+          service: 'DOCUMENT',
+        },
+      },
+      qortalMetadata: {
+        name: 'bob',
+        identifier: 'REPLY_1',
+        service: 'DOCUMENT',
+      },
+    } as any;
+
+    render(
+      <Wrapper>
+        <PostWrapper post={reply} />
+      </Wrapper>
+    );
+
+    expect(screen.getByText('Nice post alice')).toBeInTheDocument();
+    expect(document.querySelector(`[${HIDDEN_POST_MARKER}]`)).toBeNull();
+  });
+
+  it('shows an edited body before the publish finishes', () => {
+    const store = createTestStore([
+      [
+        optimisticEditsAtom,
+        saveOptimisticEdit({}, 'bob', 'POST_1', {
+          text: 'Edited already',
+          timestamp: 3,
+          name: 'bob',
+        }),
+      ],
+    ]);
+    const Wrapper = jotaiWrapper(store);
+
+    render(
+      <Wrapper>
+        <PostWrapper post={post} />
+      </Wrapper>
+    );
+
+    expect(screen.getByText('Edited already')).toBeInTheDocument();
+    expect(screen.queryByText('This is spam today')).not.toBeInTheDocument();
   });
 });

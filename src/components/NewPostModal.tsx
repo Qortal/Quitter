@@ -2,15 +2,19 @@ import { Dialog, DialogContent, DialogTitle, IconButton } from '@mui/material';
 import { styled } from '@mui/system';
 import CloseIcon from '@mui/icons-material/Close';
 import { NewPostInput, PostContent, MediaAttachment } from './NewPostInput';
+import { QortalAvatar } from './QortalAvatar';
 import type { PostPoll } from '../utils/polls';
 
 const StyledDialog = styled(Dialog)(({ theme }) => ({
   '& .MuiDialog-paper': {
     maxWidth: '600px',
     width: '100%',
+    maxHeight: 'calc(100% - 32px)',
     borderRadius: theme.spacing(3),
     margin: theme.spacing(2),
-    overflow: 'visible',
+    display: 'flex',
+    flexDirection: 'column',
+    overflow: 'hidden',
     boxShadow:
       theme.palette.mode === 'dark'
         ? '0 24px 48px rgba(0, 0, 0, 0.5)'
@@ -26,7 +30,6 @@ const StyledDialog = styled(Dialog)(({ theme }) => ({
       margin: 0,
       borderRadius: 0,
       border: 'none',
-      overflow: 'hidden',
     },
   },
   '& .MuiBackdrop-root': {
@@ -52,6 +55,7 @@ const StyledDialogTitle = styled(DialogTitle)(({ theme }) => ({
   borderBottom: `1px solid ${theme.palette.divider}`,
   fontWeight: 700,
   fontSize: '20px',
+  flexShrink: 0,
   overflow: 'hidden',
   background:
     theme.palette.mode === 'dark'
@@ -78,19 +82,37 @@ const StyledDialogTitle = styled(DialogTitle)(({ theme }) => ({
   },
 }));
 
-const StyledDialogContent = styled(DialogContent)(({ theme }) => ({
+const TitleLead = styled('span')(({ theme }) => ({
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: theme.spacing(1),
+  minWidth: 0,
+  overflow: 'hidden',
+}));
+
+const MentionName = styled('span')(({ theme }) => ({
+  color: theme.palette.primary.main,
+  fontWeight: 700,
+  minWidth: 0,
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
+  whiteSpace: 'nowrap',
+}));
+
+const StyledDialogContent = styled(DialogContent)({
   padding: 0,
-  overflow: 'visible',
-  // Mobile optimizations
+  flex: '1 1 auto',
+  minHeight: 0,
+  overflowX: 'hidden',
+  overflowY: 'auto',
+  WebkitOverflowScrolling: 'touch',
+  overscrollBehavior: 'contain',
   '@media (max-width: 1000px)': {
-    height: '100%',
-    overflow: 'auto',
-    WebkitOverflowScrolling: 'touch',
     display: 'flex',
     flexDirection: 'column',
     paddingBottom: 'var(--torq-safe-bottom)',
   },
-}));
+});
 
 interface NewPostModalProps {
   open: boolean;
@@ -100,8 +122,10 @@ interface NewPostModalProps {
   userName?: string;
   isPublishing?: boolean;
   initialText?: string;
+  initialRichText?: string;
   initialMedia?: MediaAttachment[];
   initialPoll?: PostPoll;
+  initialPlainLinks?: string[];
   isEditing?: boolean;
   isReplying?: boolean;
   replyToUsername?: string;
@@ -117,8 +141,10 @@ export function NewPostModal({
   userName,
   isPublishing = false,
   initialText = '',
+  initialRichText,
   initialMedia = [],
   initialPoll,
+  initialPlainLinks,
   isEditing = false,
   isReplying = false,
   replyToUsername,
@@ -130,25 +156,44 @@ export function NewPostModal({
     // Don't close immediately - let the parent handle closing on success
   };
 
-  const getModalTitle = () => {
-    if (isEditing) return 'Edit Post';
-    if (isReplying && replyToUsername) return `Reply to @${replyToUsername}`;
-    return 'Create Post';
-  };
+  const title = isEditing
+    ? 'Edit Post'
+    : isReplying && replyToUsername
+      ? null
+      : 'Create Post';
 
   return (
-    <StyledDialog open={open} onClose={onClose} maxWidth="sm" fullWidth>
+    <StyledDialog
+      open={open}
+      onClose={onClose}
+      maxWidth="sm"
+      fullWidth
+      scroll="paper"
+      disableAutoFocus
+    >
       <StyledDialogTitle>
-        <span
-          style={{
-            minWidth: 0,
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-            whiteSpace: 'nowrap',
-          }}
-        >
-          {getModalTitle()}
-        </span>
+        {isReplying && replyToUsername ? (
+          <TitleLead>
+            Reply to
+            <QortalAvatar
+              name={replyToUsername}
+              alt=""
+              sx={{ width: 28, height: 28, fontSize: 14 }}
+            />
+            <MentionName>@{replyToUsername}</MentionName>
+          </TitleLead>
+        ) : (
+          <span
+            style={{
+              minWidth: 0,
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {title}
+          </span>
+        )}
         <IconButton
           edge="end"
           color="inherit"
@@ -165,13 +210,16 @@ export function NewPostModal({
           userName={userName}
           isPublishing={isPublishing}
           initialText={initialText}
+          initialRichText={initialRichText}
           initialMedia={initialMedia}
           initialPoll={initialPoll}
+          initialPlainLinks={initialPlainLinks}
           isEditing={isEditing}
           placeholder={isReplying ? 'Post your reply...' : undefined}
           editingPostGroupId={editingPostGroupId}
           replyingToGroupId={replyingToGroupId}
           isReplying={isReplying}
+          expanded
         />
       </StyledDialogContent>
     </StyledDialog>

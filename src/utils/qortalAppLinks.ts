@@ -1,6 +1,11 @@
-import { decodeLinkPart, parseQTubeLink } from './qtubeLinks';
+import {
+  decodeLinkPart,
+  parseQTubeChannelLink,
+  parseQTubeLink,
+} from './qtubeLinks';
 import { parseSubwireArticleLink } from './subwireLinks';
 import { isGroupJoinLink } from './qortalGroupLinks';
+import { isQdnAttachmentLink } from './qdnAttachments';
 
 export type QortalPublishedService = 'APP' | 'WEBSITE';
 
@@ -14,7 +19,7 @@ const APP_OR_SITE_RE = /^qortal:\/\/(APP|WEBSITE)\/([^/\s?#]+)(?:[/?#].*)?$/i;
 const APP_OR_SITE_FIND_RE = /qortal:\/\/(?:APP|WEBSITE)\/[^\s<>"']+/gi;
 const QORTAL_POST_RE = /^qortal:\/\/APP\/(?:Torq|Quitter)\/post\//i;
 const EMBED_RESOURCE_RE =
-  /^qortal:\/\/(?:use-embed\/)?(?:VIDEO|DOCUMENT|IMAGE|AUDIO)\//i;
+  /^qortal:\/\/(?:use-embed\/)?(?:VIDEO|DOCUMENT|IMAGE|AUDIO|FILE|ATTACHMENT)(?:\/|\?)/i;
 
 function stripTrailingPunctuation(value: string): string {
   return value.replace(/[.,;:!?)\]]+$/, '');
@@ -23,10 +28,12 @@ function stripTrailingPunctuation(value: string): string {
 export function isKnownRichEmbedLink(url: string): boolean {
   return (
     parseQTubeLink(url) !== null ||
+    parseQTubeChannelLink(url) !== null ||
     parseSubwireArticleLink(url) !== null ||
     isGroupJoinLink(url) ||
     QORTAL_POST_RE.test(url) ||
-    EMBED_RESOURCE_RE.test(url)
+    EMBED_RESOURCE_RE.test(url) ||
+    isQdnAttachmentLink(url)
   );
 }
 

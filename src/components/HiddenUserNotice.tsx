@@ -7,9 +7,9 @@ import { QortalDisplayName } from './QortalDisplayName';
 
 const PageContainer = styled('div')(({ theme }) => ({
   width: '100%',
-  maxWidth: '650px',
+  maxWidth: 'var(--torq-center-max, 650px)',
   margin: '0 auto',
-  minHeight: '100vh',
+  minHeight: 'var(--torq-app-height)',
   position: 'relative',
   '@media (max-width: 1300px)': {
     maxWidth: '100%',

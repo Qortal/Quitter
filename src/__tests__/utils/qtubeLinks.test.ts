@@ -1,7 +1,11 @@
 import { describe, it, expect } from 'vitest';
 import {
+  buildQTubeAppLink,
+  findQTubeChannelLinks,
   findQTubeLinks,
+  parseQTubeChannelLink,
   parseQTubeLink,
+  qTubeAttachmentKey,
   removeUrlFromText,
 } from '../../utils/qtubeLinks';
 
@@ -43,6 +47,76 @@ describe('parseQTubeLink', () => {
       parseQTubeLink('qortal://DOCUMENT/Alice/some-other-doc')
     ).toBeNull();
   });
+
+  it('parses a copied Q-Tube video link and qortal.link URL', () => {
+    const copied =
+      'qortal://APP/Q-Tube/video/JonahQ/qtube_vid_anthony-quinn-in-lion-of-the-d_MvUYNm_metadata';
+    expect(parseQTubeLink(copied)).toEqual({
+      name: 'JonahQ',
+      identifier:
+        'qtube_vid_anthony-quinn-in-lion-of-the-d_MvUYNm_metadata',
+      service: 'DOCUMENT',
+    });
+    expect(
+      parseQTubeLink(
+        'https://qortal.link/APP/Q-Tube/video/JonahQ/qtube_vid_anthony-quinn-in-lion-of-the-d_MvUYNm_metadata'
+      )
+    ).toEqual(parseQTubeLink(copied));
+    expect(
+      parseQTubeLink(
+        'qortal://use-embed/VIDEO?name=JonahQ&identifier=qtube_vid_anthony-quinn-in-lion-of-the-d_MvUYNm'
+      )?.identifier
+    ).toBe('qtube_vid_anthony-quinn-in-lion-of-the-d_MvUYNm_metadata');
+    expect(buildQTubeAppLink(parseQTubeLink(copied)!)).toBe(copied);
+    expect(
+      qTubeAttachmentKey(parseQTubeLink(copied)!)
+    ).toBe(
+      'jonahq:qtube_vid_anthony-quinn-in-lion-of-the-d_mvuynm'
+    );
+  });
+});
+
+describe('parseQTubeChannelLink', () => {
+  it('reads the channel name from a videos link', () => {
+    expect(
+      parseQTubeChannelLink(
+        'qortal://APP/Q-Tube/channel/Dane%20Wigington/videos'
+      )
+    ).toEqual({
+      url: 'qortal://APP/Q-Tube/channel/Dane%20Wigington/videos',
+      name: 'Dane Wigington',
+    });
+  });
+
+  it('reads a channel link without a trailing section', () => {
+    expect(
+      parseQTubeChannelLink('qortal://APP/Q-Tube/channel/Alice')
+    ).toEqual({
+      url: 'qortal://APP/Q-Tube/channel/Alice',
+      name: 'Alice',
+    });
+  });
+
+  it('ignores video links', () => {
+    expect(
+      parseQTubeChannelLink(
+        'qortal://APP/Q-Tube/video/Alice/qtube_vid_hello_abc_metadata'
+      )
+    ).toBeNull();
+  });
+
+  it('finds a channel link in surrounding text', () => {
+    expect(
+      findQTubeChannelLinks(
+        'See qortal://APP/Q-Tube/channel/Dane%20Wigington/videos today'
+      )
+    ).toEqual([
+      {
+        url: 'qortal://APP/Q-Tube/channel/Dane%20Wigington/videos',
+        name: 'Dane Wigington',
+      },
+    ]);
+  });
 });
 
 describe('findQTubeLinks', () => {
@@ -52,6 +126,7 @@ describe('findQTubeLinks', () => {
     );
     expect(found).toHaveLength(1);
     expect(found[0].ref.name).toBe('Alice');
+    expect(found[0].url).toContain('qortal://APP/Q-Tube/video/Alice/');
   });
 });
 

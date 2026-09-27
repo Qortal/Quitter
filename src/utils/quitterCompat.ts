@@ -2,6 +2,7 @@ import { isValidPoll, type PostPoll } from './polls';
 import { isGroupJoinLink } from './qortalGroupLinks';
 import {
   findQTubeLinks,
+  isQTubeChannelLink,
   parseQTubeLink,
   removeUrlFromText,
   decodeLinkPart,
@@ -9,7 +10,19 @@ import {
 import { findSubscreenLinks, parseSubscreenLink } from './subscreenLinks';
 import { isSubwireArticleLink } from './subwireLinks';
 import { isQortalAppOrWebsiteLink } from './qortalAppLinks';
+import { isPlainQortalLink } from './plainQortalLinks';
 import { findLibraryGifEmbeds, isLibraryGifEmbedUrl } from './libraryGifs';
+import {
+  findAttachmentRefsInText,
+  isAttachmentEmbedMarker,
+  isAttachmentEmbedUrl,
+  isQdnAttachmentLink,
+} from './qdnAttachments';
+import {
+  resolvePublishedRichText,
+  richTextToPlainText,
+  stripHiddenUrlsFromRichText,
+} from './postRichText';
 
 export const TORQ_APP_NAME = 'Torq';
 
@@ -17,6 +30,7 @@ export interface TorqPostLink {
   url: string;
   name: string;
   identifier: string;
+  focusId?: string;
 }
 
 const TORQ_POST_RE =
@@ -34,13 +48,17 @@ export function buildTorqPostLink(name: string, identifier: string): string {
 
 export function parseTorqPostLink(
   url: string
-): { name: string; identifier: string } | null {
-  const match = stripTrailingPunctuation(url.trim()).match(TORQ_POST_RE);
+): { name: string; identifier: string; focusId?: string } | null {
+  const trimmed = stripTrailingPunctuation(url.trim());
+  const match = trimmed.match(TORQ_POST_RE);
   if (!match) return null;
   const name = decodeLinkPart(match[1]).trim();
   const identifier = decodeLinkPart(match[2]).trim();
   if (!name || !identifier) return null;
-  return { name, identifier };
+  const replyPath = trimmed.match(/\/reply\/([^/\s?#]+)/i);
+  const hash = trimmed.match(/#([^/\s?#]+)$/);
+  const focusId = decodeLinkPart(replyPath?.[1] || hash?.[1] || '').trim();
+  return focusId ? { name, identifier, focusId } : { name, identifier };
 }
 
 export function findTorqPostLinks(text: string): TorqPostLink[] {
@@ -74,6 +92,7 @@ export function shouldPublishAsRepost({
   text,
   hasMedia,
   hasPoll,
+  plainLinks,
 }: {
   isReply?: boolean;
   isEdit?: boolean;
@@ -81,10 +100,18 @@ export function shouldPublishAsRepost({
   text: string;
   hasMedia?: boolean;
   hasPoll?: boolean;
+  plainLinks?: string[];
 }): boolean {
   if (isReply || isEdit || hasMedia || hasPoll) return false;
-  if (!quotedPost && findTorqPostLinks(text).length === 0) return false;
-  return extraTextWithoutPostLinks(text).length === 0;
+  const quoteLinks = findTorqPostLinks(text).filter(
+    (link) => !isPlainQortalLink(link.url, plainLinks)
+  );
+  if (!quotedPost && quoteLinks.length === 0) return false;
+  let remainder = text;
+  for (const link of quoteLinks) {
+    remainder = removeUrlFromText(remainder, link.url);
+  }
+  return remainder.trim().length === 0;
 }
 
 export function isTorqPostLinkFor(
@@ -149,9 +176,16 @@ export function collectEmbedSourceUrls(
   return urls;
 }
 
+const EDITOR_HIDDEN_LINK_OPTIONS: HiddenCompatLinkOptions = {
+  hasPoll: true,
+  hasEmbeddedVideo: true,
+  hasEmbeddedGif: true,
+  hasEmbeddedAttachment: true,
+};
+
 export function stripQuitterCompatLinks(
   text: string,
-  options: { name?: string; identifier?: string } = {}
+  options: { name?: string; identifier?: string; plainLinks?: string[] } = {}
 ): string {
   let next = text;
   if (options.name && options.identifier) {
@@ -164,10 +198,58 @@ export function stripQuitterCompatLinks(
     ...findQTubeLinks(next),
     ...findSubscreenLinks(next),
     ...findLibraryGifEmbeds(next),
+    ...findAttachmentRefsInText(next),
   ]) {
     next = removeUrlFromText(next, url);
   }
-  return next;
+  return visiblePostText(next, {
+    ...EDITOR_HIDDEN_LINK_OPTIONS,
+    postName: options.name,
+    postIdentifier: options.identifier,
+    plainLinks: options.plainLinks,
+  });
+}
+
+/** Visible copy from published HTML, excluding embed URLs shown as cards. */
+export function visibleRichPostText(
+  html: string,
+  options: HiddenCompatLinkOptions = {}
+): string {
+  const stripped = stripHiddenUrlsFromRichText(html, (url) =>
+    shouldHideQuitterCompatLink(url, options)
+  );
+  return visiblePostText(richTextToPlainText(stripped), options);
+}
+
+/** Drop hidden embed URLs from editor HTML when opening a post to edit. */
+export function stripQuitterCompatRichText(
+  html?: string | null,
+  options: { name?: string; identifier?: string; plainLinks?: string[] } = {}
+): string | undefined {
+  if (!html) return undefined;
+  const stripped = stripHiddenUrlsFromRichText(html, (url) =>
+    shouldHideQuitterCompatLink(url, {
+      ...EDITOR_HIDDEN_LINK_OPTIONS,
+      postName: options.name,
+      postIdentifier: options.identifier,
+      plainLinks: options.plainLinks,
+    })
+  );
+  return stripped || undefined;
+}
+
+/** Persist only user-facing formatting; keep machine embed URLs on `text`. */
+export function resolveCompatPublishedRichText(
+  html: string | undefined,
+  options: HiddenCompatLinkOptions = {}
+): string | undefined {
+  const resolved = resolvePublishedRichText(html);
+  if (!resolved) return undefined;
+  return resolvePublishedRichText(
+    stripHiddenUrlsFromRichText(resolved, (url) =>
+      shouldHideQuitterCompatLink(url, options)
+    )
+  );
 }
 
 export function findVideoSourceUrl(
@@ -195,24 +277,41 @@ export function findVideoSourceUrl(
   return match?.url;
 }
 
+export type HiddenCompatLinkOptions = {
+  postName?: string;
+  postIdentifier?: string;
+  hasPoll?: boolean;
+  hasEmbeddedVideo?: boolean;
+  hasEmbeddedGif?: boolean;
+  hasEmbeddedAttachment?: boolean;
+  plainLinks?: string[];
+};
+
+const POST_URL_RE = /https?:\/\/[^\s<>"']+|qortal:\/\/[^\s<>"']+/gi;
+
 export function shouldHideQuitterCompatLink(
   url: string,
-  options: {
-    postName?: string;
-    postIdentifier?: string;
-    hasPoll?: boolean;
-    hasEmbeddedVideo?: boolean;
-    hasEmbeddedGif?: boolean;
-  } = {}
+  options: HiddenCompatLinkOptions = {}
 ): boolean {
+  if (isPlainQortalLink(url, options.plainLinks)) return false;
   if (
     isGroupJoinLink(url) ||
     isSubwireArticleLink(url) ||
+    isQTubeChannelLink(url) ||
     isQortalAppOrWebsiteLink(url)
   ) {
     return true;
   }
   if (options.hasEmbeddedGif && isLibraryGifEmbedUrl(url)) {
+    return true;
+  }
+  if (isAttachmentEmbedUrl(url)) {
+    return true;
+  }
+  if (options.hasEmbeddedAttachment && isAttachmentEmbedMarker(url)) {
+    return true;
+  }
+  if (options.hasEmbeddedAttachment && isQdnAttachmentLink(url)) {
     return true;
   }
   if (options.hasEmbeddedVideo && isEmbeddableVideoLink(url)) {
@@ -229,4 +328,88 @@ export function shouldHideQuitterCompatLink(
     return true;
   }
   return false;
+}
+
+function isCardEmbedUrl(
+  url: string,
+  options: HiddenCompatLinkOptions = {}
+): boolean {
+  if (isPlainQortalLink(url, options.plainLinks)) return false;
+  if (isEmbeddableVideoLink(url)) return false;
+  return (
+    isGroupJoinLink(url) ||
+    isSubwireArticleLink(url) ||
+    isQTubeChannelLink(url) ||
+    isQortalAppOrWebsiteLink(url)
+  );
+}
+
+/** Split copy that sits above a link card from copy that sits under it. */
+export function splitAroundCardEmbeds(
+  text: string,
+  options: HiddenCompatLinkOptions = {}
+): { before: string; after: string; urls: string[] } {
+  const source = String(text || '');
+  const urls: string[] = [];
+  let cut = -1;
+  let cutLength = 0;
+  const re = /qortal:\/\/[^\s<>"']+/gi;
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(source))) {
+    const raw = match[0];
+    const url = stripTrailingPunctuation(raw);
+    if (!isCardEmbedUrl(url, options)) continue;
+    if (!urls.includes(url)) urls.push(url);
+    if (cut < 0) {
+      cut = match.index;
+      cutLength = raw.length;
+    }
+  }
+  if (cut < 0) return { before: source.trim(), after: '', urls };
+  const strip = (value: string) =>
+    urls.reduce((next, url) => removeUrlFromText(next, url), value).trim();
+  return {
+    before: strip(source.slice(0, cut)),
+    after: strip(source.slice(cut + cutLength)),
+    urls,
+  };
+}
+
+export function cardEmbedTextParts(
+  text: string,
+  options: HiddenCompatLinkOptions = {}
+): { before: string; after: string } {
+  const split = splitAroundCardEmbeds(text, options);
+  if (!split.urls.length) {
+    return { before: visiblePostText(text, options), after: '' };
+  }
+  return {
+    before: visiblePostText(split.before, options),
+    after: visiblePostText(split.after, options),
+  };
+}
+
+/** Publish lead text, then the card links, then text written under the cards. */
+export function composeAroundCardEmbeds(
+  before: string,
+  embeds: string[],
+  after: string
+): string {
+  const lead = before.trim();
+  const trail = after.trim();
+  const haystack = `${lead}\n${trail}`;
+  const urls = embeds.filter((url) => url && !haystack.includes(url));
+  return [lead, ...urls, trail].filter((part) => part.length > 0).join('\n\n');
+}
+
+/** Visible post copy, excluding embed URLs that are rendered as cards/players. */
+export function visiblePostText(
+  text: string,
+  options: HiddenCompatLinkOptions = {}
+): string {
+  const next = String(text || '').replace(POST_URL_RE, (raw) => {
+    const url = stripTrailingPunctuation(raw);
+    return shouldHideQuitterCompatLink(url, options) ? '' : raw;
+  });
+  return next.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
 }

@@ -1,10 +1,17 @@
 import { useState, useEffect } from 'react';
+import { useAtomValue } from 'jotai';
 import { useGlobal } from 'qapp-core';
 import { ENTITY_REPOST } from '../constants/qdn';
+import { optimisticRepostsAtom } from '../state/global/reposts';
 import {
   cachedSearchPrefix,
   searchQdnResources,
 } from '../utils/qdnResourceSearch';
+
+export interface RepostResourceRef {
+  name: string;
+  identifier: string;
+}
 
 // Declare qortalRequest as a global function
 
@@ -19,16 +26,25 @@ export function useHasReposted(
   postId: string,
   originalAuthor: string,
   shouldFetch: boolean = true
-): { hasReposted: boolean; isLoading: boolean } {
+): {
+  hasReposted: boolean;
+  isLoading: boolean;
+  repostResource: RepostResourceRef | null;
+} {
   const [hasReposted, setHasReposted] = useState<boolean>(false);
+  const [repostResource, setRepostResource] = useState<RepostResourceRef | null>(
+    null
+  );
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [hasFetched, setHasFetched] = useState<boolean>(false);
   const { auth, identifierOperations, lists } = useGlobal();
+  const optimistic = useAtomValue(optimisticRepostsAtom)[postId];
 
   useEffect(() => {
     // Reset hasFetched when postId or originalAuthor changes
     setHasFetched(false);
     setHasReposted(false);
+    setRepostResource(null);
     setIsLoading(true);
   }, [postId, originalAuthor]);
 
@@ -46,6 +62,7 @@ export function useHasReposted(
         setIsLoading(true);
         if (!postId || !auth?.name || !originalAuthor) {
           setHasReposted(false);
+          setRepostResource(null);
           setIsLoading(false);
           setHasFetched(true);
           return;
@@ -68,19 +85,31 @@ export function useHasReposted(
           service: 'DOCUMENT',
           identifier: repostIdentifier,
           prefix: true,
+          limit: 0,
+          mode: 'LATEST',
         });
 
         if (isMounted && Array.isArray(response)) {
-          setHasReposted(
-            response.some((entry) => {
-              const resource = entry as {
+          const mine = response.find((entry) => {
+            const resource = entry as {
+              name?: string;
+              identifier?: string;
+              qortalMetadata?: { name?: string; identifier?: string };
+            };
+            const name = resource.name || resource.qortalMetadata?.name || '';
+            return name === auth.name;
+          }) as
+            | {
                 name?: string;
-                qortalMetadata?: { name?: string };
-              };
-              const name = resource.name || resource.qortalMetadata?.name || '';
-              return name === auth.name;
-            })
-          );
+                identifier?: string;
+                qortalMetadata?: { name?: string; identifier?: string };
+              }
+            | undefined;
+          const name = mine?.name || mine?.qortalMetadata?.name || '';
+          const identifier =
+            mine?.identifier || mine?.qortalMetadata?.identifier || '';
+          setHasReposted(Boolean(mine));
+          setRepostResource(name && identifier ? { name, identifier } : null);
           setIsLoading(false);
           setHasFetched(true);
         }
@@ -88,6 +117,7 @@ export function useHasReposted(
         console.error('Error checking if user has reposted:', error);
         if (isMounted) {
           setHasReposted(false);
+          setRepostResource(null);
           setIsLoading(false);
           setHasFetched(true);
         }
@@ -109,5 +139,16 @@ export function useHasReposted(
     lists,
   ]);
 
-  return { hasReposted, isLoading };
+  const override =
+    optimistic && auth?.name && optimistic.userName === auth.name
+      ? optimistic
+      : null;
+  const viewerRepost = override ? override.reposted : hasReposted;
+  const resource = override
+    ? override.reposted
+      ? override.resource || repostResource
+      : null
+    : repostResource;
+
+  return { hasReposted: viewerRepost, isLoading, repostResource: resource };
 }

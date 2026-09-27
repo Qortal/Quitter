@@ -1,0 +1,486 @@
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useState,
+  type MouseEvent,
+} from 'react';
+import {
+  Box,
+  Button,
+  CircularProgress,
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  IconButton,
+  Skeleton,
+  Typography,
+} from '@mui/material';
+import CloseIcon from '@mui/icons-material/Close';
+import FavoriteBorderIcon from '@mui/icons-material/FavoriteBorder';
+import FavoriteIcon from '@mui/icons-material/Favorite';
+import OpenInNewRoundedIcon from '@mui/icons-material/OpenInNewRounded';
+import { EnumCollisionStrength, showError, useGlobal } from 'qapp-core';
+import { usePhoneLayout } from '../hooks/usePhoneLayout';
+import {
+  fetchSubwireArticleBody,
+  openSubwireArticle,
+  resolveSubwireArticleMedia,
+  type SubwireArticleBody,
+  type SubwireArticleMediaRef,
+  type SubwireArticleRef,
+  type SubwirePlayableVideo,
+} from '../utils/subwireLinks';
+import type { PostAttachment } from '../utils/qdnAttachments';
+import { OpenInSubwireLabel, SubwireAvatar } from './SubwireAvatar';
+
+const InlinePostVideo = lazy(() =>
+  import('./InlinePostVideo').then((module) => ({
+    default: module.InlinePostVideo,
+  }))
+);
+const ThemedAudioPlayer = lazy(() =>
+  import('./ThemedAudioPlayer').then((module) => ({
+    default: module.ThemedAudioPlayer,
+  }))
+);
+import {
+  publishSubwireLike,
+  removeSubwireLike,
+  subwireLikeIdentifier,
+} from '../utils/subwireLikes';
+
+function ArticleHtml({ html }: { html: string }) {
+  const onClick = (event: MouseEvent<HTMLDivElement>) => {
+    const link = (event.target as HTMLElement).closest('a[data-qortal-href]');
+    if (!link) return;
+    event.preventDefault();
+    const href = link.getAttribute('data-qortal-href');
+    if (href) void openSubwireArticle(href).catch(() => undefined);
+  };
+
+  return (
+    <Box
+      className="torq-subwire-article"
+      onClick={onClick}
+      sx={{
+        color: 'text.primary',
+        fontSize: 17,
+        lineHeight: 1.65,
+        overflowWrap: 'anywhere',
+        '& h1, & h2, & h3': {
+          fontWeight: 750,
+          lineHeight: 1.25,
+          mt: 2.2,
+          mb: 0.8,
+        },
+        '& h1': { fontSize: 28 },
+        '& h2': { fontSize: 22 },
+        '& h3': { fontSize: 18 },
+        '& p': { my: 1.1 },
+        '& img': {
+          borderRadius: '8px',
+          display: 'block',
+          height: 'auto',
+          maxWidth: '100%',
+          my: 1.4,
+        },
+        '& a': { color: 'primary.main' },
+        '& blockquote': {
+          borderLeft: '3px solid',
+          borderColor: 'divider',
+          color: 'text.secondary',
+          m: 0,
+          my: 1.4,
+          pl: 1.5,
+        },
+        '& ul, & ol': { my: 1, pl: 2.4 },
+        '& pre': {
+          bgcolor: 'action.hover',
+          borderRadius: '8px',
+          overflow: 'auto',
+          p: 1.2,
+        },
+        '& code': { fontSize: '0.92em' },
+      }}
+      dangerouslySetInnerHTML={{ __html: html }}
+    />
+  );
+}
+
+function ArticleMedia({
+  media,
+  groupId,
+}: {
+  media: SubwireArticleMediaRef[];
+  groupId?: number;
+}) {
+  const [videos, setVideos] = useState<SubwirePlayableVideo[]>([]);
+  const [audios, setAudios] = useState<PostAttachment[]>([]);
+  const [loading, setLoading] = useState(media.length > 0);
+
+  useEffect(() => {
+    if (media.length === 0) {
+      setVideos([]);
+      setAudios([]);
+      setLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setLoading(true);
+    void resolveSubwireArticleMedia(media, groupId).then((next) => {
+      if (cancelled) return;
+      setVideos(next.videos);
+      setAudios(next.audios);
+      setLoading(false);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [groupId, media]);
+
+  if (!loading && videos.length === 0 && audios.length === 0) return null;
+
+  const openAudios = audios.filter((audio) => !audio.key || !audio.iv);
+  const encryptedAudios = audios.filter((audio) => audio.key && audio.iv);
+
+  return (
+    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5, mt: 2 }}>
+      {loading ? (
+        <Skeleton
+          aria-label="Loading article media"
+          height={180}
+          sx={{ borderRadius: '10px' }}
+          variant="rectangular"
+        />
+      ) : null}
+      {videos.map((video) => (
+        <Suspense
+          key={`${video.resource.service}:${video.resource.identifier}`}
+          fallback={null}
+        >
+          <InlinePostVideo
+            title={video.title}
+            poster={video.poster}
+            filename={video.filename}
+            resource={video.resource}
+            encryption={video.encryption}
+          />
+        </Suspense>
+      ))}
+      {encryptedAudios.map((audio) => (
+        <Suspense key={`${audio.service}:${audio.identifier}`} fallback={null}>
+          <InlinePostVideo
+            title={audio.title || audio.filename}
+            filename={audio.filename}
+            resource={{
+              name: audio.name,
+              service: audio.service,
+              identifier: audio.identifier,
+            }}
+            encryption={{
+              encryptionType: 'streamed-v1',
+              key: audio.key || '',
+              iv: audio.iv || '',
+              mimeType: audio.mimeType,
+            }}
+          />
+        </Suspense>
+      ))}
+      {openAudios.length > 0 ? (
+        <Suspense fallback={null}>
+          <ThemedAudioPlayer tracks={openAudios} />
+        </Suspense>
+      ) : null}
+    </Box>
+  );
+}
+
+function ArticleLike({
+  articleId,
+  author,
+}: {
+  articleId: string;
+  author: string;
+}) {
+  const { auth, identifierOperations, lists } = useGlobal();
+  const hashString = identifierOperations?.hashString;
+  const fetchLikes = lists?.fetchResourcesResultsOnly;
+  const deleteResource = lists?.deleteResource;
+  const [liked, setLiked] = useState(false);
+  const [count, setCount] = useState(0);
+  const [ready, setReady] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const own = Boolean(auth?.name && auth.name === author);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!hashString || !fetchLikes) {
+      setReady(true);
+      return;
+    }
+    void (async () => {
+      const identifier = await subwireLikeIdentifier(
+        hashString,
+        articleId,
+        EnumCollisionStrength.HIGH
+      );
+      if (!identifier || cancelled) {
+        if (!cancelled) setReady(true);
+        return;
+      }
+      try {
+        const rows = (await fetchLikes({
+          identifier,
+          service: 'DOCUMENT',
+          limit: 0,
+        })) as Array<{ name?: string; qortalMetadata?: { name?: string } }>;
+        if (cancelled) return;
+        const names = (Array.isArray(rows) ? rows : []).map(
+          (row) => row?.name || row?.qortalMetadata?.name || ''
+        );
+        setCount(names.filter(Boolean).length);
+        setLiked(Boolean(auth?.name && names.includes(auth.name)));
+      } catch {
+        /* The heart still works; the count stays at zero until a retry. */
+      } finally {
+        if (!cancelled) setReady(true);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [articleId, auth?.name, fetchLikes, hashString]);
+
+  const toggle = async () => {
+    if (!auth?.name) {
+      showError('You must be logged in to like an article');
+      return;
+    }
+    if (own) {
+      showError("You can't like your own article");
+      return;
+    }
+    if (!hashString || busy) return;
+    const next = !liked;
+    setLiked(next);
+    setCount((current) => Math.max(0, current + (next ? 1 : -1)));
+    setBusy(true);
+    try {
+      if (next) {
+        await publishSubwireLike(
+          articleId,
+          auth.name,
+          hashString,
+          EnumCollisionStrength.HIGH
+        );
+      } else if (deleteResource) {
+        await removeSubwireLike(
+          articleId,
+          auth.name,
+          hashString,
+          EnumCollisionStrength.HIGH,
+          deleteResource
+        );
+      }
+    } catch (error) {
+      setLiked(!next);
+      setCount((current) => Math.max(0, current + (next ? -1 : 1)));
+      showError(
+        error instanceof Error
+          ? error.message
+          : 'Failed to like this article. Please try again.'
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Button
+      aria-label={liked ? 'Unlike article' : 'Like article'}
+      aria-pressed={liked}
+      disabled={own || !ready}
+      onClick={() => void toggle()}
+      startIcon={
+        liked ? (
+          <FavoriteIcon sx={{ color: 'error.main' }} />
+        ) : (
+          <FavoriteBorderIcon />
+        )
+      }
+      sx={{
+        color: liked ? 'error.main' : 'text.secondary',
+        fontWeight: 700,
+        minHeight: 40,
+        px: 1.2,
+        textTransform: 'none',
+      }}
+    >
+      {ready ? count : '…'}
+    </Button>
+  );
+}
+
+export function SubwireArticleReader({
+  open,
+  article,
+  onClose,
+}: {
+  open: boolean;
+  article: SubwireArticleRef | null;
+  onClose: () => void;
+}) {
+  const phone = usePhoneLayout();
+  const [body, setBody] = useState<SubwireArticleBody | null>(null);
+  const [state, setState] = useState<'loading' | 'ready' | 'missing'>(
+    'loading'
+  );
+
+  useEffect(() => {
+    if (!open || !article) return;
+    let cancelled = false;
+    setState('loading');
+    void fetchSubwireArticleBody(article).then((next) => {
+      if (cancelled) return;
+      setBody(next);
+      setState(next ? 'ready' : 'missing');
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [article, open]);
+
+  const openOutside = useCallback(() => {
+    if (!article) return;
+    void openSubwireArticle(article.url).catch((error) => {
+      console.error('Failed to open SubWire article:', error);
+    });
+  }, [article]);
+
+  return (
+    <Dialog
+      open={open}
+      onClose={onClose}
+      fullScreen={phone}
+      fullWidth
+      maxWidth="md"
+      scroll="paper"
+      aria-label="Article"
+      slotProps={{
+        paper: {
+          sx: {
+            display: 'flex',
+            flexDirection: 'column',
+            maxHeight: phone ? '100%' : 'calc(100% - 32px)',
+            overflow: 'hidden',
+          },
+        },
+      }}
+    >
+      <DialogTitle
+        sx={{
+          alignItems: 'center',
+          display: 'flex',
+          flexShrink: 0,
+          gap: 1,
+          justifyContent: 'space-between',
+        }}
+      >
+        <Box sx={{ alignItems: 'center', display: 'flex', gap: 1 }}>
+          <SubwireAvatar />
+          <Typography component="span" sx={{ fontSize: 16, fontWeight: 750 }}>
+            SubWire
+          </Typography>
+        </Box>
+        <IconButton aria-label="Close article" onClick={onClose}>
+          <CloseIcon />
+        </IconButton>
+      </DialogTitle>
+      <DialogContent
+        sx={{
+          flex: '1 1 auto',
+          minHeight: 0,
+          overflowY: 'auto',
+          overscrollBehavior: 'contain',
+          px: { xs: 2, sm: 4 },
+          pb: 4,
+        }}
+      >
+        {state === 'loading' && (
+          <Box sx={{ display: 'flex', justifyContent: 'center', py: 8 }}>
+            <CircularProgress aria-label="Loading article" />
+          </Box>
+        )}
+        {state === 'missing' && (
+          <Typography sx={{ py: 4 }}>
+            This article could not be loaded.
+          </Typography>
+        )}
+        {state === 'ready' && body && (
+          <Box sx={{ maxWidth: 720, mx: 'auto' }}>
+            {body.coverImage ? (
+              <Box
+                alt=""
+                component="img"
+                src={body.coverImage}
+                sx={{
+                  borderRadius: '10px',
+                  display: 'block',
+                  maxHeight: 360,
+                  objectFit: 'cover',
+                  width: '100%',
+                }}
+              />
+            ) : null}
+            <Typography
+              component="h1"
+              sx={{
+                fontSize: { xs: 26, sm: 32 },
+                fontWeight: 800,
+                lineHeight: 1.2,
+                mt: 2,
+              }}
+            >
+              {body.title}
+            </Typography>
+            <Typography sx={{ color: 'text.secondary', mt: 0.8 }}>
+              {body.author}
+            </Typography>
+            {body.subtitle ? (
+              <Typography sx={{ fontSize: 18, mt: 1.4 }}>
+                {body.subtitle}
+              </Typography>
+            ) : null}
+            <Box sx={{ mt: 1 }}>
+              <ArticleLike articleId={body.identifier} author={body.author} />
+            </Box>
+            {body.locked ? (
+              <Box sx={{ mt: 2 }}>
+                <Typography>
+                  This article is for subscribers. Open it in Subwire to read
+                  it.
+                </Typography>
+                <Button
+                  aria-label="Open in Subwire"
+                  endIcon={<OpenInNewRoundedIcon />}
+                  onClick={openOutside}
+                  sx={{ mt: 1.5, textTransform: 'none' }}
+                  variant="outlined"
+                >
+                  <OpenInSubwireLabel />
+                </Button>
+              </Box>
+            ) : (
+              <Box sx={{ mt: 1 }}>
+                <ArticleMedia media={body.media} groupId={body.groupId} />
+                <ArticleHtml html={body.html} />
+              </Box>
+            )}
+          </Box>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}

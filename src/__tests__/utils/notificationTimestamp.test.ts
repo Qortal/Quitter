@@ -1,6 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import {
   getLastViewedTimestamp,
+  notificationWasSeen,
+  readSeenNotifications,
+  rememberSeenNotifications,
   setLastViewedNotificationsTimestamp,
 } from '../../utils/notificationTimestamp';
 
@@ -57,6 +60,48 @@ describe('notificationTimestamp', () => {
       const bobKey = `notifications_last_viewed_bob`;
       expect(localStorage.getItem(aliceKey)).not.toBeNull();
       expect(localStorage.getItem(bobKey)).not.toBeNull();
+    });
+  });
+
+  describe('seen notifications', () => {
+    it('remembers a previewed notification and treats a newer one as unseen', () => {
+      rememberSeenNotifications(USER, [
+        { id: 'reply-1', timestamp: 100 },
+        { id: 'like-1', timestamp: 40 },
+      ]);
+
+      expect(readSeenNotifications(USER)).toEqual({
+        'reply-1': 100,
+        'like-1': 40,
+      });
+      expect(
+        notificationWasSeen(
+          { id: 'reply-1', timestamp: 100, unread: true },
+          readSeenNotifications(USER)
+        )
+      ).toBe(true);
+      expect(
+        notificationWasSeen(
+          { id: 'like-1', timestamp: 80, unread: true },
+          readSeenNotifications(USER)
+        )
+      ).toBe(false);
+      expect(
+        notificationWasSeen(
+          { id: 'mention-1', timestamp: 10, unread: true },
+          readSeenNotifications(USER)
+        )
+      ).toBe(false);
+    });
+
+    it('treats seconds and milliseconds as the same moment', () => {
+      rememberSeenNotifications(USER, [{ id: 'reply-1', timestamp: 1_700_000_000 }]);
+      expect(
+        notificationWasSeen(
+          { id: 'reply-1', timestamp: 1_700_000_000_000, unread: true },
+          readSeenNotifications(USER)
+        )
+      ).toBe(true);
     });
   });
 });

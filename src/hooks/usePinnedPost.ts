@@ -1,12 +1,14 @@
 import { useEffect, useState } from 'react';
 import { useAtom, useAtomValue } from 'jotai';
-import { useGlobal, usePublish } from 'qapp-core';
+import { useGlobal } from 'qapp-core';
 import { PostData } from '../components/Post';
 import {
   pinnedPostsByUserAtom,
   type PinnedPostRef,
 } from '../state/global/pins';
 import { fetchPinnedPost } from '../utils/pinQdn';
+import { rememberAncestryNode } from '../utils/replyAncestry';
+import { useCachedFetchPublish } from './useCachedFetchPublish';
 
 export function usePinnedPostRef(userName?: string): {
   pin: PinnedPostRef | null;
@@ -53,7 +55,7 @@ export function usePinnedPost(userName?: string): {
   isLoading: boolean;
 } {
   const { pin, isLoading: isLoadingRef } = usePinnedPostRef(userName);
-  const { fetchPublish } = usePublish();
+  const fetchPublish = useCachedFetchPublish();
   const [post, setPost] = useState<PostData | null>(null);
   const [isLoadingPost, setIsLoadingPost] = useState(false);
 
@@ -78,16 +80,24 @@ export function usePinnedPost(userName?: string): {
         if (cancelled) return;
 
         if (response?.hasResource && response?.resource?.data) {
-          setPost({
+          const loaded: PostData = {
             qortalMetadata: {
               name: pin.postName,
               identifier: pin.postIdentifier,
               service: 'DOCUMENT',
               created:
                 response.resource.qortalMetadata?.created || Date.now(),
+              updated: response.resource.qortalMetadata?.updated,
             } as PostData['qortalMetadata'],
             data: response.resource.data,
+          };
+          rememberAncestryNode({
+            name: pin.postName,
+            identifier: pin.postIdentifier,
+            data: response.resource.data,
+            resource: response.resource,
           });
+          setPost(loaded);
         } else {
           setPost(null);
         }

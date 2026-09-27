@@ -1,0 +1,635 @@
+import { useEffect, useRef, useState, type CSSProperties, type RefObject } from 'react';
+import { createPortal } from 'react-dom';
+import DownloadIcon from '@mui/icons-material/Download';
+import PictureInPictureAltOutlinedIcon from '@mui/icons-material/PictureInPictureAltOutlined';
+import StayCurrentLandscapeIcon from '@mui/icons-material/StayCurrentLandscape';
+import { showError, showSuccess, VideoPlayer, type Service } from 'qapp-core';
+import type { BackgroundVideoEncryption } from '../utils/backgroundVideos';
+import { saveQdnFile } from '../utils/saveQdnFile';
+import { lockScreenOrientation } from '../utils/screenOrientation';
+import {
+  fillMobileFullscreenVideo,
+  hidePlayingControls,
+  compactOptionMetrics,
+  layoutVideoControls,
+  revealPlayingControls,
+  VIDEO_CORNER_GAP,
+  VIDEO_CORNER_INSET,
+  VIDEO_CORNER_SIZE,
+  videoCornerReserve,
+} from '../utils/videoControlLayout';
+
+/**
+ * The player fullscreens its own frame. A save control outside that frame
+ * disappears, so this returns the frame to portal into.
+ */
+export function fullscreenSaveHost(
+  player: HTMLElement | null,
+  fullscreen: Element | null
+): HTMLElement | null {
+  if (!player || !fullscreen || fullscreen === player) return null;
+  if (!player.contains(fullscreen)) return null;
+  return fullscreen as HTMLElement;
+}
+
+function currentFullscreenElement(): Element | null {
+  const doc = document as Document & { webkitFullscreenElement?: Element | null };
+  return document.fullscreenElement || doc.webkitFullscreenElement || null;
+}
+
+const cornerButtonStyle: CSSProperties = {
+  display: 'inline-flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  width: VIDEO_CORNER_SIZE,
+  height: VIDEO_CORNER_SIZE,
+  flexShrink: 0,
+  padding: 0,
+  border: 0,
+  borderRadius: 999,
+  background: 'rgba(0, 0, 0, 0.3)',
+  color: '#fff',
+  cursor: 'pointer',
+  transition: 'background-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease',
+};
+
+const cornerButtonHoverStyle: CSSProperties = {
+  background: 'rgba(255, 255, 255, 0.24)',
+  transform: 'scale(1.08)',
+  boxShadow: '0 0 0 1px rgba(255, 255, 255, 0.4)',
+};
+
+function videoDownloadName(filename: string | undefined, identifier: string) {
+  const trimmed = filename?.trim();
+  if (trimmed) return trimmed;
+  return `${identifier || 'video'}.mp4`;
+}
+
+/** The player's own control layer, present while the buttons are on screen. */
+function playerControlsOpen(root: HTMLElement): boolean {
+  for (const node of root.querySelectorAll('div')) {
+    if (!(node instanceof HTMLElement)) continue;
+    const style = getComputedStyle(node);
+    if (
+      style.position === 'absolute' &&
+      style.zIndex === '1' &&
+      style.top === '0px' &&
+      style.left === '0px' &&
+      style.right === '0px' &&
+      style.bottom === '0px' &&
+      style.display !== 'none' &&
+      style.visibility !== 'hidden'
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Phones have no hover, and a narrow window uses the same control row. */
+function tapPlayback(): boolean {
+  if (typeof window.matchMedia !== 'function') return false;
+  return window.matchMedia(
+    '(hover: none), (pointer: coarse), (max-width: 1000px)'
+  ).matches;
+}
+
+/**
+ * Starts the QDN fetch, then pauses as soon as the file is ready.
+ * Playback begins after a pointer press, or immediately when playWhenReady is set.
+ */
+export function TorqVideoPlayer({
+  resource,
+  poster,
+  filename,
+  encryption,
+  videoRef,
+  playWhenReady = false,
+  onMinimize,
+}: {
+  resource: { name: string; service: string; identifier: string };
+  poster?: string;
+  filename?: string;
+  encryption?: BackgroundVideoEncryption;
+  videoRef: RefObject<HTMLVideoElement | null>;
+  /** Play once the file is ready. Used in the post and when a side-panel video is opened. */
+  playWhenReady?: boolean;
+  /** Park the clip on the side panel. Omitted in the side-panel dialog. */
+  onMinimize?: () => void;
+}) {
+  const gestureAt = useRef(0);
+  const retries = useRef(0);
+  const waiting = useRef(false);
+  const [playerNode, setPlayerNode] = useState<HTMLDivElement | null>(null);
+  const [saveHost, setSaveHost] = useState<HTMLElement | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
+  const [playerKey, setPlayerKey] = useState(0);
+  const [retrying, setRetrying] = useState(false);
+  const [mediaPlaying, setMediaPlaying] = useState(false);
+  const [controlsVisible, setControlsVisible] = useState(false);
+  const [touchControlsOpen, setTouchControlsOpen] = useState(false);
+  const [wideVideo, setWideVideo] = useState(false);
+  const [portraitStage, setPortraitStage] = useState(false);
+  const allowNativeFullscreen = useRef(false);
+  const portraitStageRef = useRef(false);
+  const [hoveredCorner, setHoveredCorner] = useState<'save' | 'minimize' | null>(null);
+  const pointerOnVideo = useRef(false);
+  const touchPlayback = tapPlayback();
+  portraitStageRef.current = portraitStage;
+
+  useEffect(() => {
+    const host = globalThis as { __torqPortraitFullscreen?: boolean };
+    if (!touchPlayback) {
+      host.__torqPortraitFullscreen = false;
+      return;
+    }
+    host.__torqPortraitFullscreen = true;
+    return () => {
+      host.__torqPortraitFullscreen = false;
+    };
+  }, [touchPlayback]);
+
+  useEffect(() => {
+    const sync = () => {
+      setSaveHost(fullscreenSaveHost(playerNode, currentFullscreenElement()));
+    };
+    document.addEventListener('fullscreenchange', sync);
+    document.addEventListener('webkitfullscreenchange', sync);
+    return () => {
+      document.removeEventListener('fullscreenchange', sync);
+      document.removeEventListener('webkitfullscreenchange', sync);
+    };
+  }, [playerNode]);
+
+  useEffect(() => {
+    if (!playerNode) return;
+    let video: HTMLVideoElement | null = null;
+    let timer = 0;
+
+    const onError = () => {
+      const code = video?.error?.code;
+      // 2 network, 3 decode, 4 source rejected. A refresh loads the same file,
+      // so retry instead of leaving the player on the failed source.
+      if (code !== 2 && code !== 3 && code !== 4) return;
+      if (waiting.current || retries.current >= 3) return;
+      retries.current += 1;
+      waiting.current = true;
+      window.clearTimeout(timer);
+      setRetrying(true);
+      timer = window.setTimeout(() => {
+        waiting.current = false;
+        setPlayerKey((key) => key + 1);
+        setRetrying(false);
+      }, 600 * retries.current);
+    };
+    const onPlay = () => setMediaPlaying(true);
+    const onPause = () => setMediaPlaying(false);
+
+    const detach = () => {
+      video?.removeEventListener('error', onError);
+      video?.removeEventListener('play', onPlay);
+      video?.removeEventListener('playing', onPlay);
+      video?.removeEventListener('pause', onPause);
+      video?.removeEventListener('ended', onPause);
+    };
+
+    const attach = () => {
+      const next = playerNode.querySelector('video');
+      if (!next || next === video) return;
+      detach();
+      video = next;
+      video.addEventListener('error', onError);
+      video.addEventListener('play', onPlay);
+      video.addEventListener('playing', onPlay);
+      video.addEventListener('pause', onPause);
+      video.addEventListener('ended', onPause);
+      setMediaPlaying(!video.paused && !video.ended);
+    };
+
+    attach();
+    const observer = new MutationObserver(attach);
+    observer.observe(playerNode, { childList: true, subtree: true });
+    return () => {
+      observer.disconnect();
+      detach();
+      window.clearTimeout(timer);
+      setMediaPlaying(false);
+    };
+  }, [playerNode, playerKey]);
+
+  useEffect(() => {
+    if (!playerNode || !touchPlayback) return;
+    fillMobileFullscreenVideo(playerNode);
+  }, [playerNode, playerKey, saveHost, touchPlayback]);
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    const update = () => {
+      setWideVideo(video.videoWidth > 0 && video.videoWidth > video.videoHeight);
+    };
+    update();
+    video.addEventListener('loadedmetadata', update);
+    return () => video.removeEventListener('loadedmetadata', update);
+  }, [videoRef, playerNode, playerKey, retrying]);
+
+  const viewHorizontal = () => {
+    const host = globalThis as { __torqVideoOrientation?: string };
+    host.__torqVideoOrientation = 'landscape';
+    allowNativeFullscreen.current = true;
+    const button = playerNode?.querySelector(
+      '[data-torq-control-cluster="fullscreen"] button'
+    );
+    if (!currentFullscreenElement() && button instanceof HTMLElement) {
+      button.click();
+    }
+    void lockScreenOrientation('landscape');
+  };
+
+  useEffect(() => {
+    if (!playerNode || touchPlayback) return;
+    const onClick = (event: Event) => {
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      const button = target.closest(
+        '[data-torq-control-cluster="fullscreen"] button'
+      );
+      if (!button || !playerNode.contains(button)) return;
+      if (portraitStageRef.current) {
+        event.preventDefault();
+        event.stopPropagation();
+        setPortraitStage(false);
+        return;
+      }
+      if (currentFullscreenElement()) return;
+      const onError = (errorEvent: Event) => {
+        const failed = errorEvent.target;
+        if (failed instanceof Node && !playerNode.contains(failed)) return;
+        setPortraitStage(true);
+      };
+      document.addEventListener('fullscreenerror', onError, { once: true });
+      window.setTimeout(() => {
+        document.removeEventListener('fullscreenerror', onError);
+      }, 700);
+    };
+    playerNode.addEventListener('click', onClick, true);
+    return () => playerNode.removeEventListener('click', onClick, true);
+  }, [playerNode, touchPlayback]);
+
+  useEffect(() => {
+    if (!playerNode || !touchPlayback) return;
+    const onClick = (event: Event) => {
+      if (allowNativeFullscreen.current) {
+        allowNativeFullscreen.current = false;
+        return;
+      }
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      const button = target.closest(
+        '[data-torq-control-cluster="fullscreen"] button'
+      );
+      if (!button || !playerNode.contains(button)) return;
+      if (currentFullscreenElement()) return;
+      event.preventDefault();
+      event.stopPropagation();
+      event.stopImmediatePropagation();
+      const host = globalThis as { __torqVideoOrientation?: string };
+      host.__torqVideoOrientation = 'portrait';
+      setPortraitStage((open) => !open);
+      void lockScreenOrientation('portrait');
+    };
+    playerNode.addEventListener('click', onClick, true);
+    return () => playerNode.removeEventListener('click', onClick, true);
+  }, [playerNode, touchPlayback]);
+
+  useEffect(() => {
+    if (!playerNode || !touchPlayback) return;
+    const sync = () => setTouchControlsOpen(playerControlsOpen(playerNode));
+    sync();
+    const observer = new MutationObserver(sync);
+    observer.observe(playerNode, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['style', 'class'],
+    });
+    return () => observer.disconnect();
+  }, [playerNode, playerKey, touchPlayback]);
+
+  useEffect(() => {
+    if (!playerNode) return;
+    const mobileFullscreen = touchPlayback && Boolean(saveHost);
+    const cornersShown = mobileFullscreen
+      ? false
+      : touchPlayback
+        ? !mediaPlaying || touchControlsOpen
+        : !mediaPlaying || controlsVisible;
+    const compact = touchPlayback
+      ? compactOptionMetrics(playerNode.clientWidth, Boolean(onMinimize))
+      : null;
+    const reserve = compact
+      ? cornersShown
+        ? compact.reserve
+        : compact.inset
+      : videoCornerReserve(cornersShown, Boolean(onMinimize));
+    let frame = 0;
+    const apply = () => {
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        layoutVideoControls(
+          playerNode,
+          reserve,
+          playerNode.clientWidth,
+          cornersShown,
+          touchPlayback
+        );
+      });
+    };
+    apply();
+    const observer = new MutationObserver(apply);
+    observer.observe(playerNode, { childList: true, subtree: true });
+    const resize =
+      typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(apply);
+    resize?.observe(playerNode);
+    return () => {
+      observer.disconnect();
+      resize?.disconnect();
+      if (frame) cancelAnimationFrame(frame);
+    };
+  }, [playerNode, playerKey, mediaPlaying, controlsVisible, touchControlsOpen, onMinimize, saveHost, touchPlayback, wideVideo]);
+
+  useEffect(() => {
+    if (!playerNode || touchPlayback) return;
+    let timer = 0;
+    let last = 0;
+    const poke = () => {
+      if (!pointerOnVideo.current || !mediaPlaying) return;
+      const now = performance.now();
+      if (now - last < 400) return;
+      last = now;
+      revealPlayingControls(playerNode);
+      layoutVideoControls(
+        playerNode,
+        videoCornerReserve(true, Boolean(onMinimize)),
+        playerNode.clientWidth,
+        true,
+        false
+      );
+    };
+    const holdOpen = () => {
+      window.clearInterval(timer);
+      timer = window.setInterval(() => {
+        last = 0;
+        poke();
+      }, 1000);
+    };
+    const onEnter = () => {
+      pointerOnVideo.current = true;
+      if (!mediaPlaying) return;
+      setControlsVisible(true);
+      last = 0;
+      poke();
+      holdOpen();
+    };
+    const onMove = () => {
+      if (!pointerOnVideo.current) {
+        pointerOnVideo.current = true;
+        if (mediaPlaying) {
+          setControlsVisible(true);
+          holdOpen();
+        }
+      }
+      poke();
+    };
+    const onLeave = () => {
+      pointerOnVideo.current = false;
+      window.clearInterval(timer);
+      if (!mediaPlaying) return;
+      setControlsVisible(false);
+      setHoveredCorner(null);
+      hidePlayingControls(playerNode);
+    };
+    playerNode.addEventListener('pointerenter', onEnter);
+    playerNode.addEventListener('pointerleave', onLeave);
+    playerNode.addEventListener('pointermove', onMove);
+    if (mediaPlaying && pointerOnVideo.current) {
+      setControlsVisible(true);
+      revealPlayingControls(playerNode);
+    }
+    if (!mediaPlaying) setControlsVisible(false);
+    return () => {
+      playerNode.removeEventListener('pointerenter', onEnter);
+      playerNode.removeEventListener('pointerleave', onLeave);
+      playerNode.removeEventListener('pointermove', onMove);
+      window.clearInterval(timer);
+    };
+  }, [playerNode, playerKey, mediaPlaying, onMinimize, touchPlayback]);
+
+  const saveVideo = async () => {
+    if (isSaving) return;
+    setIsSaving(true);
+    try {
+      await saveQdnFile({
+        name: resource.name,
+        service: resource.service,
+        identifier: resource.identifier,
+        filename: videoDownloadName(filename, resource.identifier),
+        mimeType: encryption?.mimeType || 'video/mp4',
+        ...(encryption ? { key: encryption.key, iv: encryption.iv } : {}),
+      });
+      showSuccess('Saved');
+    } catch (error) {
+      showError(error instanceof Error ? error.message : 'Could not save video');
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const mobileFullscreen = touchPlayback && Boolean(saveHost);
+  const compact = touchPlayback
+    ? compactOptionMetrics(playerNode?.clientWidth || 0, Boolean(onMinimize))
+    : null;
+  const showLandscape =
+    touchPlayback &&
+    wideVideo &&
+    (portraitStage || !mediaPlaying || touchControlsOpen);
+  const showCornerActions = mobileFullscreen
+    ? false
+    : touchPlayback
+      ? !mediaPlaying || touchControlsOpen
+      : !mediaPlaying || controlsVisible;
+  const cornerActions = (
+    <div
+      data-testid="video-corner-actions"
+      onPointerDown={(event) => event.stopPropagation()}
+      onClick={(event) => event.stopPropagation()}
+      style={{
+        position: 'absolute',
+        top: compact ? compact.inset : VIDEO_CORNER_INSET,
+        right: compact ? compact.inset : VIDEO_CORNER_INSET,
+        zIndex: 700,
+        display: 'flex',
+        alignItems: 'center',
+        gap: compact ? compact.gap : VIDEO_CORNER_GAP,
+      }}
+    >
+      <button
+        type="button"
+        aria-label="Save video"
+        disabled={isSaving}
+        onMouseEnter={() => setHoveredCorner('save')}
+        onMouseLeave={() => setHoveredCorner(null)}
+        onClick={() => {
+          void saveVideo();
+        }}
+        style={{
+          ...cornerButtonStyle,
+          ...(compact
+            ? { width: compact.size, height: compact.size }
+            : {}),
+          ...(hoveredCorner === 'save' ? cornerButtonHoverStyle : {}),
+          cursor: isSaving ? 'default' : 'pointer',
+        }}
+      >
+        <DownloadIcon sx={{ fontSize: 22 }} />
+      </button>
+      {onMinimize ? (
+        <button
+          type="button"
+          aria-label="Minimize video"
+          onMouseEnter={() => setHoveredCorner('minimize')}
+          onMouseLeave={() => setHoveredCorner(null)}
+          onClick={onMinimize}
+          style={{
+            ...cornerButtonStyle,
+            ...(compact
+              ? { width: compact.size, height: compact.size }
+              : {}),
+            ...(hoveredCorner === 'minimize' ? cornerButtonHoverStyle : {}),
+          }}
+        >
+          <PictureInPictureAltOutlinedIcon sx={{ fontSize: 22 }} />
+        </button>
+      ) : null}
+    </div>
+  );
+
+  const player = (
+    <div
+      ref={setPlayerNode}
+      data-play-when-ready={playWhenReady ? 'true' : 'false'}
+      data-player-key={playerKey}
+      data-portrait-stage={portraitStage ? 'true' : 'false'}
+      style={
+        portraitStage
+          ? {
+              position: 'fixed',
+              top: 0,
+              left: 0,
+              right: 0,
+              bottom: 0,
+              width: '100%',
+              height: '100%',
+              zIndex: 1600,
+              background: '#000',
+            }
+          : { position: 'relative', width: '100%', height: '100%' }
+      }
+      onPointerDown={(event) => {
+        gestureAt.current = performance.now();
+        event.stopPropagation();
+      }}
+      onClick={(event) => {
+        event.stopPropagation();
+        if (!touchPlayback) return;
+        if (!(event.target instanceof HTMLVideoElement)) return;
+        const video = event.target;
+        if (video.paused || video.ended) {
+          void video.play().catch(() => undefined);
+        } else {
+          video.pause();
+        }
+      }}
+    >
+      {retrying ? (
+        <div
+          role="status"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            width: '100%',
+            height: '100%',
+            color: '#fff',
+            background: '#000',
+            fontSize: 14,
+            fontWeight: 700,
+          }}
+        >
+          Loading video…
+        </div>
+      ) : (
+        <VideoPlayer
+          key={playerKey}
+          poster={poster}
+          videoRef={videoRef}
+          qortalVideoResource={{
+            name: resource.name,
+            service: resource.service as Service,
+            identifier: resource.identifier,
+          }}
+          autoPlay
+          filename={filename}
+          styling={{
+            progressSlider: {
+              thumbColor: 'white',
+              railColor: '',
+              trackColor: '#4285f4',
+            },
+          }}
+          onPlay={() => {
+            if (playWhenReady) return;
+            // A press while the file is still downloading must not start playback
+            // when the download finishes later.
+            if (
+              gestureAt.current > 0 &&
+              performance.now() - gestureAt.current < 800
+            ) {
+              return;
+            }
+            videoRef.current?.pause();
+            queueMicrotask(() => videoRef.current?.pause());
+          }}
+          {...(encryption ? { encryption } : {})}
+        />
+      )}
+      {showCornerActions
+        ? saveHost
+          ? createPortal(cornerActions, saveHost)
+          : cornerActions
+        : null}
+      {showLandscape ? (
+        <button
+          type="button"
+          data-testid="video-landscape"
+          aria-label="View video horizontally"
+          onPointerDown={(event) => event.stopPropagation()}
+          onClick={(event) => {
+            event.stopPropagation();
+            viewHorizontal();
+          }}
+          style={{
+            ...cornerButtonStyle,
+            position: 'absolute',
+            zIndex: 6,
+          }}
+        >
+          <StayCurrentLandscapeIcon sx={{ fontSize: 22 }} />
+        </button>
+      ) : null}
+    </div>
+  );
+
+  return player;
+}

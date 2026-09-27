@@ -14,7 +14,11 @@ import {
   GROUP_PRIVATE,
   GROUP_VIDEO_PRIVATE,
 } from '../constants/qdn';
-import { MAX_POST_GIFS, MAX_POST_IMAGES, MAX_POST_VIDEOS } from '../constants/media';
+import {
+  MAX_POST_GIFS,
+  MAX_POST_IMAGES,
+  MAX_POST_VIDEOS,
+} from '../constants/media';
 import { PostData } from '../components/Post';
 import type { PostPoll } from './polls';
 import {
@@ -23,14 +27,36 @@ import {
 } from './libraryGifs';
 import {
   applyQuitterCompatText,
-  collectEmbedSourceUrls,
+  buildTorqPostLink,
+  resolveCompatPublishedRichText,
 } from './quitterCompat';
+import { packHashtagKeywords } from './hashtagSearch';
+import {
+  invalidateLikeSnapshot,
+  invalidateQdnResource,
+} from './qdnMemoryCache';
+import { invalidateQdnSearchesForIdentifier } from './qdnResourceSearch';
+import {
+  buildQshareDescription,
+  publishedEmbedSourceUrls,
+  createQshareFileIdentifier,
+  createQshareMetadataIdentifier,
+  fileWithName,
+  guessMimeFromFilename,
+  QSHARE_FILE_PREFIX,
+  sanitizePublishFilename,
+  type PostAttachment,
+} from './qdnAttachments';
+import { prepareAttachmentThumbnail } from './attachmentThumbnail';
+import { publishedPlainLinks } from './plainQortalLinks';
+import { stripRemovedPostEmbeds } from './editedPostEmbeds';
 import Compressor from 'compressorjs';
 import ShortUniqueId from 'short-unique-id';
 
 // Initialize ShortUniqueId instances
 const uid = new ShortUniqueId({ length: 8 }); // For video IDs
 const shortuid = new ShortUniqueId({ length: 5 }); // For video codes
+const qshareUid = new ShortUniqueId({ length: 6 });
 
 /**
  * Convert Uint8Array to base64 string
@@ -107,7 +133,7 @@ export interface VideoMetadataDocument {
 }
 
 export interface MediaAttachment {
-  type: 'image' | 'video' | 'gif';
+  type: 'image' | 'video' | 'gif' | 'file';
   file: File;
   preview: string;
   videoMetadata?: VideoMetadata;
@@ -116,7 +142,15 @@ export interface MediaAttachment {
   // Original Q-Tube / Subscreen URL so Quitter can still show a link
   sourceUrl?: string;
   libraryGif?: PostLibraryGif;
+  existingAttachment?: PostAttachment;
+  attachmentTitle?: string;
+  attachmentFilename?: string;
+  thumbnailFile?: File;
+  thumbnailPreview?: string;
+  sharedThumbnailId?: string;
 }
+
+export type { PostAttachment } from './qdnAttachments';
 
 export interface PostLocation {
   name: string;
@@ -162,6 +196,10 @@ export interface Post {
   encryptedContent?: string; // Encrypted post content for private group posts
   poll?: PostPoll;
   gifs?: PostLibraryGif[];
+  attachments?: PostAttachment[];
+  richText?: string;
+  /** Qortal links the author kept as text instead of an embed card. */
+  plainLinks?: string[];
 }
 
 export interface PostMetadata {
@@ -180,6 +218,8 @@ export interface PublishPostParams {
   updateNewResources: (resources: any[]) => void;
   groupId?: number; // Optional group ID for private posts
   poll?: PostPoll;
+  richText?: string;
+  plainLinks?: string[];
 }
 
 export interface PublishReplyParams {
@@ -193,6 +233,8 @@ export interface PublishReplyParams {
   publishMultipleResources: (resources: any[]) => Promise<any>;
   groupId?: number; // Optional group ID for encrypted replies
   poll?: PostPoll;
+  richText?: string;
+  plainLinks?: string[];
 }
 
 export interface PublishRepostParams {
@@ -232,8 +274,7 @@ export async function compressImage(
   quality: number = 0.75,
   maxWidth: number = 1920
 ): Promise<Blob> {
-  // Compress image
-  return new Promise<Blob>((resolve, reject) => {
+  const work = new Promise<Blob>((resolve, reject) => {
     new Compressor(image, {
       quality,
       maxWidth,
@@ -246,9 +287,13 @@ export async function compressImage(
         reject(err);
       },
     });
-  }).catch((error) => {
+  });
+  const timeout = new Promise<never>((_, reject) => {
+    window.setTimeout(() => reject(new Error('Compression timed out')), 4000);
+  });
+  return Promise.race([work, timeout]).catch((error) => {
     console.warn('Compression failed, using original image:', error);
-    return image; // Fallback to original if compression fails
+    return image;
   });
 }
 
@@ -263,16 +308,224 @@ export function base64ToObject<T>(base64: string): T {
 export function stringToBase64(str: string): string {
   return btoa(unescape(encodeURIComponent(str)));
 }
-/**
- * Normalize each keyword for searchability and wrap with delimiters
- */
-function normalizeKeywords(strings: string[]): string {
-  const normalizedStrings = strings.map((str) => {
-    const normalized = str.trim().toLowerCase();
-    return `~${normalized}~`;
-  });
 
-  return normalizedStrings.join(',');
+async function thumbnailPublishFile(file: File): Promise<File> {
+  return prepareAttachmentThumbnail(file);
+}
+
+function persistableAttachment(attachment: PostAttachment): PostAttachment {
+  const { coverDataUrl: _cover, ...rest } = attachment;
+  return rest;
+}
+
+async function publishQshareCatalog(
+  uploaded: PostAttachment[],
+  userName: string,
+  resources: any[],
+  groupId?: number,
+  share?: { postText?: string; postLink?: string }
+): Promise<void> {
+  if (groupId || uploaded.length === 0) return;
+  const title = uploaded[0].title || uploaded[0].filename || 'Files';
+  const idMeta = qshareUid.rnd();
+  const identifier = createQshareMetadataIdentifier(title, idMeta);
+  const described = buildQshareDescription({
+    title,
+    postText: share?.postText,
+    postLink: share?.postLink,
+  });
+  const cover = uploaded.find((item) => item.thumbnail)?.thumbnail;
+  const videoImage = cover
+    ? `qortal://${cover.service}/${encodeURIComponent(cover.name)}/${encodeURIComponent(cover.identifier)}`
+    : undefined;
+  const fileObject = {
+    title,
+    version: 1,
+    fullDescription: described.body,
+    htmlDescription: described.body,
+    commentsId: `${QSHARE_FILE_PREFIX}_cm_${idMeta}`,
+    files: uploaded.map((file) => ({
+      filename: file.filename,
+      identifier: file.identifier,
+      name: file.name,
+      service: file.service,
+      mimetype: file.mimeType,
+      size: file.size,
+    })),
+    ...(videoImage ? { videoImage } : {}),
+  };
+  resources.push({
+    identifier,
+    service: 'DOCUMENT',
+    base64: await objectToBase64(fileObject),
+    name: userName,
+    title: title.slice(0, 50),
+    description: described.resource,
+    filename: 'video_metadata.json',
+    tag1: QSHARE_FILE_PREFIX,
+  });
+  for (const attachment of uploaded) {
+    attachment.shareIdentifier = identifier;
+    attachment.shareName = userName;
+    attachment.source = attachment.source || 'upload';
+  }
+}
+
+async function preparePublishedAttachments(
+  media: MediaAttachment[],
+  userName: string,
+  resources: any[],
+  groupId?: number,
+  share?: { postText?: string; postLink?: string }
+): Promise<PostAttachment[]> {
+  const fileMedia = media.filter((item) => item.type === 'file');
+  const sharedThumbs = new Map<
+    string,
+    NonNullable<PostAttachment['thumbnail']>
+  >();
+
+  const resolveThumbnail = async (
+    item: MediaAttachment,
+    fallbackId: string,
+    title: string
+  ): Promise<PostAttachment['thumbnail'] | undefined> => {
+    if (!item.thumbnailFile) {
+      return item.existingAttachment?.thumbnail;
+    }
+    const shareKey = item.sharedThumbnailId || `unique:${fallbackId}`;
+    const existing = sharedThumbs.get(shareKey);
+    if (existing) return existing;
+    let thumbFile: File;
+    try {
+      thumbFile = await thumbnailPublishFile(item.thumbnailFile);
+    } catch (error) {
+      console.warn('Attachment thumbnail skipped:', error);
+      return item.existingAttachment?.thumbnail;
+    }
+    const thumbId = item.sharedThumbnailId
+      ? `torq_thumb_${item.sharedThumbnailId}`
+      : `${fallbackId}_thumb`;
+    resources.push({
+      identifier: thumbId,
+      service: 'IMAGE',
+      file: thumbFile,
+      name: userName,
+      title: `${title.slice(0, 40)} cover`,
+      filename: thumbFile.name || 'cover.jpg',
+    });
+    const thumbnail = {
+      name: userName,
+      service: 'IMAGE' as const,
+      identifier: thumbId,
+    };
+    sharedThumbs.set(shareKey, thumbnail);
+    return thumbnail;
+  };
+
+  const attachments: PostAttachment[] = [];
+  for (const item of fileMedia) {
+    if (item.existingAttachment) {
+      const title =
+        item.attachmentTitle ||
+        item.existingAttachment.title ||
+        item.existingAttachment.filename;
+      const filename = sanitizePublishFilename(
+        item.attachmentFilename || item.existingAttachment.filename
+      );
+      const thumbnail = await resolveThumbnail(
+        item,
+        item.existingAttachment.identifier,
+        title
+      );
+      attachments.push(
+        persistableAttachment({
+          ...item.existingAttachment,
+          filename,
+          ...(item.attachmentTitle ? { title: item.attachmentTitle } : {}),
+          ...(thumbnail ? { thumbnail } : {}),
+        })
+      );
+      continue;
+    }
+
+    const title = item.attachmentTitle || item.file.name;
+    const filename = sanitizePublishFilename(
+      item.attachmentFilename || item.file.name
+    );
+    const publishFile = fileWithName(item.file, filename);
+    const identifier = createQshareFileIdentifier(title, qshareUid.rnd());
+    const service = 'FILE';
+    const mimeType = publishFile.type || guessMimeFromFilename(filename);
+    let encryptionKey: string | undefined;
+    let encryptionIv: string | undefined;
+    if (groupId) {
+      const { key, iv } = createEncryptionParams();
+      encryptionKey = bytesToBase64(key);
+      encryptionIv = bytesToBase64(iv);
+    }
+
+    const fileResource: Record<string, unknown> = {
+      identifier,
+      service,
+      file: publishFile,
+      name: userName,
+      title: title.slice(0, 50),
+      filename,
+    };
+    if (!groupId) {
+      fileResource.tag1 = QSHARE_FILE_PREFIX;
+      fileResource.description = buildQshareDescription({
+        title,
+        postText: share?.postText,
+        postLink: share?.postLink,
+      }).resource;
+    }
+    if (groupId && encryptionKey && encryptionIv) {
+      fileResource.encryption = {
+        encryptionType: 'streamed-v1',
+        iv: encryptionIv,
+        key: encryptionKey,
+      };
+    }
+    resources.push(fileResource);
+
+    const thumbnail = await resolveThumbnail(item, identifier, title);
+
+    attachments.push({
+      name: userName,
+      service,
+      identifier,
+      filename,
+      mimeType,
+      size: publishFile.size,
+      title,
+      source: 'upload',
+      ...(thumbnail ? { thumbnail } : {}),
+      ...(encryptionKey ? { key: encryptionKey } : {}),
+      ...(encryptionIv ? { iv: encryptionIv } : {}),
+    });
+  }
+
+  await publishQshareCatalog(
+    attachments.filter(
+      (item) => item.source === 'upload' && !item.shareIdentifier
+    ),
+    userName,
+    resources,
+    groupId,
+    share
+  );
+
+  return attachments;
+}
+
+function attachmentResourceTypes(attachments: PostAttachment[]): string[] {
+  return attachments.map((attachment) =>
+    attachment.service === 'AUDIO' ||
+    String(attachment.mimeType || '').startsWith('audio/')
+      ? 'audio'
+      : 'file'
+  );
 }
 
 /**
@@ -296,6 +549,8 @@ export async function publishPost({
   updateNewResources,
   groupId,
   poll,
+  richText,
+  plainLinks,
 }: PublishPostParams): Promise<string> {
   try {
     if (!userName) {
@@ -326,6 +581,16 @@ export async function publishPost({
     const imageMedia = media.filter((m) => m.type === 'image');
     const videoMedia = media.filter((m) => m.type === 'video');
     const gifs = collectLibraryGifsFromMedia(media);
+    const attachments = await preparePublishedAttachments(
+      media,
+      userName,
+      resources,
+      groupId,
+      {
+        postText: text,
+        postLink: buildTorqPostLink(userName, postIdentifier),
+      }
+    );
 
     if (imageMedia.length > MAX_POST_IMAGES) {
       throw new Error(`Maximum ${MAX_POST_IMAGES} images allowed per post`);
@@ -563,8 +828,18 @@ export async function publishPost({
       name: userName,
       identifier: postIdentifier,
       poll,
-      sourceUrls: collectEmbedSourceUrls(media),
+      sourceUrls: publishedEmbedSourceUrls(media, attachments),
     });
+    const publishedRichText = resolveCompatPublishedRichText(richText, {
+      postName: userName,
+      postIdentifier,
+      hasPoll: Boolean(poll),
+      hasEmbeddedVideo: videos.length > 0,
+      hasEmbeddedGif: gifs.length > 0,
+      hasEmbeddedAttachment: attachments.length > 0,
+      plainLinks,
+    });
+    const keptPlainLinks = publishedPlainLinks(plainLinks, publishedText);
 
     // Create post metadata
     let post: Post;
@@ -576,6 +851,7 @@ export async function publishPost({
       imageMedia.forEach(() => resourcesTypes.push('image'));
       videoMedia.forEach(() => resourcesTypes.push('video'));
       gifs.forEach(() => resourcesTypes.push('gif'));
+      resourcesTypes.push(...attachmentResourceTypes(attachments));
 
       // Create the content to be encrypted (text + media)
       const contentToEncrypt = {
@@ -583,7 +859,10 @@ export async function publishPost({
         ...(images.length > 0 && { images }),
         ...(videos.length > 0 && { videos }),
         ...(gifs.length > 0 && { gifs }),
+        ...(attachments.length > 0 && { attachments }),
         ...(poll && { poll }),
+        ...(publishedRichText && { richText: publishedRichText }),
+        ...(keptPlainLinks && { plainLinks: keptPlainLinks }),
       };
 
       // Convert to base64 for encryption
@@ -632,22 +911,15 @@ export async function publishPost({
         ...(images.length > 0 && { images }),
         ...(videos.length > 0 && { videos }),
         ...(gifs.length > 0 && { gifs }),
+        ...(attachments.length > 0 && { attachments }),
         ...(poll && { poll }),
+        ...(publishedRichText && { richText: publishedRichText }),
+        ...(keptPlainLinks && { plainLinks: keptPlainLinks }),
       };
     }
 
-    // Extract hashtags from post text
-    const hashtagMatches = text.match(/#\w+/g);
-    let keywordString = '';
-
-    if (hashtagMatches && hashtagMatches.length > 0) {
-      // Only take first 2 hashtags and trim them to ensure combined length stays under 150
-      const keywords = hashtagMatches.slice(0, 2).map((tag) => {
-        // Trim each hashtag to max 70 characters to ensure 2 won't exceed 150
-        return tag.length > 70 ? tag.substring(0, 70) : tag;
-      });
-      keywordString = normalizeKeywords(keywords);
-    }
+    // Extract hashtags from post text. Packed after the mention so both fit.
+    const hashtagMatches = text.match(/#\w+/g) ?? [];
 
     // Extract @ mentions from post text (only take the first one)
     // Match two formats:
@@ -676,6 +948,8 @@ export async function publishPost({
         }
       }
     }
+
+    const keywordString = packHashtagKeywords(hashtagMatches, [mentionString]);
 
     // Convert post metadata to base64
     const postBase64 = await objectToBase64(post);
@@ -714,6 +988,7 @@ export async function publishPost({
           name: userName,
           service: 'DOCUMENT',
           identifier: postIdentifier,
+          created: Date.now(),
         },
         data: post,
       },
@@ -752,6 +1027,8 @@ export async function publishReply({
   publishMultipleResources,
   groupId,
   poll,
+  richText,
+  plainLinks,
 }: PublishReplyParams): Promise<string> {
   try {
     if (!userName) {
@@ -785,6 +1062,16 @@ export async function publishReply({
     const imageMedia = media.filter((m) => m.type === 'image');
     const videoMedia = media.filter((m) => m.type === 'video');
     const gifs = collectLibraryGifsFromMedia(media);
+    const attachments = await preparePublishedAttachments(
+      media,
+      userName,
+      resources,
+      groupId,
+      {
+        postText: text,
+        postLink: buildTorqPostLink(userName, replyIdentifier),
+      }
+    );
 
     if (imageMedia.length > MAX_POST_IMAGES) {
       throw new Error(`Maximum ${MAX_POST_IMAGES} images allowed per reply`);
@@ -948,8 +1235,18 @@ export async function publishReply({
       name: userName,
       identifier: replyIdentifier,
       poll,
-      sourceUrls: collectEmbedSourceUrls(media),
+      sourceUrls: publishedEmbedSourceUrls(media, attachments),
     });
+    const publishedRichText = resolveCompatPublishedRichText(richText, {
+      postName: userName,
+      postIdentifier: replyIdentifier,
+      hasPoll: Boolean(poll),
+      hasEmbeddedVideo: videos.length > 0,
+      hasEmbeddedGif: gifs.length > 0,
+      hasEmbeddedAttachment: attachments.length > 0,
+      plainLinks,
+    });
+    const keptPlainLinks = publishedPlainLinks(plainLinks, publishedText);
 
     // Create reply metadata (same structure as Post but with location)
     // For encrypted replies, we need to handle encryption similar to encrypted posts
@@ -968,6 +1265,7 @@ export async function publishReply({
       if (gifs.length > 0) {
         gifs.forEach(() => resourcesTypes!.push('gif'));
       }
+      resourcesTypes.push(...attachmentResourceTypes(attachments));
 
       // Prepare content to encrypt (text, images, videos)
       const contentToEncrypt: any = {
@@ -988,8 +1286,20 @@ export async function publishReply({
         contentToEncrypt.gifs = gifs;
       }
 
+      if (attachments.length > 0) {
+        contentToEncrypt.attachments = attachments;
+      }
+
       if (poll) {
         contentToEncrypt.poll = poll;
+      }
+
+      if (publishedRichText) {
+        contentToEncrypt.richText = publishedRichText;
+      }
+
+      if (keptPlainLinks) {
+        contentToEncrypt.plainLinks = keptPlainLinks;
       }
 
       // Add location reference for encrypted replies
@@ -1045,7 +1355,10 @@ export async function publishReply({
         ...(images.length > 0 && { images }),
         ...(videos.length > 0 && { videos }),
         ...(gifs.length > 0 && { gifs }),
+        ...(attachments.length > 0 && { attachments }),
         ...(poll && { poll }),
+        ...(publishedRichText && { richText: publishedRichText }),
+        ...(keptPlainLinks && { plainLinks: keptPlainLinks }),
         // Add location reference to the original post being replied to
         location: {
           name: replyToPostName,
@@ -1055,18 +1368,8 @@ export async function publishReply({
       };
     }
 
-    // Extract hashtags from reply text
-    const hashtagMatches = text.match(/#\w+/g);
-    let keywordString = '';
-
-    if (hashtagMatches && hashtagMatches.length > 0) {
-      // Only take first 2 hashtags and trim them to ensure combined length stays under 150
-      const keywords = hashtagMatches.slice(0, 2).map((tag) => {
-        // Trim each hashtag to max 70 characters to ensure 2 won't exceed 150
-        return tag.length > 70 ? tag.substring(0, 70) : tag;
-      });
-      keywordString = normalizeKeywords(keywords);
-    }
+    // Extract hashtags from reply text. Packed after mention and reply markers.
+    const hashtagMatches = text.match(/#\w+/g) ?? [];
 
     // Extract @ mentions from reply text (only take the first one)
     // Match two formats:
@@ -1106,6 +1409,11 @@ export async function publishReply({
     if (hashedReplyToName) {
       replyString = `~rply${hashedReplyToName}~`;
     }
+
+    const keywordString = packHashtagKeywords(hashtagMatches, [
+      mentionString,
+      replyString,
+    ]);
 
     // Convert reply metadata to base64
     const replyBase64 = await objectToBase64(reply);
@@ -1229,17 +1537,7 @@ export async function publishRepost({
 
     // Extract hashtags from original post text (if available)
     const postText = originalPost.data.text || '';
-    const hashtagMatches = postText.match(/#\w+/g);
-    let keywordString = '';
-
-    if (hashtagMatches && hashtagMatches.length > 0) {
-      // Only take first 2 hashtags and trim them to ensure combined length stays under 150
-      const keywords = hashtagMatches.slice(0, 2).map((tag) => {
-        // Trim each hashtag to max 70 characters to ensure 2 won't exceed 150
-        return tag.length > 70 ? tag.substring(0, 70) : tag;
-      });
-      keywordString = normalizeKeywords(keywords);
-    }
+    const keywordString = packHashtagKeywords(postText.match(/#\w+/g) ?? []);
 
     // Convert repost metadata to base64
     const repostBase64 = await objectToBase64(repost);
@@ -1268,6 +1566,7 @@ export async function publishRepost({
           name: userName,
           service: 'DOCUMENT',
           identifier: repostIdentifier,
+          created: Date.now(),
         },
         data: repost,
       },
@@ -1454,7 +1753,7 @@ export async function deletePost(
  * @param identifierOperations - Operations for identifier management
  * @param updatePublish - Function to update local state
  * @param post - The existing post data
- * @returns Promise that resolves when update is complete
+ * @returns The published QDN body, plus the plaintext to show on the card
  */
 export async function updatePost(
   userName: string,
@@ -1470,10 +1769,15 @@ export async function updatePost(
     images?: any[];
     videos?: any[];
     gifs?: PostLibraryGif[];
+    attachments?: PostAttachment[];
     poll?: PostPoll;
+    richText?: string;
+    plainLinks?: string[];
   },
-  poll?: PostPoll | null
-): Promise<void> {
+  poll?: PostPoll | null,
+  richText?: string,
+  plainLinks?: string[]
+): Promise<{ published: Post; display: Post }> {
   try {
     if (!userName) {
       throw new Error('A Qortal name is required to update a post');
@@ -1537,8 +1841,9 @@ export async function updatePost(
       }
     }
 
-    // If new media is provided, process it
-    if (newMedia && newMedia.length > 0) {
+    // A media list, including an empty one, replaces the post's media.
+    // An empty list means the author removed every picture, file, and video.
+    if (newMedia) {
       const imageMedia = newMedia.filter((m) => m.type === 'image');
       const videoMedia = newMedia.filter((m) => m.type === 'video');
 
@@ -1790,22 +2095,57 @@ export async function updatePost(
     }
 
     const nextPoll =
-      poll === undefined
-        ? decryptedContent?.poll || post.data.poll
-        : poll;
+      poll === undefined ? decryptedContent?.poll || post.data.poll : poll;
     const resolvedGifs = newMedia
       ? collectLibraryGifsFromMedia(newMedia)
       : decryptedContent?.gifs || post.data.gifs || [];
     if (newMedia && resolvedGifs.length > MAX_POST_GIFS) {
       throw new Error(`Maximum ${MAX_POST_GIFS} GIFs allowed per post`);
     }
+    const resolvedAttachments = newMedia
+      ? await preparePublishedAttachments(
+          newMedia,
+          userName,
+          resources,
+          post.data.groupId,
+          {
+            postText: newText,
+            postLink: buildTorqPostLink(userName, identifier),
+          }
+        )
+      : decryptedContent?.attachments || post.data.attachments || [];
+    const removedEmbeds = {
+      originalAttachments:
+        decryptedContent?.attachments || post.data.attachments,
+      keptAttachments: resolvedAttachments,
+      originalGifs: decryptedContent?.gifs || post.data.gifs,
+      keptGifs: resolvedGifs,
+      originalVideos: decryptedContent?.videos || post.data.videos,
+      keptVideos: videos,
+    };
     const publishedText = applyQuitterCompatText({
-      text: newText,
+      text: stripRemovedPostEmbeds(newText, removedEmbeds),
       name: userName,
       identifier,
       poll: nextPoll,
-      sourceUrls: collectEmbedSourceUrls(newMedia),
+      sourceUrls: publishedEmbedSourceUrls(newMedia, resolvedAttachments),
     });
+    const publishedRichText = resolveCompatPublishedRichText(
+      richText ? stripRemovedPostEmbeds(richText, removedEmbeds) : richText,
+      {
+        postName: userName,
+        postIdentifier: identifier,
+        hasPoll: Boolean(nextPoll),
+        hasEmbeddedVideo: Boolean(videos?.length),
+        hasEmbeddedGif: resolvedGifs.length > 0,
+        hasEmbeddedAttachment: resolvedAttachments.length > 0,
+        plainLinks,
+      }
+    );
+    const keptPlainLinks = publishedPlainLinks(
+      plainLinks ?? decryptedContent?.plainLinks ?? post.data.plainLinks,
+      publishedText
+    );
 
     // Create updated post with new text, images, and videos
     let updatedPost: Post;
@@ -1835,6 +2175,18 @@ export async function updatePost(
         contentToEncrypt.gifs = resolvedGifs;
       }
 
+      if (resolvedAttachments.length > 0) {
+        contentToEncrypt.attachments = resolvedAttachments;
+      }
+
+      if (publishedRichText) {
+        contentToEncrypt.richText = publishedRichText;
+      }
+
+      if (keptPlainLinks) {
+        contentToEncrypt.plainLinks = keptPlainLinks;
+      }
+
       // Convert to base64 for encryption
       const contentBase64 = await objectToBase64(contentToEncrypt);
 
@@ -1855,6 +2207,7 @@ export async function updatePost(
           videos.forEach(() => resourcesTypes.push('video'));
         }
         resolvedGifs.forEach(() => resourcesTypes.push('gif'));
+        resourcesTypes.push(...attachmentResourceTypes(resolvedAttachments));
 
         // Create encrypted post structure
         updatedPost = {
@@ -1887,7 +2240,12 @@ export async function updatePost(
         ...(images && images.length > 0 ? { images } : {}),
         ...(videos && videos.length > 0 ? { videos } : {}),
         ...(resolvedGifs.length > 0 ? { gifs: resolvedGifs } : {}),
+        ...(resolvedAttachments.length > 0
+          ? { attachments: resolvedAttachments }
+          : {}),
         ...(nextPoll ? { poll: nextPoll } : {}),
+        ...(publishedRichText ? { richText: publishedRichText } : {}),
+        ...(keptPlainLinks ? { plainLinks: keptPlainLinks } : {}),
       };
 
       // If no images, ensure the images property is removed
@@ -1904,23 +2262,34 @@ export async function updatePost(
         delete updatedPost.gifs;
       }
 
+      if (resolvedAttachments.length === 0) {
+        delete updatedPost.attachments;
+      }
+
       if (!nextPoll) {
         delete updatedPost.poll;
       }
+
+      if (!publishedRichText) {
+        delete updatedPost.richText;
+      }
+
+      if (!keptPlainLinks) {
+        delete updatedPost.plainLinks;
+      }
+
+      const carried = updatedPost as Post & {
+        revisions?: unknown;
+        images?: Array<{ src: string; id?: string }>;
+      };
+      delete carried.revisions;
+      if (carried.images) {
+        carried.images = carried.images.map((image) => ({ src: image.src }));
+      }
     }
 
-    // Extract hashtags from new text
-    const hashtagMatches = newText.match(/#\w+/g);
-    let keywordString = '';
-
-    if (hashtagMatches && hashtagMatches.length > 0) {
-      // Only take first 2 hashtags and trim them to ensure combined length stays under 150
-      const keywords = hashtagMatches.slice(0, 2).map((tag) => {
-        // Trim each hashtag to max 70 characters to ensure 2 won't exceed 150
-        return tag.length > 70 ? tag.substring(0, 70) : tag;
-      });
-      keywordString = normalizeKeywords(keywords);
-    }
+    // Extract hashtags from new text. Packed after the mention so both fit.
+    const hashtagMatches = newText.match(/#\w+/g) ?? [];
 
     // Extract @ mentions from new text (only take the first one)
     // Match two formats:
@@ -1949,6 +2318,8 @@ export async function updatePost(
         }
       }
     }
+
+    const keywordString = packHashtagKeywords(hashtagMatches, [mentionString]);
 
     // Convert updated post to base64
     const postBase64 = await objectToBase64(updatedPost);
@@ -1990,6 +2361,28 @@ export async function updatePost(
     ];
 
     updateNewResources(resourcesToUpdate);
+    const displayPost: Post = updatedPost.encryptedContent
+      ? {
+          text: publishedText,
+          timestamp: updatedPost.timestamp,
+          name: userName,
+          groupId: post.data.groupId,
+          ...(post.data.location ? { location: post.data.location } : {}),
+          ...(post.data.repostMetadata
+            ? { repostMetadata: post.data.repostMetadata }
+            : {}),
+          ...(images && images.length > 0 ? { images } : {}),
+          ...(videos && videos.length > 0 ? { videos } : {}),
+          ...(resolvedGifs.length > 0 ? { gifs: resolvedGifs } : {}),
+          ...(resolvedAttachments.length > 0
+            ? { attachments: resolvedAttachments }
+            : {}),
+          ...(nextPoll ? { poll: nextPoll } : {}),
+          ...(publishedRichText ? { richText: publishedRichText } : {}),
+          ...(keptPlainLinks ? { plainLinks: keptPlainLinks } : {}),
+        }
+      : updatedPost;
+    return { published: updatedPost, display: displayPost };
   } catch (error) {
     console.error('Error updating post:', error);
     throw error;
@@ -2073,6 +2466,13 @@ export async function likePost(
         data: {},
       },
     ]);
+    invalidateQdnResource({
+      name: userName,
+      service: 'DOCUMENT',
+      identifier: likeIdentifier,
+    });
+    invalidateQdnSearchesForIdentifier(likeIdentifier);
+    invalidateLikeSnapshot(postIdentifier);
     return likeIdentifier;
   } catch (error) {
     console.error('Error liking post:', error);
@@ -2128,6 +2528,13 @@ export async function unlikePost(
         identifier: likeIdentifier,
       } as QortalMetadata,
     ]);
+    invalidateQdnResource({
+      name: userName,
+      service: 'DOCUMENT',
+      identifier: likeIdentifier,
+    });
+    invalidateQdnSearchesForIdentifier(likeIdentifier);
+    invalidateLikeSnapshot(postIdentifier);
   } catch (error) {
     console.error('Error unliking post:', error);
     throw error;

@@ -4,12 +4,14 @@ import {
   Button,
   Rating,
   Skeleton,
+  Tooltip,
   Typography,
   useTheme,
 } from '@mui/material';
 import OpenInNewRoundedIcon from '@mui/icons-material/OpenInNewRounded';
 import LanguageRoundedIcon from '@mui/icons-material/LanguageRounded';
 import AppsRoundedIcon from '@mui/icons-material/AppsRounded';
+import CheckRoundedIcon from '@mui/icons-material/CheckRounded';
 import { showError, showSuccess, useGlobal } from 'qapp-core';
 import { QortalAvatar } from './QortalAvatar';
 import { QortalDisplayName } from './QortalDisplayName';
@@ -17,6 +19,8 @@ import {
   fetchHubAppRating,
   rateHubAppOrWebsite,
   rememberOptimisticHubRating,
+  viewerHasHubRating,
+  viewerOwnsHubRatingPoll,
   type HubAppRating,
 } from '../utils/hubAppRating';
 import {
@@ -24,11 +28,18 @@ import {
   type QortalAppOrWebsiteLink,
   type QortalPublishedService,
 } from '../utils/qortalAppLinks';
+import { isEmbeddableVideoLink } from '../utils/quitterCompat';
+import {
+  findQTubeChannelLinks,
+  type QTubeChannelLink,
+} from '../utils/qtubeLinks';
 import {
   fetchQortalAppMetadata,
   openQortalAppOrWebsite,
   type QortalAppMetadata,
 } from '../utils/qortalAppMetadata';
+import { isPlainQortalLink } from '../utils/plainQortalLinks';
+import { EmbedDismissButton } from './EmbedDismissButton';
 
 const SITE_ACCENT = '#12b886';
 
@@ -41,7 +52,143 @@ function formatRatingCount(count: number) {
   return `${count} ${count === 1 ? 'rating' : 'ratings'}`;
 }
 
-function AppCard({ link }: { link: QortalAppOrWebsiteLink }) {
+function alreadyRatedLabel(service: QortalPublishedService) {
+  return service === 'WEBSITE'
+    ? 'You already rated this website'
+    : 'You already rated this app';
+}
+
+const CHANNEL_ACCENT = '#e23d3d';
+
+function ChannelCard({
+  link,
+  onDismiss,
+}: {
+  link: QTubeChannelLink;
+  onDismiss?: (url: string) => void;
+}) {
+  const theme = useTheme();
+
+  const open = async (event: React.MouseEvent) => {
+    event.stopPropagation();
+    try {
+      await openQortalAppOrWebsite(link.url);
+    } catch (error) {
+      console.error('Failed to open Q-Tube channel:', error);
+      showError('Could not open this channel');
+    }
+  };
+
+  return (
+    <Box
+      data-post-control=""
+      data-qtube-channel-embed=""
+      onPointerDown={(event) => event.stopPropagation()}
+      onMouseDown={(event) => event.stopPropagation()}
+      onClick={(event) => void open(event)}
+      sx={{
+        cursor: 'pointer',
+        position: 'relative',
+        pr: onDismiss ? 4.5 : undefined,
+        bgcolor: 'background.paper',
+        border: '1px solid',
+        borderColor: 'divider',
+        borderRadius: '16px',
+        boxShadow:
+          theme.palette.mode === 'dark'
+            ? '0 6px 15px rgba(0,0,0,0.18)'
+            : '0 4px 12px rgba(0,0,0,0.08)',
+        mt: 1,
+        overflow: 'hidden',
+        width: 'min(520px, 100%)',
+      }}
+    >
+      {onDismiss ? (
+        <EmbedDismissButton onDismiss={() => onDismiss(link.url)} />
+      ) : null}
+      <Box
+        sx={{
+          alignItems: 'center',
+          display: 'flex',
+          gap: 1.5,
+          px: { xs: 1.25, sm: 1.5 },
+          py: 1.5,
+        }}
+      >
+        <QortalAvatar
+          name={link.name}
+          alt={`${link.name} avatar`}
+          preferOriginal
+          sx={{
+            bgcolor: 'action.hover',
+            boxShadow: `0 0 0 3px ${theme.palette.background.paper}, 0 0 0 5px ${CHANNEL_ACCENT}`,
+            flexShrink: 0,
+            fontSize: 26,
+            fontWeight: 800,
+            height: 72,
+            width: 72,
+          }}
+        >
+          {link.name[0]?.toUpperCase()}
+        </QortalAvatar>
+
+        <Box sx={{ flex: 1, minWidth: 0 }}>
+          <Typography
+            sx={{
+              color: CHANNEL_ACCENT,
+              fontSize: 11,
+              fontWeight: 800,
+              letterSpacing: '0.08em',
+              lineHeight: 1.2,
+            }}
+          >
+            Q-TUBE
+          </Typography>
+          <Typography
+            sx={{
+              fontSize: 16,
+              fontWeight: 650,
+              lineHeight: 1.3,
+              mt: 0.35,
+              overflowWrap: 'anywhere',
+            }}
+          >
+            Channel of{' '}
+            <Box component="span" sx={{ fontWeight: 800 }}>
+              <QortalDisplayName name={link.name} />
+            </Box>
+          </Typography>
+        </Box>
+
+        <Button
+          onClick={(event) => void open(event)}
+          variant="contained"
+          sx={{
+            bgcolor: CHANNEL_ACCENT,
+            borderRadius: '999px',
+            flexShrink: 0,
+            fontSize: 13,
+            fontWeight: 700,
+            minHeight: 36,
+            px: 1.75,
+            textTransform: 'none',
+            '&:hover': { bgcolor: '#c62828' },
+          }}
+        >
+          Open
+        </Button>
+      </Box>
+    </Box>
+  );
+}
+
+function AppCard({
+  link,
+  onDismiss,
+}: {
+  link: QortalAppOrWebsiteLink;
+  onDismiss?: (url: string) => void;
+}) {
   const theme = useTheme();
   const { auth } = useGlobal();
   const accent =
@@ -55,11 +202,15 @@ function AppCard({ link }: { link: QortalAppOrWebsiteLink }) {
   });
   const [loading, setLoading] = useState(true);
   const [isRating, setIsRating] = useState(false);
+  const [justRated, setJustRated] = useState(false);
   const userName = (auth as { name?: string } | null)?.name;
-  const ownerAddress =
-    (auth as { address?: string; name?: string } | null)?.address ||
-    userName ||
-    '';
+  const publicKey = (auth as { publicKey?: string | null } | null)?.publicKey;
+  const address = (auth as { address?: string } | null)?.address || '';
+  const ownerAddress = address || userName || '';
+  const alreadyRated =
+    justRated ||
+    viewerHasHubRating(rating.votes, publicKey, address) ||
+    viewerOwnsHubRatingPoll(rating.poll, address);
 
   const load = useCallback(async (force = false) => {
     setLoading(true);
@@ -108,6 +259,7 @@ function AppCard({ link }: { link: QortalAppOrWebsiteLink }) {
     };
     setRating(optimistic);
     rememberOptimisticHubRating(link.service, link.name, optimistic);
+    let published = false;
     try {
       await rateHubAppOrWebsite({
         service: link.service,
@@ -117,15 +269,20 @@ function AppCard({ link }: { link: QortalAppOrWebsiteLink }) {
         poll: rating.poll,
         pollExists: rating.pollExists,
       });
+      published = true;
+      setJustRated(true);
       showSuccess('Rating published. Hub will show it after it confirms.');
       const refreshed = await fetchHubAppRating(link.service, link.name, true);
       setRating(refreshed.average > 0 ? refreshed : optimistic);
     } catch (error) {
-      setRating(previous);
-      rememberOptimisticHubRating(link.service, link.name, previous);
-      showError(
-        error instanceof Error ? error.message : 'Could not publish your rating'
-      );
+      if (!published) {
+        setJustRated(false);
+        setRating(previous);
+        rememberOptimisticHubRating(link.service, link.name, previous);
+        showError(
+          error instanceof Error ? error.message : 'Could not publish your rating'
+        );
+      }
     } finally {
       setIsRating(false);
     }
@@ -136,6 +293,10 @@ function AppCard({ link }: { link: QortalAppOrWebsiteLink }) {
 
   return (
     <Box
+      data-post-control=""
+      data-qortal-app-embed=""
+      onPointerDown={(event) => event.stopPropagation()}
+      onMouseDown={(event) => event.stopPropagation()}
       onClick={(event) => event.stopPropagation()}
       sx={{
         bgcolor: 'background.paper',
@@ -149,9 +310,14 @@ function AppCard({ link }: { link: QortalAppOrWebsiteLink }) {
             : '0 4px 12px rgba(0,0,0,0.08)',
         mt: 1,
         overflow: 'hidden',
+        position: 'relative',
+        pr: onDismiss ? 4.5 : undefined,
         width: 'min(520px, 100%)',
       }}
     >
+      {onDismiss ? (
+        <EmbedDismissButton onDismiss={() => onDismiss(link.url)} />
+      ) : null}
       <Box
         sx={{
           alignItems: 'center',
@@ -176,13 +342,15 @@ function AppCard({ link }: { link: QortalAppOrWebsiteLink }) {
 
       <Box
         sx={{
-          alignItems: 'center',
+          alignItems: { xs: 'stretch', sm: 'center' },
           display: 'flex',
-          gap: { xs: 1, sm: 1.5 },
+          flexDirection: { xs: 'column', sm: 'row' },
+          gap: { xs: 1.25, sm: 1.5 },
           px: { xs: 1.25, sm: 1.5 },
           pb: 1.5,
         }}
       >
+        <Box sx={{ alignItems: 'center', display: 'flex', gap: { xs: 1, sm: 1.5 }, minWidth: 0 }}>
         <QortalAvatar
           name={link.name}
           alt={`${title} avatar`}
@@ -267,23 +435,42 @@ function AppCard({ link }: { link: QortalAppOrWebsiteLink }) {
               {' · '}
               {formatRatingCount(rating.count)}
             </Typography>
+            {alreadyRated ? (
+              <Tooltip title={alreadyRatedLabel(link.service)}>
+                <Box
+                  component="span"
+                  aria-label={alreadyRatedLabel(link.service)}
+                  data-testid="hub-rating-already"
+                  sx={{
+                    alignItems: 'center',
+                    color: 'success.main',
+                    display: 'inline-flex',
+                    opacity: 0.8,
+                  }}
+                >
+                  <CheckRoundedIcon sx={{ fontSize: 15 }} />
+                </Box>
+              </Tooltip>
+            ) : null}
           </Box>
+        </Box>
         </Box>
 
         <Button
           onClick={(event) => void open(event)}
           variant="contained"
           sx={{
-            alignSelf: 'center',
+            alignSelf: { xs: 'stretch', sm: 'center' },
             borderRadius: '8px',
             flexShrink: 0,
             fontSize: { xs: 12, sm: 13 },
             fontWeight: 700,
             minHeight: 38,
-            ml: 'auto',
+            ml: { xs: 0, sm: 'auto' },
             px: { xs: 1.25, sm: 1.75 },
             textTransform: 'none',
             whiteSpace: 'nowrap',
+            width: { xs: '100%', sm: 'auto' },
           }}
           startIcon={<OpenInNewRoundedIcon sx={{ fontSize: 16 }} />}
         >
@@ -294,15 +481,44 @@ function AppCard({ link }: { link: QortalAppOrWebsiteLink }) {
   );
 }
 
-export function QortalAppEmbeds({ source }: { source: string }) {
-  const links = useMemo(() => findQortalAppOrWebsiteLinks(source), [source]);
-  if (links.length === 0) return null;
+export function QortalAppEmbeds({
+  source,
+  channelsOnly = false,
+  plainLinks,
+  onDismiss,
+}: {
+  source: string;
+  channelsOnly?: boolean;
+  plainLinks?: string[];
+  onDismiss?: (url: string) => void;
+}) {
+  const links = useMemo(
+    () =>
+      (channelsOnly ? [] : findQortalAppOrWebsiteLinks(source)).filter(
+        (link) =>
+          !isPlainQortalLink(link.url, plainLinks) &&
+          !isEmbeddableVideoLink(link.url)
+      ),
+    [channelsOnly, plainLinks, source]
+  );
+  const channels = useMemo(
+    () =>
+      findQTubeChannelLinks(source).filter(
+        (link) => !isPlainQortalLink(link.url, plainLinks)
+      ),
+    [plainLinks, source]
+  );
+  if (links.length === 0 && channels.length === 0) return null;
   return (
     <>
+      {channels.map((link) => (
+        <ChannelCard key={link.url} link={link} onDismiss={onDismiss} />
+      ))}
       {links.map((link) => (
         <AppCard
           key={`${link.service}:${link.name}:${link.url}`}
           link={link}
+          onDismiss={onDismiss}
         />
       ))}
     </>

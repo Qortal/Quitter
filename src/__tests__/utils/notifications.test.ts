@@ -2,10 +2,13 @@ import { describe, it, expect } from 'vitest';
 import type { Notification } from '../../state/global/notifications';
 import {
   NOTIFICATION_PREVIEW_LIMIT,
+  likeNotificationParts,
   markNotificationRead,
+  notificationTextParts,
   previewNotifications,
   resolveNotificationTarget,
   sortNotificationsNewestFirst,
+  withPreservedReadState,
 } from '../../utils/notifications';
 
 function note(
@@ -64,6 +67,11 @@ describe('notification helpers', () => {
     ).toEqual({ type: 'user', userName: 'bob' });
     expect(
       resolveNotificationTarget(
+        note({ id: 'u', type: 'unfollow', userName: 'cara' })
+      )
+    ).toEqual({ type: 'user', userName: 'cara' });
+    expect(
+      resolveNotificationTarget(
         note({
           id: 'p',
           postId: 'post-1',
@@ -71,5 +79,54 @@ describe('notification helpers', () => {
         })
       )
     ).toEqual({ type: 'post', postId: 'post-1', postName: 'alice' });
+  });
+
+  it('writes a combined like sentence and marks a new liker unread', () => {
+    expect(likeNotificationParts(['alice']).map((part) => part.text).join('')).toBe(
+      '@alice liked your recent post'
+    );
+    expect(
+      likeNotificationParts(['alice', 'bob']).map((part) => part.text).join('')
+    ).toBe('@alice and @bob liked your recent post');
+    expect(
+      likeNotificationParts(['alice', 'bob', 'cara'])
+        .map((part) => part.text)
+        .join('')
+    ).toBe('@alice, @bob, and @cara liked your recent post');
+    expect(
+      likeNotificationParts(['alice', 'bob', 'cara', 'dave', 'erin'])
+        .map((part) => part.text)
+        .join('')
+    ).toBe('@alice, @bob, @cara, and 2 more liked your recent post');
+
+    const read = note({
+      id: 'like-post-1',
+      type: 'like',
+      userName: 'alice',
+      actorNames: ['alice', 'bob'],
+      message: 'liked your recent post',
+      unread: false,
+    });
+    const grew = note({
+      id: 'like-post-1',
+      type: 'like',
+      userName: 'cara',
+      actorNames: ['cara', 'alice', 'bob'],
+      message: 'liked your recent post',
+      unread: true,
+    });
+
+    expect(withPreservedReadState(read, grew).unread).toBe(true);
+    expect(
+      withPreservedReadState(read, {
+        ...grew,
+        actorNames: ['bob', 'alice'],
+      }).unread
+    ).toBe(false);
+    expect(
+      notificationTextParts(grew)
+        .map((part) => part.text)
+        .join('')
+    ).toBe('@cara, @alice, and @bob liked your recent post');
   });
 });

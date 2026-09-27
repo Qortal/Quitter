@@ -48,6 +48,26 @@ describe('useIframe', () => {
     vi.restoreAllMocks();
   });
 
+  it('does not report Hub iframe chrome query params as the app path', () => {
+    function wrapperWithHubSearch({ children }: { children: ReactNode }) {
+      return (
+        <MemoryRouter initialEntries={['/?theme=dark&lang=en&identifier=&time=12']}>
+          {children}
+        </MemoryRouter>
+      );
+    }
+
+    renderHook(() => useIframe(), { wrapper: wrapperWithHubSearch });
+
+    expect(parent.postMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'QDN_RESOURCE_DISPLAYED',
+        path: '',
+      }),
+      '*'
+    );
+  });
+
   it('reports the current route to Hub and follows incoming deep paths', () => {
     const { result } = renderHook(
       () => {
@@ -61,7 +81,7 @@ describe('useIframe', () => {
     expect(parent.postMessage).toHaveBeenCalledWith(
       expect.objectContaining({
         action: 'QDN_RESOURCE_DISPLAYED',
-        path: '/',
+        path: '',
       }),
       '*'
     );

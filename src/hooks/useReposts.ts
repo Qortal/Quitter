@@ -1,6 +1,11 @@
 import { useEffect, useState } from 'react';
+import { useAtomValue } from 'jotai';
 import { useGlobal } from 'qapp-core';
 import { ENTITY_REPOST } from '../constants/qdn';
+import {
+  applyOptimisticRepost,
+  optimisticRepostsAtom,
+} from '../state/global/reposts';
 import { collectReactionUsers, type ReactionUser } from './reactionUsers';
 import {
   cachedSearchPrefix,
@@ -21,6 +26,7 @@ export function useReposts(
   const [users, setUsers] = useState<ReactionUser[]>([]);
   const [hasFetched, setHasFetched] = useState(false);
   const { identifierOperations, lists } = useGlobal();
+  const optimistic = useAtomValue(optimisticRepostsAtom)[postId];
 
   useEffect(() => {
     setHasFetched(false);
@@ -46,6 +52,8 @@ export function useReposts(
           service: 'DOCUMENT',
           identifier: repostIdentifier,
           prefix: true,
+          limit: 0,
+          mode: 'LATEST',
         });
 
         if (isMounted && Array.isArray(response)) {
@@ -77,9 +85,11 @@ export function useReposts(
     lists,
   ]);
 
+  const shown = applyOptimisticRepost(users, optimistic);
+
   return {
-    count: users.length,
-    users,
+    count: shown.length,
+    users: shown,
     isLoading: Boolean(shouldFetch && !hasFetched),
   };
 }

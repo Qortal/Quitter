@@ -68,30 +68,43 @@ export function settleView(
   view: ImageView,
   stage: { width: number; height: number }
 ): ImageView {
-  return clampOffset(
-    { ...view, scale: clampScale(view.scale) },
-    stage
-  );
+  return clampOffset({ ...view, scale: clampScale(view.scale) }, stage);
 }
 
 export function wheelZoomFactor(deltaY: number, pinchGesture: boolean) {
-  // Laptop two-finger pinch arrives as wheel + ctrl/meta. Regular
-  // two-finger scroll is a larger pixel delta without those modifiers.
-  const sensitivity = pinchGesture ? 0.012 : 0.0024;
+  // A trackpad pinch is a ctrl/meta wheel whose deltaY is 100 * ln(scale),
+  // so dividing by 100 restores the finger scale. Plain scrolling uses a
+  // lighter curve so one notch does not jump the photo.
+  const sensitivity = pinchGesture ? 0.01 : 0.0024;
   return Math.exp(-deltaY * sensitivity);
+}
+
+function wheelDeltaPixels(event: {
+  deltaX: number;
+  deltaY: number;
+  deltaMode?: number;
+}) {
+  const dominant =
+    Math.abs(event.deltaY) >= Math.abs(event.deltaX)
+      ? event.deltaY
+      : event.deltaX;
+  if (event.deltaMode === 1) return dominant * 16;
+  if (event.deltaMode === 2) return dominant * 800;
+  return dominant;
 }
 
 export function wheelZoomDelta(event: {
   deltaX: number;
   deltaY: number;
+  deltaMode?: number;
   ctrlKey?: boolean;
   metaKey?: boolean;
 }) {
   const pinchGesture = Boolean(event.ctrlKey || event.metaKey);
-  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX)
-    ? event.deltaY
-    : event.deltaX;
-  return { factor: wheelZoomFactor(delta, pinchGesture), pinchGesture };
+  return {
+    factor: wheelZoomFactor(wheelDeltaPixels(event), pinchGesture),
+    pinchGesture,
+  };
 }
 
 export function pointerDistance(

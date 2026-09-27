@@ -1,10 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useAtomValue } from 'jotai';
 import { EnumCollisionStrength, useGlobal, useListReturn } from 'qapp-core';
+import { applyOptimisticLike, optimisticLikesAtom } from '../state/global/likes';
 import { collectReactionUsers, type ReactionUser } from './reactionUsers';
 import {
   cachedHashString,
   searchQdnResources,
 } from '../utils/qdnResourceSearch';
+import { peekLikeSnapshot, writeLikeSnapshot } from '../utils/qdnMemoryCache';
 
 export type Liker = ReactionUser;
 
@@ -23,14 +26,22 @@ export function useLikes(
   shouldFetch: boolean = true
 ): UseLikesResult {
   const { identifierOperations, lists } = useGlobal();
-  const [likeIdentifier, setLikeIdentifier] = useState<string | null>(null);
+  const optimistic = useAtomValue(optimisticLikesAtom)[postIdentifier];
+  const cachedLikes = peekLikeSnapshot(postIdentifier);
+  const [likeIdentifier, setLikeIdentifier] = useState<string | null>(
+    cachedLikes?.identifier ?? null
+  );
   const [hasFetched, setHasFetched] = useState(false);
   const listReturn = useListReturn(likeIdentifier || null);
 
   useEffect(() => {
+    const cached = peekLikeSnapshot(postIdentifier);
     setHasFetched(false);
-    setLikeIdentifier(null);
-  }, [postIdentifier]);
+    setLikeIdentifier(cached?.identifier ?? null);
+    if (cached) {
+      lists.addList(cached.identifier, cached.resources);
+    }
+  }, [lists, postIdentifier]);
 
   useEffect(() => {
     if (!shouldFetch || hasFetched) return;
@@ -62,8 +73,14 @@ export function useLikes(
         const res = await searchQdnResources(lists, {
           identifier,
           service: 'DOCUMENT',
+          limit: 0,
+          mode: 'LATEST',
         });
         lists.addList(identifier, res);
+        writeLikeSnapshot(postIdentifier, {
+          identifier,
+          resources: res,
+        });
         setHasFetched(true);
       } catch (error) {
         console.error('Error fetching likes:', error);
@@ -75,13 +92,14 @@ export function useLikes(
   }, [postIdentifier, identifierOperations, shouldFetch, hasFetched, lists]);
 
   const likers = useMemo(
-    () => collectReactionUsers(listReturn || []),
-    [listReturn]
+    () =>
+      applyOptimisticLike(collectReactionUsers(listReturn || []), optimistic),
+    [listReturn, optimistic]
   );
 
   return {
-    count: listReturn?.length || 0,
+    count: likers.length,
     likers,
-    isLoading: Boolean(shouldFetch && !hasFetched),
+    isLoading: Boolean(shouldFetch && !hasFetched && !peekLikeSnapshot(postIdentifier)),
   };
 }

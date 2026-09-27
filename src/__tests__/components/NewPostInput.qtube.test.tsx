@@ -35,12 +35,19 @@ import { createTestStore, jotaiWrapper } from '../../test/jotaiTestHelpers';
 
 const qortalRequestMock = vi.fn();
 
-function renderComposer() {
+function renderComposer(
+  onPost?: (content: { text: string; plainLinks?: string[] }) => void,
+  isReplying = false
+) {
   const Wrapper = jotaiWrapper(createTestStore());
   return render(
     <Wrapper>
       <ThemeProvider theme={createTheme()}>
-        <NewPostInput userName="bob" />
+        <NewPostInput
+          userName="bob"
+          onPost={onPost}
+          isReplying={isReplying}
+        />
       </ThemeProvider>
     </Wrapper>
   );
@@ -82,5 +89,77 @@ describe('NewPostInput Q-Tube paste', () => {
     });
     expect(showSuccess).toHaveBeenCalledWith('Q-Tube video attached');
     expect(editor.textContent).not.toContain('qortal://APP/Q-Tube');
+  });
+
+  it('embeds the public Q-Tube copy-link format', async () => {
+    renderComposer();
+    const editor = screen.getByTestId('new-post-composer');
+    editor.textContent =
+      'qortal://APP/Q-Tube/video/JonahQ/qtube_vid_anthony-quinn-in-lion-of-the-d_MvUYNm_metadata';
+    fireEvent.input(editor);
+
+    await waitFor(() => {
+      expect(qortalRequestMock).toHaveBeenCalledWith({
+        action: 'FETCH_QDN_RESOURCE',
+        name: 'JonahQ',
+        service: 'DOCUMENT',
+        identifier:
+          'qtube_vid_anthony-quinn-in-lion-of-the-d_MvUYNm_metadata',
+      });
+    });
+    await waitFor(() => {
+      expect(screen.getByLabelText('Remove video 1')).toBeInTheDocument();
+    });
+    expect(showSuccess).toHaveBeenCalledWith('Q-Tube video attached');
+  });
+
+  it('keeps a blue Q-Tube link when the embed is closed before publish', async () => {
+    renderComposer();
+    const editor = screen.getByTestId('new-post-composer');
+    const url =
+      'qortal://APP/Q-Tube/video/Alice/qtube_vid_hello_abc_metadata';
+    editor.textContent = `Watch ${url}`;
+    fireEvent.input(editor);
+
+    await waitFor(() => {
+      expect(screen.getByAltText('Hello from Q-Tube')).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByLabelText('Remove video 1'));
+
+    expect(screen.queryByAltText('Hello from Q-Tube')).toBeNull();
+    expect(editor.textContent).toContain(url);
+
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(screen.queryByAltText('Hello from Q-Tube')).toBeNull();
+    expect(editor.textContent).toContain(url);
+  });
+
+  it('publishes a dismissed video as a text link from a reply', async () => {
+    const onPost = vi.fn().mockResolvedValue(undefined);
+    renderComposer(onPost, true);
+    const editor = screen.getByTestId('new-post-composer');
+    const url =
+      'qortal://APP/Q-Tube/video/Alice/qtube_vid_hello_abc_metadata';
+    editor.textContent = url;
+    fireEvent.input(editor);
+
+    await waitFor(() => {
+      expect(screen.getByLabelText('Remove video 1')).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByLabelText('Remove video 1'));
+
+    await waitFor(() => {
+      expect(editor.textContent).toContain(url);
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Post' }));
+    await waitFor(() => {
+      expect(onPost).toHaveBeenCalledWith(
+        expect.objectContaining({
+          text: url,
+          plainLinks: [url],
+          media: [],
+        })
+      );
+    });
   });
 });

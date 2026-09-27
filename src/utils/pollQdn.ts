@@ -1,8 +1,19 @@
 import { EnumCollisionStrength, objectToBase64 } from 'qapp-core';
 import { ENTITY_VOTE } from '../constants/qdn';
 import { POLL_VOTE_SEARCH_LIMIT } from '../constants/polls';
+import {
+  ANON_VOTE_TITLE,
+  decryptAnonVote,
+  encryptAnonVote,
+  readAnonVoteBox,
+} from './anonPoll';
 import { decodeFetchedVotePayload, readVoteOptionId } from './polls';
 import { replyFetchConcurrency } from './qdnResourceSearch';
+import {
+  fetchQdnResource,
+  invalidatePollVotes,
+  invalidateQdnResource,
+} from './qdnMemoryCache';
 
 declare const qortalRequest: (params: {
   action: string;
@@ -12,7 +23,11 @@ declare const qortalRequest: (params: {
   data64?: string;
   title?: string;
   description?: string;
+  groupId?: number;
+  base64?: string;
 }) => Promise<unknown>;
+
+export const GROUP_VOTE_TITLE = 'group-vote';
 
 export { POLL_VOTE_SEARCH_LIMIT };
 
@@ -105,6 +120,64 @@ export async function buildVoteIdentifier(
   return voteHash + postHash;
 }
 
+export function readGroupEncryptedVote(
+  data: unknown
+): { groupId: number; encryptedContent: string } | null {
+  const decoded = decodeFetchedVotePayload(data);
+  if (!decoded || typeof decoded !== 'object') return null;
+  const record = decoded as { groupId?: unknown; encryptedContent?: unknown };
+  const groupId = Number(record.groupId);
+  if (!Number.isSafeInteger(groupId) || groupId <= 0) return null;
+  if (typeof record.encryptedContent !== 'string' || !record.encryptedContent.trim()) {
+    return null;
+  }
+  return { groupId, encryptedContent: record.encryptedContent };
+}
+
+function decodeGroupVotePlaintext(decrypted: unknown): unknown {
+  if (decrypted && typeof decrypted === 'object') return decrypted;
+  if (typeof decrypted !== 'string') return null;
+  const raw = decrypted.trim();
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    // Group decrypt returns the same base64 document encrypt accepted.
+  }
+  try {
+    return JSON.parse(decodeURIComponent(escape(atob(raw))));
+  } catch {
+    return decodeFetchedVotePayload(raw);
+  }
+}
+
+async function encryptGroupVote(
+  payload: unknown,
+  groupId: number
+): Promise<string> {
+  const encrypted = await qortalRequest({
+    action: 'ENCRYPT_QORTAL_GROUP_DATA',
+    groupId,
+    base64: await objectToBase64(payload),
+  });
+  if (typeof encrypted !== 'string' || !encrypted.trim()) {
+    throw new Error('Could not encrypt this vote');
+  }
+  return encrypted;
+}
+
+async function decryptGroupVote(
+  encryptedContent: string,
+  groupId: number
+): Promise<unknown> {
+  const decrypted = await qortalRequest({
+    action: 'DECRYPT_QORTAL_GROUP_DATA',
+    groupId,
+    base64: encryptedContent,
+  });
+  return decodeGroupVotePlaintext(decrypted);
+}
+
 export async function voteOnPoll(
   postIdentifier: string,
   optionId: string,
@@ -115,7 +188,9 @@ export async function voteOnPoll(
     ) => Promise<string | null | undefined>;
   },
   userName: string,
-  addNewResources: (listId: string, resources: unknown[]) => void
+  addNewResources: (listId: string, resources: unknown[]) => void,
+  voteKey?: string,
+  groupId?: number
 ): Promise<string> {
   if (!userName) {
     throw new Error('A Qortal name is required to vote');
@@ -131,7 +206,23 @@ export async function voteOnPoll(
     postIdentifier,
     identifierOperations
   );
-  const voteBase64 = await objectToBase64({ optionId });
+  const anonymous = Boolean(voteKey);
+  const choice = anonymous
+    ? { anon: 1, box: await encryptAnonVote(optionId, voteKey!) }
+    : { optionId };
+  const encryptForGroup = Number.isSafeInteger(groupId) && (groupId as number) > 0;
+  const publishedTitle = encryptForGroup
+    ? GROUP_VOTE_TITLE
+    : anonymous
+      ? ANON_VOTE_TITLE
+      : optionId;
+  const publishedData = encryptForGroup
+    ? {
+        groupId,
+        encryptedContent: await encryptGroupVote(choice, groupId as number),
+      }
+    : choice;
+  const voteBase64 = await objectToBase64(publishedData);
 
   await qortalRequest({
     action: 'PUBLISH_QDN_RESOURCE',
@@ -139,8 +230,8 @@ export async function voteOnPoll(
     name: userName,
     identifier: voteIdentifier,
     data64: voteBase64,
-    title: optionId,
-    description: optionId,
+    title: publishedTitle,
+    description: publishedTitle,
   });
 
   const resource = {
@@ -150,19 +241,25 @@ export async function voteOnPoll(
       identifier: voteIdentifier,
       size: 100,
       created: Date.now(),
-      title: optionId,
-      metadata: { title: optionId, description: optionId },
+      title: publishedTitle,
+      metadata: { title: publishedTitle, description: publishedTitle },
     },
-    data: { optionId },
+    data: publishedData,
     name: userName,
     identifier: voteIdentifier,
     created: Date.now(),
-    title: optionId,
-    metadata: { title: optionId, description: optionId },
+    title: publishedTitle,
+    metadata: { title: publishedTitle, description: publishedTitle },
   };
 
   addNewResources(`${voteIdentifier}-${userName}`, [resource]);
   addNewResources(voteIdentifier, [resource]);
+  invalidateQdnResource({
+    name: userName,
+    service: 'DOCUMENT',
+    identifier: voteIdentifier,
+  });
+  invalidatePollVotes(postIdentifier);
   return voteIdentifier;
 }
 
@@ -193,7 +290,7 @@ export async function resolvePublishedVoteOptionId(
   if (!name || !identifier) return null;
 
   try {
-    const data = await qortalRequest({
+    const data = await fetchQdnResource({
       action: 'FETCH_QDN_RESOURCE',
       name,
       service: 'DOCUMENT',
@@ -208,9 +305,119 @@ export async function resolvePublishedVoteOptionId(
   }
 }
 
+async function readEncryptedVoteOptionId(
+  resource: {
+    name?: string;
+    identifier?: string;
+    data?: unknown;
+    qortalMetadata?: { name?: string; identifier?: string };
+  },
+  voteKey: string,
+  options: { fetch?: boolean }
+): Promise<string | null> {
+  const directBox = readAnonVoteBox(decodeFetchedVotePayload(resource.data));
+  if (directBox) return decryptAnonVote(directBox, voteKey);
+  if (options.fetch === false) return null;
+
+  const name = resourceName(resource);
+  const identifier = resourceIdentifier(resource);
+  if (!name || !identifier) return null;
+
+  try {
+    const data = await fetchQdnResource({
+      action: 'FETCH_QDN_RESOURCE',
+      name,
+      service: 'DOCUMENT',
+      identifier,
+    });
+    const box = readAnonVoteBox(decodeFetchedVotePayload(data) ?? data);
+    if (!box) return null;
+    return decryptAnonVote(box, voteKey);
+  } catch {
+    return null;
+  }
+}
+
+async function loadVoteData(
+  resource: {
+    name?: string;
+    identifier?: string;
+    data?: unknown;
+    qortalMetadata?: { name?: string; identifier?: string };
+  },
+  fetchMissing: boolean
+): Promise<unknown> {
+  const direct = decodeFetchedVotePayload(resource.data);
+  if (direct) return direct;
+  if (!fetchMissing) return null;
+  const name = resourceName(resource);
+  const identifier = resourceIdentifier(resource);
+  if (!name || !identifier) return null;
+  try {
+    const data = await fetchQdnResource({
+      action: 'FETCH_QDN_RESOURCE',
+      name,
+      service: 'DOCUMENT',
+      identifier,
+    });
+    return decodeFetchedVotePayload(data) ?? data;
+  } catch {
+    return null;
+  }
+}
+
+async function readGroupPollVoteOptionId(
+  resource: {
+    name?: string;
+    identifier?: string;
+    data?: unknown;
+    title?: unknown;
+    description?: unknown;
+    metadata?: { title?: unknown; description?: unknown };
+    qortalMetadata?: {
+      name?: string;
+      identifier?: string;
+      title?: unknown;
+      description?: unknown;
+      metadata?: { title?: unknown; description?: unknown };
+    };
+  },
+  groupId: number,
+  voteKey: string | undefined,
+  options: { fetch?: boolean }
+): Promise<string | null> {
+  const data = await loadVoteData(resource, options.fetch !== false);
+  const encrypted = readGroupEncryptedVote(data);
+  if (encrypted) {
+    try {
+      const plain = await decryptGroupVote(
+        encrypted.encryptedContent,
+        encrypted.groupId || groupId
+      );
+      if (voteKey) {
+        const box = readAnonVoteBox(plain);
+        if (box) return decryptAnonVote(box, voteKey);
+      }
+      return readVoteOptionId({ data: plain });
+    } catch {
+      return null;
+    }
+  }
+  if (voteKey) {
+    return readEncryptedVoteOptionId(resource, voteKey, options);
+  }
+  return resolvePublishedVoteOptionId(resource, options);
+}
+
 export async function collectPublishedPollVotes(
   resources: unknown[],
-  options: { fetch?: boolean; concurrency?: number } = {}
+  options: {
+    fetch?: boolean;
+    concurrency?: number;
+    voteKey?: string;
+    groupId?: number;
+    onVote?: (vote: PublishedPollVote) => void;
+  } = {}
 ): Promise<PublishedPollVote[]> {
   const fetchMissing = options.fetch !== false;
   const concurrency = options.concurrency ?? replyFetchConcurrency();
@@ -239,15 +446,28 @@ export async function collectPublishedPollVotes(
       };
       const userName = resourceName(resource);
       if (!userName) return null;
-      const optionId = await resolvePublishedVoteOptionId(resource, {
-        fetch: fetchMissing,
-      });
+      const optionId = options.groupId
+        ? await readGroupPollVoteOptionId(
+            resource,
+            options.groupId,
+            options.voteKey,
+            { fetch: fetchMissing }
+          )
+        : options.voteKey
+          ? await readEncryptedVoteOptionId(resource, options.voteKey, {
+              fetch: fetchMissing,
+            })
+          : await resolvePublishedVoteOptionId(resource, {
+              fetch: fetchMissing,
+            });
       if (!optionId) return null;
-      return {
+      const vote = {
         userName,
         optionId,
         timestamp: resourceTimestamp(resource),
       };
+      options.onVote?.(vote);
+      return vote;
     }
   );
 

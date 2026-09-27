@@ -3,11 +3,18 @@ import Layout from './styles/Layout';
 import { publicSalt } from './qapp-config';
 import { useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
+import {
+  rememberedFeedScrollTop,
+  settleRememberedFeedScroll,
+} from './utils/pageScroll';
 
 export const AppWrapper = () => {
   const location = useLocation();
 
   useEffect(() => {
+    if (location.pathname === '/' && rememberedFeedScrollTop() != null) {
+      return settleRememberedFeedScroll();
+    }
     window.scrollTo({
       top: 0,
       left: 0,

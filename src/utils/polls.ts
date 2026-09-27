@@ -1,4 +1,5 @@
 import { MAX_POLL_OPTION_LENGTH, MIN_POLL_OPTIONS } from '../constants/polls';
+import { isAnonVoteKey } from './anonPoll';
 
 export interface PollOption {
   id: string;
@@ -7,6 +8,8 @@ export interface PollOption {
 
 export interface PostPoll {
   options: PollOption[];
+  anonymous?: boolean;
+  voteKey?: string;
 }
 
 export interface PollDraftOption {
@@ -49,7 +52,10 @@ export function draftFromPoll(poll: PostPoll): PollDraftOption[] {
   return options;
 }
 
-export function normalizePoll(options: PollDraftOption[]): PostPoll | null {
+export function normalizePoll(
+  options: PollDraftOption[],
+  settings?: { anonymous?: boolean; voteKey?: string | null }
+): PostPoll | null {
   const cleaned = options
     .map((option, index) => ({
       id: option.id || createPollOptionId(index),
@@ -70,7 +76,11 @@ export function normalizePoll(options: PollDraftOption[]): PostPoll | null {
     unique.push(option);
   }
 
-  return unique.length >= MIN_POLL_OPTIONS ? { options: unique } : null;
+  if (unique.length < MIN_POLL_OPTIONS) return null;
+  if (!settings?.anonymous) return { options: unique };
+  const voteKey = settings.voteKey?.trim() || '';
+  if (!isAnonVoteKey(voteKey)) return null;
+  return { options: unique, anonymous: true, voteKey };
 }
 
 export function isValidPoll(poll: unknown): poll is PostPoll {
@@ -79,7 +89,7 @@ export function isValidPoll(poll: unknown): poll is PostPoll {
   if (!Array.isArray(options) || options.length < MIN_POLL_OPTIONS) {
     return false;
   }
-  return options.every(
+  const optionsOk = options.every(
     (option) =>
       option &&
       typeof option.id === 'string' &&
@@ -87,6 +97,16 @@ export function isValidPoll(poll: unknown): poll is PostPoll {
       typeof option.text === 'string' &&
       option.text.trim()
   );
+  if (!optionsOk) return false;
+  const record = poll as PostPoll;
+  if (record.anonymous === true) return isAnonVoteKey(record.voteKey);
+  return record.anonymous == null || record.anonymous === false;
+}
+
+export function isAnonymousPoll(
+  poll: PostPoll | null | undefined
+): poll is PostPoll & { anonymous: true; voteKey: string } {
+  return Boolean(poll?.anonymous && isAnonVoteKey(poll.voteKey));
 }
 
 function readText(value: unknown): string {
@@ -138,27 +158,51 @@ function readOptionIdFromData(data: unknown): string | null {
   return null;
 }
 
+function readMetadataFields(value: unknown): {
+  title: string;
+  description: string;
+} {
+  if (!value) return { title: '', description: '' };
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed) return { title: '', description: '' };
+    try {
+      return readMetadataFields(JSON.parse(trimmed));
+    } catch {
+      return { title: '', description: '' };
+    }
+  }
+  if (typeof value !== 'object') return { title: '', description: '' };
+  const record = value as { title?: unknown; description?: unknown };
+  return {
+    title: readText(record.title),
+    description: readText(record.description),
+  };
+}
+
 export function readVoteOptionId(resource: {
   data?: unknown;
   title?: unknown;
   description?: unknown;
-  metadata?: { title?: unknown; description?: unknown };
+  metadata?: unknown;
   qortalMetadata?: {
     title?: unknown;
     description?: unknown;
-    metadata?: { title?: unknown; description?: unknown };
+    metadata?: unknown;
   };
 }): string | null {
   const fromData = readOptionIdFromData(resource.data);
   if (fromData) return fromData;
 
+  const metadata = readMetadataFields(resource.metadata);
+  const nested = readMetadataFields(resource.qortalMetadata?.metadata);
   const title =
-    readText(resource.metadata?.title) ||
-    readText(resource.qortalMetadata?.metadata?.title) ||
+    metadata.title ||
+    nested.title ||
     readText(resource.qortalMetadata?.title) ||
     readText(resource.title) ||
-    readText(resource.metadata?.description) ||
-    readText(resource.qortalMetadata?.metadata?.description) ||
+    metadata.description ||
+    nested.description ||
     readText(resource.qortalMetadata?.description) ||
     readText(resource.description);
   return isVoteOptionId(title) ? title : null;

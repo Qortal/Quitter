@@ -1,6 +1,6 @@
 import '@mui/material/styles';
 
-export type TorqUiThemeId = 'quitter' | 'hub30';
+export type TorqUiThemeId = 'quitter' | 'hub30' | 'x' | 'white';
 
 export interface TorqThemeTokens {
   id: TorqUiThemeId;

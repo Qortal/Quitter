@@ -13,9 +13,11 @@ vi.mock('qapp-core', () => ({
 }));
 
 import { useHashtagTrends } from '../../hooks/useHashtagTrends';
+import { resetHashtagTrendCache } from '../../utils/hashtagTrends';
 
 describe('useHashtagTrends', () => {
   beforeEach(() => {
+    resetHashtagTrendCache();
     buildSearchPrefix.mockReset();
     buildSearchPrefix.mockImplementation(async (entity: string, parent: string) => {
       return `${entity}-${parent || 'root'}-prefix`;
@@ -56,5 +58,25 @@ describe('useHashtagTrends', () => {
       expect.arrayContaining(['#qortal', '#torq', '#replytag', '#reposttag'])
     );
     expect(result.current.error).toBeNull();
+  });
+
+  it('runs one scan when two trend widgets mount together', async () => {
+    const fetcher = vi.fn(async () => ({
+      ok: true,
+      json: async () => [
+        { name: 'alice', identifier: 'post-1', metadata: { description: '~#qortal~' } },
+      ],
+    }));
+    vi.stubGlobal('fetch', fetcher);
+
+    renderHook(() => useHashtagTrends());
+    renderHook(() => useHashtagTrends());
+
+    await waitFor(() => {
+      expect(fetcher.mock.calls.length).toBeGreaterThan(0);
+    });
+    await waitFor(() => {
+      expect(fetcher).toHaveBeenCalledTimes(3);
+    });
   });
 });

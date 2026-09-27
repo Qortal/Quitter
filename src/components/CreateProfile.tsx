@@ -14,7 +14,7 @@ import { EditProfileModal } from './EditProfileModal';
 const Container = styled(Box)(({ theme }) => ({
   display: 'flex',
   flexDirection: 'column',
-  minHeight: '100vh',
+  minHeight: 'var(--torq-app-height)',
   backgroundColor: theme.palette.background.default,
 }));
 

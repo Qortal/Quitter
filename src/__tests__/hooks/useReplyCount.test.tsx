@@ -9,10 +9,12 @@ vi.mock('qapp-core', () => ({
 import { useGlobal } from 'qapp-core';
 import { useReplyCount } from '../../hooks/useReplyCount';
 import { makeGlobalMock } from '../../test/qappCoreMock';
+import { resetQdnResourceCaches } from '../../utils/qdnResourceSearch';
 
 describe('useReplyCount', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    resetQdnResourceCaches();
   });
 
   it('returns 0 with no replies', async () => {

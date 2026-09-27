@@ -3,6 +3,22 @@ export interface ReactionUser {
   timestamp: number;
 }
 
+export function reactionUserNameSet(
+  users?: Array<{ userName?: string }> | null
+): Set<string> {
+  const names = new Set<string>();
+  for (const user of users || []) {
+    const key = String(user.userName || '').trim().toLowerCase();
+    if (key) names.add(key);
+  }
+  return names;
+}
+
+export function reactionSetHas(names: Set<string>, userName?: string): boolean {
+  const key = String(userName || '').trim().toLowerCase();
+  return Boolean(key && names.has(key));
+}
+
 export function collectReactionUsers(
   resources: Array<{
     name?: string;

@@ -24,6 +24,8 @@ import {
   type GroupInfo,
 } from '../utils/groupMetadata';
 import { findGroupJoinLinks } from '../utils/qortalGroupLinks';
+import { isPlainQortalLink } from '../utils/plainQortalLinks';
+import { EmbedDismissButton } from './EmbedDismissButton';
 import { embedFill } from '../styles/theme/theme';
 
 declare const qortalRequest: (params: {
@@ -31,10 +33,39 @@ declare const qortalRequest: (params: {
   groupId: number;
 }) => Promise<unknown>;
 
+const OWNED_BUTTON = {
+  background: 'linear-gradient(180deg, #FFCC80 0%, #FFB74D 42%, #FF9800 100%)',
+  color: '#3E2200',
+  border: '1px solid #F57C00',
+  boxShadow:
+    'inset 0 1px 0 rgba(255, 243, 224, 0.7), 0 6px 16px rgba(0, 0, 0, 0.28), 0 0 14px rgba(255, 152, 0, 0.32)',
+};
+
+const JOINED_BUTTON = {
+  background: 'linear-gradient(180deg, #8EE5AE 0%, #34B86A 46%, #1E8A48 100%)',
+  color: '#F7FFF9',
+  border: '1px solid #146B36',
+  boxShadow:
+    'inset 0 1px 0 rgba(255, 255, 255, 0.45), 0 6px 16px rgba(0, 0, 0, 0.28), 0 0 14px rgba(46, 174, 98, 0.35)',
+};
+
+function viewerOwnsGroup(
+  group: GroupInfo,
+  auth: { name?: string; address?: string } | null | undefined
+): boolean {
+  if (!auth) return false;
+  if (auth.address && group.owner && auth.address === group.owner) return true;
+  return Boolean(auth.name && group.ownerName && auth.name === group.ownerName);
+}
+
 function InvalidInvitePreview() {
   return (
     <Box
+      data-post-control=""
       onClick={(event) => event.stopPropagation()}
+      onPointerDown={(event) => event.stopPropagation()}
+      onMouseDown={(event) => event.stopPropagation()}
+      onTouchStart={(event) => event.stopPropagation()}
       sx={{
         alignItems: 'center',
         bgcolor: (theme) => `${theme.palette.error.main}0c`,
@@ -70,7 +101,13 @@ function InvalidInvitePreview() {
   );
 }
 
-function InviteCard({ groupId }: { groupId: number }) {
+function InviteCard({
+  groupId,
+  onDismiss,
+}: {
+  groupId: number;
+  onDismiss?: () => void;
+}) {
   const theme = useTheme();
   const { auth } = useGlobal();
   const memberGroups = useAtomValue(memberGroupsAtom);
@@ -162,7 +199,11 @@ function InviteCard({ groupId }: { groupId: number }) {
   if (state === 'error') {
     return (
       <Box
-        onClick={(event) => event.stopPropagation()}
+        data-post-control=""
+      onClick={(event) => event.stopPropagation()}
+      onPointerDown={(event) => event.stopPropagation()}
+      onMouseDown={(event) => event.stopPropagation()}
+      onTouchStart={(event) => event.stopPropagation()}
         sx={{ color: 'text.secondary', fontSize: 12, mt: 1 }}
       >
         Unable to load group invitation.{' '}
@@ -175,7 +216,11 @@ function InviteCard({ groupId }: { groupId: number }) {
   if (state === 'loading' || !group) {
     return (
       <Box
-        onClick={(event) => event.stopPropagation()}
+        data-post-control=""
+      onClick={(event) => event.stopPropagation()}
+      onPointerDown={(event) => event.stopPropagation()}
+      onMouseDown={(event) => event.stopPropagation()}
+      onTouchStart={(event) => event.stopPropagation()}
         sx={{
           border: '1px solid',
           borderColor: 'divider',
@@ -203,19 +248,30 @@ function InviteCard({ groupId }: { groupId: number }) {
     );
   }
 
-  const actionLabel =
-    actionState === 'joined'
+  const ownsGroup = viewerOwnsGroup(group, auth);
+  const actionLabel = ownsGroup
+    ? 'You own it'
+    : actionState === 'joined'
       ? 'Joined'
       : actionState === 'pending'
         ? 'Pending'
         : group.isOpen
           ? 'Join group'
           : 'Apply';
-  const actionDisabled = actionState !== 'idle' || isJoining;
+  const actionDisabled = ownsGroup || actionState !== 'idle' || isJoining;
+  const membershipFill = ownsGroup
+    ? OWNED_BUTTON
+    : actionState === 'joined'
+      ? JOINED_BUTTON
+      : null;
 
   return (
     <Box
+      data-post-control=""
       onClick={(event) => event.stopPropagation()}
+      onPointerDown={(event) => event.stopPropagation()}
+      onMouseDown={(event) => event.stopPropagation()}
+      onTouchStart={(event) => event.stopPropagation()}
       sx={{
         bgcolor: 'background.paper',
         backgroundImage: embedFill(theme),
@@ -234,9 +290,11 @@ function InviteCard({ groupId }: { groupId: number }) {
         minHeight: { xs: 0, sm: 192 },
         mt: 1,
         overflow: 'hidden',
+        position: 'relative',
         width: 'min(510px, 100%)',
       }}
     >
+      {onDismiss ? <EmbedDismissButton onDismiss={onDismiss} /> : null}
       <Box
         sx={{
           alignItems: 'center',
@@ -398,10 +456,17 @@ function InviteCard({ groupId }: { groupId: number }) {
               fontSize: 12,
               fontWeight: 600,
               minHeight: 38,
-              minWidth: { xs: 0, sm: 88 },
+              minWidth: { xs: 0, sm: ownsGroup ? 108 : 88 },
               mt: { xs: 0, sm: 2.65 },
               textTransform: 'none',
+              whiteSpace: 'nowrap',
               width: { xs: '100%', sm: 'auto' },
+              ...(membershipFill
+                ? {
+                    '&&.MuiButton-contained, &&.MuiButton-containedPrimary, &&.Mui-disabled':
+                      membershipFill,
+                  }
+                : {}),
             }}
           >
             {isJoining ? (
@@ -416,13 +481,31 @@ function InviteCard({ groupId }: { groupId: number }) {
   );
 }
 
-export function GroupInviteEmbeds({ source }: { source: string }) {
-  const invites = useMemo(() => findGroupJoinLinks(source), [source]);
+export function GroupInviteEmbeds({
+  source,
+  plainLinks,
+  onDismiss,
+}: {
+  source: string;
+  plainLinks?: string[];
+  onDismiss?: (url: string) => void;
+}) {
+  const invites = useMemo(
+    () =>
+      findGroupJoinLinks(source).filter(
+        (invite) => !isPlainQortalLink(invite.url, plainLinks)
+      ),
+    [plainLinks, source]
+  );
   if (invites.length === 0) return null;
   return (
     <>
       {invites.map((invite) => (
-        <InviteCard groupId={invite.groupId} key={invite.url} />
+        <InviteCard
+          groupId={invite.groupId}
+          key={invite.url}
+          onDismiss={onDismiss ? () => onDismiss(invite.url) : undefined}
+        />
       ))}
     </>
   );

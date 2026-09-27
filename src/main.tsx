@@ -3,11 +3,33 @@ import { createRoot } from 'react-dom/client';
 import ThemeProviderWrapper from './styles/theme/theme-provider.tsx';
 import './index.css';
 import { Routes } from './routes/Routes.tsx';
+import {
+  applyDocumentChrome,
+  ensureQdnBaseHref,
+  watchEmbeddedFrame,
+  stripHubChromeSearch,
+} from './utils/hubBoot';
+import { installKeepLoadedFeedPosts } from './utils/keepLoadedFeedPosts';
+import { installQdnFetchCache } from './utils/qdnMemoryCache';
+import {
+  installBlockedResourceGuard,
+  primeBlockedNames,
+} from './utils/blockedNames';
 
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <ThemeProviderWrapper>
-      <Routes />
-    </ThemeProviderWrapper>
-  </StrictMode>
-);
+ensureQdnBaseHref();
+applyDocumentChrome();
+watchEmbeddedFrame();
+stripHubChromeSearch();
+installKeepLoadedFeedPosts();
+installQdnFetchCache();
+installBlockedResourceGuard();
+
+void primeBlockedNames().finally(() => {
+  createRoot(document.getElementById('root')!).render(
+    <StrictMode>
+      <ThemeProviderWrapper>
+        <Routes />
+      </ThemeProviderWrapper>
+    </StrictMode>
+  );
+});

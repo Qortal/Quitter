@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { ThemeProvider, createTheme } from '@mui/material/styles';
 
 vi.mock('qapp-core', () => ({
@@ -60,8 +60,18 @@ vi.mock('../../hooks/usePollVotes', () => ({
   }),
 }));
 vi.mock('../../components/GifImage', () => ({
-  GifImage: ({ gif }: { gif: { identifier: string } }) => (
-    <img alt={`gif-${gif.identifier}`} src={`/gifs/${gif.identifier}`} />
+  GifImage: ({
+    gif,
+    onClick,
+  }: {
+    gif: { identifier: string };
+    onClick?: (event: { stopPropagation(): void }) => void;
+  }) => (
+    <img
+      alt={`gif-${gif.identifier}`}
+      src={`/gifs/${gif.identifier}`}
+      onClick={onClick}
+    />
   ),
   GifViewportContext: {
     Provider: ({ children }: { children: unknown }) => children,
@@ -129,5 +139,28 @@ describe('Post GIFs', () => {
     expect(screen.getByAltText('gif-gif-dance1')).toBeInTheDocument();
     expect(screen.getByText(/nice move/)).toBeInTheDocument();
     expect(screen.queryByText(/qortal:\/\/use-embed/)).not.toBeInTheDocument();
+  });
+
+  it('opens a feed GIF without opening the post', () => {
+    const onClick = vi.fn();
+    const Wrapper = jotaiWrapper(
+      createTestStore([[bookmarksLoadedForAtom, 'alice']])
+    );
+    render(
+      <Wrapper>
+        <ThemeProvider theme={createTheme()}>
+          <Post post={samplePost} onClick={onClick} />
+        </ThemeProvider>
+      </Wrapper>
+    );
+
+    const gif = screen.getByAltText('gif-gif-dance1');
+    fireEvent.pointerDown(gif, { button: 0, clientX: 8, clientY: 8 });
+    fireEvent.pointerUp(gif, { button: 0, clientX: 8, clientY: 8 });
+    fireEvent.pointerCancel(gif, { button: 0, clientX: 8, clientY: 8 });
+    fireEvent.click(gif);
+
+    expect(onClick).not.toHaveBeenCalled();
+    expect(screen.getByLabelText('Close image')).toBeInTheDocument();
   });
 });

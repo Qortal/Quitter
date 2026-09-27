@@ -93,8 +93,6 @@ const StyledImage = styled('img')<{ isLoaded: boolean }>(({ isLoaded }) => ({
   cursor: 'pointer',
   opacity: isLoaded ? 1 : 0,
   transition: 'opacity 0.3s ease-in-out',
-  willChange: 'opacity',
-  transform: 'translateZ(0)',
 }));
 
 const ImageSkeleton = styled(Skeleton)({

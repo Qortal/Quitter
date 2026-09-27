@@ -5,6 +5,7 @@ import { PostWrapper } from './PostWrapper';
 import { NewPostInput, PostContent } from './NewPostInput';
 import { TrendingBar } from './TrendingBar';
 import {
+  EnumCollisionStrength,
   QortalMetadata,
   QortalSearchParams,
   ResourceListDisplay,
@@ -16,27 +17,47 @@ import {
   ENTITY_REPLY,
   ENTITY_REPOST,
   ENTITY_ROOT,
-  DISABLE_SUBSCRIPTIONS,
   GROUP_PRIVATE,
   LIST_POSTS_FEED,
   LIST_POSTS_FEED_FOLLOWING_SUB,
 } from '../constants/qdn';
-import { useCallback, useMemo, useState, useEffect, useRef } from 'react';
+import {
+  useCallback,
+  useMemo,
+  useState,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+} from 'react';
 import {
   Box,
   CircularProgress,
-  ButtonBase,
-  Typography,
-  Avatar,
   ToggleButtonGroup,
   ToggleButton,
 } from '@mui/material';
 import { LoaderState, LoaderItem } from './LoaderState';
-import ArrowDownwardIcon from '@mui/icons-material/ArrowDownward';
 import PublicIcon from '@mui/icons-material/Public';
 import PeopleIcon from '@mui/icons-material/People';
 import { useFollowedNamesDB } from '../hooks/useFollowingListDB';
+import { isMobileGoClient } from '../utils/qdnMemoryCache';
+import {
+  cachedHashString,
+  cachedSearchPrefix,
+} from '../utils/qdnResourceSearch';
+import {
+  buildHomeFeedSecondarySources,
+  chunkFollowedNames,
+} from '../utils/homeFeedSources';
+import { followedPostNotificationSearch } from '../utils/notificationQueries';
+import { feedPrefetchTiming, shouldPrefetchFeed } from '../utils/feedPrefetch';
+import {
+  scrollFeedToTop,
+  shouldRefreshFeedAfterIdle,
+  subscribeHomeFeedRefresh,
+} from '../utils/homeFeedRefresh';
+import { fetchReadyNewPosts } from '../utils/readyNewPosts';
 import { TorqBrandMark } from './TorqBrandMark';
+import { NewPostsNotice } from './NewPostsNotice';
 import { useHideOnScroll } from '../hooks/useHideOnScroll';
 import { useAtom, useAtomValue } from 'jotai';
 import {
@@ -45,13 +66,21 @@ import {
   memberGroupsAtom,
   feedFilterPreferencesAtom,
 } from '../state/global/profile';
-import { trendingEnabledAtom } from '../state/global/settings';
+import {
+  hiddenUsersAtom,
+  subscriptionsEnabledAtom,
+  trendingEnabledAtom,
+} from '../state/global/settings';
+import { isHiddenUser } from '../utils/contentFilters';
+import { newPostPreviewNames } from '../utils/hiddenFeed';
+
+const FEED_FILTER_DUPLICATES = { enabled: true };
 
 const FeedContainer = styled('div')(({ theme }) => ({
   width: '100%',
-  maxWidth: '650px',
+  maxWidth: 'var(--torq-center-max, 650px)',
   margin: '0 auto',
-  minHeight: '100vh',
+  minHeight: 'var(--torq-app-height)',
   position: 'relative',
   // Expand when right sidebar is hidden
   '@media (max-width: 1300px)': {
@@ -109,6 +138,13 @@ const FeedHeaderTitle = styled('div')(({ theme }) => ({
     height: '56px',
   },
 }));
+
+const BrandSlot = styled('div')({
+  minWidth: 0,
+  flex: '1 1 auto',
+  display: 'flex',
+  alignItems: 'center',
+});
 
 const FilterContainer = styled(Box)(({ theme }) => ({
   display: 'flex',
@@ -189,23 +225,6 @@ const PostsContainer = styled('div')(({ theme }) => ({
   overflowAnchor: 'auto', // CSS scroll anchoring to prevent jumps during content loading
 }));
 
-const AvatarGroup = styled(Box)({
-  display: 'flex',
-  alignItems: 'center',
-  marginRight: '4px',
-});
-
-const StyledAvatar = styled(Avatar)(({ theme }) => ({
-  width: 22,
-  height: 22,
-  border: `2px solid ${theme.palette.primary.main}`,
-  marginLeft: '-6px',
-  fontSize: '10px',
-  '&:first-of-type': {
-    marginLeft: 0,
-  },
-}));
-
 interface FeedProps {
   posts?: PostData[];
   onNewPost?: (content: PostContent) => void | Promise<void>;
@@ -226,6 +245,8 @@ interface FeedProps {
   isPublishing?: boolean;
   pinnedPostIds?: Set<string>;
   onInputFocusChange?: (isFocused: boolean) => void; // Callback when input focus changes
+  /** False while another page covers the feed. The list stays mounted. */
+  active?: boolean;
 }
 
 export function Feed({
@@ -247,15 +268,19 @@ export function Feed({
   isPublishing = false,
   pinnedPostIds = new Set(),
   onInputFocusChange,
+  active = true,
 }: FeedProps) {
   const [isLoadingGroupOwnerNames] = useAtom(isLoadingGroupOwnerNamesAtom);
   const [feedFilterPreferences, setFeedFilterPreferences] = useAtom(
     feedFilterPreferencesAtom
   );
-  const [isLoadingChangeFeedType, setisLoadingChangeFeedType] = useState(false);
-  const { identifierOperations, auth } = useGlobal();
+  const { identifierOperations, auth, lists } = useGlobal();
   const trendingEnabled = useAtomValue(trendingEnabledAtom);
-  const headerHidden = useHideOnScroll();
+  const subscriptionsEnabled = useAtomValue(subscriptionsEnabledAtom);
+  const hiddenUsers = useAtomValue(hiddenUsersAtom);
+  const [newPostsReveal, setNewPostsReveal] = useState(0);
+  const showingNewPosts = useRef(false);
+  const headerHidden = useHideOnScroll(48, 6, newPostsReveal);
 
   // Check if user is authenticated
   const isAuthenticated = !!auth?.name;
@@ -309,14 +334,160 @@ export function Feed({
   const [repostSearchPrefix, setRepostSearchPrefix] = useState<string | null>(
     null
   );
+  const [viewerNameHash, setViewerNameHash] = useState<string | null>(null);
   const [hasNewDataItem, setHasNewDataItem] = useState(false);
   const helperListMethodsRef = useRef<any>(null);
   const [namesOfNewData, setNamesOfNewData] = useState<string[]>([]);
+  const preparedNewPostIds = useRef(new Set<string>());
+  const prepareToken = useRef(0);
+  const addNewResourcesRef = useRef(lists.addNewResources);
+  addNewResourcesRef.current = lists.addNewResources;
+
+  useEffect(() => {
+    let hiddenAt = 0;
+    const onVisibility = () => {
+      if (document.hidden) {
+        hiddenAt = Date.now();
+        return;
+      }
+      const away = hiddenAt ? Date.now() - hiddenAt : 0;
+      hiddenAt = 0;
+      if (!shouldRefreshFeedAfterIdle(away)) return;
+      const release = (
+        globalThis as { __torqReleaseRequestQueues?: () => void }
+      ).__torqReleaseRequestQueues;
+      release?.();
+      helperListMethodsRef.current?.resetSearch();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, []);
+
+  useEffect(() => {
+    let idleTimer = 0;
+    let gapTimer = 0;
+    let pagesLeft = 0;
+    let misses = 0;
+    let stopped = false;
+    let hiddenAt = 0;
+
+    const phoneNow = () => window.matchMedia('(max-width: 1000px)').matches;
+
+    const bufferBelow = () => {
+      const cards = document.querySelectorAll('[data-feed-anchor]');
+      const last = cards[cards.length - 1];
+      if (!(last instanceof HTMLElement)) return null;
+      const viewport =
+        window.innerHeight || document.documentElement.clientHeight || 0;
+      return {
+        buffer: last.getBoundingClientRect().bottom - viewport,
+        viewport,
+      };
+    };
+
+    const stopPages = () => {
+      pagesLeft = 0;
+      window.clearTimeout(gapTimer);
+    };
+
+    const pump = () => {
+      if (stopped || document.hidden || pagesLeft <= 0) return;
+      const measured = bufferBelow();
+      const phone = phoneNow();
+      if (!measured) {
+        misses += 1;
+        if (misses < 8) gapTimer = window.setTimeout(pump, 1000);
+        else stopPages();
+        return;
+      }
+      misses = 0;
+      if (!shouldPrefetchFeed(measured.buffer, measured.viewport, phone)) {
+        stopPages();
+        return;
+      }
+      const loadMore = helperListMethodsRef.current?.loadMore;
+      if (typeof loadMore !== 'function') {
+        gapTimer = window.setTimeout(pump, 1000);
+        return;
+      }
+      pagesLeft -= 1;
+      void Promise.resolve(loadMore()).finally(() => {
+        if (stopped || pagesLeft <= 0 || document.hidden) return;
+        gapTimer = window.setTimeout(
+          pump,
+          feedPrefetchTiming(phoneNow()).gapMs
+        );
+      });
+    };
+
+    const startPrefetch = () => {
+      if (stopped || document.hidden) return;
+      pagesLeft = feedPrefetchTiming(phoneNow()).maxPages;
+      window.clearTimeout(gapTimer);
+      pump();
+    };
+
+    const arm = () => {
+      window.clearTimeout(idleTimer);
+      stopPages();
+      if (document.hidden) return;
+      idleTimer = window.setTimeout(
+        startPrefetch,
+        feedPrefetchTiming(phoneNow()).idleMs
+      );
+    };
+
+    const onActivity = () => arm();
+    const onVisibility = () => {
+      if (document.hidden) {
+        hiddenAt = Date.now();
+        window.clearTimeout(idleTimer);
+        stopPages();
+        return;
+      }
+      const away = hiddenAt ? Date.now() - hiddenAt : 0;
+      hiddenAt = 0;
+      if (shouldRefreshFeedAfterIdle(away)) {
+        arm();
+        return;
+      }
+      startPrefetch();
+    };
+
+    if (!active) return;
+    arm();
+    document.addEventListener('scroll', onActivity, true);
+    window.addEventListener('pointerdown', onActivity, { passive: true });
+    window.addEventListener('keydown', onActivity);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      stopped = true;
+      window.clearTimeout(idleTimer);
+      window.clearTimeout(gapTimer);
+      document.removeEventListener('scroll', onActivity, true);
+      window.removeEventListener('pointerdown', onActivity);
+      window.removeEventListener('keydown', onActivity);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [active]);
+
+  useEffect(() => {
+    return subscribeHomeFeedRefresh(() => {
+      // Refetch without clearing rows. The list keeps posts already fetched.
+      helperListMethodsRef.current?.resetSearch();
+      showingNewPosts.current = false;
+      preparedNewPostIds.current.clear();
+      prepareToken.current += 1;
+      setHasNewDataItem(false);
+      setNamesOfNewData([]);
+    });
+  }, []);
   const fetchFollowedNames = useFollowedNamesDB();
   const [groupSearchPrefix, setGroupSearchPrefix] = useState<string | null>(
     null
   );
   const [followingNames, setFollowingNames] = useState<string[] | null>(null);
+  const [feedSourcesReady, setFeedSourcesReady] = useState(false);
   // Access group owner primary names on the fly without dependency
   const groupOwnerNames = useAtomValue(groupOwnerPrimaryNamesAtom);
   const [primaryNamesGroup, setPrimaryNamesGroup] = useState<string[] | null>(
@@ -337,34 +508,39 @@ export function Feed({
   // Build the search prefix for the secondary data source
   useEffect(() => {
     if (isLoadingGroupOwnerNames) return;
+    if (!identifierOperations) return;
+    if (subscriptionsEnabled && memberGroups === null) return;
+    let cancelled = false;
     const buildPrefix = async () => {
-      if (!identifierOperations) return;
-      if (!DISABLE_SUBSCRIPTIONS && memberGroups === null) return;
-
       try {
-        const followedNames = await fetchFollowedNames();
+        const [followedNames, prefix, replyPrefix, repostPrefix] =
+          await Promise.all([
+            fetchFollowedNames(),
+            cachedSearchPrefix(identifierOperations, ENTITY_POST, ENTITY_ROOT),
+            cachedSearchPrefix(identifierOperations, ENTITY_REPLY, ''),
+            cachedSearchPrefix(identifierOperations, ENTITY_REPOST, ''),
+          ]);
+        if (cancelled) return;
         setFollowingNames(followedNames);
-        const prefix = await identifierOperations.buildSearchPrefix(
-          ENTITY_POST,
-          ENTITY_ROOT
-        );
-        setSearchPrefix(prefix);
-
-        const replyPrefix = await identifierOperations.buildSearchPrefix(
-          ENTITY_REPLY,
-          ''
-        );
-        setReplySearchPrefix(replyPrefix);
-
-        const repostPrefix = await identifierOperations.buildSearchPrefix(
-          ENTITY_REPOST,
-          ''
-        );
-        setRepostSearchPrefix(repostPrefix);
-        if (DISABLE_SUBSCRIPTIONS) {
+        setSearchPrefix(prefix || null);
+        setReplySearchPrefix(replyPrefix || null);
+        setRepostSearchPrefix(repostPrefix || null);
+        if (auth?.name) {
+          const hashedName = await cachedHashString(
+            identifierOperations,
+            auth.name,
+            EnumCollisionStrength.HIGH
+          );
+          if (cancelled) return;
+          setViewerNameHash(hashedName || null);
+        } else {
+          setViewerNameHash(null);
+        }
+        if (!subscriptionsEnabled) {
           setGroupSearchPrefix(null);
           setPrimaryNamesGroup([]);
           setGroupSearchPrefixes([]);
+          setFeedSourcesReady(true);
           return;
         }
 
@@ -373,9 +549,10 @@ export function Feed({
           '',
           GROUP_PRIVATE
         );
+        if (cancelled) return;
 
         setGroupSearchPrefix(groupPrefix);
-        setPrimaryNamesGroup(groupOwnerNames);
+        setPrimaryNamesGroup(groupOwnerNames || []);
 
         const groupIds = Array.from(memberGroups?.keys() || []);
         if (groupIds.length > 0) {
@@ -388,24 +565,34 @@ export function Feed({
               );
             })
           );
+          if (cancelled) return;
           setGroupSearchPrefixes(groupSearchPrefixesResponses);
+        } else {
+          setGroupSearchPrefixes([]);
         }
+        setFeedSourcesReady(true);
       } catch (error) {
         console.error('Failed to build search prefix:', error);
+        if (!cancelled) setFeedSourcesReady(true);
       }
     };
 
     buildPrefix();
+    return () => {
+      cancelled = true;
+    };
   }, [
     fetchFollowedNames,
     groupOwnerNames,
     identifierOperations,
     isLoadingGroupOwnerNames,
+    auth?.name,
     memberGroups,
+    subscriptionsEnabled,
   ]);
 
-  const loaderItem = useCallback(() => {
-    return <LoaderItem />;
+  const loaderItem = useCallback((status?: string) => {
+    return <LoaderItem status={status} />;
   }, []);
 
   const loaderList = useCallback((status: LoaderListStatus) => {
@@ -421,35 +608,85 @@ export function Feed({
 
   const onNewData = useCallback(
     (hasNewData: boolean, newResources: QortalMetadata[]) => {
+      const token = ++prepareToken.current;
       if (!hasNewData || !newResources?.length) {
-        setHasNewDataItem(false);
-        setNamesOfNewData([]);
+        showingNewPosts.current = false;
+        setHasNewDataItem((current) => (current ? false : current));
+        setNamesOfNewData((current) => (current.length ? [] : current));
         return;
       }
 
-      // Filter out resources from my own name
-      const filteredByName = newResources.filter(
-        (resource) => resource.name !== userName
+      const unseen = newResources.filter(
+        (resource) =>
+          resource?.identifier &&
+          !preparedNewPostIds.current.has(resource.identifier)
       );
-      // Filter out duplicate identifiers
-      const seenIdentifiers = new Set<string>();
-      const uniqueResources = filteredByName.filter((resource) => {
-        if (seenIdentifiers.has(resource.identifier)) {
-          return false;
+      const previewNames = newPostPreviewNames(unseen, userName, hiddenUsers);
+      const candidates = unseen.filter(
+        (resource) =>
+          resource?.name && !isHiddenUser(resource.name, hiddenUsers)
+      );
+      if (!candidates.length) return;
+
+      // Keep the pill hidden until those post bodies are cached and on the list.
+      if (previewNames.length) setHasNewDataItem(false);
+      const listName =
+        feedFilter === 'following'
+          ? LIST_POSTS_FEED_FOLLOWING_SUB
+          : LIST_POSTS_FEED;
+      void (async () => {
+        const ready = await fetchReadyNewPosts(candidates);
+        if (prepareToken.current !== token || !ready.length) return;
+        for (const post of ready) {
+          if (post.qortalMetadata.identifier) {
+            preparedNewPostIds.current.add(post.qortalMetadata.identifier);
+          }
         }
-        seenIdentifiers.add(resource.identifier);
-        return true;
-      });
-      // Only update state if we have 5 or more unique resources
-      if (uniqueResources.length >= 1) {
-        setNamesOfNewData(
-          uniqueResources.map((resource: QortalMetadata) => resource.name)
+        addNewResourcesRef.current(listName, ready);
+        const readyNames = newPostPreviewNames(
+          ready.map((post) => post.qortalMetadata),
+          userName,
+          hiddenUsers
         );
+        if (!readyNames.length) return;
+        if (!showingNewPosts.current) {
+          showingNewPosts.current = true;
+          setNewPostsReveal((current) => current + 1);
+        }
+        setNamesOfNewData(readyNames);
         setHasNewDataItem(true);
-      }
+      })();
     },
-    [userName]
+    [feedFilter, hiddenUsers, userName]
   );
+  const newPostNames = namesOfNewData.filter(
+    (name) => !isHiddenUser(name, hiddenUsers)
+  );
+  const [noticeTop, setNoticeTop] = useState(12);
+  useLayoutEffect(() => {
+    if (!hasNewDataItem) return;
+    const place = () => {
+      if (headerHidden) {
+        setNoticeTop(12);
+        return;
+      }
+      const filter = document.querySelector('[data-testid="feed-filter"]');
+      const header = document.querySelector('[data-testid="feed-top-panel"]');
+      const anchor = filter || header;
+      const bottom = anchor ? anchor.getBoundingClientRect().bottom : 56;
+      setNoticeTop((current) => {
+        const next = Math.max(12, Math.round(bottom + 10));
+        return current === next ? current : next;
+      });
+    };
+    place();
+    const observer = new ResizeObserver(place);
+    const filter = document.querySelector('[data-testid="feed-filter"]');
+    const header = document.querySelector('[data-testid="feed-top-panel"]');
+    if (filter) observer.observe(filter);
+    if (header) observer.observe(header);
+    return () => observer.disconnect();
+  }, [hasNewDataItem, headerHidden]);
   const search = useMemo((): QortalSearchParams => {
     return {
       service: 'DOCUMENT',
@@ -473,75 +710,44 @@ export function Feed({
   }, [searchPrefix]);
 
   const secondaryDataSources = useMemo((): any[] | undefined => {
-    // if (
-    //   !followingNames ||
-    //   followingNames?.length === 0 ||
-    //   !replySearchPrefix ||
-    //   !repostSearchPrefix
-    // )
-    //   return undefined;
-
     if (
       !followingNames ||
+      !searchPrefix ||
       !replySearchPrefix ||
       !repostSearchPrefix ||
-      (!DISABLE_SUBSCRIPTIONS && (!primaryNamesGroup || !groupSearchPrefix))
+      (subscriptionsEnabled && (!primaryNamesGroup || !groupSearchPrefix))
     )
       return undefined;
 
-    let dataSources = [];
-
-    if (followingNames?.length > 0) {
-      dataSources.push({
-        params: {
-          service: 'DOCUMENT' as const,
-          identifier: replySearchPrefix,
-          names: followingNames,
-          exactMatchNames: true,
-          reverse: true,
-          prefix: true,
-        },
-      });
-    }
-    if (followingNames?.length > 0) {
-      dataSources.push({
-        params: {
-          service: 'DOCUMENT' as const,
-          identifier: repostSearchPrefix,
-          names: followingNames,
-          exactMatchNames: true,
-          reverse: true,
-          prefix: true,
-        },
-      });
-    }
-    if (
-      primaryNamesGroup?.length > 0 &&
-      groupSearchPrefixes &&
-      groupSearchPrefixes?.length > 0
-    ) {
-      dataSources.push(
-        ...groupSearchPrefixes.map((prefix) => ({
-          params: {
-            service: 'DOCUMENT' as const,
-            identifier: prefix,
-            names: primaryNamesGroup,
-            exactMatchNames: true,
-            reverse: true,
-            prefix: true,
-          },
-        }))
-      );
-    }
-    return dataSources;
+    return buildHomeFeedSecondarySources({
+      feed: feedFilter,
+      postPrefix: searchPrefix,
+      replyPrefix: replySearchPrefix,
+      repostPrefix: repostSearchPrefix,
+      followingNames,
+      repliesToNameHash: viewerNameHash,
+      groupPrefixes: groupSearchPrefixes || [],
+      groupNames: primaryNamesGroup || [],
+    });
   }, [
+    feedFilter,
+    searchPrefix,
     replySearchPrefix,
     repostSearchPrefix,
     followingNames,
+    viewerNameHash,
     groupSearchPrefix,
     primaryNamesGroup,
     groupSearchPrefixes,
+    subscriptionsEnabled,
   ]);
+
+  const followingIntervalSearch = useMemo((): QortalSearchParams | null => {
+    if (!searchPrefix || !followingNames) return null;
+    const chunks = chunkFollowedNames(followingNames);
+    if (chunks.length !== 1) return null;
+    return followedPostNotificationSearch(searchPrefix, chunks[0]);
+  }, [searchPrefix, followingNames]);
 
   const listItem = useCallback(
     (item: { qortalMetadata: QortalMetadata; data: any }, _index: number) => {
@@ -583,10 +789,12 @@ export function Feed({
 
   // Don't render feed until follows are loaded and search prefix is built
   if (
+    !feedSourcesReady ||
+    !secondaryDataSources ||
     !intervalSearch ||
     !searchPrefix ||
     !replySearchPrefix ||
-    (!DISABLE_SUBSCRIPTIONS && !groupSearchPrefix) ||
+    (subscriptionsEnabled && !groupSearchPrefix) ||
     !repostSearchPrefix
   ) {
     return (
@@ -622,73 +830,21 @@ export function Feed({
         data-hidden={headerHidden}
       >
         <FeedHeaderTitle>
-          <TorqBrandMark />
-          {/* New posts available button - right side of header */}
-          {hasNewDataItem && (
-            <ButtonBase
+          <BrandSlot>
+            <TorqBrandMark />
+          </BrandSlot>
+          {hasNewDataItem && newPostNames.length > 0 ? (
+            <NewPostsNotice
+              names={newPostNames}
+              top={noticeTop}
               onClick={() => {
-                helperListMethodsRef?.current?.resetSearch();
-                setFeedFilter('all');
+                showingNewPosts.current = false;
+                setHasNewDataItem(false);
+                setNamesOfNewData([]);
+                scrollFeedToTop();
               }}
-              sx={{
-                marginLeft: 'auto',
-                borderRadius: '9999px',
-                overflow: 'hidden',
-                transition: 'transform 0.2s ease-in-out',
-                '&:hover': {
-                  transform: 'scale(1.05)',
-                },
-              }}
-            >
-              <Box
-                sx={{
-                  padding: '6px 12px',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 0.75,
-                  borderRadius: '9999px',
-                  background: 'primary.main',
-                  color: 'primary.contrastText',
-                  boxShadow: (theme) =>
-                    `0 2px 8px ${theme.palette.primary.main}66`,
-                }}
-              >
-                {namesOfNewData.length > 0 && (
-                  <AvatarGroup>
-                    {namesOfNewData.slice(0, 3).map((user, index) => (
-                      <StyledAvatar
-                        key={user}
-                        src={`/arbitrary/THUMBNAIL/${user}/qortal_avatar?apiVersion=2`}
-                        alt={user}
-                        sx={{
-                          zIndex: 3 - index,
-                        }}
-                      >
-                        {user?.charAt(0).toUpperCase()}
-                      </StyledAvatar>
-                    ))}
-                  </AvatarGroup>
-                )}
-                <ArrowDownwardIcon
-                  fontSize="small"
-                  sx={{
-                    color: '#ffffff',
-                    fontSize: '16px',
-                  }}
-                />
-                <Typography
-                  variant="body2"
-                  fontWeight={600}
-                  sx={{
-                    color: '#ffffff',
-                    fontSize: '13px',
-                  }}
-                >
-                  New posts
-                </Typography>
-              </Box>
-            </ButtonBase>
-          )}
+            />
+          ) : null}
         </FeedHeaderTitle>
       </FeedHeader>
       {trendingEnabled ? <TrendingBar onTrendClick={onHashtagClick} /> : null}
@@ -701,17 +857,12 @@ export function Feed({
           onFocusChange={onInputFocusChange}
         />
       )}
-      <FilterContainer>
+      <FilterContainer data-testid="feed-filter">
         <StyledToggleButtonGroup
           value={feedFilter}
           exclusive
-          onChange={async (_, newFilter) => {
-            if (newFilter !== null) {
-              setisLoadingChangeFeedType(true);
-              setFeedFilter(newFilter);
-              await new Promise((resolve) => setTimeout(resolve, 1000));
-              setisLoadingChangeFeedType(false);
-            }
+          onChange={(_, newFilter) => {
+            if (newFilter !== null) setFeedFilter(newFilter);
           }}
           aria-label="feed filter"
         >
@@ -725,23 +876,12 @@ export function Feed({
             disabled={!isAuthenticated}
           >
             <PeopleIcon />
-            {DISABLE_SUBSCRIPTIONS ? 'Following' : 'Following & Subs'}
+            {subscriptionsEnabled ? 'Following & Subs' : 'Following'}
           </StyledToggleButton>
         </StyledToggleButtonGroup>
       </FilterContainer>
       <PostsContainer>
-        {isLoadingChangeFeedType ? (
-          <Box
-            sx={{
-              display: 'flex',
-              justifyContent: 'center',
-              alignItems: 'center',
-              padding: 4,
-            }}
-          >
-            <CircularProgress />
-          </Box>
-        ) : feedFilter === 'following' ? (
+        {feedFilter === 'following' ? (
           <>
             <ResourceListDisplay
               styles={{
@@ -752,6 +892,7 @@ export function Feed({
               direction="VERTICAL"
               disableVirtualization
               disablePagination
+              disableScrollTracker
               returnType="JSON"
               loaderList={loaderList}
               entityParams={undefined}
@@ -763,14 +904,18 @@ export function Feed({
               }}
               listItem={listItem}
               loaderItem={loaderItem}
-              filterDuplicateIdentifiers={{
-                enabled: true,
-              }}
+              filterDuplicateIdentifiers={FEED_FILTER_DUPLICATES}
               secondaryDataSources={secondaryDataSources}
-              searchNewData={undefined}
+              searchNewData={
+                followingIntervalSearch
+                  ? {
+                      interval: isMobileGoClient() ? 40000 : 20000,
+                      intervalSearch: followingIntervalSearch,
+                    }
+                  : undefined
+              }
               onNewData={onNewData}
               ref={helperListMethodsRef}
-              isLoading={isLoadingChangeFeedType}
             />
           </>
         ) : (
@@ -783,6 +928,7 @@ export function Feed({
             direction="VERTICAL"
             disableVirtualization
             disablePagination
+            disableScrollTracker
             returnType="JSON"
             loaderList={loaderList}
             entityParams={{
@@ -792,21 +938,18 @@ export function Feed({
             search={search}
             listItem={listItem}
             loaderItem={loaderItem}
-            filterDuplicateIdentifiers={{
-              enabled: true,
-            }}
+            filterDuplicateIdentifiers={FEED_FILTER_DUPLICATES}
             secondaryDataSources={secondaryDataSources}
             searchNewData={
               intervalSearch
                 ? {
-                    interval: 10000,
+                    interval: isMobileGoClient() ? 40000 : 20000,
                     intervalSearch,
                   }
                 : undefined
             }
             onNewData={onNewData}
             ref={helperListMethodsRef}
-            isLoading={isLoadingChangeFeedType}
           />
         )}
       </PostsContainer>

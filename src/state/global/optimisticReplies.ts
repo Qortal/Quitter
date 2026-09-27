@@ -1,12 +1,23 @@
 import { atom } from 'jotai';
+import type { PostPoll } from '../../utils/polls';
+import {
+  commentMediaLabelFor,
+  commentPreviewMedia,
+  orderCommentMedia,
+  type CommentMediaKind,
+} from '../../utils/commentPreviewMedia';
 
 export interface OptimisticReply {
   id: string;
   parentId: string;
+  parentName?: string;
   userName: string;
   text: string;
   timestamp: number;
   mediaLabel?: string;
+  mediaKinds?: CommentMediaKind[];
+  images?: string[];
+  poll?: PostPoll;
   publishedId?: string;
 }
 
@@ -14,38 +25,48 @@ export const optimisticRepliesAtom = atom<OptimisticReply[]>([]);
 
 export function createOptimisticReply(input: {
   parentId: string;
+  parentName?: string;
   userName: string;
   text: string;
-  media?: Array<{ type: string }>;
-  poll?: { options?: unknown[] } | null;
+  media?: Array<{ type: string; preview?: string }>;
+  poll?: PostPoll | null;
 }): OptimisticReply {
   const media = input.media || [];
-  const hasImages = media.some((item) => item.type === 'image');
+  const images = media
+    .filter((item) => item.type === 'image' && item.preview?.trim())
+    .map((item) => item.preview!.trim());
+  const hasImages =
+    images.length > 0 || media.some((item) => item.type === 'image');
   const hasVideos = media.some((item) => item.type === 'video');
   const hasGifs = media.some((item) => item.type === 'gif');
-  const hasPoll = Array.isArray(input.poll?.options) && input.poll.options.length >= 2;
-  const text = input.text
+  const hasPoll =
+    Array.isArray(input.poll?.options) && input.poll.options.length >= 2;
+  const normalized = input.text
     .replace(/@\{([^}]+)\}/g, '@$1')
     .replace(/\s+/g, ' ')
     .trim();
-
-  let mediaLabel: string | undefined;
-  if (!text) {
-    if (hasPoll) mediaLabel = 'Started a poll';
-    else if ((hasImages || hasGifs) && hasVideos) mediaLabel = 'Shared media';
-    else if (hasImages) mediaLabel = 'Shared a photo';
-    else if (hasGifs) mediaLabel = 'Shared a GIF';
-    else if (hasVideos) mediaLabel = 'Shared a video';
-  }
+  const preview = commentPreviewMedia(normalized);
+  const kinds = new Set<CommentMediaKind>(preview.kinds);
+  if (hasImages) kinds.add('image');
+  if (hasVideos) kinds.add('video');
+  if (hasGifs) kinds.add('gif');
+  if (hasPoll) kinds.add('poll');
+  const mediaKinds = orderCommentMedia(kinds);
 
   const timestamp = Date.now();
   return {
     id: `optimistic-${input.parentId}-${timestamp}-${Math.random().toString(36).slice(2, 8)}`,
     parentId: input.parentId,
+    ...(input.parentName?.trim()
+      ? { parentName: input.parentName.trim() }
+      : {}),
     userName: input.userName,
-    text,
+    text: preview.text,
     timestamp,
-    mediaLabel,
+    mediaLabel: preview.text ? undefined : commentMediaLabelFor(mediaKinds),
+    ...(mediaKinds.length > 0 ? { mediaKinds } : {}),
+    ...(images.length > 0 ? { images } : {}),
+    ...(hasPoll && input.poll ? { poll: input.poll } : {}),
   };
 }
 
@@ -61,9 +82,7 @@ export function confirmOptimisticReply(
   id: string,
   publishedId: string
 ): OptimisticReply[] {
-  return list.map((item) =>
-    item.id === id ? { ...item, publishedId } : item
-  );
+  return list.map((item) => (item.id === id ? { ...item, publishedId } : item));
 }
 
 export function removeOptimisticReply(

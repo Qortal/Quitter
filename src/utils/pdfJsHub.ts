@@ -1,0 +1,110 @@
+/**
+ * Hub-safe pdf.js bootstrap, matching Qortal Web Builder Folders.
+ *
+ * PDF.js normally parses in a Web Worker. Hub `/render/APP/...` 503s a lazy
+ * `pdf.worker-*.js` fetch, and Hub/WebView can break the worker channel so
+ * `getDocument` hangs until timeout.
+ *
+ * The worker module is imported with the app. When
+ * `globalThis.pdfjsWorker.WorkerMessageHandler` is set, PDF.js uses a
+ * main-thread fake worker and does not call `new Worker(...)`.
+ */
+import { WorkerMessageHandler } from 'pdfjs-dist/build/pdf.worker.mjs';
+import * as pdfjsLib from 'pdfjs-dist';
+
+export type PdfJsLib = {
+  GlobalWorkerOptions: { workerPort: Worker | null };
+  getDocument: (src: {
+    data: Uint8Array;
+    disableStream?: boolean;
+    disableAutoFetch?: boolean;
+    useWorkerFetch?: boolean;
+    isOffscreenCanvasSupported?: boolean;
+  }) => PdfJsLoadingTask;
+};
+
+export type PdfJsLoadingTask = {
+  onProgress?: (progress: { loaded: number; total: number }) => void;
+  destroy?: () => void;
+  promise: Promise<PdfJsDocument>;
+};
+
+export type PdfJsDocument = {
+  numPages: number;
+  getPage: (pageNumber: number) => Promise<PdfJsPage>;
+  destroy: () => void;
+};
+
+export type PdfJsPage = {
+  getViewport: (opts: { scale: number }) => { width: number; height: number };
+  render: (opts: {
+    canvasContext: CanvasRenderingContext2D;
+    viewport: { width: number; height: number };
+  }) => { promise: Promise<void>; cancel?: () => void };
+};
+
+let primeMainThreadHandlerPromise: Promise<void> | null = null;
+let pdfjsMod: PdfJsLib | null = null;
+
+function installMainThreadHandler(): PdfJsLib {
+  const g = globalThis as unknown as {
+    pdfjsWorker?: { WorkerMessageHandler?: unknown };
+  };
+  if (WorkerMessageHandler == null) {
+    throw new Error('pdf.worker.mjs missing WorkerMessageHandler');
+  }
+  if (!g.pdfjsWorker?.WorkerMessageHandler) {
+    g.pdfjsWorker = { WorkerMessageHandler };
+  }
+  if (!pdfjsMod) {
+    pdfjsMod = pdfjsLib as unknown as PdfJsLib;
+  }
+  try {
+    pdfjsMod.GlobalWorkerOptions.workerPort = null;
+  } catch {
+    /* Hub / fake-worker path */
+  }
+  return pdfjsMod;
+}
+
+export async function ensurePdfjsMainThreadHandler(): Promise<void> {
+  if (primeMainThreadHandlerPromise) {
+    try {
+      await primeMainThreadHandlerPromise;
+      return;
+    } catch {
+      primeMainThreadHandlerPromise = null;
+    }
+  }
+  primeMainThreadHandlerPromise = Promise.resolve().then(() => {
+    installMainThreadHandler();
+  });
+  try {
+    await primeMainThreadHandlerPromise;
+  } catch (error) {
+    primeMainThreadHandlerPromise = null;
+    throw error;
+  }
+}
+
+export async function loadPdfJs(): Promise<PdfJsLib> {
+  await ensurePdfjsMainThreadHandler();
+  return installMainThreadHandler();
+}
+
+/** Install the inlined PDF engine before the first Preview click. */
+export function prefetchPdfJsWorker(): void {
+  void ensurePdfjsMainThreadHandler().catch(() => undefined);
+}
+
+export function resetPdfjsMainThreadHandlerCache(): void {
+  primeMainThreadHandlerPromise = null;
+}
+
+/** Copy bytes so pdf.js cannot detach the source ArrayBuffer. */
+export function copyPdfBytes(source: ArrayBuffer): Uint8Array {
+  const raw = new Uint8Array(source);
+  const data = new Uint8Array(raw.length);
+  data.set(raw);
+  return data;
+}

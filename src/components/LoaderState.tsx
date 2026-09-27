@@ -2,6 +2,7 @@ import { Box, CircularProgress } from '@mui/material';
 import { styled } from '@mui/system';
 import { LoaderListStatus } from 'qapp-core';
 import { memo } from 'react';
+import { HiddenPostRow } from './HiddenPostRow';
 
 interface LoaderStateProps {
   status: LoaderListStatus;
@@ -138,9 +139,15 @@ const SkeletonCircle = styled('div')<{ size: number }>(({ theme, size }) => ({
 }));
 
 // Memoize to prevent unnecessary re-renders during scrolling
-export const LoaderItem = memo(function LoaderItem() {
-  // Simplified skeleton structure for better performance
-  // Removed randomization to reduce complexity
+export const LoaderItem = memo(function LoaderItem({
+  status,
+}: {
+  status?: string;
+}) {
+  // qapp-core passes ERROR when the body was refused (often a blocked name).
+  // A loading skeleton there never resolves.
+  if (status === 'ERROR') return <HiddenPostRow />;
+
   return (
     <SkeletonPostContainer>
       {/* Avatar */}

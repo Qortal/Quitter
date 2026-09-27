@@ -4,7 +4,9 @@ export interface HashtagTrend {
 }
 
 export const HASHTAG_TREND_PAGE_SIZE = 100;
-export const HASHTAG_TREND_MAX_PAGES = 12;
+/** Four pages per prefix. Home shows the first page immediately; a longer crawl stalls Hub. */
+export const HASHTAG_TREND_MAX_PAGES = 4;
+export const HASHTAG_TREND_CACHE_MS = 15 * 60 * 1000;
 export const MIN_HASHTAG_MENTIONS = 2;
 
 const WRAPPED_HASHTAG = /~#([a-zA-Z0-9_]+)~/g;
@@ -55,6 +57,36 @@ export function countHashtagsFromResources(
     .map(([topic, posts]) => ({ topic, posts }));
 }
 
+/** Closest tags first, then the ones people mention most. */
+export function suggestHashtags(
+  trends: HashtagTrend[],
+  query: string,
+  limit = 8
+): HashtagTrend[] {
+  const raw = query.trim();
+  const needle = raw.replace(/^#+/, '').trim().toLowerCase();
+  const byMentions = (left: HashtagTrend, right: HashtagTrend) =>
+    right.posts - left.posts || left.topic.localeCompare(right.topic);
+
+  if (!needle) {
+    if (!raw.startsWith('#')) return [];
+    return [...trends].sort(byMentions).slice(0, limit);
+  }
+
+  const ranked: Array<{ trend: HashtagTrend; rank: number }> = [];
+  for (const trend of trends) {
+    const tag = trend.topic.replace(/^#/, '').toLowerCase();
+    const rank = tag === needle ? 0 : tag.startsWith(needle) ? 1 : tag.includes(needle) ? 2 : -1;
+    if (rank < 0) continue;
+    ranked.push({ trend, rank });
+  }
+  ranked.sort(
+    (left, right) =>
+      left.rank - right.rank || byMentions(left.trend, right.trend)
+  );
+  return ranked.slice(0, limit).map((item) => item.trend);
+}
+
 export function formatMentionCount(count: number): string {
   const formatted = count.toLocaleString();
   return count === 1 ? '1 mention' : `${formatted} mentions`;
@@ -88,14 +120,15 @@ function resourceKey(resource: unknown, fallback: number): string {
 export async function fetchHashtagResourcesPaged(
   prefixes: string[],
   onBatch?: (resources: unknown[]) => void,
-  fetcher: typeof fetch = fetch
+  fetcher: typeof fetch = fetch,
+  maxPages: number = HASHTAG_TREND_MAX_PAGES
 ): Promise<unknown[]> {
   const uniquePrefixes = [...new Set(prefixes.filter(Boolean))];
   const seen = new Set<string>();
   const collected: unknown[] = [];
 
   for (const prefix of uniquePrefixes) {
-    for (let page = 0; page < HASHTAG_TREND_MAX_PAGES; page++) {
+    for (let page = 0; page < maxPages; page++) {
       const response = await fetcher(
         buildHashtagSearchUrl(prefix, page * HASHTAG_TREND_PAGE_SIZE)
       );
@@ -122,4 +155,68 @@ export async function fetchHashtagResourcesPaged(
   }
 
   return collected;
+}
+
+let cachedTrends: { trends: HashtagTrend[]; at: number } | null = null;
+let trendInflight: Promise<HashtagTrend[]> | null = null;
+const trendListeners = new Set<(trends: HashtagTrend[]) => void>();
+
+export function invalidateHashtagTrendCache() {
+  cachedTrends = null;
+  trendInflight = null;
+}
+
+export function resetHashtagTrendCache() {
+  invalidateHashtagTrendCache();
+  trendListeners.clear();
+}
+
+export function peekHashtagTrends(): HashtagTrend[] | null {
+  if (!cachedTrends) return null;
+  if (Date.now() - cachedTrends.at > HASHTAG_TREND_CACHE_MS) return null;
+  return cachedTrends.trends;
+}
+
+export function subscribeHashtagTrends(
+  listener: (trends: HashtagTrend[]) => void
+) {
+  trendListeners.add(listener);
+  return () => {
+    trendListeners.delete(listener);
+  };
+}
+
+function publishTrends(trends: HashtagTrend[]) {
+  trendListeners.forEach((listener) => listener(trends));
+}
+
+export function loadHashtagTrends(
+  prefixes: string[],
+  fetcher: typeof fetch = fetch,
+  maxPages: number = HASHTAG_TREND_MAX_PAGES
+): Promise<HashtagTrend[]> {
+  const fresh = fetcher === fetch ? peekHashtagTrends() : null;
+  if (fresh) return Promise.resolve(fresh);
+  if (trendInflight && fetcher === fetch) return trendInflight;
+
+  const run = fetchHashtagResourcesPaged(
+    prefixes,
+    (resources) => publishTrends(countHashtagsFromResources(resources)),
+    fetcher,
+    maxPages
+  ).then((resources) => {
+    const trends = countHashtagsFromResources(resources);
+    if (fetcher === fetch) {
+      cachedTrends = { trends, at: Date.now() };
+    }
+    publishTrends(trends);
+    return trends;
+  });
+
+  if (fetcher !== fetch) return run;
+
+  trendInflight = run.finally(() => {
+    trendInflight = null;
+  });
+  return trendInflight;
 }

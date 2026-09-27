@@ -1,5 +1,12 @@
 import { getDefaultStore } from 'jotai';
-import { blockedNamesAtom } from '../state/global/blockedNames';
+import {
+  blockedNamesAtom,
+  hasFetchedBlockedNamesAtom,
+} from '../state/global/blockedNames';
+
+const BLOCKED_FETCH_GUARD = Symbol.for('torq.blockedFetch');
+
+type QortalRequest = (params: Record<string, unknown>) => Promise<unknown>;
 
 /**
  * Check if a user name is blocked
@@ -19,5 +26,105 @@ export function isNameBlocked(userName: string): boolean {
 export function getBlockedNames(): Set<string> {
   const store = getDefaultStore();
   return store.get(blockedNamesAtom);
+}
+
+export function rememberBlockedNames(names: string[]) {
+  const store = getDefaultStore();
+  store.set(blockedNamesAtom, new Set(names));
+  store.set(hasFetchedBlockedNamesAtom, true);
+}
+
+function requestUrl(input: RequestInfo | URL): string {
+  if (typeof input === 'string') return input;
+  if (input instanceof URL) return input.href;
+  return input.url;
+}
+
+/** Name Hub would refuse because it is on the Qortal blocked list. */
+export function blockedNameInUrl(
+  url: string
+): { name: string; kind: 'search' | 'resource' } | null {
+  if (getBlockedNames().size === 0) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(url, 'http://torq.local');
+  } catch {
+    return null;
+  }
+
+  const blocked = (name: string) => {
+    let decoded = name;
+    try {
+      decoded = decodeURIComponent(name.replace(/\+/g, ' '));
+    } catch {
+      decoded = name;
+    }
+    return isNameBlocked(decoded);
+  };
+
+  if (parsed.pathname.includes('/arbitrary/resources')) {
+    const name = parsed.searchParams.get('name');
+    if (name && blocked(name)) return { name, kind: 'search' };
+    return null;
+  }
+
+  const match = parsed.pathname.match(/\/arbitrary\/[^/]+\/([^/]+)\/[^/]+/);
+  if (!match || !blocked(match[1])) return null;
+  return { name: match[1], kind: 'resource' };
+}
+
+export function blockedResourceResponse(url: string): Response | null {
+  const hit = blockedNameInUrl(url);
+  if (!hit) return null;
+  const body = hit.kind === 'search' ? '[]' : JSON.stringify({ text: '' });
+  return new Response(body, {
+    status: 200,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
+/** Skip Core reads for blocked names so their cards do not sit on a loader. */
+export function installBlockedResourceGuard() {
+  if (typeof window === 'undefined') return;
+  const current = window.fetch;
+  if ((current as typeof current & { [BLOCKED_FETCH_GUARD]?: boolean })[BLOCKED_FETCH_GUARD]) {
+    return;
+  }
+  const original = current.bind(window);
+  const wrapped = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const blocked = blockedResourceResponse(requestUrl(input));
+    if (blocked) return blocked;
+    return original(input, init);
+  }) as typeof window.fetch;
+  (wrapped as typeof wrapped & { [BLOCKED_FETCH_GUARD]?: boolean })[BLOCKED_FETCH_GUARD] = true;
+  window.fetch = wrapped;
+}
+
+async function waitForQortalRequest(timeoutMs: number): Promise<QortalRequest | null> {
+  const started = Date.now();
+  while (Date.now() - started < timeoutMs) {
+    const request = (window as Window & { qortalRequest?: QortalRequest }).qortalRequest;
+    if (typeof request === 'function') return request;
+    await new Promise((resolve) => window.setTimeout(resolve, 40));
+  }
+  return null;
+}
+
+/** Load the block list before the feed asks Core for post bodies. */
+export async function primeBlockedNames(): Promise<void> {
+  if (typeof window === 'undefined') return;
+  if (getDefaultStore().get(hasFetchedBlockedNamesAtom)) return;
+  const request = await waitForQortalRequest(800);
+  if (!request) return;
+  try {
+    const response = await Promise.race([
+      request({ action: 'GET_LIST_ITEMS', list_name: 'blockedNames' }),
+      new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 2000)),
+    ]);
+    if (!Array.isArray(response)) return;
+    rememberBlockedNames(response.filter((name) => typeof name === 'string'));
+  } catch {
+    // SocialApp retries after sign-in if Hub was not ready.
+  }
 }
 

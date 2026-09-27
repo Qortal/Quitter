@@ -1,7 +1,12 @@
 import { useCallback, useMemo } from 'react';
 import { styled } from '@mui/system';
-import { showSuccess, showError } from 'qapp-core';
+import { showError } from 'qapp-core';
 import { copyToClipboard } from '../utils/clipboard';
+import {
+  claimCopiedWebLink,
+  releaseCopiedWebLink,
+  showCopiedWebLink,
+} from '../utils/copiedLinkNotice';
 import { parseBioLinks } from '../utils/bioLinks';
 
 declare const qortalRequest: (params: {
@@ -20,7 +25,8 @@ const BioLink = styled('span')(({ theme }) => ({
   cursor: 'pointer',
   textDecoration: 'underline',
   textUnderlineOffset: '2px',
-  wordBreak: 'break-all',
+  wordBreak: 'normal',
+  overflowWrap: 'break-word',
   '&:hover': {
     color: theme.palette.primary.dark,
   },
@@ -50,20 +56,19 @@ export function BioText({ text }: BioTextProps) {
   }, []);
 
   const copyHttpsLink = useCallback(async (url: string) => {
+    if (!claimCopiedWebLink(url)) return;
     try {
       await copyToClipboard(url);
-      showSuccess('Link copied. Open it in a web browser.');
+      showCopiedWebLink('Link copied. Open it in a web browser.');
     } catch (error) {
+      releaseCopiedWebLink();
       console.error('Failed to copy link:', error);
       showError('Could not copy link');
     }
   }, []);
 
   const stopAndRun = useCallback(
-    (
-      event: React.SyntheticEvent,
-      action: () => void | Promise<void>
-    ) => {
+    (event: React.SyntheticEvent, action: () => void | Promise<void>) => {
       event.preventDefault();
       event.stopPropagation();
       void action();
@@ -90,9 +95,7 @@ export function BioText({ text }: BioTextProps) {
             role="link"
             tabIndex={0}
             title={
-              isQortal
-                ? 'Open in a new tab'
-                : 'Copy to open in a web browser'
+              isQortal ? 'Open in a new tab' : 'Copy to open in a web browser'
             }
             data-torq-bio-link={isQortal ? 'qortal' : 'https'}
             onClick={(event) => stopAndRun(event, activate)}

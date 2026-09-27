@@ -5,10 +5,22 @@ import { Typography } from '@mui/material';
 import TagIcon from '@mui/icons-material/Tag';
 import { PostData } from '../Post';
 import { PostWrapper } from '../PostWrapper';
-import { ResourceListDisplay, LoaderListStatus } from 'qapp-core';
+import { ResourceListDisplay, LoaderListStatus, useGlobal, QortalSearchParams } from 'qapp-core';
 import { LoaderState, LoaderItem } from '../LoaderState';
-import { ENTITY_POST, ENTITY_ROOT } from '../../constants/qdn';
-import { QortalSearchParams } from 'qapp-core';
+import {
+  ENTITY_POST,
+  ENTITY_REPLY,
+  ENTITY_REPLY_PRIVATE,
+  ENTITY_REPOST,
+  ENTITY_ROOT,
+} from '../../constants/qdn';
+import {
+  hashtagDescriptionQuery,
+  hashtagListName,
+} from '../../utils/hashtagSearch';
+
+/** Replies and reposts live in their own identifier families. */
+const HASHTAG_FAMILIES = [ENTITY_REPLY, ENTITY_REPOST, ENTITY_REPLY_PRIVATE];
 
 const ResultsContainer = styled('div')(({ theme }) => ({
   display: 'flex',
@@ -57,8 +69,10 @@ export function HashtagSearchResults({
   onUnfollow,
 }: HashtagSearchResultsProps) {
   const [searchParams, setSearchParams] = useSearchParams();
+  const { identifierOperations } = useGlobal();
 
   const [searchQuery, setSearchQuery] = useState('');
+  const [familyPrefixes, setFamilyPrefixes] = useState<string[] | null>(null);
 
   // Initialize from URL params and trigger search immediately when query changes
   useEffect(() => {
@@ -66,24 +80,66 @@ export function HashtagSearchResults({
     setSearchQuery(query);
   }, [searchParams]);
 
-  // Set up search parameters for hashtag ResourceListDisplay
-  const hashtagSearch = useMemo((): QortalSearchParams | null => {
-    if (!searchQuery.trim()) {
-      return null;
+  const buildSearchPrefix = identifierOperations?.buildSearchPrefix;
+  useEffect(() => {
+    let cancelled = false;
+    if (!buildSearchPrefix) {
+      setFamilyPrefixes([]);
+      return;
     }
 
-    const cleanHashtag = searchQuery.startsWith('#')
-      ? `~${searchQuery}~`
-      : `~#${searchQuery}~`;
+    void (async () => {
+      try {
+        const prefixes = await Promise.all(
+          HASHTAG_FAMILIES.map((entity) => buildSearchPrefix(entity, ''))
+        );
+        if (!cancelled) {
+          setFamilyPrefixes(prefixes.filter((prefix): prefix is string => !!prefix));
+        }
+      } catch (error) {
+        console.error('Failed to build hashtag search prefixes:', error);
+        if (!cancelled) setFamilyPrefixes([]);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [buildSearchPrefix]);
+
+  const description = useMemo(
+    () => (searchQuery.trim() ? hashtagDescriptionQuery(searchQuery) : null),
+    [searchQuery]
+  );
+
+  // Root posts use entityParams. Replies and reposts are extra sources.
+  // Leave prefix unset: prefix=true also requires the description to start
+  // with the tag, which drops every hashtag after the first one.
+  const hashtagSearch = useMemo((): QortalSearchParams | null => {
+    if (!description) return null;
 
     return {
       service: 'DOCUMENT',
       identifier: '',
-      description: encodeURIComponent(cleanHashtag),
+      description,
       limit: 20,
       reverse: true,
     } as QortalSearchParams;
-  }, [searchQuery]);
+  }, [description]);
+
+  const secondaryDataSources = useMemo(() => {
+    if (!description || !familyPrefixes?.length) return undefined;
+    return familyPrefixes.map((identifier, index) => ({
+      priority: index + 1,
+      params: {
+        service: 'DOCUMENT' as const,
+        identifier,
+        description,
+        limit: 20,
+        reverse: true as const,
+      },
+    }));
+  }, [description, familyPrefixes]);
 
   // Loader for posts list
   const loaderList = useCallback((status: LoaderListStatus) => {
@@ -98,8 +154,8 @@ export function HashtagSearchResults({
   }, []);
 
   // Loader for individual post items
-  const loaderItem = useCallback(() => {
-    return <LoaderItem />;
+  const loaderItem = useCallback((status?: string) => {
+    return <LoaderItem status={status} />;
   }, []);
 
   // Handle hashtag click from posts in search results
@@ -161,7 +217,7 @@ export function HashtagSearchResults({
     );
   }
 
-  if (!hashtagSearch) {
+  if (!hashtagSearch || familyPrefixes === null) {
     return null;
   }
 
@@ -172,7 +228,7 @@ export function HashtagSearchResults({
           gap: 20,
         }}
         retryAttempts={3}
-        listName={`search-hashtag`}
+        listName={hashtagListName(searchQuery)}
         direction="VERTICAL"
         disableVirtualization
         disablePagination
@@ -183,6 +239,7 @@ export function HashtagSearchResults({
           parentId: ENTITY_ROOT,
         }}
         search={hashtagSearch}
+        secondaryDataSources={secondaryDataSources}
         listItem={listItem}
         loaderItem={loaderItem}
         filterDuplicateIdentifiers={{

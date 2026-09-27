@@ -35,7 +35,7 @@ describe('useReposts', () => {
     ]);
   });
 
-  it('requests a single Core page instead of an unlimited search', async () => {
+  it('asks for every repost in one search', async () => {
     const mock = makeGlobalMock({ listResults: [] });
     vi.mocked(useGlobal).mockReturnValue(mock as any);
 
@@ -43,7 +43,7 @@ describe('useReposts', () => {
 
     await waitFor(() => {
       expect(mock.lists.fetchResourcesResultsOnly).toHaveBeenCalledWith(
-        expect.objectContaining({ limit: 20, prefix: true })
+        expect.objectContaining({ limit: 0, prefix: true, mode: 'LATEST' })
       );
     });
   });

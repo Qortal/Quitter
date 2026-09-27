@@ -1,18 +1,30 @@
 import { styled } from '@mui/system';
 import { appGlow, appSurface, headerFill } from '../styles/theme/theme';
+import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
+import { flushSync } from 'react-dom';
+import { useSidePanelContentShift } from '../hooks/useSidePanelsOnScroll';
+import { requestHomeRefresh, scrollFeedToTop } from '../utils/homeFeedRefresh';
+import { installHiddenPublisherListFilter } from '../utils/hiddenFeed';
 import {
-  useState,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-} from 'react';
+  pageScrollTop,
+  rememberFeedScroll,
+  scrollPageToTop,
+  subscribePageScroll,
+} from '../utils/pageScroll';
+import { ensureQortalRequestWrapped } from '../utils/qdnMemoryCache';
+import {
+  isPhoneWidth,
+  phoneNotificationBellAction,
+} from '../utils/notificationBell';
 import { useNavigate, useParams, useLocation } from 'react-router-dom';
+import { alpha } from '@mui/material/styles';
 import { Fab, Zoom } from '@mui/material';
 import KeyboardArrowUpIcon from '@mui/icons-material/KeyboardArrowUp';
 import { Feed } from './Feed';
+import { RenderBoundary } from './RenderBoundary';
 import { BookmarksPage } from './BookmarksPage';
 import { useBookmarksList } from '../hooks/useBookmarks';
+import { usePhoneLayout } from '../hooks/usePhoneLayout';
 import { PostPage } from './PostPage';
 import { UserFeed } from './UserFeed';
 import { SearchPage } from './SearchPage';
@@ -21,6 +33,7 @@ import { BlockedUsersPage } from './BlockedUsersPage';
 import { SettingsPage } from './SettingsPage';
 import { GroupsPage } from './GroupsPage';
 import { Sidebar, RightSidebar } from './Sidebar';
+import { BackgroundVideoHost, BackgroundVideoStack } from './BackgroundVideos';
 import { MobileNavigation } from './MobileNavigation';
 import { PostContent } from './NewPostInput';
 import {
@@ -52,21 +65,52 @@ import {
   createLibraryGifAttachment,
   type PostLibraryGif,
 } from '../utils/libraryGifs';
+import {
+  createLinkedAttachmentMedia,
+  type PostAttachment,
+} from '../utils/qdnAttachments';
 import type { PostPoll } from '../utils/polls';
 import {
   findTorqPostLinks,
   findVideoSourceUrl,
   shouldPublishAsRepost,
   stripQuitterCompatLinks,
+  stripQuitterCompatRichText,
 } from '../utils/quitterCompat';
-import { buildPublishedPostLink } from '../utils/hubLocation';
+import { isPlainQortalLink } from '../utils/plainQortalLinks';
+import { buildSharedPostLink } from '../utils/hubLocation';
+import { isManageOwnedSubscriptionsSearch } from '../utils/manageOwnedSubscriptions';
 import { useFollowsList } from '../hooks/useFollowsList';
 import { useNotifications } from '../hooks/useNotifications';
 import { useBlockedNames } from '../hooks/useBlockedNames';
 import { useGroupOwnerNames } from '../hooks/useGroupOwnerNames';
-import { useAtom, useSetAtom } from 'jotai';
+import { useAtom, useAtomValue, useSetAtom } from 'jotai';
 import { followedUsersAtom } from '../state/global/follows';
+import { backgroundVideosAtom } from '../state/global/backgroundVideos';
+import {
+  rightPanelNotificationsEnabledAtom,
+  shouldHideRightPanel,
+  sidePanelsHideOnScrollAtom,
+  subscriptionsEnabledAtom,
+  trendingEnabledAtom,
+} from '../state/global/settings';
 import { pinnedPostsByUserAtom } from '../state/global/pins';
+import {
+  bumpLikeBurst,
+  commitLikeAfterAccept,
+  likeBurstAtom,
+  optimisticLikesAtom,
+  setOptimisticLike,
+} from '../state/global/likes';
+import {
+  optimisticRepostsAtom,
+  setOptimisticRepost,
+} from '../state/global/reposts';
+import {
+  forgetRemoved,
+  rememberRemoved,
+  removedResourcesAtom,
+} from '../state/global/removedContent';
 import { pinPost, unpinPost } from '../utils/pinQdn';
 import { usePinnedPostRef } from '../hooks/usePinnedPost';
 import {
@@ -76,12 +120,18 @@ import {
   removeOptimisticReply,
   optimisticRepliesAtom,
 } from '../state/global/optimisticReplies';
+import {
+  clearOptimisticEdit,
+  optimisticEditFromContent,
+  optimisticEditKey,
+  optimisticEditsAtom,
+  saveOptimisticEdit,
+} from '../utils/optimisticEdit';
 import { ConfirmDialog } from './ConfirmDialog';
 import {
   handleFollowUser,
   handleUnfollowUser,
 } from '../utils/followingHelpers';
-import { DISABLE_SUBSCRIPTIONS } from '../constants/qdn';
 
 import { updateFollowingPostsNotification } from '../hooks/useMentionNotificationRegistration';
 
@@ -98,9 +148,14 @@ function postImageToMediaAttachment(
   file: File;
   preview: string;
 } {
-  const base64 = image.src;
+  const src = image.src?.trim() || '';
+  const base64 = src.startsWith('data:')
+    ? src.slice(src.indexOf(',') + 1)
+    : src;
   // Create data URL from base64
-  const dataUrl = `data:image/jpeg;base64,${base64}`;
+  const dataUrl = src.startsWith('data:')
+    ? src
+    : `data:image/jpeg;base64,${base64}`;
 
   // Convert base64 to blob
   const byteString = atob(base64);
@@ -162,7 +217,7 @@ function postVideoToMediaAttachment(
 const AppContainer = styled('div')(({ theme }) => ({
   display: 'flex',
   justifyContent: 'center',
-  minHeight: '100vh',
+  minHeight: 'var(--torq-app-height)',
   background: appSurface(theme),
   color: theme.palette.text.primary,
   position: 'relative',
@@ -177,6 +232,11 @@ const AppContainer = styled('div')(({ theme }) => ({
     pointerEvents: 'none',
     zIndex: 0,
   },
+  '@media (pointer: coarse)': {
+    '&::before': {
+      display: 'none',
+    },
+  },
   // Only prevent horizontal scroll on mobile
   '@media (max-width: 1000px)': {
     maxWidth: '100vw',
@@ -190,15 +250,19 @@ const AppContainer = styled('div')(({ theme }) => ({
   },
 }));
 
-const MainContent = styled('div')(({ theme }) => ({
+const MainContent = styled('div', {
+  shouldForwardProp: (prop) => prop !== '$wideFeed',
+})<{ $wideFeed?: boolean }>(({ theme, $wideFeed }) => ({
   display: 'flex',
-  justifyContent: 'space-between',
+  justifyContent: $wideFeed ? 'center' : 'space-between',
   flex: 1,
-  maxWidth: '1280px',
+  maxWidth: $wideFeed ? '1100px' : '1280px',
   margin: '0 auto',
   width: '100%',
+  minHeight: 'var(--torq-app-height)',
   position: 'relative',
   zIndex: 1,
+  '--torq-center-max': $wideFeed ? '780px' : '650px',
   borderLeft: `1px solid ${theme.palette.divider}`,
   borderRight: `1px solid ${theme.palette.divider}`,
   backgroundColor: headerFill(theme, 'chromeFaint'),
@@ -222,20 +286,43 @@ const MainContent = styled('div')(({ theme }) => ({
   },
 }));
 
-const LeftSection = styled('div')(({ theme }) => ({
+const sideFrame = {
+  position: 'sticky' as const,
+  top: 0,
+  alignSelf: 'flex-start' as const,
   flexShrink: 0,
-  borderRight: `1px solid ${theme.palette.divider}`,
+  width: 290,
+  minWidth: 290,
+  height: 'var(--torq-app-height)',
+  minHeight: 'var(--torq-app-height)',
+  zIndex: 3,
+};
+
+const LeftSection = styled('div')(({ theme }) => ({
+  ...sideFrame,
+  overflow: 'visible',
   backgroundColor: headerFill(theme, 'chromeMuted'),
   backdropFilter: 'blur(10px)',
+  borderRight: `1px solid ${theme.palette.divider}`,
   '@media (max-width: 1000px)': {
     display: 'none',
   },
 }));
 
+const PanelAnchor = styled('div', {
+  shouldForwardProp: (prop) => prop !== '$edge',
+})<{ $edge: 'left' | 'right' }>(({ $edge }) => ({
+  position: 'absolute',
+  top: 0,
+  bottom: 0,
+  width: 290,
+  [$edge]: 0,
+}));
+
 const CenterSection = styled('div')(({ theme }) => ({
   flex: 1,
   minWidth: 0,
-  maxWidth: '650px',
+  maxWidth: 'var(--torq-center-max, 650px)',
   display: 'flex',
   flexDirection: 'column',
   alignItems: 'center',
@@ -255,11 +342,19 @@ const CenterSection = styled('div')(({ theme }) => ({
   },
 }));
 
+const PinnedVideos = styled('div')(({ theme }) => ({
+  position: 'relative',
+  zIndex: 4,
+  padding: theme.spacing(2, 2, 0),
+  backgroundColor: headerFill(theme, 'chromeMuted'),
+}));
+
 const RightSection = styled('div')(({ theme }) => ({
-  flexShrink: 0,
-  borderLeft: `1px solid ${theme.palette.divider}`,
+  ...sideFrame,
+  overflow: 'visible',
   backgroundColor: headerFill(theme, 'chromeMuted'),
   backdropFilter: 'blur(10px)',
+  borderLeft: `1px solid ${theme.palette.divider}`,
   '@media (max-width: 1300px)': {
     display: 'none',
   },
@@ -289,13 +384,26 @@ const ScrollToTopButton = styled(Fab)<{ visible?: boolean }>(
     '@media (max-width: 1000px)': {
       bottom: 'calc(150px + var(--torq-safe-bottom))',
       right: theme.spacing(2),
-      transform: visible ? 'scale(1)' : 'scale(0)',
-      opacity: visible ? 1 : 0,
-      transition: 'transform 0.3s ease-in-out, opacity 0.3s ease-in-out',
+      backgroundColor: alpha(theme.palette.primary.main, 0.55),
+      boxShadow: `0 2px 10px ${alpha(theme.palette.primary.main, 0.22)}`,
+      transform: visible
+        ? 'translateY(0)'
+        : 'translateY(calc(100% + 166px + var(--torq-safe-bottom)))',
+      opacity: 1,
+      pointerEvents: visible ? 'auto' : 'none',
+      transition: 'transform 0.28s cubic-bezier(0.4, 0, 0.2, 1)',
       '&:hover': {
-        backgroundColor: theme.palette.primary.dark,
-        transform: visible ? 'scale(1.05)' : 'scale(0)',
-        boxShadow: '0 6px 20px rgba(0, 0, 0, 0.25)',
+        backgroundColor: alpha(theme.palette.primary.main, 0.78),
+        transform: visible
+          ? 'translateY(-2px)'
+          : 'translateY(calc(100% + 166px + var(--torq-safe-bottom)))',
+        boxShadow: `0 4px 14px ${alpha(theme.palette.primary.main, 0.28)}`,
+      },
+      '&:active': {
+        backgroundColor: alpha(theme.palette.primary.main, 0.9),
+        transform: visible
+          ? 'translateY(1px)'
+          : 'translateY(calc(100% + 166px + var(--torq-safe-bottom)))',
       },
     },
   })
@@ -308,25 +416,33 @@ interface SocialAppProps {
 
 export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
   const { auth, identifierOperations, lists } = useGlobal();
+  installHiddenPublisherListFilter(lists);
+  ensureQortalRequestWrapped();
   const { publishMultipleResources } = usePublish();
   const navigate = useNavigate();
   const location = useLocation();
+  const subscriptionsEnabled = useAtomValue(subscriptionsEnabledAtom);
   const params = useParams<{
     name?: string;
     postId?: string;
+    replyId?: string;
     userName?: string;
   }>();
   const [isPostModalOpen, setIsPostModalOpen] = useState(false);
   const [isPublishing, setIsPublishing] = useState(false);
+  const publishingRef = useRef(false);
   const [editingPost, setEditingPost] = useState<{
     id: string;
     post: PostData;
     decryptedContent?: {
       text: string;
+      richText?: string;
       images?: any[];
       videos?: any[];
       gifs?: PostLibraryGif[];
+      attachments?: PostAttachment[];
       poll?: PostPoll;
+      plainLinks?: string[];
     };
   } | null>(null);
   const [replyingToPost, setReplyingToPost] = useState<{
@@ -348,6 +464,7 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
   });
   const [showScrollTop, setShowScrollTop] = useState(false);
   const [mobileNavVisible, setMobileNavVisible] = useState(true);
+  const phoneLayout = usePhoneLayout();
   const [isInputFocused, setIsInputFocused] = useState(false);
   const lastScrollY = useRef(0);
   const scrollTicking = useRef(false);
@@ -379,10 +496,14 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
 
   // Auto-fetch blocked names when user authenticates
   useEffect(() => {
-    if (DISABLE_SUBSCRIPTIONS && location.pathname === '/groups') {
+    if (
+      !subscriptionsEnabled &&
+      location.pathname === '/groups' &&
+      !isManageOwnedSubscriptionsSearch(location.search)
+    ) {
       navigate('/', { replace: true });
     }
-  }, [location.pathname, navigate]);
+  }, [location.pathname, location.search, navigate, subscriptionsEnabled]);
 
   useEffect(() => {
     if (auth?.name && !hasBlockedNamesFetched) {
@@ -392,6 +513,8 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
 
   const setFollowedUsers = useSetAtom(followedUsersAtom);
   const setOptimisticReplies = useSetAtom(optimisticRepliesAtom);
+  const setOptimisticEdits = useSetAtom(optimisticEditsAtom);
+  const optimisticEdits = useAtomValue(optimisticEditsAtom);
   const [pinnedByUser, setPinnedByUser] = useAtom(pinnedPostsByUserAtom);
   usePinnedPostRef(auth?.name);
   const pinnedPostIds = useMemo(() => {
@@ -422,73 +545,65 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
     };
   }, [location.pathname]);
 
-  // Scroll detection for scroll-to-top button
-  // Handle scroll for "scroll to top" button and mobile nav visibility
+  // Hide the phone bar while the feed moves down, including when Hub
+  // scrolls the iframe body instead of the window.
   useEffect(() => {
-    let scrollTimeout: number;
+    let scrollTimeout = 0;
+    let chromeHidden = false;
+    lastScrollY.current = pageScrollTop();
 
     const updateScrollState = () => {
-      const currentScrollY = window.scrollY;
+      const currentScrollY = pageScrollTop();
       const scrollDiff = currentScrollY - lastScrollY.current;
+      const narrow = window.innerWidth <= 1000;
 
-      // Show button when scrolled down more than 400px
       setShowScrollTop(currentScrollY > 400);
 
-      // Mobile nav visibility logic - Twitter-style behavior
-      if (window.innerWidth <= 1000) {
-        // Only update if scrolled more than 5px to avoid jitter
-        if (Math.abs(scrollDiff) > 5) {
-          if (scrollDiff > 0 && currentScrollY > 100) {
-            // Scrolling down - hide nav
-            setMobileNavVisible(false);
-          } else if (scrollDiff < 0) {
-            // Scrolling up - show nav
-            setMobileNavVisible(true);
-          }
-        }
-
-        lastScrollY.current = currentScrollY;
-      } else {
-        // Always show on desktop
-        if (!mobileNavVisible) {
+      if (narrow) {
+        if (currentScrollY <= 100) {
+          chromeHidden = false;
+          setMobileNavVisible(true);
+        } else if (scrollDiff > 5) {
+          chromeHidden = true;
+          setMobileNavVisible(false);
+        } else if (scrollDiff < -5) {
+          chromeHidden = false;
           setMobileNavVisible(true);
         }
+        lastScrollY.current = currentScrollY;
+      } else if (chromeHidden) {
+        chromeHidden = false;
+        setMobileNavVisible(true);
+        lastScrollY.current = currentScrollY;
       }
 
       scrollTicking.current = false;
     };
 
     const handleScroll = () => {
-      // Throttle using requestAnimationFrame for better performance
       if (!scrollTicking.current) {
-        window.requestAnimationFrame(() => {
-          updateScrollState();
-        });
+        window.requestAnimationFrame(updateScrollState);
         scrollTicking.current = true;
       }
 
-      // Reset visibility if user stops scrolling at the top
       clearTimeout(scrollTimeout);
       scrollTimeout = window.setTimeout(() => {
-        if (window.scrollY < 100 && window.innerWidth <= 1000) {
+        if (pageScrollTop() < 100 && window.innerWidth <= 1000) {
+          chromeHidden = false;
           setMobileNavVisible(true);
         }
       }, 150);
     };
 
-    window.addEventListener('scroll', handleScroll, { passive: true });
-
+    const stop = subscribePageScroll(handleScroll);
     return () => {
-      window.removeEventListener('scroll', handleScroll);
+      stop();
       clearTimeout(scrollTimeout);
     };
-  }, [mobileNavVisible]);
+  }, []);
 
   const handleScrollToTop = useCallback(() => {
-    window.scrollTo({
-      top: 0,
-      behavior: 'smooth',
-    });
+    scrollPageToTop('smooth');
   }, []);
 
   // Determine which page we're on
@@ -499,9 +614,43 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
   const isBlockedUsersPage = location.pathname === '/blocked';
   const isSettingsPage = location.pathname === '/settings';
   const isBookmarksPage = location.pathname === '/bookmarks';
+  const manageOwnedSubscriptions = isManageOwnedSubscriptionsSearch(
+    location.search
+  );
   const isGroupsPage =
-    !DISABLE_SUBSCRIPTIONS && location.pathname === '/groups';
+    location.pathname === '/groups' &&
+    (subscriptionsEnabled || manageOwnedSubscriptions);
   const isOwnProfile = isUserPage && params.userName === auth?.name;
+  const trendingEnabled = useAtomValue(trendingEnabledAtom);
+  const rightPanelNotificationsEnabled = useAtomValue(
+    rightPanelNotificationsEnabledAtom
+  );
+  const parkedVideos = useAtomValue(backgroundVideosAtom);
+  const pinnedVideosRef = useRef<HTMLDivElement>(null);
+  const [pinnedVideoHeight, setPinnedVideoHeight] = useState(0);
+  useEffect(() => {
+    const node = pinnedVideosRef.current;
+    if (!node) {
+      setPinnedVideoHeight(0);
+      return;
+    }
+    const measure = () => setPinnedVideoHeight(node.offsetHeight);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [parkedVideos.length]);
+  const hideRightPanel =
+    shouldHideRightPanel(trendingEnabled, rightPanelNotificationsEnabled) &&
+    parkedVideos.length === 0;
+  const hideSidePanelsOnScroll = useAtomValue(sidePanelsHideOnScrollAtom);
+  const leftPanelRef = useRef<HTMLDivElement>(null);
+  const rightPanelRef = useRef<HTMLDivElement>(null);
+  useSidePanelContentShift(
+    hideSidePanelsOnScroll && !isPostPage,
+    leftPanelRef,
+    rightPanelRef
+  );
   const isFeedPage =
     !isPostPage &&
     !isUserPage &&
@@ -515,23 +664,49 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
   // Empty handler functions for now
   const handleNavigate = (page: string) => {
     if (page === 'home') {
-      navigate('/');
+      requestHomeRefresh();
+      if (location.pathname !== '/') {
+        navigate('/');
+      }
+      scrollFeedToTop();
+      window.requestAnimationFrame(scrollFeedToTop);
+      window.setTimeout(scrollFeedToTop, 250);
     } else if (page === 'profile') {
       // Navigate to current user's profile
       if (auth?.name) {
         navigate(`/user/${auth.name}`);
       }
     } else if (page === 'search') {
-      navigate('/search/users');
+      navigate('/search/creators');
     } else if (page === 'notifications') {
+      const phone = isPhoneWidth();
+      if (
+        phone &&
+        phoneNotificationBellAction(isNotificationsPage) === 'close'
+      ) {
+        if (
+          previousPathRef.current &&
+          previousPathRef.current !== location.pathname
+        ) {
+          navigate(-1);
+        } else {
+          navigate('/');
+        }
+        return;
+      }
       navigate('/notifications');
+      if (phone) {
+        scrollPageToTop();
+        window.requestAnimationFrame(scrollPageToTop);
+        window.setTimeout(scrollPageToTop, 250);
+      }
     } else if (page === 'bookmarks') {
       navigate('/bookmarks');
     } else if (page === 'settings') {
       navigate('/settings');
     } else if (page === 'blocked') {
       navigate('/blocked');
-    } else if (!DISABLE_SUBSCRIPTIONS && page === 'groups') {
+    } else if (subscriptionsEnabled && page === 'groups') {
       navigate('/groups');
     }
   };
@@ -541,9 +716,10 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
     const postPagePattern = /^\/post\/[^/]+\/[^/]+$/;
     const userPagePattern = /^\/user\/[^/]+$/;
     const userRepliesPattern = /^\/user\/[^/]+\/replies$/;
+    const userLikesPattern = /^\/user\/[^/]+\/likes$/;
     const userFollowersPattern = /^\/user\/[^/]+\/followers$/;
     const userFollowingPattern = /^\/user\/[^/]+\/following$/;
-    const searchPagePattern = /^\/search\/(users|hashtags)/;
+    const searchPagePattern = /^\/search\/(creators|users|hashtags)/;
     const notificationsPagePattern = /^\/notifications$/;
     const bookmarksPagePattern = /^\/bookmarks$/;
     const settingsPagePattern = /^\/settings$/;
@@ -554,6 +730,7 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
       (postPagePattern.test(previousPathRef.current) ||
         userPagePattern.test(previousPathRef.current) ||
         userRepliesPattern.test(previousPathRef.current) ||
+        userLikesPattern.test(previousPathRef.current) ||
         userFollowersPattern.test(previousPathRef.current) ||
         userFollowingPattern.test(previousPathRef.current) ||
         searchPagePattern.test(previousPathRef.current) ||
@@ -573,11 +750,17 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
   }, [navigate]);
 
   const handleTweet = () => {
-    setIsPostModalOpen(true);
+    flushSync(() => {
+      setIsPostModalOpen(true);
+    });
+    document
+      .querySelector<HTMLElement>('[data-testid="new-post-composer"]')
+      ?.focus();
   };
 
   const handleNewPost = async (content: PostContent) => {
-    if (isPublishing) return; // Prevent duplicate submissions
+    if (publishingRef.current || isPublishing) return;
+    publishingRef.current = true;
 
     let loadId: string | undefined;
 
@@ -588,7 +771,11 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
       }
 
       const quotedPost =
-        content.quotedPost || findTorqPostLinks(content.text)[0] || null;
+        content.quotedPost ||
+        findTorqPostLinks(content.text).find(
+          (link) => !isPlainQortalLink(link.url, content.plainLinks)
+        ) ||
+        null;
 
       // Check if we're replying to a post
       if (replyingToPost) {
@@ -608,6 +795,7 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
 
         const optimistic = createOptimisticReply({
           parentId: replyingToPost.id,
+          parentName: replyingToPost.name,
           userName: auth.name,
           text: content.text,
           media: content.media,
@@ -620,6 +808,7 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
         try {
           const identifier = await publishReply({
             text: content.text,
+            richText: content.richText,
             media: content.media,
             identifierOperations,
             addNewResources: lists.addNewResources,
@@ -629,6 +818,7 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
             publishMultipleResources,
             groupId: replyingToPost.groupId, // Pass groupId for encrypted replies
             poll: content.poll || undefined,
+            plainLinks: content.plainLinks,
           });
           setOptimisticReplies((list) =>
             confirmOptimisticReply(list, optimistic.id, identifier)
@@ -643,7 +833,11 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
         showSuccess('Reply published successfully!');
       } else if (editingPost) {
         // Handle edit
-        if (!content.text.trim() && content.media.length === 0 && !content.poll) {
+        if (
+          !content.text.trim() &&
+          content.media.length === 0 &&
+          !content.poll
+        ) {
           showError('Post must contain text, media, or a poll');
           throw new Error('Post must contain text, media, or a poll');
         }
@@ -651,22 +845,63 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
         setIsPublishing(true);
         loadId = showLoading('Updating your post...');
 
-        await updatePost(
-          auth.name,
-          editingPost.id,
-          content.text,
-          identifierOperations,
-          lists.updateNewResources,
-          editingPost.post,
-          publishMultipleResources,
-          content.media,
-          editingPost.decryptedContent, // Pass decrypted content for encrypted posts
-          content.poll
+        const editName = auth.name;
+        const editId = editingPost.id;
+        const editedPost = editingPost.post;
+        const decryptedContent = editingPost.decryptedContent;
+        const encryptedSource = editedPost.data?.encryptedContent
+          ? editedPost.data
+          : null;
+        setOptimisticEdits((edits) =>
+          saveOptimisticEdit(
+            edits,
+            editName,
+            editId,
+            optimisticEditFromContent(editedPost.data, {
+              text: content.text,
+              richText: content.richText,
+              media: content.media,
+              poll: content.poll,
+              plainLinks: content.plainLinks,
+            }),
+            { encryptedSource }
+          )
         );
-
-        showSuccess('Post updated successfully!');
         setIsPostModalOpen(false);
         setEditingPost(null);
+
+        try {
+          const { published, display } = await updatePost(
+            editName,
+            editId,
+            content.text,
+            identifierOperations,
+            lists.updateNewResources,
+            editedPost,
+            publishMultipleResources,
+            content.media,
+            decryptedContent,
+            content.poll,
+            content.richText,
+            content.plainLinks
+          );
+          setOptimisticEdits((edits) =>
+            saveOptimisticEdit(
+              edits,
+              editName,
+              editId,
+              display,
+              published.encryptedContent ? undefined : { encryptedSource: null }
+            )
+          );
+        } catch (error) {
+          setOptimisticEdits((edits) =>
+            clearOptimisticEdit(edits, editName, editId)
+          );
+          throw error;
+        }
+
+        showSuccess('Post updated successfully!');
       } else {
         // Handle new post
         if (
@@ -675,6 +910,7 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
             text: content.text,
             hasMedia: content.media.length > 0,
             hasPoll: Boolean(content.poll),
+            plainLinks: content.plainLinks,
           })
         ) {
           if (!quotedPost) {
@@ -685,7 +921,10 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
           setIsPublishing(true);
           loadId = showLoading('Reposting...');
 
-          const original = await fetchPost(quotedPost.name, quotedPost.identifier);
+          const original = await fetchPost(
+            quotedPost.name,
+            quotedPost.identifier
+          );
           if (!original) {
             throw new Error('Could not find that post to repost');
           }
@@ -706,7 +945,11 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
           return;
         }
 
-        if (!content.text.trim() && content.media.length === 0 && !content.poll) {
+        if (
+          !content.text.trim() &&
+          content.media.length === 0 &&
+          !content.poll
+        ) {
           showError('Post must contain text, media, or a poll');
           throw new Error('Post must contain text, media, or a poll');
         }
@@ -716,6 +959,7 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
 
         const identifier = await publishPost({
           text: content.text,
+          richText: content.richText,
           media: content.media,
           identifierOperations,
           addNewResources: lists.addNewResources,
@@ -724,6 +968,7 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
           updateNewResources: lists.updateNewResources,
           groupId: content.groupId,
           poll: content.poll || undefined,
+          plainLinks: content.plainLinks,
         });
 
         setIsPostModalOpen(false);
@@ -742,55 +987,85 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
       if (loadId) {
         dismissToast(loadId);
       }
+      publishingRef.current = false;
       setIsPublishing(false);
     }
   };
 
+  const setOptimisticLikes = useSetAtom(optimisticLikesAtom);
+  const setLikeBursts = useSetAtom(likeBurstAtom);
+  const setOptimisticReposts = useSetAtom(optimisticRepostsAtom);
+  const setRemovedResources = useSetAtom(removedResourcesAtom);
+  const likeGeneration = useRef(new Map<string, number>());
+  const likeQueue = useRef(new Map<string, Promise<void>>());
   const handleLike = useCallback(
-    async (postId: string, isLiked: boolean) => {
+    (postId: string, isLiked: boolean) => {
       if (!auth?.name) {
         showError('You must be logged in to like a post');
         return;
       }
 
-      let loadId: string | undefined;
+      const userName = auth.name;
+      const wantLiked = !isLiked;
+      const generation = (likeGeneration.current.get(postId) ?? 0) + 1;
+      likeGeneration.current.set(postId, generation);
 
-      try {
-        if (isLiked) {
-          // Unlike the post
-          loadId = showLoading('Unliking post...');
-          await unlikePost(
-            postId,
-            identifierOperations,
-            auth.name,
-            lists.deleteResource
-          );
-          showSuccess('Post unliked');
-        } else {
-          // Like the post
-          loadId = showLoading('Liking post...');
-          await likePost(
-            postId,
-            identifierOperations,
-            auth.name,
-            lists.addNewResources
-          );
-          showSuccess('Post liked');
-        }
-      } catch (error) {
-        console.error('Error liking/unliking post:', error);
-        showError(
-          error instanceof Error
-            ? error.message
-            : 'Failed to like/unlike post. Please try again.'
-        );
-      } finally {
-        if (loadId) {
-          dismissToast(loadId);
-        }
-      }
+      const previous = likeQueue.current.get(postId) ?? Promise.resolve();
+      const run = previous
+        .catch(() => undefined)
+        .then(async () => {
+          try {
+            await commitLikeAfterAccept({
+              wantLiked,
+              publishLike: () =>
+                likePost(
+                  postId,
+                  identifierOperations,
+                  userName,
+                  lists.addNewResources
+                ),
+              publishUnlike: () =>
+                unlikePost(
+                  postId,
+                  identifierOperations,
+                  userName,
+                  lists.deleteResource
+                ),
+              commit: (liked) => {
+                if (likeGeneration.current.get(postId) !== generation) return;
+                setOptimisticLikes((current) =>
+                  setOptimisticLike(current, { postId, userName, liked })
+                );
+                if (liked) {
+                  setLikeBursts((current) => bumpLikeBurst(current, postId));
+                }
+              },
+            });
+          } catch (error) {
+            if (likeGeneration.current.get(postId) !== generation) return;
+            showError(
+              error instanceof Error
+                ? error.message
+                : 'Failed to like/unlike post. Please try again.'
+            );
+          }
+        });
+      likeQueue.current.set(
+        postId,
+        run.then(
+          () => undefined,
+          () => undefined
+        )
+      );
     },
-    [auth, identifierOperations, lists.deleteResource, lists.addNewResources]
+    [
+      auth?.name,
+      identifierOperations,
+      lists.addNewResources,
+      lists.deleteResource,
+      setLikeBursts,
+      setOptimisticLikes,
+    ]
   );
 
   const handleRetweet = useCallback(
@@ -825,12 +1100,22 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
 
             loadId = showLoading('Reposting...');
 
-            await publishRepost({
+            const publishedRepostId = await publishRepost({
               identifierOperations,
               addNewResources: lists.addNewResources,
               userName: auth.name,
               originalPost: post,
             });
+            const repostedId =
+              post.data?.repostMetadata?.originalPostIdentifier || postId;
+            setOptimisticReposts((current) =>
+              setOptimisticRepost(current, {
+                postId: repostedId,
+                userName: auth.name,
+                reposted: true,
+                resource: { name: auth.name, identifier: publishedRepostId },
+              })
+            );
 
             showSuccess('Reposted successfully!');
           } catch (error) {
@@ -848,7 +1133,12 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
         },
       });
     },
-    [auth?.name, identifierOperations, lists.addNewResources]
+    [
+      auth?.name,
+      identifierOperations,
+      lists.addNewResources,
+      setOptimisticReposts,
+    ]
   );
 
   const handleReply = useCallback(
@@ -866,7 +1156,8 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
     content: PostContent,
     groupId?: number
   ) => {
-    if (isPublishing) return; // Prevent duplicate submissions
+    if (publishingRef.current || isPublishing) return;
+    publishingRef.current = true;
 
     let loadId: string | undefined;
 
@@ -891,6 +1182,7 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
 
       const optimistic = createOptimisticReply({
         parentId: postId,
+        parentName: postName,
         userName: auth.name,
         text: content.text,
         media: content.media,
@@ -901,6 +1193,7 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
       try {
         const identifier = await publishReply({
           text: content.text,
+          richText: content.richText,
           media: content.media,
           identifierOperations,
           addNewResources: lists.addNewResources,
@@ -910,6 +1203,7 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
           publishMultipleResources,
           groupId, // Pass groupId for encrypted replies
           poll: content.poll || undefined,
+          plainLinks: content.plainLinks,
         });
         setOptimisticReplies((list) =>
           confirmOptimisticReply(list, optimistic.id, identifier)
@@ -935,31 +1229,90 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
       if (loadId) {
         dismissToast(loadId);
       }
+      publishingRef.current = false;
       setIsPublishing(false);
     }
   };
 
-  const handleShare = useCallback(async (postId: string, postName: string) => {
-    try {
-      if (!postId) {
-        showError('Failed to copy link. Please try again. Missing post ID.');
-        return;
+  const handleShare = useCallback(
+    async (
+      postId: string,
+      postName: string,
+      parentId?: string,
+      parentName?: string
+    ) => {
+      try {
+        if (!postId) {
+          showError('Failed to copy link. Please try again. Missing post ID.');
+          return;
+        }
+        if (!postName) {
+          showError(
+            'Failed to copy link. Please try again. Missing post name.'
+          );
+          return;
+        }
+        const postUrl = buildSharedPostLink(postName, postId, {
+          name: parentName,
+          identifier: parentId,
+        });
+        await copyToClipboard(postUrl);
+        showSuccess('Link copied to clipboard!');
+      } catch (error) {
+        console.error('Error copying to clipboard:', error);
+        showError('Failed to copy link. Please try again.');
       }
-      if (!postName) {
-        showError('Failed to copy link. Please try again. Missing post name.');
-        return;
-      }
-      const postUrl = buildPublishedPostLink(postName, postId);
-      await copyToClipboard(postUrl);
-      showSuccess('Link copied to clipboard!');
-    } catch (error) {
-      console.error('Error copying to clipboard:', error);
-      showError('Failed to copy link. Please try again.');
-    }
-  }, []);
+    },
+    []
+  );
 
   const handleEdit = useCallback(
     async (postId: string, post: PostData) => {
+      const overlay =
+        optimisticEdits[
+          optimisticEditKey(post.qortalMetadata?.name || '', postId)
+        ];
+      const encryptedSource = overlay?.encryptedSource;
+      if (
+        encryptedSource &&
+        typeof encryptedSource.encryptedContent === 'string' &&
+        encryptedSource.encryptedContent &&
+        encryptedSource.groupId
+      ) {
+        const shown = overlay.data;
+        setEditingPost({
+          id: postId,
+          post: {
+            ...post,
+            data: encryptedSource as unknown as PostData['data'],
+          },
+          decryptedContent: {
+            text: typeof shown.text === 'string' ? shown.text : '',
+            ...(typeof shown.richText === 'string'
+              ? { richText: shown.richText }
+              : {}),
+            ...(Array.isArray(shown.images) ? { images: shown.images } : {}),
+            ...(Array.isArray(shown.videos) ? { videos: shown.videos } : {}),
+            ...(Array.isArray(shown.gifs) ? { gifs: shown.gifs } : {}),
+            ...(Array.isArray(shown.attachments)
+              ? { attachments: shown.attachments }
+              : {}),
+            ...(shown.poll && typeof shown.poll === 'object'
+              ? { poll: shown.poll as PostPoll }
+              : {}),
+            ...(Array.isArray(shown.plainLinks)
+              ? {
+                  plainLinks: shown.plainLinks.filter(
+                    (link): link is string => typeof link === 'string'
+                  ),
+                }
+              : {}),
+          },
+        });
+        setIsPostModalOpen(true);
+        return;
+      }
+
       // Check if this is an encrypted group post
       if (post.data?.encryptedContent && post.data?.groupId) {
         try {
@@ -992,7 +1345,7 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
       }
       setIsPostModalOpen(true);
     },
-    [showError]
+    [optimisticEdits, showError]
   );
 
   const handleDelete = useCallback(
@@ -1010,6 +1363,29 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
         confirmText: 'Delete',
         onConfirm: async () => {
           setConfirmDialog((prev) => ({ ...prev, open: false }));
+
+          const removedName = post.qortalMetadata?.name;
+          const removedId = post.qortalMetadata?.identifier;
+          const originalRepostId =
+            post.data?.repostMetadata?.originalPostIdentifier;
+          if (removedName && removedId) {
+            setRemovedResources((current) =>
+              rememberRemoved(current, {
+                name: removedName,
+                identifier: removedId,
+              })
+            );
+          }
+          if (originalRepostId && auth?.name) {
+            const userName = auth.name;
+            setOptimisticReposts((current) =>
+              setOptimisticRepost(current, {
+                postId: originalRepostId,
+                userName,
+                reposted: false,
+              })
+            );
+          }
 
           let loadId: string | undefined;
 
@@ -1043,9 +1419,22 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
                 [auth.name]: { pin: null, fetched: true },
               }));
             }
-
-            // TODO: Refresh the feed or remove the post optimistically
           } catch (error) {
+            if (removedName && removedId) {
+              setRemovedResources((current) =>
+                forgetRemoved(current, removedName, removedId)
+              );
+            }
+            if (originalRepostId && auth?.name) {
+              const userName = auth.name;
+              setOptimisticReposts((current) =>
+                setOptimisticRepost(current, {
+                  postId: originalRepostId,
+                  userName,
+                  reposted: true,
+                })
+              );
+            }
             console.error('Error deleting post:', error);
             showError(
               error instanceof Error
@@ -1060,7 +1449,15 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
         },
       });
     },
-    [auth, identifierOperations, lists.deleteResource, pinnedByUser, setPinnedByUser]
+    [
+      auth,
+      identifierOperations,
+      lists.deleteResource,
+      pinnedByUser,
+      setOptimisticReposts,
+      setPinnedByUser,
+      setRemovedResources,
+    ]
   );
 
   const handlePin = useCallback(
@@ -1073,9 +1470,7 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
       const currentName = auth.name;
       const currentPin = pinnedByUser[currentName]?.pin ?? null;
       const isUnpinning = currentPin?.postIdentifier === postId;
-      const nextPin = isUnpinning
-        ? null
-        : { postIdentifier: postId, postName };
+      const nextPin = isUnpinning ? null : { postIdentifier: postId, postName };
 
       setPinnedByUser((prev) => ({
         ...prev,
@@ -1097,12 +1492,7 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
           );
           showSuccess('Post unpinned from your profile');
         } else {
-          await pinPost(
-            postId,
-            postName,
-            currentName,
-            identifierOperations
-          );
+          await pinPost(postId, postName, currentName, identifierOperations);
           showSuccess('Post pinned to the top of your profile');
         }
       } catch (error) {
@@ -1132,10 +1522,14 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
   );
 
   const handlePostClick = useCallback(
-    (postId: string, postName: string) => {
-      navigate(`/post/${postName}/${postId}`);
+    (postId: string, postName: string, focusReplyId?: string) => {
+      if (isFeedPage) rememberFeedScroll();
+      const hash = focusReplyId
+        ? `/reply/${encodeURIComponent(focusReplyId)}`
+        : '';
+      navigate(`/post/${postName}/${postId}${hash}`);
     },
-    [navigate]
+    [isFeedPage, navigate]
   );
 
   const handleUserClick = useCallback(
@@ -1255,180 +1649,217 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
 
   return (
     <AppContainer>
-      <MainContent>
-        <LeftSection>
-          <Sidebar
-            onNavigate={handleNavigate}
-            onTweet={handleTweet}
-            activePage={
-              isOwnProfile
-                ? 'profile'
-                : isSearchPage
-                  ? 'search'
-                  : isNotificationsPage
-                    ? 'notifications'
-                    : isBookmarksPage
-                      ? 'bookmarks'
-                      : isSettingsPage || isBlockedUsersPage
-                        ? 'settings'
-                        : isGroupsPage
-                          ? 'groups'
-                          : !isPostPage && !isUserPage
-                            ? 'home'
-                            : undefined
-            }
-          />
+      <MainContent $wideFeed={hideRightPanel} data-testid="main-content">
+        <LeftSection ref={leftPanelRef} data-testid="left-panel">
+          <PanelAnchor $edge="left" data-side-panel-content>
+            <RenderBoundary label="This menu couldn’t be shown.">
+              <Sidebar
+                onNavigate={handleNavigate}
+                onTweet={handleTweet}
+                activePage={
+                  isOwnProfile
+                    ? 'profile'
+                    : isSearchPage
+                      ? 'search'
+                      : isNotificationsPage
+                        ? 'notifications'
+                        : isBookmarksPage
+                          ? 'bookmarks'
+                          : isSettingsPage || isBlockedUsersPage
+                            ? 'settings'
+                            : isGroupsPage
+                              ? 'groups'
+                              : !isPostPage && !isUserPage
+                                ? 'home'
+                                : undefined
+                }
+              />
+            </RenderBoundary>
+          </PanelAnchor>
         </LeftSection>
 
         <CenterSection>
-          {isPostPage && params.postId && params.name ? (
-            <PostPage
-              postId={params.postId}
-              postName={params.name}
-              onBack={handleBackToHome}
-              onNewReply={handleNewReply}
-              onLike={handleLike}
-              onRetweet={handleRetweet}
-              onReply={handleReply}
-              onShare={handleShare}
-              onEdit={handleEdit}
-              onDelete={handleDelete}
-              onPin={handlePin}
-              onPostClick={handlePostClick}
-              onUserClick={handleUserClick}
-              onHashtagClick={handleHashtagClick}
-              onFollow={handleFollow}
-              onUnfollow={handleUnfollow}
-              userAvatar={userAvatar}
-              userName={userName}
-              isPublishing={isPublishing}
-              isPinned={pinnedPostIds.has(params.postId)}
-            />
-          ) : isSearchPage ? (
-            <SearchPage
-              onBack={handleBackToHome}
-              onUserClick={handleUserClick}
-              onPostClick={handlePostClick}
-              onLike={handleLike}
-              onRetweet={handleRetweet}
-              onReply={handleReply}
-              onShare={handleShare}
-              onEdit={handleEdit}
-              onDelete={handleDelete}
-              onPin={handlePin}
-              pinnedPostIds={pinnedPostIds}
-              onFollow={handleFollow}
-              onUnfollow={handleUnfollow}
-            />
-          ) : isNotificationsPage ? (
-            <NotificationsPage
-              onBack={handleBackToHome}
-              onUserClick={handleUserClick}
-              onPostClick={handlePostClick}
-            />
-          ) : isBookmarksPage ? (
-            <BookmarksPage
-              onBack={handleBackToHome}
-              onLike={handleLike}
-              onRetweet={handleRetweet}
-              onReply={handleReply}
-              onShare={handleShare}
-              onEdit={handleEdit}
-              onDelete={handleDelete}
-              onPin={handlePin}
-              onPostClick={handlePostClick}
-              onUserClick={handleUserClick}
-              onHashtagClick={handleHashtagClick}
-              onFollow={handleFollow}
-              onUnfollow={handleUnfollow}
-            />
-          ) : isSettingsPage ? (
-            <SettingsPage
-              onBack={handleBackToHome}
-              onBlockedUsers={() => navigate('/blocked')}
-            />
-          ) : isBlockedUsersPage ? (
-            <BlockedUsersPage
-              onBack={() => navigate('/settings')}
-              onUserClick={handleUserClick}
-            />
-          ) : isGroupsPage ? (
-            <GroupsPage
-              onLike={handleLike}
-              onRetweet={handleRetweet}
-              onReply={handleReply}
-              onShare={handleShare}
-              onEdit={handleEdit}
-              onDelete={handleDelete}
-              onPin={handlePin}
-              onPostClick={handlePostClick}
-              onUserClick={handleUserClick}
-              onHashtagClick={handleHashtagClick}
-              onFollow={handleFollow}
-              onUnfollow={handleUnfollow}
-            />
-          ) : isUserPage && params.userName ? (
-            <UserFeed
-              userName={params.userName}
-              onBack={handleBackToHome}
-              onLike={handleLike}
-              onRetweet={handleRetweet}
-              onReply={handleReply}
-              onShare={handleShare}
-              onEdit={handleEdit}
-              onDelete={handleDelete}
-              onPin={handlePin}
-              onPostClick={handlePostClick}
-              onUserClick={handleUserClick}
-              onHashtagClick={handleHashtagClick}
-              pinnedPostIds={pinnedPostIds}
-              onFollow={handleFollow}
-              onUnfollow={handleUnfollow}
-            />
-          ) : (
-            <Feed
-              onNewPost={handleNewPost}
-              onLike={handleLike}
-              onRetweet={handleRetweet}
-              onReply={handleReply}
-              onShare={handleShare}
-              onEdit={handleEdit}
-              onDelete={handleDelete}
-              onPin={handlePin}
-              onPostClick={handlePostClick}
-              onUserClick={handleUserClick}
-              onHashtagClick={handleHashtagClick}
-              onFollow={handleFollow}
-              onUnfollow={handleUnfollow}
-              userAvatar={userAvatar}
-              userName={userName}
-              isPublishing={isPublishing}
-              pinnedPostIds={pinnedPostIds}
-              onInputFocusChange={handleInputFocusChange}
-            />
+          {/* Keep the loaded feed mounted. Leaving it unmounts the list and a refetch can drop the newest posts. */}
+          <div hidden={!isFeedPage}>
+            <RenderBoundary label="This page couldn’t be shown.">
+              <Feed
+                active={isFeedPage}
+                onNewPost={handleNewPost}
+                onLike={handleLike}
+                onRetweet={handleRetweet}
+                onReply={handleReply}
+                onShare={handleShare}
+                onEdit={handleEdit}
+                onDelete={handleDelete}
+                onPin={handlePin}
+                onPostClick={handlePostClick}
+                onUserClick={handleUserClick}
+                onHashtagClick={handleHashtagClick}
+                onFollow={handleFollow}
+                onUnfollow={handleUnfollow}
+                userAvatar={userAvatar}
+                userName={userName}
+                isPublishing={isPublishing}
+                pinnedPostIds={pinnedPostIds}
+                onInputFocusChange={handleInputFocusChange}
+              />
+            </RenderBoundary>
+          </div>
+          {isFeedPage ? null : (
+            <RenderBoundary
+              key={location.pathname}
+              label="This page couldn’t be shown."
+            >
+              {isPostPage && params.postId && params.name ? (
+                <PostPage
+                  postId={params.postId}
+                  postName={params.name}
+                  focusReplyId={params.replyId}
+                  onBack={handleBackToHome}
+                  onNewReply={handleNewReply}
+                  onLike={handleLike}
+                  onRetweet={handleRetweet}
+                  onReply={handleReply}
+                  onShare={handleShare}
+                  onEdit={handleEdit}
+                  onDelete={handleDelete}
+                  onPin={handlePin}
+                  onPostClick={handlePostClick}
+                  onUserClick={handleUserClick}
+                  onHashtagClick={handleHashtagClick}
+                  onFollow={handleFollow}
+                  onUnfollow={handleUnfollow}
+                  userAvatar={userAvatar}
+                  userName={userName}
+                  isPublishing={isPublishing}
+                  isPinned={pinnedPostIds.has(params.postId)}
+                />
+              ) : isSearchPage ? (
+                <SearchPage
+                  onBack={handleBackToHome}
+                  onUserClick={handleUserClick}
+                  onPostClick={handlePostClick}
+                  onLike={handleLike}
+                  onRetweet={handleRetweet}
+                  onReply={handleReply}
+                  onShare={handleShare}
+                  onEdit={handleEdit}
+                  onDelete={handleDelete}
+                  onPin={handlePin}
+                  pinnedPostIds={pinnedPostIds}
+                  onFollow={handleFollow}
+                  onUnfollow={handleUnfollow}
+                />
+              ) : isNotificationsPage ? (
+                <NotificationsPage
+                  onBack={handleBackToHome}
+                  onUserClick={handleUserClick}
+                  onPostClick={handlePostClick}
+                />
+              ) : isBookmarksPage ? (
+                <BookmarksPage
+                  onBack={handleBackToHome}
+                  onLike={handleLike}
+                  onRetweet={handleRetweet}
+                  onReply={handleReply}
+                  onShare={handleShare}
+                  onEdit={handleEdit}
+                  onDelete={handleDelete}
+                  onPin={handlePin}
+                  onPostClick={handlePostClick}
+                  onUserClick={handleUserClick}
+                  onHashtagClick={handleHashtagClick}
+                  onFollow={handleFollow}
+                  onUnfollow={handleUnfollow}
+                />
+              ) : isSettingsPage ? (
+                <SettingsPage
+                  onBack={handleBackToHome}
+                  onBlockedUsers={() => navigate('/blocked')}
+                />
+              ) : isBlockedUsersPage ? (
+                <BlockedUsersPage
+                  onBack={() => navigate('/settings')}
+                  onUserClick={handleUserClick}
+                />
+              ) : isGroupsPage ? (
+                <GroupsPage
+                  onLike={handleLike}
+                  onRetweet={handleRetweet}
+                  onReply={handleReply}
+                  onShare={handleShare}
+                  onEdit={handleEdit}
+                  onDelete={handleDelete}
+                  onPin={handlePin}
+                  onPostClick={handlePostClick}
+                  onUserClick={handleUserClick}
+                  onHashtagClick={handleHashtagClick}
+                  onFollow={handleFollow}
+                  onUnfollow={handleUnfollow}
+                />
+              ) : isUserPage && params.userName ? (
+                <UserFeed
+                  userName={params.userName}
+                  onBack={handleBackToHome}
+                  onLike={handleLike}
+                  onRetweet={handleRetweet}
+                  onReply={handleReply}
+                  onShare={handleShare}
+                  onEdit={handleEdit}
+                  onDelete={handleDelete}
+                  onPin={handlePin}
+                  onPostClick={handlePostClick}
+                  onUserClick={handleUserClick}
+                  onHashtagClick={handleHashtagClick}
+                  pinnedPostIds={pinnedPostIds}
+                  onFollow={handleFollow}
+                  onUnfollow={handleUnfollow}
+                />
+              ) : null}
+            </RenderBoundary>
           )}
         </CenterSection>
 
-        <RightSection>
-          <RightSidebar
-            onTrendClick={handleTrendClick}
-            onNavigate={handleNavigate}
-            onUserClick={handleUserClick}
-            onPostClick={handlePostClick}
-            activePage={
-              isNotificationsPage
-                ? 'notifications'
-                : isOwnProfile
-                  ? 'profile'
-                  : isSearchPage
-                    ? 'search'
-                    : undefined
-            }
-          />
-        </RightSection>
+        {hideRightPanel ? null : (
+          <RightSection ref={rightPanelRef} data-testid="right-panel">
+            <PanelAnchor
+              $edge="right"
+              data-side-panel-content
+              style={
+                pinnedVideoHeight > 0 ? { top: pinnedVideoHeight } : undefined
+              }
+            >
+              <RenderBoundary label="This panel couldn’t be shown.">
+                <RightSidebar
+                  onTrendClick={handleTrendClick}
+                  onNavigate={handleNavigate}
+                  onUserClick={handleUserClick}
+                  onPostClick={handlePostClick}
+                  activePage={
+                    isNotificationsPage
+                      ? 'notifications'
+                      : isOwnProfile
+                        ? 'profile'
+                        : isSearchPage
+                          ? 'search'
+                          : undefined
+                  }
+                />
+              </RenderBoundary>
+            </PanelAnchor>
+            {parkedVideos.length > 0 ? (
+              <div ref={pinnedVideosRef}>
+                <PinnedVideos>
+                  <BackgroundVideoStack />
+                </PinnedVideos>
+              </div>
+            ) : null}
+          </RightSection>
+        )}
       </MainContent>
 
       {isPostModalOpen && (
+        <RenderBoundary quiet>
           <NewPostModal
             open={isPostModalOpen}
             onClose={() => {
@@ -1449,13 +1880,34 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
                     {
                       name: editingPost.post.qortalMetadata.name,
                       identifier: editingPost.id,
+                      plainLinks:
+                        editingPost.decryptedContent?.plainLinks ||
+                        editingPost.post.data.plainLinks,
                     }
                   )
                 : undefined
             }
+            initialRichText={
+              editingPost
+                ? stripQuitterCompatRichText(
+                    editingPost.decryptedContent?.richText ||
+                      editingPost.post.data.richText,
+                    {
+                      name: editingPost.post.qortalMetadata.name,
+                      identifier: editingPost.id,
+                      plainLinks:
+                        editingPost.decryptedContent?.plainLinks ||
+                        editingPost.post.data.plainLinks,
+                    }
+                  )
+                : undefined
+            }
+            initialPlainLinks={
+              editingPost?.decryptedContent?.plainLinks ||
+              editingPost?.post.data.plainLinks
+            }
             initialPoll={
-              editingPost?.decryptedContent?.poll ||
-              editingPost?.post.data.poll
+              editingPost?.decryptedContent?.poll || editingPost?.post.data.poll
             }
             initialMedia={
               editingPost
@@ -1493,6 +1945,13 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
                       editingPost.post.data.gifs ||
                       []
                     ).map((gif) => createLibraryGifAttachment(gif)),
+                    ...(
+                      editingPost.decryptedContent?.attachments ||
+                      editingPost.post.data.attachments ||
+                      []
+                    ).map((attachment) =>
+                      createLinkedAttachmentMedia(attachment)
+                    ),
                   ]
                 : []
             }
@@ -1502,6 +1961,7 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
             editingPostGroupId={editingPost?.post.data.groupId}
             replyingToGroupId={replyingToPost?.groupId}
           />
+        </RenderBoundary>
       )}
 
       <ConfirmDialog
@@ -1514,50 +1974,70 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
       />
 
       {/* Scroll to top button */}
-      <Zoom in={showScrollTop}>
-        <ScrollToTopButton
-          size="medium"
-          onClick={handleScrollToTop}
-          aria-label="scroll to top"
-          visible={mobileNavVisible}
-        >
-          <KeyboardArrowUpIcon />
-        </ScrollToTopButton>
-      </Zoom>
+      <RenderBoundary quiet>
+        {phoneLayout ? (
+          <ScrollToTopButton
+            size="medium"
+            onClick={handleScrollToTop}
+            aria-label="scroll to top"
+            visible={showScrollTop && mobileNavVisible}
+          >
+            <KeyboardArrowUpIcon />
+          </ScrollToTopButton>
+        ) : (
+          <Zoom in={showScrollTop}>
+            <ScrollToTopButton
+              size="medium"
+              onClick={handleScrollToTop}
+              aria-label="scroll to top"
+            >
+              <KeyboardArrowUpIcon />
+            </ScrollToTopButton>
+          </Zoom>
+        )}
+      </RenderBoundary>
 
       {/* Mobile Navigation - hide only when on feed page with input focused */}
       {!(isFeedPage && isInputFocused) && (
-        <MobileNavigation
-          activePage={
-            isOwnProfile
-              ? 'profile'
-              : isSearchPage
-                ? 'search'
-                : isNotificationsPage
-                  ? 'notifications'
-                  : isBookmarksPage
-                    ? 'bookmarks'
-                    : isSettingsPage || isBlockedUsersPage
-                      ? 'settings'
-                      : isGroupsPage
-                        ? 'groups'
-                        : !isPostPage && !isUserPage
-                          ? 'home'
-                          : undefined
-          }
-          onNavigate={handleNavigate}
-          onTweet={handleTweet}
-          visible={mobileNavVisible}
-          showFloatingButton={isFeedPage && !isInputFocused}
-        />
+        <RenderBoundary quiet>
+          <MobileNavigation
+            activePage={
+              isOwnProfile
+                ? 'profile'
+                : isSearchPage
+                  ? 'search'
+                  : isNotificationsPage
+                    ? 'notifications'
+                    : isBookmarksPage
+                      ? 'bookmarks'
+                      : isSettingsPage || isBlockedUsersPage
+                        ? 'settings'
+                        : isGroupsPage
+                          ? 'groups'
+                          : !isPostPage && !isUserPage
+                            ? 'home'
+                            : undefined
+            }
+            onNavigate={handleNavigate}
+            onTweet={handleTweet}
+            visible={mobileNavVisible}
+            showFloatingButton={isFeedPage && !isInputFocused}
+            showBackButton={!isFeedPage}
+            onBack={handleBackToHome}
+          />
+        </RenderBoundary>
       )}
 
+      <BackgroundVideoHost chromeVisible={mobileNavVisible} />
+
       {/* Notification Snackbar */}
-      <NotificationSnackbar
-        onNotificationClick={() => {
-          navigate('/notifications');
-        }}
-      />
+      <RenderBoundary quiet>
+        <NotificationSnackbar
+          onNotificationClick={() => {
+            navigate('/notifications');
+          }}
+        />
+      </RenderBoundary>
     </AppContainer>
   );
 }

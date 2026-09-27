@@ -22,7 +22,7 @@ const PageContainer = styled('div')(({ theme }) => ({
   width: '100%',
   maxWidth: '600px',
   margin: '0 auto',
-  minHeight: '100vh',
+  minHeight: 'var(--torq-app-height)',
   position: 'relative',
   // Expand when right sidebar is hidden
   '@media (max-width: 1300px)': {

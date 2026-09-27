@@ -1,82 +1,94 @@
 import { createBrowserRouter, RouterProvider } from 'react-router-dom';
 import { AppWrapper } from '../AppWrapper';
 import App from '../App';
+import { RouteErrorPage } from './RouteErrorPage';
 import { resolveQdnBase } from '../utils/hubLocation';
-
-const baseUrl = resolveQdnBase();
 
 const appRoute = { element: <App /> };
 
-export function Routes() {
-  const router = createBrowserRouter(
-    [
-      {
-        path: '/',
-        element: <AppWrapper />,
-        children: [
-          {
-            index: true,
-            ...appRoute,
-          },
-          {
-            path: 'post/:name/:postId',
-            ...appRoute,
-          },
-          {
-            path: 'user/:userName',
-            ...appRoute,
-          },
-          {
-            path: 'user/:userName/replies',
-            ...appRoute,
-          },
-          {
-            path: 'user/:userName/followers',
-            ...appRoute,
-          },
-          {
-            path: 'user/:userName/following',
-            ...appRoute,
-          },
-          {
-            path: 'user/:userName/group-posts',
-            ...appRoute,
-          },
-          {
-            path: 'search/users',
-            ...appRoute,
-          },
-          {
-            path: 'search/hashtags',
-            ...appRoute,
-          },
-          {
-            path: 'notifications',
-            ...appRoute,
-          },
-          {
-            path: 'bookmarks',
-            ...appRoute,
-          },
-          {
-            path: 'settings',
-            ...appRoute,
-          },
-          {
-            path: 'blocked',
-            ...appRoute,
-          },
-          {
-            path: 'groups',
-            ...appRoute,
-          },
-        ],
-      },
-    ],
+const router = createBrowserRouter(
+  [
     {
-      basename: baseUrl,
-    }
-  );
+      path: '/',
+      element: <AppWrapper />,
+      errorElement: <RouteErrorPage />,
+      children: [
+        {
+          index: true,
+          ...appRoute,
+        },
+        {
+          path: 'post/:name/:postId',
+          ...appRoute,
+        },
+        {
+          path: 'post/:name/:postId/reply/:replyId',
+          ...appRoute,
+        },
+        {
+          path: 'user/:userName',
+          ...appRoute,
+        },
+        {
+          path: 'user/:userName/replies',
+          ...appRoute,
+        },
+        {
+          path: 'user/:userName/likes',
+          ...appRoute,
+        },
+        {
+          path: 'user/:userName/followers',
+          ...appRoute,
+        },
+        {
+          path: 'user/:userName/following',
+          ...appRoute,
+        },
+        {
+          path: 'user/:userName/group-posts',
+          ...appRoute,
+        },
+        {
+          path: 'search/creators',
+          ...appRoute,
+        },
+        {
+          path: 'search/users',
+          ...appRoute,
+        },
+        {
+          path: 'search/hashtags',
+          ...appRoute,
+        },
+        {
+          path: 'notifications',
+          ...appRoute,
+        },
+        {
+          path: 'bookmarks',
+          ...appRoute,
+        },
+        {
+          path: 'settings',
+          ...appRoute,
+        },
+        {
+          path: 'blocked',
+          ...appRoute,
+        },
+        {
+          path: 'groups',
+          ...appRoute,
+        },
+      ],
+    },
+  ],
+  {
+    basename: resolveQdnBase(),
+  }
+);
 
+export function Routes() {
   return <RouterProvider router={router} />;
 }

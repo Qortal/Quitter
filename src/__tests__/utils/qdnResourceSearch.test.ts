@@ -3,6 +3,7 @@ import {
   QDN_SEARCH_PAGE,
   cachedHashString,
   invalidateQdnSearchesForIdentifier,
+  replyFetchConcurrency,
   resetQdnResourceCaches,
   searchQdnResources,
 } from '../../utils/qdnResourceSearch';
@@ -56,15 +57,72 @@ describe('qdnResourceSearch', () => {
     expect(fetchResourcesResultsOnly).toHaveBeenCalledTimes(1);
   });
 
-  it('turns limit 0 into a Core page size', async () => {
+  it('does not reuse an in-flight search when a refresh asks for fresh results', async () => {
+    const pending: Array<(value: unknown[]) => void> = [];
+    const fetchResourcesResultsOnly = vi.fn(
+      () =>
+        new Promise<unknown[]>((resolve) => {
+          pending.push(resolve);
+        })
+    );
+    const lists = { fetchResourcesResultsOnly };
+    const params = { service: 'DOCUMENT', identifier: 'reply-live' };
+
+    const first = searchQdnResources(lists, params);
+    const fresh = searchQdnResources(lists, params, { fresh: true });
+
+    expect(fetchResourcesResultsOnly).toHaveBeenCalledTimes(2);
+    pending[0]([{ name: 'stale' }]);
+    pending[1]([{ name: 'fresh' }]);
+
+    await expect(first).resolves.toEqual([{ name: 'stale' }]);
+    await expect(fresh).resolves.toEqual([{ name: 'fresh' }]);
+  });
+
+  it('searches again when a refresh asks for fresh results', async () => {
+    const fetchResourcesResultsOnly = vi.fn(async () => [{ name: 'carol' }]);
+    const lists = { fetchResourcesResultsOnly };
+    const params = { service: 'DOCUMENT', identifier: 'follow-1' };
+
+    await searchQdnResources(lists, params);
+    await searchQdnResources(lists, params, { fresh: true });
+
+    expect(fetchResourcesResultsOnly).toHaveBeenCalledTimes(2);
+  });
+
+  it('passes limit 0 through so one search can return the full set', async () => {
     const fetchResourcesResultsOnly = vi.fn(async () => []);
     await searchQdnResources(
       { fetchResourcesResultsOnly },
       { service: 'DOCUMENT', identifier: 'like-3', limit: 0 }
     );
     expect(fetchResourcesResultsOnly).toHaveBeenCalledWith(
-      expect.objectContaining({ limit: QDN_SEARCH_PAGE })
+      expect.objectContaining({ limit: 0 })
     );
+  });
+
+  it('keeps only a few Core searches in flight', async () => {
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const fetchResourcesResultsOnly = vi.fn(() => {
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      return Promise.resolve([]).finally(() => {
+        inFlight -= 1;
+      });
+    });
+
+    await Promise.all(
+      [0, 1, 2, 3, 4, 5, 6, 7].map((index) =>
+        searchQdnResources(
+          { fetchResourcesResultsOnly },
+          { service: 'DOCUMENT', identifier: `burst-${index}` }
+        )
+      )
+    );
+
+    expect(fetchResourcesResultsOnly).toHaveBeenCalledTimes(8);
+    expect(maxInFlight).toBe(replyFetchConcurrency());
   });
 
   it('caches identifier hashes used on every visible post', async () => {

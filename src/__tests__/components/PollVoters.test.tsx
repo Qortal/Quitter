@@ -17,6 +17,10 @@ vi.mock('@mui/material', async () => {
 });
 
 import { PollVoters } from '../../components/PollVoters';
+import {
+  resetPostNavigationSuppress,
+  shouldIgnorePostNavigation,
+} from '../../utils/textSelection';
 
 const voters = [
   { userName: 'alice', optionId: 'opt_1', timestamp: Date.now() - 1000 },
@@ -81,6 +85,29 @@ describe('PollVoters', () => {
     fireEvent.click(screen.getByRole('button', { name: /@alice/i }));
     expect(onUserClick).toHaveBeenCalledWith('alice');
     expect(panel).toBeTruthy();
+  });
+
+  it('opens who voted from the percent on a phone', async () => {
+    useMediaQuery.mockReturnValue(false);
+    render(
+      <ThemeProvider theme={createTheme()}>
+        <PollVoters optionText="Sunrise" percent={33} voters={voters} />
+      </ThemeProvider>
+    );
+    await userEvent.click(screen.getByText('33%'));
+    expect(await screen.findByTestId('poll-voters-panel')).toBeInTheDocument();
+  });
+
+  it('closes the phone panel and ignores the following post tap', () => {
+    resetPostNavigationSuppress();
+    renderVoters(false);
+    fireEvent.click(screen.getByTestId('poll-voters'));
+    fireEvent.pointerDown(screen.getByTestId('poll-voters-backdrop'));
+    expect(screen.queryByTestId('poll-voters-panel')).not.toBeInTheDocument();
+    expect(
+      shouldIgnorePostNavigation({ detail: 1, clientX: 0, clientY: 0 })
+    ).toBe(true);
+    resetPostNavigationSuppress();
   });
 
   it('opens a mobile-adjusted panel on tap when hover is unavailable', async () => {

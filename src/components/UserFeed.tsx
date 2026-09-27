@@ -12,7 +12,7 @@ import PersonAddIcon from '@mui/icons-material/PersonAdd';
 import PersonRemoveIcon from '@mui/icons-material/PersonRemove';
 import BlockIcon from '@mui/icons-material/Block';
 import LockOpenIcon from '@mui/icons-material/LockOpen';
-import { useCallback, useMemo, useState, useEffect } from 'react';
+import { useCallback, useMemo, useState, useEffect, useLayoutEffect } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import {
   QortalMetadata,
@@ -26,7 +26,6 @@ import { PostWrapper } from './PostWrapper';
 import { QortalDisplayName } from './QortalDisplayName';
 import { HiddenUserNotice } from './HiddenUserNotice';
 import {
-  DISABLE_SUBSCRIPTIONS,
   ENTITY_POST,
   ENTITY_ROOT,
   ENTITY_REPLY,
@@ -35,7 +34,9 @@ import {
 } from '../constants/qdn';
 import { useIsFollowing } from '../hooks/useIsFollowing';
 import { useFollowerCount } from '../hooks/useFollowerCount';
+import { useProfileSubscriptions } from '../hooks/useProfileSubscriptions';
 import { LoaderState, LoaderItem } from './LoaderState';
+import { HiddenPostRow } from './HiddenPostRow';
 import { FollowersList } from './FollowersList';
 import { UserFollowingList } from './UserFollowingList';
 import { useFollowingList } from '../hooks/useFollowingList';
@@ -48,18 +49,37 @@ import { useBlockedNames } from '../hooks/useBlockedNames';
 import { useAtom, useAtomValue } from 'jotai';
 import { userNamesAtom } from '../state/global/userNames';
 import { isPublicNodeAtom } from '../state/global/system';
-import { hiddenUsersAtom } from '../state/global/settings';
+import {
+  hiddenUsersAtom,
+  subscriptionsEnabledAtom,
+} from '../state/global/settings';
+import { ProfileSubscribeButtons } from './ProfileSubscribeButtons';
 import { isHiddenUser, removeHiddenUser } from '../utils/contentFilters';
+import {
+  concealHiddenPublisher,
+  revealHiddenPublisher,
+} from '../utils/hiddenFeed';
 import { usePinnedPost } from '../hooks/usePinnedPost';
 import { BioText } from './BioText';
 import { ProfileAvatarButton } from './ProfileAvatarButton';
+import { ProfileLikes } from './ProfileLikes';
 import { qortalAvatarUrl } from '../utils/mentionSearch';
+import { useLoadedAvatar } from '../utils/loadedAvatar';
+
+function profileTabLabel(activeTab: string): string {
+  if (activeTab === 'replies') return 'Replies';
+  if (activeTab === 'likes') return 'Likes';
+  if (activeTab === 'followers') return 'Followers';
+  if (activeTab === 'following') return 'Following';
+  if (activeTab === 'group-posts') return 'Sub Posts';
+  return 'Posts';
+}
 
 const PageContainer = styled('div')(({ theme }) => ({
   width: '100%',
-  maxWidth: '650px',
+  maxWidth: 'var(--torq-center-max, 650px)',
   margin: '0 auto',
-  minHeight: '100vh',
+  minHeight: 'var(--torq-app-height)',
   position: 'relative',
   // Expand when right sidebar is hidden
   '@media (max-width: 1300px)': {
@@ -105,16 +125,78 @@ const BackButton = styled(IconButton)(({ theme }) => ({
 
 const UserInfo = styled('div')(({ theme }) => ({
   display: 'flex',
-  alignItems: 'flex-start',
-  gap: theme.spacing(2),
+  flexDirection: 'column',
+  alignItems: 'stretch',
+  gap: theme.spacing(1.5),
   padding: theme.spacing(3),
   borderBottom: `1px solid ${theme.palette.divider}`,
-  // Mobile adjustments
+  position: 'relative',
   [theme.breakpoints.down('sm')]: {
     padding: theme.spacing(2),
     gap: theme.spacing(1.5),
+  },
+}));
+
+const ProfileTop = styled('div')(({ theme }) => ({
+  display: 'flex',
+  alignItems: 'flex-start',
+  gap: theme.spacing(2),
+  width: '100%',
+  [theme.breakpoints.down('sm')]: {
     flexDirection: 'column',
     alignItems: 'stretch',
+  },
+}));
+
+const ProfileMain = styled('div')(({ theme }) => ({
+  display: 'flex',
+  flexDirection: 'column',
+  gap: theme.spacing(1.5),
+  flex: 1,
+  minWidth: 0,
+}));
+
+const OwnActions = styled('div')(({ theme }) => ({
+  display: 'flex',
+  flexDirection: 'column',
+  alignItems: 'flex-end',
+  justifyContent: 'space-between',
+  alignSelf: 'stretch',
+  flexShrink: 0,
+  gap: theme.spacing(1),
+  [theme.breakpoints.down('sm')]: {
+    flexDirection: 'row',
+    flexWrap: 'nowrap',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    alignSelf: 'auto',
+    width: '100%',
+    '& [data-testid="profile-subscribe-control"]': {
+      position: 'absolute',
+      top: theme.spacing(2),
+      right: theme.spacing(2),
+      width: 'auto',
+      maxWidth: '46%',
+    },
+    '& [data-testid="profile-subscribe-control"] .MuiButton-root': {
+      flex: '0 0 auto',
+      width: 'auto',
+      minWidth: 0,
+      padding: '4px 10px',
+      fontSize: '0.75rem',
+    },
+  },
+}));
+
+const ProfileBio = styled('div')(({ theme }) => ({
+  width: '100%',
+  fontSize: '0.875rem',
+  lineHeight: 1.5,
+  whiteSpace: 'pre-wrap',
+  overflowWrap: 'break-word',
+  wordBreak: 'normal',
+  [theme.breakpoints.down('sm')]: {
+    fontSize: '0.875rem',
   },
 }));
 
@@ -136,11 +218,26 @@ const ButtonContainer = styled('div')(({ theme }) => ({
   alignItems: 'flex-end',
   // Mobile adjustments
   [theme.breakpoints.down('sm')]: {
-    flexDirection: 'row',
+    flexDirection: 'column',
+    alignItems: 'stretch',
     width: '100%',
-    justifyContent: 'stretch',
     '& > button': {
-      flex: 1,
+      width: '100%',
+    },
+  },
+}));
+
+const FollowRow = styled('div')(({ theme }) => ({
+  display: 'flex',
+  flexDirection: 'row',
+  alignItems: 'center',
+  gap: theme.spacing(1),
+  [theme.breakpoints.down('sm')]: {
+    flexDirection: 'column',
+    alignItems: 'stretch',
+    width: '100%',
+    '& > button, & > [data-testid="profile-subscribe-control"]': {
+      width: '100%',
     },
   },
 }));
@@ -206,16 +303,17 @@ const TabsContainer = styled('div')(({ theme }) => ({
   backdropFilter: 'blur(20px) saturate(180%)',
   WebkitBackdropFilter: 'blur(20px) saturate(180%)',
   zIndex: 9,
-  // Mobile adjustments - make scrollable
+  flexWrap: 'nowrap',
+  overflowX: 'auto',
+  overflowY: 'hidden',
+  overscrollBehaviorX: 'contain',
+  scrollbarWidth: 'none',
+  WebkitOverflowScrolling: 'touch',
+  '&::-webkit-scrollbar': {
+    display: 'none',
+  },
   [theme.breakpoints.down('sm')]: {
     top: 57,
-    overflowX: 'auto',
-    overflowY: 'hidden',
-    scrollbarWidth: 'none', // Firefox
-    '&::-webkit-scrollbar': {
-      display: 'none', // Chrome, Safari, Edge
-    },
-    '-ms-overflow-style': 'none', // IE and Edge
   },
 }));
 
@@ -250,11 +348,10 @@ const Tab = styled('button')<{ active?: boolean }>(({ theme, active }) => ({
     borderRadius: '4px 4px 0 0',
     transition: 'all 0.2s ease',
   },
-  // Mobile adjustments
-  [theme.breakpoints.down('sm')]: {
+  '@media (max-width: 1000px)': {
     flex: '0 0 auto',
     minWidth: 'fit-content',
-    padding: theme.spacing(1.5, 2),
+    padding: theme.spacing(1.5, 1.5),
     fontSize: '14px',
   },
 }));
@@ -376,6 +473,7 @@ export function UserFeed({
   const userNames = useAtomValue(userNamesAtom);
   const isPublicNode = useAtomValue(isPublicNodeAtom);
   const [hiddenUsers, setHiddenUsers] = useAtom(hiddenUsersAtom);
+  const subscriptionsEnabled = useAtomValue(subscriptionsEnabledAtom);
   const [viewHiddenFeed, setViewHiddenFeed] = useState(false);
   const isBlocked = blockedNames.has(userName);
   const isHidden = isHiddenUser(userName, hiddenUsers);
@@ -388,6 +486,7 @@ export function UserFeed({
   // Only fetch profile and other data if user is not blocked
   const { isFollowing, isLoading: isFollowLoading } = useIsFollowing(userName);
   const followerCount = useFollowerCount(userName);
+  const profileAvatar = useLoadedAvatar(userName);
   const { followingCount } = useFollowingList(userName);
 
   // Fetch user profile for bio (only if not blocked)
@@ -395,10 +494,23 @@ export function UserFeed({
     setViewHiddenFeed(false);
   }, [userName]);
 
+  useLayoutEffect(() => {
+    if (!showHiddenFeedThisVisit) {
+      concealHiddenPublisher(userName);
+      return;
+    }
+    revealHiddenPublisher(userName);
+    return () => concealHiddenPublisher(userName);
+  }, [showHiddenFeedThisVisit, userName]);
+
   const { profile, refetch: refetchProfile } = useFetchProfile(
     isBlocked || showHiddenNotice ? undefined : userName,
     { fetchOnMount: !isBlocked && !showHiddenNotice }
   );
+  const { subscriptions: profileSubscriptions, subscriberCount } =
+    useProfileSubscriptions(userName, profile?.groups);
+  const showSubPosts =
+    subscriptionsEnabled && profileSubscriptions.length > 0;
   const { pin: pinnedRef, post: pinnedPost, isLoading: isLoadingPinned } =
     usePinnedPost(isBlocked || showHiddenNotice ? undefined : userName);
   const pinnedPostId = pinnedRef?.postIdentifier;
@@ -443,7 +555,8 @@ export function UserFeed({
   // Determine active tab from route
   const getActiveTab = () => {
     if (location.pathname.endsWith('/replies')) return 'replies';
-    if (!DISABLE_SUBSCRIPTIONS && location.pathname.endsWith('/group-posts')) {
+    if (location.pathname.endsWith('/likes')) return 'likes';
+    if (showSubPosts && location.pathname.endsWith('/group-posts')) {
       return 'group-posts';
     }
     if (location.pathname.endsWith('/followers')) return 'followers';
@@ -479,7 +592,7 @@ export function UserFeed({
   useEffect(() => {
     const buildGroupPostsPrefix = async () => {
       try {
-        if (DISABLE_SUBSCRIPTIONS || !identifierOperations) return;
+        if (!subscriptionsEnabled || !identifierOperations) return;
 
         const prefix = await identifierOperations.buildSearchPrefix(
           null,
@@ -496,10 +609,10 @@ export function UserFeed({
     };
 
     buildGroupPostsPrefix();
-  }, [identifierOperations]);
+  }, [identifierOperations, subscriptionsEnabled]);
 
-  const loaderItem = useCallback(() => {
-    return <LoaderItem />;
+  const loaderItem = useCallback((status?: string) => {
+    return <LoaderItem status={status} />;
   }, []);
 
   const loaderList = useCallback(
@@ -567,7 +680,7 @@ export function UserFeed({
   const renderPost = useCallback(
     (item: { qortalMetadata: QortalMetadata; data: any }, _index: number) => {
       if (pinnedPostId && item.qortalMetadata.identifier === pinnedPostId) {
-        return null;
+        return <HiddenPostRow />;
       }
 
       return (
@@ -732,7 +845,7 @@ export function UserFeed({
             <QortalDisplayName name={userName} />
           </Typography>
           <Typography variant="caption" color="text.secondary">
-            {activeTab === 'posts' ? 'Posts' : 'Replies'}
+            {profileTabLabel(activeTab)}
           </Typography>
         </div>
       </PageHeader>
@@ -756,145 +869,195 @@ export function UserFeed({
       ) : null}
 
       <UserInfo>
-        <UserInfoContent>
-          <ProfileAvatarButton name={userName}>
-            <UserAvatar
-              src={qortalAvatarUrl(userName)}
-              alt={`${userName} avatar`}
+        <ProfileTop sx={isOwnProfile ? { alignItems: 'stretch' } : undefined}>
+          <ProfileMain>
+            <UserInfoContent
+              sx={isOwnProfile ? { pr: { xs: '7.5rem', sm: 0 } } : undefined}
             >
-              {userName[0]}
-            </UserAvatar>
-          </ProfileAvatarButton>
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <Typography 
-              variant="h5" 
-              fontWeight={700}
-              sx={{ 
-                fontSize: { xs: '1.25rem', sm: '1.5rem' }
-              }}
-            >
-              <QortalDisplayName name={userName} />
-            </Typography>
-            <Typography 
-              variant="body2" 
-              color="text.secondary"
-              sx={{ 
-                fontSize: { xs: '0.875rem', sm: '0.875rem' }
-              }}
-            >
-              <QortalDisplayName name={userName} prefix="@" />
-            </Typography>
-            <Typography
-              variant="caption"
-              color="text.secondary"
-              sx={{ 
-                mt: 0.5, 
-                display: 'block',
-                fontSize: { xs: '0.75rem', sm: '0.75rem' }
-              }}
-            >
-              {followerCount} {followerCount === 1 ? 'Follower' : 'Followers'} ·{' '}
-              {followingCount} Following
-            </Typography>
-            {profile?.bio && (
-              <Typography
-                variant="body2"
-                sx={{ 
-                  mt: 1.5, 
-                  wordBreak: 'break-word',
-                  whiteSpace: 'pre-wrap',
-                  fontSize: { xs: '0.875rem', sm: '0.875rem' },
-                  lineHeight: 1.5
+              <ProfileAvatarButton name={userName}>
+                <UserAvatar
+                  src={profileAvatar || qortalAvatarUrl(userName)}
+                  alt={`${userName} avatar`}
+                >
+                  {userName[0]}
+                </UserAvatar>
+              </ProfileAvatarButton>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <Typography
+                  variant="h5"
+                  fontWeight={700}
+                  sx={{
+                    fontSize: { xs: '1.25rem', sm: '1.5rem' },
+                  }}
+                >
+                  <QortalDisplayName name={userName} />
+                </Typography>
+                <Typography
+                  variant="body2"
+                  color="text.secondary"
+                  sx={{
+                    fontSize: { xs: '0.875rem', sm: '0.875rem' },
+                  }}
+                >
+                  <QortalDisplayName name={userName} prefix="@" />
+                </Typography>
+                <Typography
+                  variant="caption"
+                  color="text.secondary"
+                  sx={{
+                    mt: 0.5,
+                    display: 'block',
+                    fontSize: { xs: '0.75rem', sm: '0.75rem' },
+                    overflowWrap: 'anywhere',
+                  }}
+                >
+                  {followerCount}{' '}
+                  {followerCount === 1 ? 'Follower' : 'Followers'}
+                  {subscriberCount != null && (
+                    <>
+                      {' · '}
+                      <span data-testid="profile-subscriber-count">
+                        {subscriberCount}{' '}
+                        {subscriberCount === 1 ? 'Subscriber' : 'Subscribers'}
+                      </span>
+                    </>
+                  )}
+                  {' · '}
+                  {followingCount} Following
+                </Typography>
+              </div>
+            </UserInfoContent>
+            {isOwnProfile && profile?.bio ? (
+              <ProfileBio data-testid="profile-bio">
+                <BioText text={profile.bio} />
+              </ProfileBio>
+            ) : null}
+          </ProfileMain>
+          {isOwnProfile ? (
+            <OwnActions data-testid="profile-own-actions">
+              <ProfileSubscribeButtons
+                userName={userName}
+                groupIds={profile?.groups}
+              />
+              <IconButton
+                onClick={() => setIsEditProfileOpen(true)}
+                aria-label="Edit Profile"
+                data-testid="profile-edit-bio"
+                size="small"
+                sx={{
+                  border: 1,
+                  borderColor: 'divider',
                 }}
               >
-                <BioText text={profile.bio} />
-              </Typography>
-            )}
-          </div>
-        </UserInfoContent>
-        {isOwnProfile ? (
-          <IconButton
-            onClick={() => setIsEditProfileOpen(true)}
-            aria-label="Edit Profile"
-            size="small"
-            sx={{
-              border: 1,
-              borderColor: 'divider',
-              alignSelf: 'flex-start',
-            }}
-          >
-            <EditIcon fontSize="small" />
-          </IconButton>
-        ) : (
-          <ButtonContainer>
-            <FollowButton
-              variant={isFollowing ? 'outlined' : 'contained'}
-              color="primary"
-              startIcon={
-                isFollowLoading ? (
-                  <CircularProgress size={16} color="inherit" />
-                ) : isFollowing ? (
-                  <PersonRemoveIcon />
-                ) : (
-                  <PersonAddIcon />
-                )
-              }
-              onClick={handleFollowClick}
-              disabled={!auth?.name || isFollowLoading}
-            >
-              {isFollowLoading
-                ? 'Loading...'
-                : isFollowing
-                  ? 'Unfollow'
-                  : 'Follow'}
-            </FollowButton>
-            {auth?.name &&
-              !isOwnProfile &&
-              !isOwnName &&
-              !isPublicNode &&
-              hasFetched && (
-                <BlockButton
-                  variant="outlined"
-                  onClick={handleBlock}
-                  startIcon={isBlocked ? <LockOpenIcon /> : <BlockIcon />}
-                  isBlocked={isBlocked}
+                <EditIcon fontSize="small" />
+              </IconButton>
+            </OwnActions>
+          ) : (
+            <ButtonContainer>
+              <FollowRow data-testid="profile-follow-row">
+                <FollowButton
+                  variant={isFollowing ? 'outlined' : 'contained'}
+                  color="primary"
+                  startIcon={
+                    isFollowLoading ? (
+                      <CircularProgress size={16} color="inherit" />
+                    ) : isFollowing ? (
+                      <PersonRemoveIcon />
+                    ) : (
+                      <PersonAddIcon />
+                    )
+                  }
+                  onClick={handleFollowClick}
+                  disabled={!auth?.name || isFollowLoading}
                 >
-                  {isBlocked ? 'Unblock' : 'Block'}
-                </BlockButton>
-              )}
-          </ButtonContainer>
-        )}
+                  {isFollowLoading
+                    ? 'Loading...'
+                    : isFollowing
+                      ? 'Unfollow'
+                      : 'Follow'}
+                </FollowButton>
+                <ProfileSubscribeButtons
+                  userName={userName}
+                  groupIds={profile?.groups}
+                />
+              </FollowRow>
+              {auth?.name &&
+                !isOwnProfile &&
+                !isOwnName &&
+                !isPublicNode &&
+                hasFetched && (
+                  <BlockButton
+                    variant="outlined"
+                    onClick={handleBlock}
+                    startIcon={isBlocked ? <LockOpenIcon /> : <BlockIcon />}
+                    isBlocked={isBlocked}
+                  >
+                    {isBlocked ? 'Unblock' : 'Block'}
+                  </BlockButton>
+                )}
+            </ButtonContainer>
+          )}
+        </ProfileTop>
+        {!isOwnProfile && profile?.bio ? (
+          <ProfileBio data-testid="profile-bio">
+            <BioText text={profile.bio} />
+          </ProfileBio>
+        ) : null}
       </UserInfo>
 
-      <TabsContainer>
+      <TabsContainer data-testid="profile-tabs">
         <Tab
+          type="button"
           active={activeTab === 'posts'}
+          data-active={activeTab === 'posts' ? 'true' : undefined}
+          data-testid="profile-tab-posts"
           onClick={() => navigate(`/user/${userName}`)}
         >
           Posts
         </Tab>
-        <Tab
-          active={activeTab === 'replies'}
-          onClick={() => navigate(`/user/${userName}/replies`)}
-        >
-          Replies
-        </Tab>
-        {!DISABLE_SUBSCRIPTIONS && (
+        {showSubPosts && (
           <Tab
+            type="button"
             active={activeTab === 'group-posts'}
+            data-active={activeTab === 'group-posts' ? 'true' : undefined}
+            data-testid="profile-tab-sub-posts"
             onClick={() => navigate(`/user/${userName}/group-posts`)}
           >
             Sub Posts
           </Tab>
         )}
         <Tab
+          type="button"
+          active={activeTab === 'replies'}
+          data-active={activeTab === 'replies' ? 'true' : undefined}
+          data-testid="profile-tab-replies"
+          onClick={() => navigate(`/user/${userName}/replies`)}
+        >
+          Replies
+        </Tab>
+        <Tab
+          type="button"
+          active={activeTab === 'likes'}
+          data-active={activeTab === 'likes' ? 'true' : undefined}
+          data-testid="profile-tab-likes"
+          onClick={() => navigate(`/user/${userName}/likes`)}
+        >
+          Likes
+        </Tab>
+        <Tab
+          type="button"
           active={activeTab === 'followers'}
+          data-active={activeTab === 'followers' ? 'true' : undefined}
+          data-testid="profile-tab-followers"
           onClick={() => navigate(`/user/${userName}/followers`)}
         >
           Followers
         </Tab>
         <Tab
+          type="button"
           active={activeTab === 'following'}
+          data-active={activeTab === 'following' ? 'true' : undefined}
+          data-testid="profile-tab-following"
           onClick={() => navigate(`/user/${userName}/following`)}
         >
           Following
@@ -947,6 +1110,25 @@ export function UserFeed({
           </>
         )}
 
+        {activeTab === 'likes' && (
+          <ProfileLikes
+            userName={userName}
+            ignoreHiddenUserFilter={showHiddenFeedThisVisit}
+            onLike={onLike}
+            onRetweet={onRetweet}
+            onReply={onReply}
+            onShare={onShare}
+            onEdit={onEdit}
+            onDelete={onDelete}
+            onPin={onPin}
+            onClick={onPostClick}
+            onUserClick={onUserClick}
+            onHashtagClick={onHashtagClick}
+            onFollow={onFollow}
+            onUnfollow={onUnfollow}
+          />
+        )}
+
         {activeTab === 'replies' && (
           <ResourceListDisplay
             styles={{
@@ -964,7 +1146,7 @@ export function UserFeed({
           />
         )}
 
-        {!DISABLE_SUBSCRIPTIONS && activeTab === 'group-posts' && (
+        {showSubPosts && activeTab === 'group-posts' && (
           <ResourceListDisplay
             styles={{
               gap: 20,

@@ -1,22 +1,40 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ThemeProvider, createTheme } from '@mui/material/styles';
 
 vi.mock('qapp-core', () => ({
   useGlobal: vi.fn(),
+  showSuccess: vi.fn(),
+  showError: vi.fn(),
 }));
 
-import { useGlobal } from 'qapp-core';
+vi.mock('../../utils/settingsQdn', () => ({
+  publishSettingsToQdn: vi.fn(),
+  fetchSettingsFromQdn: vi.fn(),
+}));
+
+vi.mock('../../components/NameSwitcher', () => ({
+  NameSwitcher: () => null,
+}));
+
+import { showError, showSuccess, useGlobal } from 'qapp-core';
 import { makeGlobalMock } from '../../test/qappCoreMock';
 import { createTestStore, jotaiWrapper } from '../../test/jotaiTestHelpers';
 import { SettingsPage } from '../../components/SettingsPage';
 import {
+  expandNestedRepliesAtom,
   hiddenUsersAtom,
   hiddenWordsAtom,
+  rightPanelNotificationsEnabledAtom,
+  sidePanelsHideOnScrollAtom,
+  subscriptionsEnabledAtom,
+  editHistoryEnabledAtom,
   trendingEnabledAtom,
   uiThemeAtom,
   UI_THEME_HUB,
   UI_THEME_QUITTER,
+  UI_THEME_WHITE,
+  UI_THEME_X,
 } from '../../state/global/settings';
 import { isPublicNodeAtom } from '../../state/global/system';
 import {
@@ -24,18 +42,27 @@ import {
   notificationSoundEnabledAtom,
 } from '../../state/global/notifications';
 import { followedUsersAtom } from '../../state/global/follows';
+import {
+  fetchSettingsFromQdn,
+  publishSettingsToQdn,
+} from '../../utils/settingsQdn';
 
 const qortalRequestMock = vi.fn();
 
 function renderSettings(
   onBlockedUsers = vi.fn(),
-  seeds: Array<[any, unknown]> = []
+  seeds: Array<[any, unknown]> = [],
+  authName = 'alice'
 ) {
   vi.mocked(useGlobal).mockReturnValue(
-    makeGlobalMock({ authName: 'alice' }) as ReturnType<typeof useGlobal>
+    makeGlobalMock({ authName }) as ReturnType<typeof useGlobal>
   );
   const store = createTestStore([
-    [trendingEnabledAtom, true],
+    [trendingEnabledAtom, false],
+    [expandNestedRepliesAtom, true],
+    [rightPanelNotificationsEnabledAtom, true],
+    [sidePanelsHideOnScrollAtom, true],
+    [subscriptionsEnabledAtom, false],
     [hiddenWordsAtom, []],
     [hiddenUsersAtom, []],
     [notificationSnackbarEnabledAtom, true],
@@ -71,6 +98,20 @@ describe('SettingsPage', () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    localStorage.removeItem('torq-subscriptions-enabled');
+    localStorage.removeItem('torq-edit-history-enabled');
+  });
+
+  it('opens the changelog from the version button', () => {
+    renderSettings();
+
+    expect(screen.queryByText('First Torq')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Torq 1.1.1' }));
+    expect(screen.getByRole('dialog', { name: /Torq 1.1.1/ })).toBeInTheDocument();
+    expect(screen.getByText('Edits, photos, and replies')).toBeInTheDocument();
+    expect(screen.getByText('Threads, Discover, and reading')).toBeInTheDocument();
+    expect(screen.getByText('First Torq')).toBeInTheDocument();
+    expect(screen.getByText('20 September 2026')).toBeInTheDocument();
   });
 
   it('can turn notification alerts and sound off', () => {
@@ -83,6 +124,32 @@ describe('SettingsPage', () => {
     expect(store.get(notificationSoundEnabledAtom)).toBe(false);
   });
 
+  it('keeps edit history off until the viewer turns it on', () => {
+    const { store } = renderSettings();
+    const toggle = screen.getByLabelText('Toggle edit history');
+
+    expect(toggle).not.toBeChecked();
+    expect(store.get(editHistoryEnabledAtom)).toBe(false);
+
+    fireEvent.click(toggle);
+
+    expect(store.get(editHistoryEnabledAtom)).toBe(true);
+    expect(toggle).toBeChecked();
+  });
+
+  it('keeps subscriptions off until the viewer turns them on', () => {
+    const { store } = renderSettings();
+    const toggle = screen.getByLabelText('Toggle subscriptions');
+
+    expect(toggle).not.toBeChecked();
+    expect(store.get(subscriptionsEnabledAtom)).toBe(false);
+
+    fireEvent.click(toggle);
+
+    expect(store.get(subscriptionsEnabledAtom)).toBe(true);
+    expect(toggle).toBeChecked();
+  });
+
   it('can switch to the Hub 3.0 Theme', () => {
     const { store } = renderSettings();
 
@@ -90,13 +157,53 @@ describe('SettingsPage', () => {
     expect(store.get(uiThemeAtom)).toBe(UI_THEME_HUB);
     fireEvent.click(screen.getByRole('button', { name: 'Quitter Theme' }));
     expect(store.get(uiThemeAtom)).toBe(UI_THEME_QUITTER);
+    fireEvent.click(screen.getByRole('button', { name: 'X Theme' }));
+    expect(store.get(uiThemeAtom)).toBe(UI_THEME_X);
+    fireEvent.click(screen.getByRole('button', { name: 'White Theme' }));
+    expect(store.get(uiThemeAtom)).toBe(UI_THEME_WHITE);
   });
 
-  it('can turn trending off', () => {
+  it('leaves trending off until it is turned on', () => {
+    const { store } = renderSettings();
+    const toggle = screen.getByLabelText('Toggle trending');
+
+    expect(toggle).not.toBeChecked();
+    expect(store.get(trendingEnabledAtom)).toBe(false);
+    fireEvent.click(toggle);
+    expect(store.get(trendingEnabledAtom)).toBe(true);
+  });
+
+  it('hides desktop panel settings from the phone layout', () => {
+    renderSettings();
+    expect(screen.getByText('Layout').closest('section')).toHaveAttribute(
+      'data-desktop-only',
+      'true'
+    );
+    expect(
+      screen.getByText('Right panel notifications').closest('[data-desktop-only]')
+    ).toHaveAttribute('data-desktop-only', 'true');
+  });
+
+  it('can keep the side panels on screen while scrolling', () => {
     const { store } = renderSettings();
 
-    fireEvent.click(screen.getByLabelText('Toggle trending'));
-    expect(store.get(trendingEnabledAtom)).toBe(false);
+    expect(screen.getByLabelText('Toggle hide side panels on scroll')).toBeChecked();
+    fireEvent.click(screen.getByLabelText('Toggle hide side panels on scroll'));
+    expect(store.get(sidePanelsHideOnScrollAtom)).toBe(false);
+  });
+
+  it('can hide notifications from the right panel', () => {
+    const { store } = renderSettings();
+
+    fireEvent.click(screen.getByLabelText('Toggle right panel notifications'));
+    expect(store.get(rightPanelNotificationsEnabledAtom)).toBe(false);
+  });
+
+  it('can keep nested replies collapsed on a post', () => {
+    const { store } = renderSettings();
+
+    fireEvent.click(screen.getByLabelText('Toggle expand reply threads'));
+    expect(store.get(expandNestedRepliesAtom)).toBe(false);
   });
 
   it('adds hidden words and lists them', () => {
@@ -165,5 +272,106 @@ describe('SettingsPage', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Blocked Users' }));
     expect(onBlockedUsers).toHaveBeenCalled();
+  });
+
+  it('saves the current settings to QDN for this account', async () => {
+    vi.mocked(publishSettingsToQdn).mockResolvedValueOnce('SETTINGS_HASH');
+    const { store } = renderSettings(undefined, [
+      [hiddenWordsAtom, ['spam']],
+      [hiddenUsersAtom, ['bob']],
+      [trendingEnabledAtom, false],
+    ]);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save Settings to QDN' }));
+
+    await waitFor(() => {
+      expect(publishSettingsToQdn).toHaveBeenCalledWith(
+        'alice',
+        expect.objectContaining({
+          uiTheme: UI_THEME_QUITTER,
+          trendingEnabled: false,
+          hiddenWords: ['spam'],
+          hiddenUsers: ['bob'],
+          notificationAlerts: true,
+          notificationSound: true,
+        }),
+        expect.objectContaining({ hashString: expect.any(Function) })
+      );
+      expect(showSuccess).toHaveBeenCalledWith('Settings saved to QDN');
+    });
+    expect(store.get(hiddenWordsAtom)).toEqual(['spam']);
+  });
+
+  it('fetches saved settings from QDN and applies them', async () => {
+    vi.mocked(fetchSettingsFromQdn).mockResolvedValueOnce({
+      version: 1,
+      uiTheme: UI_THEME_HUB,
+      trendingEnabled: false,
+      expandNestedReplies: false,
+      sidePanelsHideOnScroll: false,
+      rightPanelNotificationsEnabled: false,
+      notificationAlerts: false,
+      notificationSound: false,
+      subscriptionsEnabled: true,
+      editHistoryEnabled: false,
+      hiddenWords: ['scam'],
+      hiddenUsers: ['carol'],
+      updatedAt: 99,
+    });
+    const { store } = renderSettings();
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Fetch Settings from QDN' })
+    );
+
+    await waitFor(() => {
+      expect(fetchSettingsFromQdn).toHaveBeenCalledWith(
+        'alice',
+        expect.objectContaining({ hashString: expect.any(Function) })
+      );
+      expect(showSuccess).toHaveBeenCalledWith('Settings restored from QDN');
+    });
+
+    expect(store.get(uiThemeAtom)).toBe(UI_THEME_HUB);
+    expect(store.get(trendingEnabledAtom)).toBe(false);
+    expect(store.get(expandNestedRepliesAtom)).toBe(false);
+    expect(store.get(subscriptionsEnabledAtom)).toBe(true);
+    expect(store.get(sidePanelsHideOnScrollAtom)).toBe(false);
+    expect(store.get(rightPanelNotificationsEnabledAtom)).toBe(false);
+    expect(store.get(notificationSnackbarEnabledAtom)).toBe(false);
+    expect(store.get(notificationSoundEnabledAtom)).toBe(false);
+    expect(store.get(hiddenWordsAtom)).toEqual(['scam']);
+    expect(store.get(hiddenUsersAtom)).toEqual(['carol']);
+    expect(screen.getByText('scam')).toBeInTheDocument();
+    expect(screen.getByText('carol')).toBeInTheDocument();
+  });
+
+  it('tells the user when this account has no saved settings yet', async () => {
+    vi.mocked(fetchSettingsFromQdn).mockResolvedValueOnce(null);
+    renderSettings();
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Fetch Settings from QDN' })
+    );
+
+    await waitFor(() => {
+      expect(showError).toHaveBeenCalledWith(
+        'No settings saved on QDN for this account yet'
+      );
+    });
+  });
+
+  it('disables QDN sync until a Qortal name is signed in', () => {
+    renderSettings(undefined, [], '');
+
+    expect(
+      screen.getByRole('button', { name: 'Save Settings to QDN' })
+    ).toBeDisabled();
+    expect(
+      screen.getByRole('button', { name: 'Fetch Settings from QDN' })
+    ).toBeDisabled();
+    expect(
+      screen.getByText('Sign in with a Qortal name to sync settings.')
+    ).toBeInTheDocument();
   });
 });

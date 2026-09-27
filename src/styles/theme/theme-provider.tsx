@@ -1,10 +1,11 @@
 import React, { FC, useEffect, useMemo } from 'react';
 import { ThemeProvider } from '@mui/material/styles';
 import { CssBaseline, GlobalStyles } from '@mui/material';
-import { resolveTorqTheme } from './theme';
+import { resolveTorqTheme, UI_THEME_WHITE } from './theme';
 import { HIDDEN_POST_MARKER } from '../../utils/contentFilters';
 import { EnumTheme, themeAtom } from '../../state/global/system';
 import { normalizeUiTheme, uiThemeAtom } from '../../state/global/settings';
+import { applyDocumentChrome } from '../../utils/hubBoot';
 import { useAtomValue } from 'jotai';
 
 interface ThemeProviderWrapperProps {
@@ -14,15 +15,19 @@ interface ThemeProviderWrapperProps {
 const ThemeProviderWrapper: FC<ThemeProviderWrapperProps> = ({ children }) => {
   const themeMode = useAtomValue(themeAtom);
   const uiTheme = normalizeUiTheme(useAtomValue(uiThemeAtom));
-  const mode = themeMode === EnumTheme.LIGHT ? 'light' : 'dark';
+  const mode =
+    uiTheme === UI_THEME_WHITE
+      ? 'light'
+      : themeMode === EnumTheme.LIGHT
+        ? 'light'
+        : 'dark';
   const theme = useMemo(
     () => resolveTorqTheme(mode, uiTheme),
     [mode, uiTheme]
   );
 
   useEffect(() => {
-    document.documentElement.setAttribute('data-theme', mode);
-    document.documentElement.setAttribute('data-ui-theme', uiTheme);
+    applyDocumentChrome(mode, uiTheme);
   }, [mode, uiTheme]);
 
   return (

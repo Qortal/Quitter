@@ -1,15 +1,42 @@
 import { useEffect, useRef, useState } from 'react';
+import { pageScrollTop, subscribePageScroll } from '../utils/pageScroll';
 
-export function useHideOnScroll(topRevealPx = 48, minDelta = 6): boolean {
+/** Phone nav: hide while moving down, show on any upward move at any depth. */
+export function nextScrollHidden(
+  current: number,
+  previous: number,
+  hidden: boolean,
+  topPx = 100,
+  minDelta = 8
+): boolean {
+  if (current <= topPx) return false;
+  const diff = current - previous;
+  if (diff > minDelta) return true;
+  if (diff < -minDelta) return false;
+  return hidden;
+}
+
+export function useHideOnScroll(
+  topRevealPx = 48,
+  minDelta = 6,
+  revealToken = 0
+): boolean {
   const [hidden, setHidden] = useState(false);
   const lastScrollY = useRef(0);
   const ticking = useRef(false);
+  const seenReveal = useRef(revealToken);
 
   useEffect(() => {
-    lastScrollY.current = window.scrollY;
+    if (revealToken === seenReveal.current) return;
+    seenReveal.current = revealToken;
+    setHidden(false);
+  }, [revealToken]);
+
+  useEffect(() => {
+    lastScrollY.current = pageScrollTop();
 
     const update = () => {
-      const current = window.scrollY;
+      const current = pageScrollTop();
       const diff = current - lastScrollY.current;
 
       if (current <= topRevealPx) {
@@ -28,10 +55,7 @@ export function useHideOnScroll(topRevealPx = 48, minDelta = 6): boolean {
       window.requestAnimationFrame(update);
     };
 
-    window.addEventListener('scroll', onScroll, { passive: true });
-    return () => {
-      window.removeEventListener('scroll', onScroll);
-    };
+    return subscribePageScroll(onScroll);
   }, [minDelta, topRevealPx]);
 
   return hidden;

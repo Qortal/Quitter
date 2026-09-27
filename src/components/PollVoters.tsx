@@ -20,6 +20,7 @@ import {
   placePollVotersPanel,
   pollVotersPanelWidth,
 } from '../utils/pollVotersPanel';
+import { suppressPostNavigation } from '../utils/textSelection';
 
 const MAX_VISIBLE_AVATARS = 3;
 
@@ -104,10 +105,12 @@ function VoterRow({
 export function PollVoters({
   optionText,
   voters,
+  percent,
   onUserClick,
 }: {
   optionText: string;
   voters: PollVote[];
+  percent?: number;
   onUserClick?: (userName: string) => void;
 }) {
   const canHover = useMediaQuery('(hover: hover) and (pointer: fine)');
@@ -206,7 +209,21 @@ export function PollVoters({
     clearLongPress();
   }, [cancelClose, clearLongPress]);
 
-  if (voters.length === 0) return null;
+  if (voters.length === 0) {
+    if (typeof percent !== 'number') return null;
+    return (
+      <Typography
+        component="span"
+        sx={{
+          color: percent > 0 ? 'primary.main' : 'text.secondary',
+          fontSize: 13,
+          fontWeight: 700,
+        }}
+      >
+        {percent}%
+      </Typography>
+    );
+  }
 
   const visible = voters.slice(0, MAX_VISIBLE_AVATARS);
   const extra = voters.length - visible.length;
@@ -266,10 +283,6 @@ export function PollVoters({
       role="dialog"
       aria-label={title}
       sx={{
-        filter: (theme) =>
-          theme.palette.mode === 'dark'
-            ? 'drop-shadow(0 10px 28px rgba(0, 0, 0, 0.5))'
-            : 'drop-shadow(0 10px 28px rgba(0, 0, 0, 0.2))',
         left: coords.left,
         maxHeight: coords.maxHeight,
         position: 'fixed',
@@ -283,7 +296,11 @@ export function PollVoters({
           bgcolor: 'background.paper',
           border: '1px solid',
           borderColor: 'divider',
-          borderRadius: compact ? '16px' : '10px',
+          borderRadius: compact ? '16px' : 2,
+          boxShadow: (theme) =>
+            theme.palette.mode === 'dark'
+              ? '0 1px 3px rgba(0, 0, 0, 0.06), 0 4px 12px rgba(0, 0, 0, 0.3)'
+              : '0 1px 3px rgba(0, 0, 0, 0.06), 0 4px 12px rgba(0, 0, 0, 0.1)',
           display: 'flex',
           flexDirection: 'column',
           maxHeight: coords.maxHeight,
@@ -413,6 +430,19 @@ export function PollVoters({
             +{extra}
           </Box>
         )}
+        {typeof percent === 'number' ? (
+          <Typography
+            component="span"
+            sx={{
+              color: percent > 0 ? 'primary.main' : 'text.secondary',
+              fontSize: 13,
+              fontWeight: 700,
+              ml: 0.75,
+            }}
+          >
+            {percent}%
+          </Typography>
+        ) : null}
       </Box>
 
       {open && typeof document !== 'undefined'
@@ -421,9 +451,16 @@ export function PollVoters({
               {showBackdrop ? (
                 <Box
                   data-testid="poll-voters-backdrop"
-                  onClick={(event) => {
+                  onPointerDown={(event) => {
+                    event.preventDefault();
                     event.stopPropagation();
+                    suppressPostNavigation();
                     closePanel();
+                  }}
+                  onClick={(event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    suppressPostNavigation();
                   }}
                   sx={{
                     bgcolor: 'rgba(0, 0, 0, 0.32)',

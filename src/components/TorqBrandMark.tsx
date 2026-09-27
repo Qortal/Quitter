@@ -16,6 +16,7 @@ import {
   TORQ_HEADLINE_ROTATE_MS,
   nextTorqHeadline,
 } from '../utils/torqHeadlines';
+import { requestHomeRefresh } from '../utils/homeFeedRefresh';
 
 export const TORQ_SLOGAN = DEFAULT_TORQ_HEADLINE;
 
@@ -285,6 +286,7 @@ export function TorqBrandMark() {
   }, [aboutOpen]);
 
   const goHome = () => {
+    requestHomeRefresh();
     navigate('/');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };

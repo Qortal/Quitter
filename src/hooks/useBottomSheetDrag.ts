@@ -17,6 +17,7 @@ export function useBottomSheetDrag(onClose: () => void): {
     let startY: number | null = null;
     let offset = 0;
     let dragging = false;
+    let fromOutside = false;
 
     const canStartFrom = (target: EventTarget | null) => {
       if (!(target instanceof Element)) return true;
@@ -29,10 +30,11 @@ export function useBottomSheetDrag(onClose: () => void): {
       paper.style.transition = '';
     };
 
-    const beginDrag = (clientY: number) => {
+    const beginDrag = (clientY: number, outside: boolean) => {
       startY = clientY;
       offset = 0;
       dragging = true;
+      fromOutside = outside;
       paper.style.transition = 'none';
     };
 
@@ -47,6 +49,7 @@ export function useBottomSheetDrag(onClose: () => void): {
     const endDrag = () => {
       if (!dragging) return;
       dragging = false;
+      fromOutside = false;
       const dy = offset;
       startY = null;
       offset = 0;
@@ -62,7 +65,7 @@ export function useBottomSheetDrag(onClose: () => void): {
     const onPointerDown = (event: PointerEvent) => {
       if (event.pointerType === 'mouse' && event.button !== 0) return;
       if (!canStartFrom(event.target)) return;
-      beginDrag(event.clientY);
+      beginDrag(event.clientY, false);
       try {
         paper.setPointerCapture(event.pointerId);
       } catch {
@@ -71,6 +74,7 @@ export function useBottomSheetDrag(onClose: () => void): {
     };
 
     const onPointerMove = (event: PointerEvent) => {
+      if (fromOutside) return;
       const dy = moveDrag(event.clientY);
       if (dy > 6) {
         event.preventDefault();
@@ -80,15 +84,55 @@ export function useBottomSheetDrag(onClose: () => void): {
     const onTouchStart = (event: TouchEvent) => {
       if (event.touches.length !== 1) return;
       if (!canStartFrom(event.target)) return;
-      beginDrag(event.touches[0].clientY);
+      beginDrag(event.touches[0].clientY, false);
     };
 
     const onTouchMove = (event: TouchEvent) => {
-      if (!dragging || event.touches.length !== 1) return;
+      if (fromOutside || !dragging || event.touches.length !== 1) return;
       const dy = moveDrag(event.touches[0].clientY);
       if (dy > 6) {
         event.preventDefault();
       }
+    };
+
+    const onOutsidePointerDown = (event: PointerEvent) => {
+      if (event.pointerType === 'mouse') return;
+      if (paper.contains(event.target as Node)) return;
+      beginDrag(event.clientY, true);
+    };
+
+    const onOutsidePointerMove = (event: PointerEvent) => {
+      if (!fromOutside) return;
+      const dy = moveDrag(event.clientY);
+      if (dy > 6) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    };
+
+    const onOutsidePointerUp = () => {
+      if (!fromOutside) return;
+      endDrag();
+    };
+
+    const onOutsideTouchStart = (event: TouchEvent) => {
+      if (event.touches.length !== 1) return;
+      if (paper.contains(event.target as Node)) return;
+      beginDrag(event.touches[0].clientY, true);
+    };
+
+    const onOutsideTouchMove = (event: TouchEvent) => {
+      if (!fromOutside || event.touches.length !== 1) return;
+      const dy = moveDrag(event.touches[0].clientY);
+      if (dy > 6) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    };
+
+    const onOutsideTouchEnd = () => {
+      if (!fromOutside) return;
+      endDrag();
     };
 
     paper.addEventListener('pointerdown', onPointerDown);
@@ -99,6 +143,23 @@ export function useBottomSheetDrag(onClose: () => void): {
     paper.addEventListener('touchmove', onTouchMove, { passive: false });
     paper.addEventListener('touchend', endDrag);
     paper.addEventListener('touchcancel', endDrag);
+    document.addEventListener('pointerdown', onOutsidePointerDown, true);
+    document.addEventListener('pointermove', onOutsidePointerMove, {
+      capture: true,
+      passive: false,
+    });
+    document.addEventListener('pointerup', onOutsidePointerUp, true);
+    document.addEventListener('pointercancel', onOutsidePointerUp, true);
+    document.addEventListener('touchstart', onOutsideTouchStart, {
+      capture: true,
+      passive: true,
+    });
+    document.addEventListener('touchmove', onOutsideTouchMove, {
+      capture: true,
+      passive: false,
+    });
+    document.addEventListener('touchend', onOutsideTouchEnd, true);
+    document.addEventListener('touchcancel', onOutsideTouchEnd, true);
 
     cleanupRef.current = () => {
       paper.removeEventListener('pointerdown', onPointerDown);
@@ -109,6 +170,14 @@ export function useBottomSheetDrag(onClose: () => void): {
       paper.removeEventListener('touchmove', onTouchMove);
       paper.removeEventListener('touchend', endDrag);
       paper.removeEventListener('touchcancel', endDrag);
+      document.removeEventListener('pointerdown', onOutsidePointerDown, true);
+      document.removeEventListener('pointermove', onOutsidePointerMove, true);
+      document.removeEventListener('pointerup', onOutsidePointerUp, true);
+      document.removeEventListener('pointercancel', onOutsidePointerUp, true);
+      document.removeEventListener('touchstart', onOutsideTouchStart, true);
+      document.removeEventListener('touchmove', onOutsideTouchMove, true);
+      document.removeEventListener('touchend', onOutsideTouchEnd, true);
+      document.removeEventListener('touchcancel', onOutsideTouchEnd, true);
     };
   }, []);
 

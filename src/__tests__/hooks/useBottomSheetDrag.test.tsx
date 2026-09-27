@@ -39,6 +39,69 @@ describe('useBottomSheetDrag', () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
+  it('drags the sheet closed from a downward swipe on the feed', () => {
+    const onClose = vi.fn();
+    const { getByTestId } = render(
+      <div>
+        <div data-testid="feed">Feed</div>
+        <Sheet onClose={onClose} />
+      </div>
+    );
+    const feed = getByTestId('feed');
+    const sheet = getByTestId('sheet');
+
+    fireEvent.pointerDown(feed, {
+      clientY: 40,
+      pointerId: 1,
+      pointerType: 'touch',
+    });
+    fireEvent.pointerMove(feed, {
+      clientY: 150,
+      pointerId: 1,
+      pointerType: 'touch',
+    });
+
+    expect(sheet.style.transform).toBe('translateY(110px)');
+
+    fireEvent.pointerUp(feed, {
+      clientY: 150,
+      pointerId: 1,
+      pointerType: 'touch',
+    });
+
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the sheet open after a short swipe on the feed', () => {
+    const onClose = vi.fn();
+    const { getByTestId } = render(
+      <div>
+        <div data-testid="feed">Feed</div>
+        <Sheet onClose={onClose} />
+      </div>
+    );
+
+    const feed = getByTestId('feed');
+    fireEvent.pointerDown(feed, {
+      clientY: 40,
+      pointerId: 1,
+      pointerType: 'touch',
+    });
+    fireEvent.pointerMove(feed, {
+      clientY: 70,
+      pointerId: 1,
+      pointerType: 'touch',
+    });
+    fireEvent.pointerUp(feed, {
+      clientY: 70,
+      pointerId: 1,
+      pointerType: 'touch',
+    });
+
+    expect(onClose).not.toHaveBeenCalled();
+    expect(getByTestId('sheet').style.transform).toBe('translateY(0)');
+  });
+
   it('does not dismiss when the list is already scrolled', () => {
     const onClose = vi.fn();
     const { getByTestId } = render(<Sheet onClose={onClose} />);

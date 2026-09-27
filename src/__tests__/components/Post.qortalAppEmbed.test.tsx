@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ThemeProvider, createTheme } from '@mui/material/styles';
 
 vi.mock('qapp-core', () => ({
@@ -151,5 +151,60 @@ describe('Post Q-App embed', () => {
       expect(screen.getByText('Watch videos on Qortal')).toBeInTheDocument();
     });
     expect(screen.getByRole('button', { name: 'Open Q-App' })).toBeInTheDocument();
+  });
+
+  it('places text written after a link card under the card', () => {
+    const link = 'qortal://APP/Q-Tube/channel/Dane%20Wigington/videos';
+    const Wrapper = jotaiWrapper(
+      createTestStore([[bookmarksLoadedForAtom, 'alice']])
+    );
+    render(
+      <Wrapper>
+        <ThemeProvider theme={createTheme()}>
+          <Post
+            post={{
+              ...samplePost,
+              data: {
+                ...samplePost.data,
+                text: `Above the card\n\n${link}\n\nUnder the card`,
+              },
+            }}
+          />
+        </ThemeProvider>
+      </Wrapper>
+    );
+
+    const above = screen.getByText(/Above the card/);
+    const under = screen.getByText(/Under the card/);
+    const card = screen.getByText(/Channel of/).closest('[data-qtube-channel-embed]');
+    expect(card).toBeTruthy();
+    expect(
+      above.compareDocumentPosition(card as Node) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+    expect(
+      (card as Node).compareDocumentPosition(under) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+    expect(screen.queryByText(link)).not.toBeInTheDocument();
+  });
+
+  it('rates the embedded app from a reply card without opening the post', async () => {
+    const onClick = vi.fn();
+    const Wrapper = jotaiWrapper(
+      createTestStore([[bookmarksLoadedForAtom, 'alice']])
+    );
+    render(
+      <Wrapper>
+        <ThemeProvider theme={createTheme()}>
+          <Post post={samplePost} onClick={onClick} />
+        </ThemeProvider>
+      </Wrapper>
+    );
+
+    const stars = await screen.findByRole('radio', { name: '4 Stars' });
+    fireEvent.pointerDown(stars, { button: 0, clientX: 20, clientY: 20 });
+    fireEvent.pointerUp(stars, { button: 0, clientX: 20, clientY: 20 });
+    fireEvent.click(stars);
+
+    expect(onClick).not.toHaveBeenCalled();
   });
 });

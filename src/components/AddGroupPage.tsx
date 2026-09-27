@@ -1,5 +1,5 @@
 import { styled } from '@mui/system';
-import { headerFill } from '../styles/theme/theme';
+import { accentWash, headerFill, primarySoft } from '../styles/theme/theme';
 import {
   Typography,
   IconButton,
@@ -34,12 +34,14 @@ import { saveProfileToCache } from '../utils/profileCache';
 import { objectToBase64, usePublish } from 'qapp-core';
 import { Profile } from '../utils/profileQdn';
 
-const PageContainer = styled('div')({
+const PageContainer = styled('div', {
+  shouldForwardProp: (prop) => prop !== 'embedded',
+})<{ embedded?: boolean }>(({ embedded }) => ({
   width: '100%',
-  maxWidth: '600px',
-  minHeight: '100vh',
+  maxWidth: embedded ? 'none' : '600px',
+  minHeight: embedded ? 0 : 'var(--torq-app-height)',
   position: 'relative',
-});
+}));
 
 const PageHeader = styled('div')(({ theme }) => ({
   position: 'sticky',
@@ -65,25 +67,26 @@ const BackButton = styled(IconButton)(({ theme }) => ({
   borderRadius: '50%',
   transition: 'all 0.2s ease',
   '&:hover': {
-    backgroundColor:
-      theme.palette.mode === 'dark'
-        ? 'rgba(29, 155, 240, 0.15)'
-        : 'rgba(29, 155, 240, 0.1)',
+    backgroundColor: theme.palette.action.hover,
     transform: 'scale(1.1)',
   },
 }));
 
-const ContentContainer = styled('div')(({ theme }) => ({
-  padding: theme.spacing(3),
+const ContentContainer = styled('div', {
+  shouldForwardProp: (prop) => prop !== 'embedded',
+})<{ embedded?: boolean }>(({ theme, embedded }) => ({
+  padding: embedded ? 0 : theme.spacing(3),
+  [theme.breakpoints.down('sm')]: {
+    padding: embedded ? 0 : theme.spacing(2),
+  },
 }));
 
 const FeatureInfoCard = styled(Card)(({ theme }) => ({
   marginBottom: theme.spacing(3),
-  background:
-    theme.palette.mode === 'dark'
-      ? 'rgba(29, 155, 240, 0.1)'
-      : 'rgba(29, 155, 240, 0.05)',
-  border: `1px solid ${theme.palette.primary.main}20`,
+  backgroundColor: primarySoft(theme),
+  backgroundImage: 'none',
+  border: `1px solid ${accentWash(theme, 0.28)}`,
+  boxShadow: 'none',
 }));
 
 const GroupsList = styled('div')({
@@ -99,11 +102,8 @@ const GroupCard = styled(Card)<{ attached?: boolean }>(
     border: attached
       ? `2px solid ${theme.palette.primary.main}`
       : `1px solid ${theme.palette.divider}`,
-    backgroundColor: attached
-      ? theme.palette.mode === 'dark'
-        ? 'rgba(29, 155, 240, 0.15)'
-        : 'rgba(29, 155, 240, 0.08)'
-      : 'transparent',
+    backgroundColor: attached ? primarySoft(theme) : 'transparent',
+    backgroundImage: 'none',
     '&:hover': {
       transform: 'translateY(-2px)',
       boxShadow:
@@ -122,6 +122,13 @@ const GroupCardContent = styled(CardContent)(({ theme }) => ({
   '&:last-child': {
     paddingBottom: theme.spacing(2),
   },
+  [theme.breakpoints.down('sm')]: {
+    flexWrap: 'wrap',
+    gap: theme.spacing(1.5),
+    '& > button': {
+      flexBasis: '100%',
+    },
+  },
 }));
 
 const GroupIconContainer = styled(Box)(({ theme }) => ({
@@ -131,10 +138,7 @@ const GroupIconContainer = styled(Box)(({ theme }) => ({
   width: 48,
   height: 48,
   borderRadius: '50%',
-  backgroundColor:
-    theme.palette.mode === 'dark'
-      ? 'rgba(29, 155, 240, 0.2)'
-      : 'rgba(29, 155, 240, 0.1)',
+  backgroundColor: primarySoft(theme),
   color: theme.palette.primary.main,
 }));
 
@@ -144,9 +148,6 @@ const GroupInfo = styled('div')({
 });
 
 const AttachButton = styled(Button)(({ theme }) => ({
-  borderRadius: '20px',
-  textTransform: 'none',
-  fontWeight: 700,
   padding: theme.spacing(1, 2.5),
 }));
 
@@ -155,9 +156,12 @@ const EmptyState = styled('div')(({ theme }) => ({
   flexDirection: 'column',
   alignItems: 'center',
   justifyContent: 'center',
-  padding: theme.spacing(8),
+  padding: theme.spacing(4),
   textAlign: 'center',
   gap: theme.spacing(2),
+  [theme.breakpoints.down('sm')]: {
+    padding: theme.spacing(3, 1),
+  },
 }));
 
 const EmptyIcon = styled('div')(({ theme }) => ({
@@ -356,7 +360,7 @@ export function AddGroupPage({
 
   if (!auth?.address) {
     return (
-      <PageContainer>
+      <PageContainer embedded={embedded}>
         {!embedded && (
           <PageHeader>
             <BackButton onClick={onBack} size="small">
@@ -386,7 +390,7 @@ export function AddGroupPage({
   // Check if user is not on their primary name
   if (auth?.name !== auth?.primaryName) {
     return (
-      <PageContainer>
+      <PageContainer embedded={embedded}>
         {!embedded && (
           <PageHeader>
             <BackButton onClick={onBack} size="small">
@@ -414,7 +418,7 @@ export function AddGroupPage({
   }
 
   return (
-    <PageContainer>
+    <PageContainer embedded={embedded}>
       {!embedded && (
         <PageHeader>
           <BackButton onClick={onBack} size="small">
@@ -431,7 +435,7 @@ export function AddGroupPage({
         </PageHeader>
       )}
 
-      <ContentContainer>
+      <ContentContainer embedded={embedded}>
         <FeatureInfoCard>
           <CardContent>
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 2 }}>
@@ -443,47 +447,26 @@ export function AddGroupPage({
             <Typography variant="body2" color="text.secondary" paragraph>
               <strong>Publishing Encrypted Content:</strong>
               <br />
-              When you attach a private group you own to your profile, you can
-              create encrypted posts that only members of that group can decrypt
-              and read.
+              Attach a private group you own to your profile. You can then
+              publish encrypted posts in Torq that only members of that group
+              can decrypt and read.
             </Typography>
             <Typography variant="body2" color="text.secondary" paragraph>
               <strong>How It Works:</strong>
               <br />
-              • Select a private group you own from the list below
+              • Select a private group you own from the list below and attach
+              it to your profile
               <br />
-              • Attach it to your profile to enable encrypted posting
+              • Open the Subscriptions app with Manage Subscriptions. People
+              subscribe there and join your private group
               <br />
-              • Create private posts that only your group members can see
-              <br />• Share exclusive content with your subscribers
+              • Create encrypted posts in Torq for those members
+              <br />• Subscribers read them in their Torq Subscriptions feed
             </Typography>
-            <Box
-              sx={{
-                p: 2,
-                borderRadius: '8px',
-                backgroundColor: (theme) =>
-                  theme.palette.mode === 'dark'
-                    ? 'rgba(255, 193, 7, 0.1)'
-                    : 'rgba(255, 193, 7, 0.05)',
-                border: (theme) =>
-                  `1px solid ${
-                    theme.palette.mode === 'dark'
-                      ? 'rgba(255, 193, 7, 0.3)'
-                      : 'rgba(255, 193, 7, 0.2)'
-                  }`,
-                mb: 2,
-              }}
-            >
-              <Typography variant="body2" color="text.secondary">
-                <strong>⚠️ Important:</strong> When a new member joins your
-                private group, remember to re-encrypt the group keys in Qortal
-                Chat. This ensures new members can decrypt and view your
-                encrypted posts.
-              </Typography>
-            </Box>
             <Typography variant="body2" color="text.secondary">
-              Your private group members will be able to view your encrypted
-              posts in their Subscriptions feed.
+              Joining happens in the Subscriptions app. After someone joins
+              your private group, they can read your encrypted posts here in
+              Torq.
             </Typography>
           </CardContent>
         </FeatureInfoCard>
@@ -512,12 +495,7 @@ export function AddGroupPage({
               variant="contained"
               color="primary"
               onClick={refetch}
-              sx={{
-                borderRadius: '20px',
-                textTransform: 'none',
-                fontWeight: 700,
-                marginTop: 2,
-              }}
+              sx={{ marginTop: 2 }}
             >
               Retry
             </Button>

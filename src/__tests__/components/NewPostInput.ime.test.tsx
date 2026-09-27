@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { ThemeProvider, createTheme } from '@mui/material/styles';
 
 vi.mock('qapp-core', () => ({
@@ -79,7 +79,7 @@ describe('NewPostInput mobile IME', () => {
     expect(editor.textContent).not.toMatch(/notif.*notif/);
   });
 
-  it('inserts a paragraph gap when Enter is pressed', () => {
+  it('inserts one line of space per Enter', async () => {
     renderComposer();
     const editor = screen.getByTestId('new-post-composer');
     editor.textContent = 'Hello';
@@ -94,7 +94,18 @@ describe('NewPostInput mobile IME', () => {
     selection.addRange(range);
 
     fireEvent.keyDown(editor, { key: 'Enter' });
+    expect(editor.textContent).toBe('Hello\n\n');
 
-    expect(editor.textContent).toMatch(/Hello\n\n/);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    fireEvent.keyDown(editor, { key: 'Enter' });
+    expect(editor.textContent).toBe('Hello\n\n\n');
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+    fireEvent.keyDown(editor, { key: 'Enter' });
+    expect(editor.textContent).toBe('Hello\n\n\n\n');
   });
 });

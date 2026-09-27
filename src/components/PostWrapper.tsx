@@ -1,27 +1,37 @@
 import { Post, PostData } from './Post';
+import { RenderBoundary } from './RenderBoundary';
 import { useOriginalPostData } from '../hooks/useOriginalPostData';
 import { LoaderItem } from './LoaderState';
+import { HiddenPostRow } from './HiddenPostRow';
 import { useAtomValue } from 'jotai';
-import { hiddenUsersAtom, hiddenWordsAtom } from '../state/global/settings';
+import { useMemo } from 'react';
 import {
-  HIDDEN_POST_MARKER,
+  applyOptimisticEdit,
+  optimisticEditsAtom,
+} from '../utils/optimisticEdit';
+import { useGlobal } from 'qapp-core';
+import { hiddenUsersAtom, hiddenWordsAtom } from '../state/global/settings';
+import { Vanishing } from './Vanish';
+import { useRemovalPhase } from '../hooks/useRemovedSnapshot';
+import { blockedNamesAtom } from '../state/global/blockedNames';
+import {
+  isReplyUnderUser,
   postContainsHiddenWord,
   postIsFromHiddenUser,
 } from '../utils/contentFilters';
-
-function HiddenResourceRow() {
-  return <span {...{ [HIDDEN_POST_MARKER]: '' }} hidden />;
-}
 
 function shouldHideDisplayPost(
   post: PostData,
   hiddenWords: string[],
   hiddenUsers: string[],
-  ignoreHiddenUserFilter = false
+  ignoreHiddenUserFilter = false,
+  viewerName?: string | null
 ) {
   if (postContainsHiddenWord(post.data?.text, hiddenWords)) return true;
   if (ignoreHiddenUserFilter) return false;
-  return postIsFromHiddenUser(post, hiddenUsers);
+  if (!postIsFromHiddenUser(post, hiddenUsers)) return false;
+  // Keep comments on the viewer's own posts even when the author is hidden.
+  return !isReplyUnderUser(post, viewerName);
 }
 
 interface PostWrapperProps {
@@ -35,13 +45,20 @@ interface PostWrapperProps {
   onEdit?: (postId: string, post: PostData) => void;
   onDelete?: (post: PostData) => void;
   onPin?: (postId: string, postName: string) => void;
-  onClick?: (postId: string, postName: string) => void;
+  onClick?: (postId: string, postName: string, focusReplyId?: string) => void;
+  onOpenReply?: (replyId: string, replyName: string) => void;
   onUserClick?: (userName: string) => void;
   onHashtagClick?: (hashtag: string) => void;
   onFollow?: (userName: string) => void;
   onUnfollow?: (userName: string) => void;
   isPinned?: boolean;
   isReplyInThread?: boolean;
+  repliesBelow?: boolean;
+  showThreadReplyTo?: boolean;
+  threadDepth?: number;
+  threadTint?: string;
+  replyCountOverride?: number;
+  wide?: boolean;
 }
 
 /**
@@ -49,6 +66,17 @@ interface PostWrapperProps {
  * and passes it to the Post component
  */
 export function PostWrapper(props: PostWrapperProps) {
+  return (
+    <RenderBoundary
+      label="This post couldn’t be shown."
+      resetKey={props.post?.qortalMetadata?.identifier}
+    >
+      <PostCard {...props} />
+    </RenderBoundary>
+  );
+}
+
+function PostCard(props: PostWrapperProps) {
   const {
     post,
     ignoreContentFilter = false,
@@ -57,47 +85,80 @@ export function PostWrapper(props: PostWrapperProps) {
   } = props;
   const hiddenWords = useAtomValue(hiddenWordsAtom);
   const hiddenUsers = useAtomValue(hiddenUsersAtom);
+  const removal = useRemovalPhase(
+    post.qortalMetadata?.name,
+    post.qortalMetadata?.identifier
+  );
+  const blockedNames = useAtomValue(blockedNamesAtom);
+  const { auth } = useGlobal();
+  const viewerName = auth?.name || null;
+  const optimisticEdits = useAtomValue(optimisticEditsAtom);
+  const editedPost = useMemo(
+    () => applyOptimisticEdit(post, optimisticEdits),
+    [optimisticEdits, post]
+  );
 
   // Determine if this is a repost
-  const isRepost = !!post.data?.repostMetadata;
+  const isRepost = !!editedPost.data?.repostMetadata;
 
   // If this is a repost, fetch the TRUE original post data
   // Otherwise just use the post as-is
-  const originalPostData = useOriginalPostData(post);
+  const originalLookup = useOriginalPostData(editedPost);
+  const originalPostData = originalLookup.post;
+  const blockedAuthor = [
+    post.qortalMetadata?.name,
+    post.data?.repostMetadata?.originalPostName,
+  ].some((name) => !!name && blockedNames.has(name));
+
+  if (removal === 'gone') {
+    return <HiddenPostRow />;
+  }
+
+  if (blockedAuthor) {
+    return <HiddenPostRow />;
+  }
 
   if (
     !ignoreContentFilter &&
-    shouldHideDisplayPost(post, hiddenWords, hiddenUsers, ignoreHiddenUserFilter)
+    shouldHideDisplayPost(
+      editedPost,
+      hiddenWords,
+      hiddenUsers,
+      ignoreHiddenUserFilter,
+      viewerName
+    )
   ) {
-    return <HiddenResourceRow />;
+    return <HiddenPostRow />;
   }
 
-  // Show loading state while fetching original post data (only for reposts)
-  if (isRepost && !originalPostData) {
+  // Show a loader only while the original is still being read.
+  // A blocked or missing original used to stay on this loader forever.
+  if (isRepost && originalLookup.pending) {
     return <LoaderItem />;
   }
 
   // If this is a repost, merge the reposter's info with the original post's content
   // This ensures we always show the TRUE original post content, even if reposting a repost
-  const displayPost: PostData =
+  const mergedPost: PostData =
     isRepost && originalPostData
       ? {
-          ...post,
+          ...editedPost,
           // Use the ORIGINAL post's metadata for replies/interactions (identifier, name, service)
           // This ensures replies go to the original post, consolidating discussion
           qortalMetadata: originalPostData.qortalMetadata,
           // Preserve who actually did the reposting (for UI display)
-          reposterName: post.qortalMetadata.name,
-          reposterIdentifier: post.qortalMetadata.identifier,
-          reposterService: post.qortalMetadata.service,
+          reposterName: editedPost.qortalMetadata.name,
+          reposterIdentifier: editedPost.qortalMetadata.identifier,
+          reposterService: editedPost.qortalMetadata.service,
           // Use the TRUE original post's data (content from the first post in the chain)
           data: {
             ...originalPostData.data,
             // Keep the repostMetadata so Post component knows it's a repost
-            repostMetadata: post.data.repostMetadata,
+            repostMetadata: editedPost.data.repostMetadata,
           },
         }
-        : originalPostData || post;
+      : originalPostData || editedPost;
+  const displayPost = applyOptimisticEdit(mergedPost, optimisticEdits);
 
   if (
     !ignoreContentFilter &&
@@ -105,11 +166,20 @@ export function PostWrapper(props: PostWrapperProps) {
       displayPost,
       hiddenWords,
       hiddenUsers,
-      ignoreHiddenUserFilter
+      ignoreHiddenUserFilter,
+      viewerName
     )
   ) {
-    return <HiddenResourceRow />;
+    return <HiddenPostRow />;
   }
 
-  return <Post post={displayPost} {...otherProps} />;
+  const card = (
+    <Post
+      post={displayPost}
+      feedAnchor={post.qortalMetadata?.identifier}
+      {...otherProps}
+    />
+  );
+  if (removal === 'vanishing') return <Vanishing active>{card}</Vanishing>;
+  return card;
 }

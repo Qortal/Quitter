@@ -9,6 +9,11 @@ export interface OptimisticVote {
 
 export const optimisticVotesAtom = atom<Record<string, OptimisticVote>>({});
 
+/** Lowercased voter name to the option text they chose, keyed by poll post id. */
+export const publishedPollChoicesAtom = atom<
+  Record<string, Record<string, string>>
+>({});
+
 export function setOptimisticVote(
   votes: Record<string, OptimisticVote>,
   vote: OptimisticVote

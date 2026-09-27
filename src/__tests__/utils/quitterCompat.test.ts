@@ -10,6 +10,12 @@ import {
   shouldHideQuitterCompatLink,
   shouldPublishAsRepost,
   stripQuitterCompatLinks,
+  stripQuitterCompatRichText,
+  cardEmbedTextParts,
+  composeAroundCardEmbeds,
+  splitAroundCardEmbeds,
+  visiblePostText,
+  visibleRichPostText,
 } from '../../utils/quitterCompat';
 
 const poll = {
@@ -56,13 +62,34 @@ describe('quitterCompat', () => {
     );
   });
 
+  it('does not count hidden attachment embeds as visible post text', () => {
+    const embed =
+      'qortal://use-embed/ATTACHMENT?name=Simmon%20James&identifier=qshare_file_song_abc123&service=AUDIO&fileName=LucianoPavarotti-IhateYou.mp3&mimeType=audio%2Fmpeg&title=LucianoPavarotti%20-%20I%20hate%20You&source=qshare';
+    expect(visiblePostText(`Testest\n\n${embed}`)).toBe('Testest');
+    expect(
+      visibleRichPostText(`<b>Testest</b><p><br></p><p>${embed}</p>`)
+    ).toBe('Testest');
+    expect(visiblePostText(`See https://example.com`)).toBe(
+      'See https://example.com'
+    );
+  });
+
   it('strips hidden compat links from the editor', () => {
+    const embed =
+      'qortal://use-embed/ATTACHMENT?name=Simmon%20James&identifier=qshare_file_song_abc123&service=AUDIO&fileName=song.mp3';
     expect(
       stripQuitterCompatLinks(
         `Hello\n\n${buildTorqPostLink('bob', 'POST_1')}\n\nqortal://APP/Q-Tube/video/Alice/qtube_vid_hello_abc_metadata`,
         { name: 'bob', identifier: 'POST_1' }
       )
     ).toBe('Hello');
+    expect(stripQuitterCompatLinks(`Short note\n\n${embed}`)).toBe('Short note');
+    expect(
+      stripQuitterCompatRichText(`<b>Short note</b><p>${embed}</p>`, {
+        name: 'bob',
+        identifier: 'POST_1',
+      })
+    ).toBe('<b>Short note</b>');
   });
 
   it('recovers a pasted video URL from published text', () => {
@@ -97,6 +124,44 @@ describe('quitterCompat', () => {
       )
     ).toBe(false);
     expect(shouldHideQuitterCompatLink('qortal://APP/Q-Tube')).toBe(true);
+    expect(
+      shouldHideQuitterCompatLink('qortal://APP/Q-Tube', {
+        plainLinks: ['qortal://APP/Q-Tube'],
+      })
+    ).toBe(false);
+    expect(
+      splitAroundCardEmbeds(
+        'Above\n\nqortal://APP/Q-Tube/channel/Dane%20Wigington/videos\n\nUnder'
+      )
+    ).toEqual({
+      before: 'Above',
+      after: 'Under',
+      urls: ['qortal://APP/Q-Tube/channel/Dane%20Wigington/videos'],
+    });
+    expect(
+      cardEmbedTextParts(
+        'Above\n\nqortal://APP/Q-Tube/channel/Dane%20Wigington/videos\n\nUnder'
+      )
+    ).toEqual({ before: 'Above', after: 'Under' });
+    expect(
+      composeAroundCardEmbeds(
+        'Above',
+        ['qortal://APP/Q-Tube/channel/Dane%20Wigington/videos'],
+        'Under'
+      )
+    ).toBe(
+      'Above\n\nqortal://APP/Q-Tube/channel/Dane%20Wigington/videos\n\nUnder'
+    );
+    expect(
+      visiblePostText('See qortal://APP/Q-Tube/channel/Dane%20Wigington/videos', {
+        plainLinks: ['qortal://APP/Q-Tube/channel/Dane%20Wigington/videos'],
+      })
+    ).toBe('See qortal://APP/Q-Tube/channel/Dane%20Wigington/videos');
+    expect(
+      shouldHideQuitterCompatLink(
+        'qortal://APP/Q-Tube/channel/Dane%20Wigington/videos'
+      )
+    ).toBe(true);
     expect(shouldHideQuitterCompatLink('qortal://WEBSITE/Qortal')).toBe(true);
     expect(
       shouldHideQuitterCompatLink(
@@ -134,6 +199,12 @@ describe('quitterCompat', () => {
       parseTorqPostLink('qortal://APP/Torq/post/alice/POST_9.')
     ).toEqual({ name: 'alice', identifier: 'POST_9' });
     expect(
+      parseTorqPostLink('qortal://APP/Torq/post/alice/POST_9#reply-b')
+    ).toEqual({ name: 'alice', identifier: 'POST_9', focusId: 'reply-b' });
+    expect(
+      parseTorqPostLink('qortal://APP/Torq/post/alice/POST_9/reply/reply-b')
+    ).toEqual({ name: 'alice', identifier: 'POST_9', focusId: 'reply-b' });
+    expect(
       findTorqPostLinks(
         'See qortal://APP/Quitter/post/alice/POST_9 and qortal://APP/Torq/post/alice/POST_9'
       )
@@ -166,6 +237,12 @@ describe('quitterCompat', () => {
       shouldPublishAsRepost({
         text: 'thoughts qortal://APP/Quitter/post/alice/POST_9',
         quotedPost: { name: 'alice', identifier: 'POST_9' },
+      })
+    ).toBe(false);
+    expect(
+      shouldPublishAsRepost({
+        text: 'qortal://APP/Quitter/post/alice/POST_9',
+        plainLinks: ['qortal://APP/Quitter/post/alice/POST_9'],
       })
     ).toBe(false);
   });

@@ -3,6 +3,8 @@ import type { TorqThemeTokens, TorqUiThemeId } from './theme.d';
 
 export const UI_THEME_QUITTER = 'quitter' as const;
 export const UI_THEME_HUB = 'hub30' as const;
+export const UI_THEME_X = 'x' as const;
+export const UI_THEME_WHITE = 'white' as const;
 
 export const HUB_BLUE = {
   primary: '#84AFF0',
@@ -369,17 +371,272 @@ function createHubTheme(mode: 'light' | 'dark') {
   return createTheme(options);
 }
 
+const xTypography = {
+  fontFamily: [
+    '-apple-system',
+    'BlinkMacSystemFont',
+    '"Segoe UI"',
+    'Roboto',
+    'Helvetica',
+    'Arial',
+    'sans-serif',
+  ].join(','),
+  h1: { fontSize: '2rem', fontWeight: 800, letterSpacing: '-0.02em' },
+  h2: { fontSize: '1.5rem', fontWeight: 800, letterSpacing: '-0.02em' },
+  h3: { fontSize: '1.25rem', fontWeight: 700 },
+  h4: { fontSize: '1.125rem', fontWeight: 700 },
+  h5: { fontSize: '1rem', fontWeight: 700 },
+  h6: { fontSize: '0.95rem', fontWeight: 700 },
+  body1: { fontSize: '1.0625rem', fontWeight: 400, lineHeight: 1.35 },
+  body2: { fontSize: '0.9375rem', fontWeight: 400, lineHeight: 1.35 },
+};
+
+function xTokens(mode: 'light' | 'dark'): TorqThemeTokens {
+  if (mode === 'light') {
+    return {
+      id: UI_THEME_X,
+      chrome: 'rgba(255, 255, 255, 0.92)',
+      chromeStrong: 'rgba(255, 255, 255, 0.98)',
+      chromeSoft: 'rgba(255, 255, 255, 0.72)',
+      chromeMuted: 'rgba(255, 255, 255, 0.84)',
+      chromeFaint: 'rgba(255, 255, 255, 0.6)',
+      appGradient: '#ffffff',
+      appGlow: 'none',
+      fadeEdge: 'linear-gradient(to left, rgba(255, 255, 255, 0.98), transparent)',
+      embedFill: '#f7f9f9',
+      primarySoft: 'rgba(29, 155, 240, 0.1)',
+    };
+  }
+  return {
+    id: UI_THEME_X,
+    chrome: 'rgba(0, 0, 0, 0.92)',
+    chromeStrong: 'rgba(0, 0, 0, 0.98)',
+    chromeSoft: 'rgba(0, 0, 0, 0.72)',
+    chromeMuted: 'rgba(0, 0, 0, 0.84)',
+    chromeFaint: 'rgba(0, 0, 0, 0.55)',
+    appGradient: '#000000',
+    appGlow: 'none',
+    fadeEdge: 'linear-gradient(to left, rgba(0, 0, 0, 0.98), transparent)',
+    embedFill: '#16181c',
+    primarySoft: 'rgba(29, 155, 240, 0.12)',
+  };
+}
+
+function createXTheme(mode: 'light' | 'dark') {
+  const tokens = xTokens(mode);
+  const dark = mode === 'dark';
+  return createTheme({
+    typography: xTypography,
+    spacing: 8,
+    shape: { borderRadius: 16 },
+    breakpoints: { values: { xs: 0, sm: 600, md: 900, lg: 1200, xl: 1536 } },
+    torq: tokens,
+    palette: dark
+      ? {
+          mode,
+          primary: { main: '#1d9bf0', dark: '#1a8cd8', light: '#8ecdf8', contrastText: '#ffffff' },
+          secondary: { main: '#e7e9ea' },
+          success: { main: '#00ba7c' },
+          error: { main: '#f91880' },
+          background: {
+            default: '#000000',
+            paper: '#000000',
+            surface: '#000000',
+            elevated: '#16181c',
+          },
+          text: { primary: '#e7e9ea', secondary: '#71767b' },
+          divider: '#2f3336',
+          action: {
+            hover: 'rgba(231, 233, 234, 0.1)',
+            selected: 'rgba(29, 155, 240, 0.12)',
+          },
+        }
+      : {
+          mode,
+          primary: { main: '#1d9bf0', dark: '#1a8cd8', light: '#8ecdf8', contrastText: '#ffffff' },
+          secondary: { main: '#0f1419' },
+          success: { main: '#00ba7c' },
+          error: { main: '#f91880' },
+          background: {
+            default: '#ffffff',
+            paper: '#ffffff',
+            surface: '#ffffff',
+            elevated: '#f7f9f9',
+          },
+          text: { primary: '#0f1419', secondary: '#536471' },
+          divider: '#eff3f4',
+          action: {
+            hover: 'rgba(15, 20, 25, 0.1)',
+            selected: 'rgba(29, 155, 240, 0.1)',
+          },
+        },
+    components: {
+      MuiCssBaseline: {
+        styleOverrides: {
+          body: { backgroundColor: dark ? '#000000' : '#ffffff' },
+        },
+      },
+      MuiPaper: {
+        styleOverrides: { root: { backgroundImage: 'none' } },
+      },
+      MuiDialog: {
+        styleOverrides: {
+          paper: {
+            backgroundImage: 'none',
+            backgroundColor: dark ? '#000000' : '#ffffff',
+            border: `1px solid ${dark ? '#2f3336' : '#eff3f4'}`,
+            borderRadius: 16,
+          },
+        },
+      },
+      MuiPopover: {
+        styleOverrides: {
+          paper: {
+            backgroundImage: 'none',
+            backgroundColor: dark ? '#000000' : '#ffffff',
+            border: `1px solid ${dark ? '#2f3336' : '#eff3f4'}`,
+            borderRadius: 12,
+          },
+        },
+      },
+      MuiButton: {
+        styleOverrides: {
+          root: {
+            borderRadius: 999,
+            textTransform: 'none',
+            fontWeight: 700,
+            padding: '8px 16px',
+          },
+        },
+      },
+      MuiCard: {
+        styleOverrides: {
+          root: {
+            borderRadius: 16,
+            backgroundImage: 'none',
+            backgroundColor: dark ? '#16181c' : '#f7f9f9',
+            border: `1px solid ${dark ? '#2f3336' : '#eff3f4'}`,
+            boxShadow: 'none',
+          },
+        },
+      },
+    },
+  });
+}
+
+function createWhiteTheme() {
+  const tokens: TorqThemeTokens = {
+    id: UI_THEME_WHITE,
+    chrome: 'rgba(255, 255, 255, 0.96)',
+    chromeStrong: '#ffffff',
+    chromeSoft: 'rgba(255, 255, 255, 0.8)',
+    chromeMuted: '#ffffff',
+    chromeFaint: 'rgba(255, 255, 255, 0.7)',
+    appGradient: '#ffffff',
+    appGlow: 'none',
+    fadeEdge: 'linear-gradient(to left, #ffffff, transparent)',
+    embedFill: '#fafafa',
+    primarySoft: 'rgba(17, 17, 17, 0.06)',
+  };
+  return createTheme({
+    typography: {
+      fontFamily: [
+        'Inter',
+        '-apple-system',
+        'BlinkMacSystemFont',
+        '"Segoe UI"',
+        'Roboto',
+        'Helvetica',
+        'Arial',
+        'sans-serif',
+      ].join(','),
+      h1: { fontSize: '2rem', fontWeight: 650 },
+      h2: { fontSize: '1.5rem', fontWeight: 650 },
+      h6: { fontSize: '1rem', fontWeight: 650 },
+      body1: { fontSize: '1rem', fontWeight: 400, lineHeight: 1.5 },
+      body2: { fontSize: '0.875rem', fontWeight: 400, lineHeight: 1.45 },
+    },
+    spacing: 8,
+    shape: { borderRadius: 12 },
+    breakpoints: { values: { xs: 0, sm: 600, md: 900, lg: 1200, xl: 1536 } },
+    torq: tokens,
+    palette: {
+      mode: 'light',
+      primary: { main: '#111111', dark: '#000000', light: '#3a3a3a', contrastText: '#ffffff' },
+      secondary: { main: '#5f6b76' },
+      success: { main: '#067d52' },
+      error: { main: '#d01268' },
+      background: {
+        default: '#ffffff',
+        paper: '#ffffff',
+        surface: '#ffffff',
+        elevated: '#f6f6f6',
+      },
+      text: { primary: '#111111', secondary: '#5f6b76' },
+      divider: '#e6e6e6',
+      action: {
+        hover: 'rgba(17, 17, 17, 0.05)',
+        selected: 'rgba(17, 17, 17, 0.08)',
+      },
+    },
+    components: {
+      MuiCssBaseline: {
+        styleOverrides: { body: { backgroundColor: '#ffffff' } },
+      },
+      MuiPaper: {
+        styleOverrides: { root: { backgroundImage: 'none' } },
+      },
+      MuiDialog: {
+        styleOverrides: {
+          paper: {
+            backgroundImage: 'none',
+            backgroundColor: '#ffffff',
+            border: '1px solid #e6e6e6',
+            borderRadius: 16,
+            boxShadow: '0 12px 40px rgba(0, 0, 0, 0.08)',
+          },
+        },
+      },
+      MuiButton: {
+        styleOverrides: {
+          root: {
+            borderRadius: 999,
+            textTransform: 'none',
+            fontWeight: 650,
+          },
+        },
+      },
+      MuiCard: {
+        styleOverrides: {
+          root: {
+            borderRadius: 16,
+            backgroundColor: '#ffffff',
+            border: '1px solid #e6e6e6',
+            boxShadow: 'none',
+          },
+        },
+      },
+    },
+  });
+}
+
 export function resolveTorqTheme(
   mode: 'light' | 'dark',
   uiTheme: TorqUiThemeId = UI_THEME_HUB
 ) {
-  return uiTheme === UI_THEME_HUB
-    ? createHubTheme(mode)
-    : createQuitterTheme(mode);
+  if (uiTheme === UI_THEME_WHITE) return createWhiteTheme();
+  if (uiTheme === UI_THEME_X) return createXTheme(mode);
+  if (uiTheme === UI_THEME_HUB) return createHubTheme(mode);
+  return createQuitterTheme(mode);
 }
 
 export function isUiThemeId(value: unknown): value is TorqUiThemeId {
-  return value === UI_THEME_QUITTER || value === UI_THEME_HUB;
+  return (
+    value === UI_THEME_QUITTER ||
+    value === UI_THEME_HUB ||
+    value === UI_THEME_X ||
+    value === UI_THEME_WHITE
+  );
 }
 
 export function headerFill(

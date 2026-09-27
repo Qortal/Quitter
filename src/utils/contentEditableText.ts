@@ -43,22 +43,54 @@ function pushParagraphBreak(parts: string[]) {
   parts.push(soFar.endsWith('\n') ? '\n' : '\n\n');
 }
 
+type PlainOffsetLocate = {
+  offset: number;
+  parent: Element | null;
+  textNode: Text | null;
+  textOffset: number;
+};
+
+function rememberPlainOffset(
+  parts: string[],
+  value: string,
+  node: Node | null,
+  locate?: PlainOffsetLocate
+) {
+  if (!locate || locate.textNode || locate.parent) return;
+  const start = parts.join('').length;
+  if (locate.offset < start || locate.offset >= start + value.length) return;
+  if (node?.nodeType === Node.TEXT_NODE) {
+    locate.textNode = node as Text;
+    locate.textOffset = locate.offset - start;
+    locate.parent = (node as Text).parentElement;
+    return;
+  }
+  if (node?.nodeType === Node.ELEMENT_NODE) {
+    locate.parent = node as Element;
+  }
+}
+
 function walkToPlainText(
   node: Node,
   isRoot: boolean,
   parts: string[],
-  stop?: { node: Node; offset: number; done: boolean }
+  stop?: { node: Node; offset: number; done: boolean },
+  locate?: PlainOffsetLocate
 ) {
   if (stop?.done) return;
 
   if (stop && node === stop.node && node.nodeType === Node.TEXT_NODE) {
-    parts.push((node.textContent ?? '').slice(0, stop.offset));
+    const value = (node.textContent ?? '').slice(0, stop.offset);
+    rememberPlainOffset(parts, value, node, locate);
+    parts.push(value);
     stop.done = true;
     return;
   }
 
   if (node.nodeType === Node.TEXT_NODE) {
-    parts.push(node.textContent ?? '');
+    const value = node.textContent ?? '';
+    rememberPlainOffset(parts, value, node, locate);
+    parts.push(value);
     return;
   }
 
@@ -66,6 +98,7 @@ function walkToPlainText(
   const el = node as Element;
 
   if (el.tagName === 'BR') {
+    rememberPlainOffset(parts, '\n', el, locate);
     parts.push('\n');
     return;
   }
@@ -81,7 +114,7 @@ function walkToPlainText(
         stop.done = true;
         return;
       }
-      walkToPlainText(children[i], false, parts, stop);
+      walkToPlainText(children[i], false, parts, stop, locate);
       if (stop.done) return;
     }
     stop.done = true;
@@ -89,7 +122,7 @@ function walkToPlainText(
   }
 
   for (const child of children) {
-    walkToPlainText(child, false, parts, stop);
+    walkToPlainText(child, false, parts, stop, locate);
     if (stop?.done) return;
   }
 }
@@ -115,6 +148,92 @@ export function getPlainTextOffset(root: HTMLElement, range: Range): number {
   };
   walkToPlainText(root, true, parts, stop);
   return parts.join('').length;
+}
+
+export function plainTextBeforeRange(root: HTMLElement, range: Range): string {
+  const parts: string[] = [];
+  const stop = {
+    node: range.startContainer,
+    offset: range.startOffset,
+    done: false,
+  };
+  walkToPlainText(root, true, parts, stop);
+  return parts.join('');
+}
+
+export function parentElementAtPlainOffset(
+  root: HTMLElement,
+  offset: number
+): Element | null {
+  const locate: PlainOffsetLocate = {
+    offset,
+    parent: null,
+    textNode: null,
+    textOffset: 0,
+  };
+  walkToPlainText(root, true, [], undefined, locate);
+  return locate.parent;
+}
+
+export function setPlainTextCaret(root: HTMLElement, position: number): void {
+  const selection = window.getSelection();
+  if (!selection) return;
+
+  const locate: PlainOffsetLocate = {
+    offset: position,
+    parent: null,
+    textNode: null,
+    textOffset: 0,
+  };
+  walkToPlainText(root, true, [], undefined, locate);
+
+  const range = document.createRange();
+  if (locate.textNode) {
+    range.setStart(
+      locate.textNode,
+      Math.min(locate.textOffset, locate.textNode.textContent?.length || 0)
+    );
+    range.collapse(true);
+  } else {
+    range.selectNodeContents(root);
+    range.collapse(false);
+  }
+  selection.removeAllRanges();
+  selection.addRange(range);
+}
+
+/** The character immediately before the caret, treating a <br> as a newline. */
+export function charBeforeCaret(): string {
+  const selection = window.getSelection();
+  if (!selection?.rangeCount) return '';
+  const range = selection.getRangeAt(0);
+  if (!range.collapsed) return '';
+
+  const node = range.startContainer;
+  const offset = range.startOffset;
+  if (node.nodeType === Node.TEXT_NODE) {
+    const text = node.textContent || '';
+    if (offset > 0) return text.charAt(offset - 1);
+    let previous = node.previousSibling;
+    while (previous) {
+      if (previous.nodeType === Node.TEXT_NODE && previous.textContent) {
+        return previous.textContent.charAt(previous.textContent.length - 1);
+      }
+      if (previous.nodeName === 'BR') return '\n';
+      previous = previous.previousSibling;
+    }
+    return '';
+  }
+
+  if (node.nodeType === Node.ELEMENT_NODE && offset > 0) {
+    const previous = node.childNodes[offset - 1];
+    if (!previous) return '';
+    if (previous.nodeName === 'BR') return '\n';
+    if (previous.nodeType === Node.TEXT_NODE && previous.textContent) {
+      return previous.textContent.charAt(previous.textContent.length - 1);
+    }
+  }
+  return '';
 }
 
 export function insertPlainTextAtCursor(value: string): boolean {

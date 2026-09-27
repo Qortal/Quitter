@@ -1,7 +1,7 @@
 import { styled } from '@mui/system';
 import { accentWash, primarySoft } from '../styles/theme/theme';
 import HomeIcon from '@mui/icons-material/Home';
-import SearchIcon from '@mui/icons-material/Search';
+import ExploreIcon from '@mui/icons-material/Explore';
 import PersonIcon from '@mui/icons-material/Person';
 import NotificationsIcon from '@mui/icons-material/Notifications';
 import SettingsIcon from '@mui/icons-material/Settings';
@@ -10,11 +10,14 @@ import GroupsIcon from '@mui/icons-material/Groups';
 import NotificationsActiveIcon from '@mui/icons-material/NotificationsActive';
 import { Badge, Typography } from '@mui/material';
 import KeyboardArrowDownIcon from '@mui/icons-material/KeyboardArrowDown';
-import { NameSwitcher } from './NameSwitcher';
 import { WhatsHappening } from './WhatsHappening';
 import { NotificationsPreview } from './NotificationsPreview';
 import { useAtom, useAtomValue, useSetAtom } from 'jotai';
-import { trendingEnabledAtom } from '../state/global/settings';
+import {
+  rightPanelNotificationsEnabledAtom,
+  subscriptionsEnabledAtom,
+  trendingEnabledAtom,
+} from '../state/global/settings';
 import {
   notificationsAtom,
   hasUnreadNotificationsAtom,
@@ -28,18 +31,15 @@ import {
   getLastViewedTimestamp,
   setLastViewedNotificationsTimestamp,
 } from '../utils/notificationTimestamp';
-import { DISABLE_SUBSCRIPTIONS } from '../constants/qdn';
 import { QortalAvatar } from './QortalAvatar';
 
 const SidebarContainer = styled('div')(({ theme }) => ({
   width: '290px',
+  height: '100%',
   padding: theme.spacing(2),
   display: 'flex',
   flexDirection: 'column',
   gap: theme.spacing(2),
-  position: 'sticky',
-  top: 0,
-  height: '100vh',
   overflowY: 'auto',
   scrollBehavior: 'smooth',
   // Hide scrollbar on small screens for cleaner look
@@ -124,11 +124,38 @@ const NarrowOnlyNavButton = styled(NavButton)({
   },
 });
 
+const ProfileCluster = styled('div')(({ theme }) => ({
+  display: 'flex',
+  alignItems: 'center',
+  width: '100%',
+  gap: theme.spacing(0.5),
+  [theme.breakpoints.down('md')]: {
+    flexDirection: 'column',
+    width: 'auto',
+    gap: theme.spacing(1),
+  },
+}));
+
+const ProfileNavButton = styled(NavButton)({
+  flex: 1,
+  minWidth: 0,
+});
+
+const ProfileNotifyButton = styled(NavButton)(({ theme }) => ({
+  flexShrink: 0,
+  padding: theme.spacing(1.5),
+  [theme.breakpoints.down('md')]: {
+    width: '52px',
+    height: '52px',
+  },
+}));
+
 const NotificationsPanel = styled('div')(({ theme }) => ({
   display: 'flex',
   flexDirection: 'column',
-  minHeight: 0,
-  maxHeight: 'calc(100vh - 32px)',
+  flexShrink: 0,
+  minHeight: 64,
+  maxHeight: 'calc(var(--torq-app-height) - 32px)',
   marginBottom: theme.spacing(2),
   borderRadius: theme.spacing(2),
   border: `1px solid ${theme.palette.divider}`,
@@ -154,6 +181,7 @@ const NotificationsCard = styled('button', {
   justifyContent: 'space-between',
   gap: theme.spacing(1.5),
   padding: theme.spacing(2),
+  minHeight: 64,
   flexShrink: 0,
   border: 'none',
   borderBottom: $open ? `1px solid ${theme.palette.divider}` : 'none',
@@ -330,8 +358,13 @@ export function Sidebar({
   activePage = 'home',
 }: SidebarProps) {
   const { auth } = useGlobal();
+  const subscriptionsEnabled = useAtomValue(subscriptionsEnabledAtom);
   const notifications = useAtomValue(notificationsAtom);
   const [hasUnread, setHasUnread] = useAtom(hasUnreadNotificationsAtom);
+  const rightPanelNotificationsEnabled = useAtomValue(
+    rightPanelNotificationsEnabledAtom
+  );
+  const notificationsOnProfile = !rightPanelNotificationsEnabled;
   const hubSupported = useAtomValue(hubNotificationSupportedAtom);
   const notificationPermission = useAtomValue(notificationPermissionAtom);
   const setNotificationPermission = useSetAtom(notificationPermissionAtom);
@@ -339,7 +372,7 @@ export function Sidebar({
 
   const address = auth?.address;
   const showEnableNotifications =
-    hubSupported && !notificationPermission && !!address;
+    hubSupported && notificationPermission === false && !!address;
 
   const handleEnableHubNotifications = async () => {
     if (!address) return;
@@ -415,41 +448,97 @@ export function Sidebar({
         <HomeIcon />
         <NavLabel>Home</NavLabel>
       </NavButton>
-      <NavButton
-        active={activePage === 'profile'}
-        onClick={handleProfileClick}
-        disabled={!auth?.name}
-      >
-        <NavAvatar name={auth?.name} alt="" aria-hidden>
-          {auth?.name?.[0]?.toUpperCase() || <PersonIcon fontSize="small" />}
-        </NavAvatar>
-        <NavLabel>Profile</NavLabel>
-      </NavButton>
-      <NarrowOnlyNavButton
-        active={activePage === 'notifications'}
-        onClick={handleNotificationsClick}
-        disabled={!auth?.name}
-      >
-        <Badge
-          color="primary"
-          variant="dot"
-          invisible={!hasUnread}
-          sx={{
-            '& .MuiBadge-dot': {
-              backgroundColor: 'primary.main',
-              boxShadow: '0 0 0 2px rgba(0, 0, 0, 0.1)',
-            },
-          }}
-        >
-          <NotificationsIcon
-            sx={{
-              color: hasUnread ? 'primary.main' : 'inherit',
-              transition: 'color 0.2s ease',
-            }}
-          />
-        </Badge>
-        <NavLabel>Notifications</NavLabel>
-      </NarrowOnlyNavButton>
+      {notificationsOnProfile ? (
+        <ProfileCluster>
+          <ProfileNavButton
+            active={activePage === 'profile'}
+            onClick={handleProfileClick}
+            disabled={!auth?.name}
+          >
+            <Badge
+              color="primary"
+              variant="dot"
+              invisible={!hasUnread}
+              sx={{
+                '& .MuiBadge-dot': {
+                  backgroundColor: 'primary.main',
+                  boxShadow: '0 0 0 2px rgba(0, 0, 0, 0.1)',
+                },
+              }}
+            >
+              <NavAvatar name={auth?.name} alt="" aria-hidden>
+                {auth?.name?.[0]?.toUpperCase() || <PersonIcon fontSize="small" />}
+              </NavAvatar>
+            </Badge>
+            <NavLabel>Profile</NavLabel>
+          </ProfileNavButton>
+          <ProfileNotifyButton
+            type="button"
+            active={activePage === 'notifications'}
+            onClick={handleNotificationsClick}
+            disabled={!auth?.name}
+            aria-label="Notifications"
+            data-testid="profile-notifications"
+          >
+            <Badge
+              color="primary"
+              variant="dot"
+              invisible={!hasUnread}
+              sx={{
+                '& .MuiBadge-dot': {
+                  backgroundColor: 'primary.main',
+                  boxShadow: '0 0 0 2px rgba(0, 0, 0, 0.1)',
+                },
+              }}
+            >
+              <NotificationsIcon
+                sx={{
+                  color: hasUnread ? 'primary.main' : 'inherit',
+                  transition: 'color 0.2s ease',
+                }}
+              />
+            </Badge>
+          </ProfileNotifyButton>
+        </ProfileCluster>
+      ) : (
+        <>
+          <NavButton
+            active={activePage === 'profile'}
+            onClick={handleProfileClick}
+            disabled={!auth?.name}
+          >
+            <NavAvatar name={auth?.name} alt="" aria-hidden>
+              {auth?.name?.[0]?.toUpperCase() || <PersonIcon fontSize="small" />}
+            </NavAvatar>
+            <NavLabel>Profile</NavLabel>
+          </NavButton>
+          <NarrowOnlyNavButton
+            active={activePage === 'notifications'}
+            onClick={handleNotificationsClick}
+            disabled={!auth?.name}
+          >
+            <Badge
+              color="primary"
+              variant="dot"
+              invisible={!hasUnread}
+              sx={{
+                '& .MuiBadge-dot': {
+                  backgroundColor: 'primary.main',
+                  boxShadow: '0 0 0 2px rgba(0, 0, 0, 0.1)',
+                },
+              }}
+            >
+              <NotificationsIcon
+                sx={{
+                  color: hasUnread ? 'primary.main' : 'inherit',
+                  transition: 'color 0.2s ease',
+                }}
+              />
+            </Badge>
+            <NavLabel>Notifications</NavLabel>
+          </NarrowOnlyNavButton>
+        </>
+      )}
       <NavButton
         active={activePage === 'bookmarks'}
         onClick={() => onNavigate('bookmarks')}
@@ -465,7 +554,7 @@ export function Sidebar({
         <SettingsIcon />
         <NavLabel>Settings</NavLabel>
       </NavButton>
-      {!DISABLE_SUBSCRIPTIONS && (
+      {subscriptionsEnabled && (
         <NavButton
           active={activePage === 'groups'}
           onClick={() => onNavigate('groups')}
@@ -484,8 +573,8 @@ export function Sidebar({
         active={activePage === 'search'}
         onClick={() => onNavigate('search')}
       >
-        <SearchIcon />
-        <NavLabel>Search</NavLabel>
+        <ExploreIcon />
+        <NavLabel>Discover</NavLabel>
       </NavButton>
 
       {showEnableNotifications && (
@@ -505,8 +594,6 @@ export function Sidebar({
       )}
 
       <Spacer />
-
-      <NameSwitcher />
     </SidebarContainer>
   );
 }
@@ -526,6 +613,9 @@ export function RightSidebar({
 }) {
   const { auth } = useGlobal();
   const trendingEnabled = useAtomValue(trendingEnabledAtom);
+  const rightPanelNotificationsEnabled = useAtomValue(
+    rightPanelNotificationsEnabledAtom
+  );
   const hasUnread = useAtomValue(hasUnreadNotificationsAtom);
   const setHasUnread = useSetAtom(hasUnreadNotificationsAtom);
   const [previewOpen, setPreviewOpen] = useState(false);
@@ -578,8 +668,13 @@ export function RightSidebar({
     onNavigate('notifications');
   };
 
+  if (!trendingEnabled && !rightPanelNotificationsEnabled) {
+    return null;
+  }
+
   return (
     <SidebarContainer>
+      {rightPanelNotificationsEnabled ? (
       <NotificationsPanel ref={panelRef}>
         <NotificationsCard
           type="button"
@@ -591,7 +686,17 @@ export function RightSidebar({
           aria-expanded={usesPreview ? previewOpen : undefined}
           aria-haspopup={usesPreview ? true : undefined}
         >
-          <Typography fontWeight={700} sx={{ fontSize: 20, lineHeight: 1.2 }}>
+          <Typography
+            fontWeight={700}
+            sx={{
+              fontSize: 20,
+              lineHeight: 1.2,
+              minWidth: 0,
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+            }}
+          >
             Notifications
           </Typography>
           <NotificationsCardMeta>
@@ -609,6 +714,8 @@ export function RightSidebar({
               <NotificationsIcon
                 sx={{
                   color: hasUnread ? 'primary.main' : 'inherit',
+                  flexShrink: 0,
+                  fontSize: 24,
                 }}
               />
             </Badge>
@@ -624,6 +731,7 @@ export function RightSidebar({
           />
         ) : null}
       </NotificationsPanel>
+      ) : null}
       {trendingEnabled ? <WhatsHappening onTrendClick={onTrendClick} /> : null}
 
       {/* <WhoToFollowContainer>

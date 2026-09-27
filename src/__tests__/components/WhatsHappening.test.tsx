@@ -13,6 +13,7 @@ vi.mock('qapp-core', () => ({
 }));
 
 import { WhatsHappening } from '../../components/WhatsHappening';
+import { resetHashtagTrendCache } from '../../utils/hashtagTrends';
 
 function renderTrends(onTrendClick = vi.fn()) {
   return render(
@@ -24,6 +25,7 @@ function renderTrends(onTrendClick = vi.fn()) {
 
 describe('WhatsHappening', () => {
   beforeEach(() => {
+    resetHashtagTrendCache();
     buildSearchPrefix.mockReset();
     buildSearchPrefix.mockResolvedValue('post-prefix');
     vi.stubGlobal(

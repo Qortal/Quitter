@@ -8,7 +8,6 @@ export const ENTITY_REPOST = 'REPOST';
 export const ENTITY_VOTE = 'vote';
 export const GROUP_PRIVATE = 'GROUP_PRIVATE';
 export const GROUP_VIDEO_PRIVATE = 'GROUP_VIDEO_PRIVATE';
-export const DISABLE_SUBSCRIPTIONS = true;
 // Video publishing constants
 export const useTestIdentifiers = false;
 export const QTUBE_VIDEO_BASE = useTestIdentifiers

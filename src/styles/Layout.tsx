@@ -23,7 +23,7 @@ const LoadingContainer = styled(Box)(({ theme }) => ({
   display: 'flex',
   justifyContent: 'center',
   alignItems: 'center',
-  minHeight: '100vh',
+  minHeight: 'var(--torq-app-height)',
   backgroundColor: theme.palette.background.default,
 }));
 export const scrollRefAtom = atom<RefObject<HTMLElement> | null>(null);

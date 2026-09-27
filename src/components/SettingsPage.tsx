@@ -1,8 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { usePhoneLayout } from '../hooks/usePhoneLayout';
 import { styled } from '@mui/system';
 import {
   Typography,
   IconButton,
+  Dialog,
+  DialogContent,
+  DialogTitle,
   Switch,
   TextField,
   Button,
@@ -10,23 +15,43 @@ import {
   Box,
 } from '@mui/material';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
+import CloseIcon from '@mui/icons-material/Close';
 import ArrowForwardIosIcon from '@mui/icons-material/ArrowForwardIos';
 import BlockIcon from '@mui/icons-material/Block';
 import WhatshotIcon from '@mui/icons-material/Whatshot';
+import AccountTreeIcon from '@mui/icons-material/AccountTree';
+import GroupsIcon from '@mui/icons-material/Groups';
+import HistoryOutlinedIcon from '@mui/icons-material/HistoryOutlined';
 import FilterAltIcon from '@mui/icons-material/FilterAlt';
 import VisibilityOffIcon from '@mui/icons-material/VisibilityOff';
 import NotificationsActiveIcon from '@mui/icons-material/NotificationsActive';
+import NotificationsIcon from '@mui/icons-material/Notifications';
 import VolumeUpIcon from '@mui/icons-material/VolumeUp';
 import PaletteOutlinedIcon from '@mui/icons-material/PaletteOutlined';
+import ViewSidebarOutlinedIcon from '@mui/icons-material/ViewSidebarOutlined';
+import CloudUploadIcon from '@mui/icons-material/CloudUpload';
+import CloudDownloadIcon from '@mui/icons-material/CloudDownload';
+import CloudSyncIcon from '@mui/icons-material/CloudSync';
 import { useAtom, useAtomValue } from 'jotai';
-import { useGlobal } from 'qapp-core';
+import { showError, showSuccess, useGlobal } from 'qapp-core';
+import {
+  fetchSettingsFromQdn,
+  publishSettingsToQdn,
+} from '../utils/settingsQdn';
 import {
   hiddenUsersAtom,
   hiddenWordsAtom,
+  expandNestedRepliesAtom,
+  subscriptionsEnabledAtom,
+  editHistoryEnabledAtom,
+  rightPanelNotificationsEnabledAtom,
+  sidePanelsHideOnScrollAtom,
   trendingEnabledAtom,
   uiThemeAtom,
   UI_THEME_HUB,
   UI_THEME_QUITTER,
+  UI_THEME_WHITE,
+  UI_THEME_X,
   type TorqUiThemeId,
 } from '../state/global/settings';
 import { headerFill, HUB_BLUE } from '../styles/theme/theme';
@@ -50,12 +75,14 @@ import {
 import { followedUsersAtom } from '../state/global/follows';
 import { useMentionSearch } from '../hooks/useMentionSearch';
 import { MentionAutocomplete } from './MentionAutocomplete';
+import { NameSwitcher } from './NameSwitcher';
+import { TORQ_CHANGELOG, TORQ_VERSION } from '../constants/changelog';
 
 const PageContainer = styled('div')(({ theme }) => ({
   width: '100%',
   maxWidth: '600px',
   margin: '0 auto',
-  minHeight: '100vh',
+  minHeight: 'var(--torq-app-height)',
   position: 'relative',
   '@media (max-width: 1300px)': {
     maxWidth: '100%',
@@ -74,6 +101,15 @@ const PageHeader = styled('div')(({ theme }) => ({
   display: 'flex',
   alignItems: 'center',
   gap: theme.spacing(2),
+  '@media (max-width: 1000px)': {
+    position: 'fixed',
+    top: 0,
+    left: 0,
+    right: 0,
+    height: 'calc(64px + env(safe-area-inset-top, 0px))',
+    padding: 'env(safe-area-inset-top, 0px) 12px 0',
+    zIndex: 30,
+  },
 }));
 
 const ThemeGrid = styled('div')(({ theme }) => ({
@@ -115,6 +151,13 @@ const ThemeSwatch = styled('span')({
   flex: 1,
 });
 
+const NameSwitchSection = styled('section')(({ theme }) => ({
+  display: 'flex',
+  justifyContent: 'center',
+  padding: theme.spacing(2.5, 2, 1.5),
+  borderBottom: `1px solid ${theme.palette.divider}`,
+}));
+
 const Section = styled('section')(({ theme }) => ({
   padding: theme.spacing(2),
   borderBottom: `1px solid ${theme.palette.divider}`,
@@ -135,6 +178,42 @@ const SettingRow = styled('div')(({ theme }) => ({
   justifyContent: 'space-between',
   gap: theme.spacing(2),
   padding: theme.spacing(1.25, 0),
+}));
+
+const DesktopOnlySection = styled(Section)({
+  '@media (max-width: 1000px)': {
+    display: 'none',
+  },
+});
+
+const DesktopOnlyRow = styled(SettingRow)({
+  '@media (max-width: 1000px)': {
+    display: 'none',
+  },
+});
+
+const Release = styled('article')(({ theme }) => ({
+  '& + &': {
+    marginTop: theme.spacing(3),
+  },
+}));
+
+const ReleaseMeta = styled('div')(({ theme }) => ({
+  alignItems: 'baseline',
+  display: 'flex',
+  flexWrap: 'wrap',
+  gap: theme.spacing(1),
+}));
+
+const NoteList = styled('ul')(({ theme }) => ({
+  color: theme.palette.text.secondary,
+  fontSize: 15,
+  lineHeight: 1.5,
+  margin: theme.spacing(1.25, 0, 0),
+  paddingLeft: theme.spacing(2.25),
+  '& li + li': {
+    marginTop: theme.spacing(0.85),
+  },
 }));
 
 const FilterBlock = styled(SettingRow)({
@@ -186,6 +265,17 @@ const WordRow = styled('div')(({ theme }) => ({
   },
 }));
 
+const SyncRow = styled('div')(({ theme }) => ({
+  display: 'flex',
+  flexWrap: 'wrap',
+  gap: theme.spacing(1),
+  marginTop: theme.spacing(1.5),
+  width: '100%',
+  '& > button': {
+    flex: '1 1 220px',
+  },
+}));
+
 const WordList = styled(Box)(({ theme }) => ({
   display: 'flex',
   flexWrap: 'wrap',
@@ -202,10 +292,25 @@ export function SettingsPage({
   onBack = () => {},
   onBlockedUsers = () => {},
 }: SettingsPageProps) {
-  const { auth } = useGlobal();
+  const phone = usePhoneLayout();
+  const { auth, identifierOperations } = useGlobal();
   const isPublicNode = useAtomValue(isPublicNodeAtom);
   const [uiTheme, setUiTheme] = useAtom(uiThemeAtom);
   const [trendingEnabled, setTrendingEnabled] = useAtom(trendingEnabledAtom);
+  const [expandNestedReplies, setExpandNestedReplies] = useAtom(
+    expandNestedRepliesAtom
+  );
+  const [subscriptionsEnabled, setSubscriptionsEnabled] = useAtom(
+    subscriptionsEnabledAtom
+  );
+  const [editHistoryEnabled, setEditHistoryEnabled] = useAtom(
+    editHistoryEnabledAtom
+  );
+  const [sidePanelsHideOnScroll, setSidePanelsHideOnScroll] = useAtom(
+    sidePanelsHideOnScrollAtom
+  );
+  const [rightPanelNotificationsEnabled, setRightPanelNotificationsEnabled] =
+    useAtom(rightPanelNotificationsEnabledAtom);
   const [snackbarEnabled, setSnackbarEnabled] = useAtom(
     notificationSnackbarEnabledAtom
   );
@@ -214,7 +319,10 @@ export function SettingsPage({
   const [hiddenUsers, setHiddenUsers] = useAtom(hiddenUsersAtom);
   const followedUsers = useAtomValue(followedUsersAtom);
   const [wordInput, setWordInput] = useState('');
+  const [changelogOpen, setChangelogOpen] = useState(false);
   const [userInput, setUserInput] = useState('');
+  const [isSavingToQdn, setIsSavingToQdn] = useState(false);
+  const [isFetchingFromQdn, setIsFetchingFromQdn] = useState(false);
   const [nameMenuOpen, setNameMenuOpen] = useState(false);
   const [selectedNameIndex, setSelectedNameIndex] = useState(0);
   const [nameMenuPosition, setNameMenuPosition] = useState({ top: 0, left: 0 });
@@ -295,6 +403,68 @@ export function SettingsPage({
     closeNameMenu();
   };
 
+  const canSyncSettings = Boolean(auth?.name && identifierOperations);
+  const isSyncingSettings = isSavingToQdn || isFetchingFromQdn;
+
+  const handleSaveSettingsToQdn = async () => {
+    if (!auth?.name || !identifierOperations || isSyncingSettings) return;
+    setIsSavingToQdn(true);
+    try {
+      await publishSettingsToQdn(
+        auth.name,
+        {
+          uiTheme,
+          trendingEnabled,
+          expandNestedReplies,
+          subscriptionsEnabled,
+          editHistoryEnabled,
+          sidePanelsHideOnScroll,
+          rightPanelNotificationsEnabled,
+          notificationAlerts: snackbarEnabled,
+          notificationSound: soundEnabled,
+          hiddenWords,
+          hiddenUsers,
+        },
+        identifierOperations
+      );
+      showSuccess('Settings saved to QDN');
+    } catch (error) {
+      console.error('Error saving settings to QDN:', error);
+      showError('Could not save settings to QDN');
+    } finally {
+      setIsSavingToQdn(false);
+    }
+  };
+
+  const handleFetchSettingsFromQdn = async () => {
+    if (!auth?.name || !identifierOperations || isSyncingSettings) return;
+    setIsFetchingFromQdn(true);
+    try {
+      const remote = await fetchSettingsFromQdn(auth.name, identifierOperations);
+      if (!remote) {
+        showError('No settings saved on QDN for this account yet');
+        return;
+      }
+      setUiTheme(remote.uiTheme);
+      setTrendingEnabled(remote.trendingEnabled);
+      setExpandNestedReplies(remote.expandNestedReplies);
+      setSubscriptionsEnabled(remote.subscriptionsEnabled);
+      setEditHistoryEnabled(remote.editHistoryEnabled === true);
+      setSidePanelsHideOnScroll(remote.sidePanelsHideOnScroll);
+      setRightPanelNotificationsEnabled(remote.rightPanelNotificationsEnabled);
+      setSnackbarEnabled(remote.notificationAlerts);
+      setSoundEnabled(remote.notificationSound);
+      setHiddenWords(remote.hiddenWords);
+      setHiddenUsers(remote.hiddenUsers);
+      showSuccess('Settings restored from QDN');
+    } catch (error) {
+      console.error('Error fetching settings from QDN:', error);
+      showError('Could not fetch settings from QDN');
+    } finally {
+      setIsFetchingFromQdn(false);
+    }
+  };
+
   const handleUserInputChange = (value: string) => {
     setUserInput(value);
     const query = currentHiddenUserQuery(value);
@@ -309,14 +479,78 @@ export function SettingsPage({
 
   return (
     <PageContainer>
-      <PageHeader>
-        <IconButton onClick={onBack} size="small" aria-label="Back">
-          <ArrowBackIcon />
-        </IconButton>
-        <Typography variant="h6" fontWeight={700}>
-          Settings
-        </Typography>
-      </PageHeader>
+      {phone ? (
+        <div
+          aria-hidden
+          style={{ height: 'calc(64px + env(safe-area-inset-top, 0px))' }}
+        />
+      ) : null}
+      {phone ? (
+        createPortal(
+          <PageHeader data-torq-pinned-header>
+            <IconButton onClick={onBack} size="small" aria-label="Back">
+              <ArrowBackIcon />
+            </IconButton>
+            <Typography variant="h6" fontWeight={700}>
+              Settings
+            </Typography>
+          </PageHeader>,
+          document.body
+        )
+      ) : (
+        <PageHeader>
+          <IconButton onClick={onBack} size="small" aria-label="Back">
+            <ArrowBackIcon />
+          </IconButton>
+          <Typography variant="h6" fontWeight={700}>
+            Settings
+          </Typography>
+        </PageHeader>
+      )}
+
+      <NameSwitchSection>
+        <NameSwitcher variant="settings" />
+      </NameSwitchSection>
+
+      <Section>
+        <SectionTitle>Account</SectionTitle>
+        <SettingCopy>
+          <Typography
+            fontWeight={700}
+            sx={{ display: 'flex', alignItems: 'center', gap: 1 }}
+          >
+            <CloudSyncIcon fontSize="small" color="primary" />
+            QDN settings
+          </Typography>
+          <Typography variant="body2" color="text.secondary">
+            Save these settings to your Qortal name, then fetch them on another
+            device. Follows and Qortal blocked users stay on those lists.
+          </Typography>
+        </SettingCopy>
+        {!canSyncSettings ? (
+          <Typography variant="body2" color="text.secondary" sx={{ mt: 1.5 }}>
+            Sign in with a Qortal name to sync settings.
+          </Typography>
+        ) : null}
+        <SyncRow>
+          <Button
+            variant="outlined"
+            startIcon={<CloudUploadIcon />}
+            onClick={() => void handleSaveSettingsToQdn()}
+            disabled={!canSyncSettings || isSyncingSettings}
+          >
+            {isSavingToQdn ? 'Saving…' : 'Save Settings to QDN'}
+          </Button>
+          <Button
+            variant="outlined"
+            startIcon={<CloudDownloadIcon />}
+            onClick={() => void handleFetchSettingsFromQdn()}
+            disabled={!canSyncSettings || isSyncingSettings}
+          >
+            {isFetchingFromQdn ? 'Fetching…' : 'Fetch Settings from QDN'}
+          </Button>
+        </SyncRow>
+      </Section>
 
       <Section>
         <SectionTitle>Appearance</SectionTitle>
@@ -347,6 +581,18 @@ export function SettingsPage({
                 name: 'Quitter Theme',
                 description: 'Twitter-style blues and charcoal',
                 swatches: ['#15202b', '#192734', '#1d9bf0', '#f7f9fc'],
+              },
+              {
+                id: UI_THEME_X,
+                name: 'X Theme',
+                description: 'Lights-out black, X blue, and gray borders',
+                swatches: ['#000000', '#16181c', '#2f3336', '#1d9bf0'],
+              },
+              {
+                id: UI_THEME_WHITE,
+                name: 'White Theme',
+                description: 'Clean white surfaces and black text',
+                swatches: ['#ffffff', '#f6f6f6', '#111111', '#e6e6e6'],
               },
             ] as Array<{
               id: TorqUiThemeId;
@@ -439,7 +685,59 @@ export function SettingsPage({
             color="primary"
           />
         </SettingRow>
+        <DesktopOnlyRow data-desktop-only="true">
+          <SettingCopy>
+            <Typography
+              fontWeight={700}
+              sx={{ display: 'flex', alignItems: 'center', gap: 1 }}
+            >
+              <NotificationsIcon fontSize="small" color="primary" />
+              Right panel notifications
+            </Typography>
+            <Typography variant="body2" color="text.secondary">
+              Show notifications on the right panel. When off, they appear on
+              the Profile button
+            </Typography>
+          </SettingCopy>
+          <Switch
+            checked={rightPanelNotificationsEnabled}
+            onChange={(event) =>
+              setRightPanelNotificationsEnabled(event.target.checked)
+            }
+            inputProps={{ 'aria-label': 'Toggle right panel notifications' }}
+            color="primary"
+          />
+        </DesktopOnlyRow>
       </Section>
+
+      <DesktopOnlySection data-desktop-only="true">
+        <SectionTitle>Layout</SectionTitle>
+        <SettingRow>
+          <SettingCopy>
+            <Typography
+              fontWeight={700}
+              sx={{ display: 'flex', alignItems: 'center', gap: 1 }}
+            >
+              <ViewSidebarOutlinedIcon fontSize="small" color="primary" />
+              Hide side panels on scroll
+            </Typography>
+            <Typography variant="body2" color="text.secondary">
+              The side columns stay in place. Home, Profile, Bookmarks,
+              Settings, Post, Discover, and the right panel slide up with the
+              feed, and scroll back down at the same speed. Turn this off to
+              keep them on screen.
+            </Typography>
+          </SettingCopy>
+          <Switch
+            checked={sidePanelsHideOnScroll}
+            onChange={(event) =>
+              setSidePanelsHideOnScroll(event.target.checked)
+            }
+            inputProps={{ 'aria-label': 'Toggle hide side panels on scroll' }}
+            color="primary"
+          />
+        </SettingRow>
+      </DesktopOnlySection>
 
       <Section>
         <SectionTitle>Content</SectionTitle>
@@ -460,6 +758,72 @@ export function SettingsPage({
             checked={trendingEnabled}
             onChange={(event) => setTrendingEnabled(event.target.checked)}
             inputProps={{ 'aria-label': 'Toggle trending' }}
+            color="primary"
+          />
+        </SettingRow>
+        <SettingRow>
+          <SettingCopy>
+            <Typography
+              fontWeight={700}
+              sx={{ display: 'flex', alignItems: 'center', gap: 1 }}
+            >
+              <AccountTreeIcon fontSize="small" color="primary" />
+              Expand reply threads
+            </Typography>
+            <Typography variant="body2" color="text.secondary">
+              When viewing a post, open every reply and reply-to-reply. When
+              off, only the first line of replies is shown; deeper replies stay
+              hidden until you tap Show replies
+            </Typography>
+          </SettingCopy>
+          <Switch
+            checked={expandNestedReplies}
+            onChange={(event) => setExpandNestedReplies(event.target.checked)}
+            inputProps={{ 'aria-label': 'Toggle expand reply threads' }}
+            color="primary"
+          />
+        </SettingRow>
+        <SettingRow>
+          <SettingCopy>
+            <Typography
+              fontWeight={700}
+              sx={{ display: 'flex', alignItems: 'center', gap: 1 }}
+            >
+              <HistoryOutlinedIcon fontSize="small" color="primary" />
+              Edited posts
+            </Typography>
+            <Typography variant="body2" color="text.secondary">
+              Show a quiet Edited mark next to the date when a post has been
+              changed. Open it to see when it changed and the current post.
+            </Typography>
+          </SettingCopy>
+          <Switch
+            checked={editHistoryEnabled}
+            onChange={(event) => setEditHistoryEnabled(event.target.checked)}
+            inputProps={{ 'aria-label': 'Toggle edit history' }}
+            color="primary"
+          />
+        </SettingRow>
+        <SettingRow>
+          <SettingCopy>
+            <Typography
+              fontWeight={700}
+              sx={{ display: 'flex', alignItems: 'center', gap: 1 }}
+            >
+              <GroupsIcon fontSize="small" color="primary" />
+              Subscriptions
+            </Typography>
+            <Typography variant="body2" color="text.secondary">
+              Encrypted group posts and the Subscriptions page. A profile that
+              has launched a subscription still shows Subscribe to everyone
+            </Typography>
+          </SettingCopy>
+          <Switch
+            checked={subscriptionsEnabled}
+            onChange={(event) =>
+              setSubscriptionsEnabled(event.target.checked)
+            }
+            inputProps={{ 'aria-label': 'Toggle subscriptions' }}
             color="primary"
           />
         </SettingRow>
@@ -529,8 +893,9 @@ export function SettingsPage({
               Hidden users
             </Typography>
             <Typography variant="body2" color="text.secondary">
-              Hide posts from these accounts in Torq only. This does not block
-              them across Qortal.
+              Hide posts from these accounts in Torq only. You still see their
+              likes, and their comments on your posts. This does not block them
+              across Qortal.
             </Typography>
           </SettingCopy>
           <WordRow>
@@ -665,6 +1030,100 @@ export function SettingsPage({
           </LinkRow>
         </Section>
       ) : null}
+
+      <Section>
+        <LinkRow
+          type="button"
+          onClick={() => setChangelogOpen(true)}
+          aria-label={`Torq ${TORQ_VERSION}`}
+        >
+          <SettingCopy>
+            <Typography fontWeight={700}>Torq {TORQ_VERSION}</Typography>
+            <Typography variant="body2" color="text.secondary">
+              Changelog
+            </Typography>
+          </SettingCopy>
+          <ArrowForwardIosIcon sx={{ fontSize: 16, opacity: 0.6 }} />
+        </LinkRow>
+      </Section>
+      <Dialog
+        open={changelogOpen}
+        onClose={() => setChangelogOpen(false)}
+        fullWidth
+        maxWidth="sm"
+        scroll="paper"
+        aria-labelledby="torq-changelog-title"
+        slotProps={{
+          paper: {
+            sx: {
+              display: 'flex',
+              flexDirection: 'column',
+              maxHeight: 'calc(100% - 32px)',
+              overflow: 'hidden',
+            },
+          },
+        }}
+      >
+        <DialogTitle
+          id="torq-changelog-title"
+          sx={{
+            alignItems: 'center',
+            display: 'flex',
+            flexShrink: 0,
+            justifyContent: 'space-between',
+            pr: 1,
+          }}
+        >
+          <Box>
+            <Typography sx={{ fontSize: 20, fontWeight: 800 }}>
+              Torq {TORQ_VERSION}
+            </Typography>
+            <Typography variant="body2" color="text.secondary">
+              What changed
+            </Typography>
+          </Box>
+          <IconButton
+            aria-label="Close changelog"
+            onClick={() => setChangelogOpen(false)}
+          >
+            <CloseIcon />
+          </IconButton>
+        </DialogTitle>
+        <DialogContent
+          sx={{
+            flex: '1 1 auto',
+            minHeight: 0,
+            overflowY: 'auto',
+            pb: 3,
+          }}
+        >
+          {TORQ_CHANGELOG.map((release) => (
+            <Release key={release.version}>
+              <ReleaseMeta>
+                <Typography fontWeight={800}>{release.version}</Typography>
+                <Typography variant="body2" color="text.secondary">
+                  {release.date}
+                </Typography>
+              </ReleaseMeta>
+              <Typography sx={{ fontWeight: 750, mt: 0.5 }}>
+                {release.title}
+              </Typography>
+              <Typography
+                variant="body2"
+                color="text.secondary"
+                sx={{ lineHeight: 1.5, mt: 0.75 }}
+              >
+                {release.summary}
+              </Typography>
+              <NoteList>
+                {release.notes.map((note) => (
+                  <li key={note}>{note}</li>
+                ))}
+              </NoteList>
+            </Release>
+          ))}
+        </DialogContent>
+      </Dialog>
     </PageContainer>
   );
 }

@@ -20,6 +20,7 @@ vi.mock('../../hooks/useVideoMetadata', () => ({
   }),
 }));
 
+import { EMBED_DISMISS_NOTE } from '../../components/EmbedDismissButton';
 import { NewPostInput } from '../../components/NewPostInput';
 import { createTestStore, jotaiWrapper } from '../../test/jotaiTestHelpers';
 
@@ -113,5 +114,121 @@ describe('NewPostInput post link paste', () => {
     });
     expect(screen.getByRole('button', { name: 'Post' })).toBeEnabled();
     expect(screen.queryByRole('button', { name: 'Repost' })).not.toBeInTheDocument();
+  });
+
+  it('turns a dismissed quote back into a text link', async () => {
+    const onPost = vi.fn().mockResolvedValue(undefined);
+    renderComposer(onPost, true);
+    const editor = screen.getByTestId('new-post-composer');
+    editor.textContent = 'qortal://APP/Torq/post/alice/POST_9';
+    fireEvent.input(editor);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('quoted-post-card')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove quoted post' }));
+
+    await waitFor(() => {
+      expect(screen.queryByTestId('quoted-post-card')).not.toBeInTheDocument();
+    });
+    expect(editor.textContent).toContain('qortal://APP/Torq/post/alice/POST_9');
+    expect(screen.getByRole('button', { name: 'Post' })).toBeEnabled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Post' }));
+    await waitFor(() => {
+      expect(onPost).toHaveBeenCalledWith(
+        expect.objectContaining({
+          text: 'qortal://APP/Torq/post/alice/POST_9',
+          plainLinks: ['qortal://APP/Torq/post/alice/POST_9'],
+          quotedPost: undefined,
+        })
+      );
+    });
+  });
+
+  it.each([
+    ['post', false],
+    ['reply', true],
+  ])(
+    'embeds a Qortal channel link while composing a %s and keeps it as text after dismiss',
+    async (_label, isReplying) => {
+      const onPost = vi.fn().mockResolvedValue(undefined);
+      renderComposer(onPost, isReplying);
+      const editor = screen.getByTestId('new-post-composer');
+      const link = 'qortal://APP/Q-Tube/channel/Dane%20Wigington/videos';
+      editor.textContent = link;
+      fireEvent.input(editor);
+
+      expect(await screen.findByText(/Channel of/)).toBeInTheDocument();
+      await waitFor(() => {
+        expect(editor.textContent || '').not.toContain('qortal://');
+      });
+
+      fireEvent.click(screen.getByRole('button', { name: EMBED_DISMISS_NOTE }));
+
+      await waitFor(() => {
+        expect(screen.queryByText(/Channel of/)).not.toBeInTheDocument();
+      });
+      expect(editor.textContent).toContain(link);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Post' }));
+      await waitFor(() => {
+        expect(onPost).toHaveBeenCalledWith(
+          expect.objectContaining({
+            text: link,
+            plainLinks: [link],
+          })
+        );
+      });
+    }
+  );
+
+  it('publishes an embedded Qortal link with the post when the card stays', async () => {
+    const onPost = vi.fn().mockResolvedValue(undefined);
+    renderComposer(onPost, true);
+    const editor = screen.getByTestId('new-post-composer');
+    const link = 'qortal://APP/Q-Tube/channel/Dane%20Wigington/videos';
+    editor.textContent = `Watch this\n\n${link}`;
+    fireEvent.input(editor);
+
+    expect(await screen.findByText(/Channel of/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Post' }));
+
+    await waitFor(() => {
+      expect(onPost).toHaveBeenCalledWith(
+        expect.objectContaining({
+          text: expect.stringContaining(link),
+          plainLinks: [],
+        })
+      );
+    });
+  });
+
+  it('keeps text typed under an embed card under that card', async () => {
+    const onPost = vi.fn().mockResolvedValue(undefined);
+    renderComposer(onPost);
+    const editor = screen.getByTestId('new-post-composer');
+    const link = 'qortal://APP/Q-Tube/channel/Dane%20Wigington/videos';
+    editor.textContent = `Above the card\n\n${link}\n\nUnder the card`;
+    fireEvent.input(editor);
+
+    const below = await screen.findByTestId('composer-text-after-embed');
+    expect(below).toHaveTextContent('Under the card');
+    expect(editor.textContent || '').not.toContain('Under the card');
+    expect(screen.getByRole('button', { name: EMBED_DISMISS_NOTE })).toBeInTheDocument();
+
+    below.textContent = 'Under the card\nAnd another line';
+    fireEvent.input(below);
+    fireEvent.click(screen.getByRole('button', { name: 'Post' }));
+
+    await waitFor(() => {
+      expect(onPost).toHaveBeenCalledWith(
+        expect.objectContaining({
+          text: `Above the card\n\n${link}\n\nUnder the card\nAnd another line`,
+          plainLinks: [],
+        })
+      );
+    });
   });
 });

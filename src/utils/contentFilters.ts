@@ -88,6 +88,15 @@ export function removeHiddenUser(current: string[], name: string): string[] {
   );
 }
 
+export function sameUserName(
+  left?: string | null,
+  right?: string | null
+): boolean {
+  const a = normalizeHiddenUser(left || '').toLowerCase();
+  const b = normalizeHiddenUser(right || '').toLowerCase();
+  return Boolean(a && b && a === b);
+}
+
 export function isHiddenUser(
   name: string | undefined | null,
   hiddenUsers: string[]
@@ -98,6 +107,14 @@ export function isHiddenUser(
   return hiddenUsers.some(
     (user) => normalizeHiddenUser(user).toLowerCase() === key
   );
+}
+
+/** Direct reply whose parent author is `userName`. */
+export function isReplyUnderUser(
+  post: { data?: { location?: { name?: string } } },
+  userName?: string | null
+): boolean {
+  return sameUserName(post.data?.location?.name, userName);
 }
 
 export function postIsFromHiddenUser(

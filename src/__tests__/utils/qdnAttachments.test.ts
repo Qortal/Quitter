@@ -1,0 +1,378 @@
+import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
+import {
+  attachmentKind,
+  attachmentServiceForFile,
+  buildAttachmentEmbed,
+  createQshareMetadataIdentifier,
+  createTorqFileIdentifier,
+  buildQshareDescription,
+  defaultAttachmentTitle,
+  humanizeAttachmentFilename,
+  humanizeAttachmentLabel,
+  fileWithName,
+  filterPublishableFiles,
+  normalizeAttachmentFilename,
+  findAttachmentRefsInText,
+  parseAttachmentEmbed,
+  parseQdnResourceLink,
+  attachmentQshareLink,
+  parseQshareMetadata,
+  parseQshareShareLink,
+  resolveAttachmentInput,
+  waitForQdnResource,
+  typedQdnBlob,
+  blobHasPdfMagic,
+} from '../../utils/qdnAttachments';
+
+const qortalRequestMock = vi.fn();
+(global as any).qortalRequest = qortalRequestMock;
+
+describe('qdnAttachments', () => {
+  beforeEach(() => {
+    qortalRequestMock.mockReset();
+  });
+
+  it('treats Q-Share metadata as a catalog, not the binary', () => {
+    const files = parseQshareMetadata(
+      {
+        title: 'Pyramids of Giza Hidden Depths',
+        files: [
+          {
+            filename: 'Brighteon_Books_835_pyramids-of-giza-hidden-depths.pdf',
+            identifier: 'qshare_file_brighteon-books-835-pyramids-o_7gJUg3',
+            name: 'PixelMage',
+            service: 'FILE',
+            mimetype: 'application/pdf',
+            size: 3222286,
+          },
+        ],
+      },
+      'PixelMage',
+      {
+        name: 'PixelMage',
+        identifier:
+          'qshare_file_brighteon-books-835-pyramids-o_cvf4xO_metadata',
+      }
+    );
+
+    expect(files).toEqual([
+      expect.objectContaining({
+        name: 'PixelMage',
+        service: 'FILE',
+        identifier: 'qshare_file_brighteon-books-835-pyramids-o_7gJUg3',
+        filename: 'Brighteon_Books_835_pyramids-of-giza-hidden-depths.pdf',
+        mimeType: 'application/pdf',
+        source: 'qshare',
+        shareIdentifier:
+          'qshare_file_brighteon-books-835-pyramids-o_cvf4xO_metadata',
+      }),
+    ]);
+    expect(files[0].identifier).not.toContain('_metadata');
+    expect(attachmentQshareLink(files[0])).toBe(
+      'qortal://APP/Q-Share/share/PixelMage/qshare_file_brighteon-books-835-pyramids-o_cvf4xO_metadata'
+    );
+  });
+
+  it('parses Q-Share app links, FILE links, and embed URLs', () => {
+    expect(
+      parseQshareShareLink(
+        'qortal://APP/Q-Share/share/PixelMage/qshare_file_brighteon-books-835-pyramids-o_cvf4xO_metadata'
+      )
+    ).toEqual({
+      name: 'PixelMage',
+      identifier: 'qshare_file_brighteon-books-835-pyramids-o_cvf4xO_metadata',
+    });
+    expect(
+      parseQdnResourceLink('qortal://FILE/PixelMage/qshare_file_abc')
+    ).toEqual({
+      name: 'PixelMage',
+      service: 'FILE',
+      identifier: 'qshare_file_abc',
+    });
+
+    const embed = buildAttachmentEmbed({
+      name: 'alice',
+      service: 'AUDIO',
+      identifier: 'torq_file_song_abc',
+      filename: 'song.mp3',
+      mimeType: 'audio/mpeg',
+      title: 'Song',
+      shareIdentifier: 'qshare_file_song_meta_metadata',
+      shareName: 'alice',
+    });
+    expect(embed).toContain('qortal://use-embed/ATTACHMENT?');
+    expect(parseAttachmentEmbed(embed)).toEqual(
+      expect.objectContaining({
+        name: 'alice',
+        service: 'AUDIO',
+        identifier: 'torq_file_song_abc',
+        filename: 'song.mp3',
+        shareIdentifier: 'qshare_file_song_meta_metadata',
+      })
+    );
+  });
+
+  it('finds bare Q-Share identifiers in composer text', () => {
+    const refs = findAttachmentRefsInText(
+      'see qshare_file_brighteon-books-835-pyramids-o_cvf4xO_metadata'
+    );
+    expect(refs[0]).toEqual(
+      expect.objectContaining({
+        identifier: 'qshare_file_brighteon-books-835-pyramids-o_cvf4xO_metadata',
+        kind: 'identifier',
+      })
+    );
+  });
+
+  it('picks AUDIO for music and FILE for documents', () => {
+    expect(
+      attachmentServiceForFile({ name: 'track.mp3', type: 'audio/mpeg' })
+    ).toBe('AUDIO');
+    expect(
+      attachmentServiceForFile({ name: 'notes.pdf', type: 'application/pdf' })
+    ).toBe('FILE');
+    expect(
+      attachmentKind({
+        mimeType: 'application/pdf',
+        filename: 'book.pdf',
+      })
+    ).toBe('pdf');
+    expect(
+      attachmentKind({
+        mimeType: 'text/markdown',
+        filename: 'notes.md',
+      })
+    ).toBe('text');
+    expect(
+      attachmentServiceForFile({ name: 'notes.txt', type: 'text/plain' })
+    ).toBe('FILE');
+    expect(
+      attachmentServiceForFile({
+        name: 'essay.docx',
+        type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      })
+    ).toBe('FILE');
+    expect(createTorqFileIdentifier('Hello World!', 'abc123')).toBe(
+      'torq_file_hello-world_abc123'
+    );
+    expect(createQshareMetadataIdentifier('Hello World!', 'cvf4xO')).toBe(
+      'qshare_file_hello-world_cvf4xO_metadata'
+    );
+    expect(defaultAttachmentTitle('notes.pdf')).toBe('notes');
+    expect(defaultAttachmentTitle('bundle.zip')).toBe('bundle.zip');
+    expect(humanizeAttachmentLabel('subscreen_trailervid_ddb3e3e1af3bb53e')).toBe(
+      'Trailer'
+    );
+    expect(
+      humanizeAttachmentLabel(
+        'qshare_file_brighteon-books-835-pyramids-o_7gJUg3'
+      )
+    ).toBe('Brighteon Books 835 Pyramids');
+    expect(
+      humanizeAttachmentFilename('Bugonia - Official Trailer  IMDb.mp4')
+    ).toBe('Bugonia Official Trailer IMDb.mp4');
+    expect(humanizeAttachmentFilename('meeting-notes.pdf')).toBe(
+      'Meeting Notes.pdf'
+    );
+    expect(humanizeAttachmentFilename('notes.pdf')).toBe('notes.pdf');
+    expect(humanizeAttachmentLabel('Meeting Notes')).toBe('Meeting Notes');
+    const described = buildQshareDescription({
+      title: 'Notes',
+      postText: 'Here is a file',
+      postLink: 'qortal://APP/Torq/post/alice/POST_1',
+    });
+    expect(described.body).toBe(
+      'Here is a file\n\nqortal://APP/Torq/post/alice/POST_1'
+    );
+    const long = buildQshareDescription({
+      title: 'Notes',
+      postText: 'word '.repeat(80),
+      postLink: 'qortal://APP/Torq/post/alice/POST_1',
+    });
+    expect(long.body.length).toBeGreaterThan(240);
+    expect(long.resource.length).toBeLessThanOrEqual(240);
+    expect(long.resource.endsWith('qortal://APP/Torq/post/alice/POST_1')).toBe(
+      true
+    );
+    expect(normalizeAttachmentFilename('meeting-notes', 'notes.pdf')).toBe(
+      'meeting-notes.pdf'
+    );
+    expect(normalizeAttachmentFilename('report.txt', 'notes.pdf')).toBe(
+      'report.txt'
+    );
+    expect(normalizeAttachmentFilename('bad/name?.md', 'notes.md')).toBe(
+      'badname.md'
+    );
+    expect(fileWithName(new File(['x'], 'old.pdf'), 'new-name').name).toBe(
+      'new-name.pdf'
+    );
+    expect(
+      filterPublishableFiles([
+        new File(['# hi'], 'notes.md', { type: '' }),
+        new File(['x'], 'clip.mp4', { type: 'video/mp4' }),
+      ]).accepted.map((file) => file.name)
+    ).toEqual(['notes.md']);
+  });
+
+  it('resolves a metadata identifier through SEARCH + FETCH', async () => {
+    qortalRequestMock.mockImplementation(async (request: { action: string }) => {
+      if (request.action === 'SEARCH_QDN_RESOURCES') {
+        return [
+          {
+            name: 'PixelMage',
+            identifier:
+              'qshare_file_brighteon-books-835-pyramids-o_cvf4xO_metadata',
+            service: 'DOCUMENT',
+            created: 2,
+          },
+        ];
+      }
+      if (request.action === 'FETCH_QDN_RESOURCE') {
+        return {
+          title: 'Pyramids',
+          files: [
+            {
+              filename: 'book.pdf',
+              identifier: 'qshare_file_brighteon-books-835-pyramids-o_7gJUg3',
+              name: 'PixelMage',
+              service: 'FILE',
+              mimetype: 'application/pdf',
+            },
+          ],
+        };
+      }
+      return [];
+    });
+
+    await expect(
+      resolveAttachmentInput(
+        'qortal://APP/Q-Share/share/PixelMage/qshare_file_brighteon-books-835-pyramids-o_cvf4xO_metadata'
+      )
+    ).resolves.toEqual([
+      expect.objectContaining({
+        identifier: 'qshare_file_brighteon-books-835-pyramids-o_7gJUg3',
+        shareIdentifier:
+          'qshare_file_brighteon-books-835-pyramids-o_cvf4xO_metadata',
+        service: 'FILE',
+        filename: 'book.pdf',
+      }),
+    ]);
+  });
+
+  it('resolves a bare identifier on any QDN service', async () => {
+    const searches: Array<Record<string, unknown>> = [];
+    qortalRequestMock.mockImplementation(async (request: Record<string, unknown>) => {
+      if (request.action === 'SEARCH_QDN_RESOURCES') {
+        searches.push(request);
+        return [
+          {
+            name: 'Simon James',
+            service: 'DOCUMENT',
+            identifier: 'subscreen_trailer_ddb3e3e1af3bb53e',
+            created: 9,
+          },
+          {
+            name: 'Simon James',
+            service: 'VIDEO',
+            identifier: 'subscreen_trailervid_ddb3e3e1af3bb53e',
+            created: 4,
+            size: 100,
+          },
+        ];
+      }
+      if (request.action === 'GET_QDN_RESOURCE_PROPERTIES') {
+        return {
+          filename: 'Bugonia - Official Trailer  IMDb.mp4',
+          mimeType: 'video/mp4',
+          size: 27849392,
+          title: 'Bugonia 2025 trailer',
+        };
+      }
+      return [];
+    });
+
+    await expect(
+      resolveAttachmentInput('subscreen_trailervid_ddb3e3e1af3bb53e')
+    ).resolves.toEqual([
+      expect.objectContaining({
+        name: 'Simon James',
+        service: 'VIDEO',
+        identifier: 'subscreen_trailervid_ddb3e3e1af3bb53e',
+        filename: 'Bugonia - Official Trailer  IMDb.mp4',
+        mimeType: 'video/mp4',
+        title: 'Bugonia 2025 trailer',
+        size: 27849392,
+      }),
+    ]);
+    expect(searches[0]?.service).toBeUndefined();
+
+    await expect(resolveAttachmentInput('subscreen_trailer')).resolves.toEqual([]);
+  });
+});
+
+describe('typedQdnBlob', () => {
+  it('retypes octet-stream bytes as application/pdf', () => {
+    const raw = new Blob([new Uint8Array([0x25, 0x50, 0x44, 0x46])], {
+      type: 'application/octet-stream',
+    });
+    const typed = typedQdnBlob(raw, 'application/pdf');
+    expect(typed.type).toBe('application/pdf');
+  });
+});
+
+describe('blobHasPdfMagic', () => {
+  it('detects a %PDF header', async () => {
+    const pdf = new Blob([new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d])]);
+    await expect(blobHasPdfMagic(pdf)).resolves.toBe(true);
+    await expect(
+      blobHasPdfMagic(new Blob([new Uint8Array([0x00, 0x01, 0x02, 0x03])]))
+    ).resolves.toBe(false);
+  });
+});
+
+describe('waitForQdnResource', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('reports fetch progress until the resource is ready', async () => {
+    let tick = 0;
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+      if (String(input).includes('/resource/status/')) {
+        tick += 1;
+        if (tick < 2) {
+          return {
+            ok: true,
+            json: async () => ({ status: 'DOWNLOADING', percentLoaded: 40 }),
+          };
+        }
+        return {
+          ok: true,
+          json: async () => ({ status: 'READY', percentLoaded: 100 }),
+        };
+      }
+      return { ok: true };
+    });
+
+    const progress: Array<{ percent: number; ready: boolean; status: string }> =
+      [];
+    await expect(
+      waitForQdnResource('alice', 'AUDIO', 'song', {
+        onProgress: (item) =>
+          progress.push({
+            percent: item.percent,
+            ready: item.ready,
+            status: item.status,
+          }),
+      })
+    ).resolves.toBe(true);
+    expect(progress.some((item) => item.percent === 40 && !item.ready)).toBe(
+      true
+    );
+    expect(progress.at(-1)).toEqual({
+      percent: 100,
+      ready: true,
+      status: 'READY',
+    });
+  });
+});

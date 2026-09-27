@@ -1,5 +1,5 @@
 import { styled } from '@mui/system';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Typography,
@@ -10,6 +10,7 @@ import SearchIcon from '@mui/icons-material/Search';
 import PersonIcon from '@mui/icons-material/Person';
 import { useSearchUsers } from '../../hooks/useSearchUsers';
 import { useFetchProfile } from '../../hooks/useFetchProfile';
+import { useIntersectionObserver } from '../../hooks/useIntersectionObserver';
 import { useGlobal } from 'qapp-core';
 import { BioText } from '../BioText';
 
@@ -153,10 +154,15 @@ function UserResultCard({
   currentUserName,
   onClick,
 }: UserResultCardProps) {
-  const { profile } = useFetchProfile(userName);
+  const rowRef = useRef<HTMLDivElement>(null);
+  const isVisible = useIntersectionObserver(rowRef, {
+    rootMargin: '240px',
+    triggerOnce: true,
+  });
+  const { profile } = useFetchProfile(userName, { fetchOnMount: isVisible });
 
   return (
-    <UserResultItem onClick={onClick}>
+    <UserResultItem ref={rowRef} onClick={onClick}>
       <UserInfo>
         <Avatar
           src={

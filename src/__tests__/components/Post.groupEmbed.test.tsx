@@ -105,6 +105,50 @@ describe('Post Q-Chat group embed', () => {
     );
   });
 
+  it('shows the subscription group avatar beside Encrypted', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo) => {
+        if (String(input) === '/groups/7') {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              groupId: 7,
+              groupName: 'Mansion',
+              owner: 'ADDR',
+              ownerPrimaryName: 'esmeralda',
+              isOpen: false,
+            }),
+          };
+        }
+        return { ok: false, status: 404, json: async () => ({}) };
+      })
+    );
+    const Wrapper = jotaiWrapper(
+      createTestStore([[bookmarksLoadedForAtom, 'alice']])
+    );
+    render(
+      <Wrapper>
+        <ThemeProvider theme={createTheme()}>
+          <Post
+            post={{
+              ...samplePost,
+              data: { ...samplePost.data, groupId: 7 },
+            }}
+          />
+        </ThemeProvider>
+      </Wrapper>
+    );
+
+    const avatars = await screen.findAllByRole('img', { name: 'Mansion' });
+    expect(avatars[0]).toHaveAttribute(
+      'src',
+      expect.stringContaining('qortal_group_avatar_7')
+    );
+    expect(screen.getAllByText('Encrypted').length).toBeGreaterThan(0);
+  });
+
   it('hides the raw invite URL and shows the group card', async () => {
     const Wrapper = jotaiWrapper(
       createTestStore([[bookmarksLoadedForAtom, 'alice']])

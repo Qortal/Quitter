@@ -24,7 +24,7 @@ import CloudDownloadIcon from '@mui/icons-material/CloudDownload';
 import MoreHorizIcon from '@mui/icons-material/MoreHoriz';
 import DeleteIcon from '@mui/icons-material/Delete';
 import EditIcon from '@mui/icons-material/Edit';
-import { showError, showSuccess, usePublish } from 'qapp-core';
+import { showError, showSuccess } from 'qapp-core';
 import { PostData } from './Post';
 import { PostWrapper } from './PostWrapper';
 import { LoaderItem } from './LoaderState';
@@ -32,6 +32,9 @@ import { ConfirmDialog } from './ConfirmDialog';
 import { BookmarkFolderMark } from './BookmarkFolderMark';
 import { BookmarkFolderPickerButton } from './BookmarkFolderPicker';
 import { useBookmarksList } from '../hooks/useBookmarks';
+import { pageScrollTop, subscribePageScroll } from '../utils/pageScroll';
+import { useCachedFetchPublish } from '../hooks/useCachedFetchPublish';
+import { rememberAncestryNode } from '../utils/replyAncestry';
 import {
   bookmarksInFolder,
   type Bookmark,
@@ -40,9 +43,9 @@ import {
 
 const PageContainer = styled('div')(({ theme }) => ({
   width: '100%',
-  maxWidth: '650px',
+  maxWidth: 'var(--torq-center-max, 650px)',
   margin: '0 auto',
-  minHeight: '100vh',
+  minHeight: 'var(--torq-app-height)',
   position: 'relative',
   '@media (max-width: 1300px)': {
     maxWidth: '100%',
@@ -213,7 +216,7 @@ export function BookmarksPage({
   onFollow,
   onUnfollow,
 }: BookmarksPageProps) {
-  const { fetchPublish } = usePublish();
+  const fetchPublish = useCachedFetchPublish();
   const {
     store,
     isLoading,
@@ -266,10 +269,10 @@ export function BookmarksPage({
   }, [folderFilter, store.folders]);
 
   useEffect(() => {
-    lastScrollY.current = window.scrollY;
+    lastScrollY.current = pageScrollTop();
 
     const updateHeaderVisibility = () => {
-      const currentScrollY = window.scrollY;
+      const currentScrollY = pageScrollTop();
       const scrollDiff = currentScrollY - lastScrollY.current;
 
       if (currentScrollY <= 48) {
@@ -288,16 +291,14 @@ export function BookmarksPage({
       window.requestAnimationFrame(updateHeaderVisibility);
     };
 
-    window.addEventListener('scroll', handleScroll, { passive: true });
-    return () => {
-      window.removeEventListener('scroll', handleScroll);
-    };
+    return subscribePageScroll(handleScroll);
   }, []);
 
   useEffect(() => {
     let cancelled = false;
 
     const load = async () => {
+      const updates: Record<string, PostData | false> = {};
       await Promise.all(
         visibleBookmarks.map(async (bookmark) => {
           if (posts[bookmark.id] !== undefined) return;
@@ -317,20 +318,28 @@ export function BookmarksPage({
                   created:
                     response.resource.qortalMetadata?.created ||
                     bookmark.createdAt,
+                  updated: response.resource.qortalMetadata?.updated,
                 } as PostData['qortalMetadata'],
                 data: response.resource.data,
               };
-              setPosts((prev) => ({ ...prev, [bookmark.id]: post }));
+              rememberAncestryNode({
+                name: bookmark.postName,
+                identifier: bookmark.postIdentifier,
+                data: response.resource.data,
+                resource: response.resource,
+              });
+              updates[bookmark.id] = post;
             } else {
-              setPosts((prev) => ({ ...prev, [bookmark.id]: false }));
+              updates[bookmark.id] = false;
             }
           } catch {
-            if (!cancelled) {
-              setPosts((prev) => ({ ...prev, [bookmark.id]: false }));
-            }
+            if (!cancelled) updates[bookmark.id] = false;
           }
         })
       );
+      if (!cancelled && Object.keys(updates).length > 0) {
+        setPosts((prev) => ({ ...prev, ...updates }));
+      }
     };
 
     load();

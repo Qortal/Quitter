@@ -1,8 +1,13 @@
 import { styled } from '@mui/system';
 import { headerFill } from '../styles/theme/theme';
-import { useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { usePhoneLayout } from '../hooks/usePhoneLayout';
+import { useHideOnScroll } from '../hooks/useHideOnScroll';
 import { useNavigate, useLocation, useSearchParams } from 'react-router-dom';
+import { useAtomValue } from 'jotai';
 import {
+  Box,
   TextField,
   InputAdornment,
   IconButton,
@@ -15,13 +20,22 @@ import SearchIcon from '@mui/icons-material/Search';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import PersonIcon from '@mui/icons-material/Person';
 import TagIcon from '@mui/icons-material/Tag';
+import LeaderboardIcon from '@mui/icons-material/Leaderboard';
 import { UserSearchResults } from './search/UserSearchResults';
 import { HashtagSearchResults } from './search/HashtagSearchResults';
+import { TopCreators } from './search/TopCreators';
+import { WhatsHappening } from './WhatsHappening';
+import { MentionAutocomplete } from './MentionAutocomplete';
+import { HashtagSuggestions } from './search/HashtagSuggestions';
 import { PostData } from './Post';
+import { useMentionSearch } from '../hooks/useMentionSearch';
+import { useHashtagTrends } from '../hooks/useHashtagTrends';
+import { suggestHashtags } from '../utils/hashtagTrends';
+import { followedUsersAtom } from '../state/global/follows';
 
 const PageContainer = styled('div')(({ theme }) => ({
   width: '100%',
-  minHeight: '100vh',
+  minHeight: 'var(--torq-app-height)',
   borderLeft: `1px solid ${theme.palette.divider}`,
   borderRight: `1px solid ${theme.palette.divider}`,
   backgroundColor: headerFill(theme, 'chromeMuted'),
@@ -32,21 +46,58 @@ const PageContainer = styled('div')(({ theme }) => ({
   },
 }));
 
-const Header = styled('div')(({ theme }) => ({
+const Header = styled('div', {
+  shouldForwardProp: (prop) => prop !== '$compact',
+})<{ $compact?: boolean }>(({ theme, $compact }) => ({
   position: 'sticky',
   top: 0,
   zIndex: 10,
   backgroundColor: headerFill(theme, 'chromeStrong'),
   backdropFilter: 'blur(12px)',
   borderBottom: `1px solid ${theme.palette.divider}`,
-  padding: theme.spacing(2),
+  padding: $compact ? theme.spacing(0.75, 2) : theme.spacing(2),
   display: 'flex',
   flexDirection: 'column',
-  gap: theme.spacing(2),
+  gap: $compact ? 0 : theme.spacing(2),
+  overflowAnchor: 'none',
+  transition: 'padding 0.24s ease, gap 0.24s ease',
   // Mobile adjustments
   [theme.breakpoints.down('sm')]: {
-    padding: theme.spacing(1.5),
-    gap: theme.spacing(1.5),
+    padding: $compact ? theme.spacing(0.75, 1.5) : theme.spacing(1.5),
+    gap: $compact ? 0 : theme.spacing(1.5),
+  },
+  '@media (max-width: 1000px)': {
+    position: 'fixed',
+    top: 0,
+    left: 0,
+    right: 0,
+    zIndex: 30,
+    paddingTop: $compact
+      ? 'calc(env(safe-area-inset-top, 0px) + 6px)'
+      : 'calc(env(safe-area-inset-top, 0px) + 12px)',
+  },
+}));
+
+const HeaderDetails = styled('div', {
+  shouldForwardProp: (prop) => prop !== '$open',
+})<{ $open: boolean }>(({ theme, $open }) => ({
+  display: 'grid',
+  gridTemplateRows: $open ? '1fr' : '0fr',
+  opacity: $open ? 1 : 0,
+  visibility: $open ? 'visible' : 'hidden',
+  pointerEvents: $open ? 'auto' : 'none',
+  overflowAnchor: 'none',
+  transition:
+    'grid-template-rows 0.24s ease, opacity 0.2s ease, visibility 0.24s',
+  '& > div': {
+    overflow: 'hidden',
+    minHeight: 0,
+    display: 'flex',
+    flexDirection: 'column',
+    gap: theme.spacing(2),
+    [theme.breakpoints.down('sm')]: {
+      gap: theme.spacing(1.5),
+    },
   },
 }));
 
@@ -89,6 +140,11 @@ const StyledToggleButtonGroup = styled(ToggleButtonGroup)(({ theme }) => ({
     textTransform: 'none',
     fontWeight: 500,
     gap: theme.spacing(1),
+    [theme.breakpoints.down('sm')]: {
+      padding: theme.spacing(0.75, 1),
+      fontSize: 13,
+      gap: theme.spacing(0.5),
+    },
     '&.Mui-selected': {
       backgroundColor: theme.palette.primary.main,
       color: '#fff',
@@ -125,7 +181,7 @@ interface SearchPageProps {
   onUnfollow?: (userName: string) => void;
 }
 
-type SearchType = 'users' | 'hashtags';
+type SearchType = 'creators' | 'users' | 'hashtags';
 
 export function SearchPage({
   onBack,
@@ -146,43 +202,232 @@ export function SearchPage({
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
 
-  // Determine search type from route
-  const isHashtagsRoute = location.pathname === '/search/hashtags';
-  const searchType: SearchType = isHashtagsRoute ? 'hashtags' : 'users';
+  const searchType: SearchType = location.pathname.endsWith('/hashtags')
+    ? 'hashtags'
+    : location.pathname.endsWith('/users')
+      ? 'users'
+      : 'creators';
 
   // Local input state (not submitted to URL yet)
-  const [inputValue, setInputValue] = useState(searchParams.get('q') || '');
+  const queryFromUrl = searchParams.get('q') || '';
+  const [inputValue, setInputValue] = useState(queryFromUrl);
+  const [nameMenuOpen, setNameMenuOpen] = useState(false);
+  const [selectedNameIndex, setSelectedNameIndex] = useState(0);
+  const [nameMenuPosition, setNameMenuPosition] = useState({ top: 0, left: 0 });
+  const [nameMenuWidth, setNameMenuWidth] = useState(320);
+  const phone = usePhoneLayout();
+  const headerHidden = useHideOnScroll(48, 8);
+  const activeHashtag = (searchParams.get('q') || '').replace(/^#/, '').trim();
+  const wantCompact =
+    searchType === 'hashtags' && Boolean(activeHashtag) && headerHidden;
+  const [compactHashtag, setCompactHashtag] = useState(false);
+  const compactLock = useRef(0);
+  const compactShown = useRef(false);
+  const compactReady = useRef(false);
+  const wantCompactRef = useRef(wantCompact);
+  wantCompactRef.current = wantCompact;
+  useEffect(() => {
+    if (!compactReady.current) {
+      compactReady.current = true;
+      if (!wantCompact) return;
+    }
+    let release = 0;
+    const apply = (next: boolean) => {
+      if (next === compactShown.current) return;
+      compactShown.current = next;
+      setCompactHashtag(next);
+      compactLock.current = Date.now() + 320;
+      const html = document.documentElement;
+      html.dataset.torqHeaderCollapsing = 'true';
+      window.clearTimeout(release);
+      release = window.setTimeout(() => {
+        delete html.dataset.torqHeaderCollapsing;
+      }, 320);
+    };
+    const wait = Math.max(0, compactLock.current - Date.now());
+    const timer = window.setTimeout(() => apply(wantCompactRef.current), wait);
+    return () => window.clearTimeout(timer);
+  }, [wantCompact]);
+  const [headerHeight, setHeaderHeight] = useState(0);
+  const headerRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const node = headerRef.current;
+    if (!node) return;
+    const measure = () => setHeaderHeight(node.offsetHeight);
+    measure();
+    const observer =
+      typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : null;
+    observer?.observe(node);
+    const timer = window.setTimeout(measure, 280);
+    return () => {
+      observer?.disconnect();
+      window.clearTimeout(timer);
+    };
+  }, [phone, searchType, compactHashtag]);
+  const userFieldRef = useRef<HTMLDivElement>(null);
+  const followedUsers = useAtomValue(followedUsersAtom);
+  const followedNames = useMemo(
+    () => followedUsers.map((user) => user.userName).filter(Boolean),
+    [followedUsers]
+  );
+  const {
+    suggestions,
+    isSearching,
+    search: searchNameSuggestions,
+    reset: resetNameSuggestions,
+  } = useMentionSearch(followedNames);
+  const { trends, isLoading: hashtagsLoading } = useHashtagTrends();
+  const hashtagSuggestions = useMemo(
+    () => (searchType === 'hashtags' ? suggestHashtags(trends, inputValue) : []),
+    [inputValue, searchType, trends]
+  );
+
+  const updateNameMenuPosition = () => {
+    const field = userFieldRef.current;
+    if (!field) return;
+    // The list is portaled to the page, so it uses the field's place on screen.
+    const fieldRect = field.getBoundingClientRect();
+    setNameMenuPosition({
+      top: fieldRect.bottom + 4,
+      left: fieldRect.left,
+    });
+    setNameMenuWidth(fieldRect.width);
+  };
+
+  const closeNameMenu = () => {
+    setNameMenuOpen(false);
+    setSelectedNameIndex(0);
+    resetNameSuggestions();
+  };
+
+  useEffect(() => {
+    setSelectedNameIndex(0);
+  }, [suggestions, hashtagSuggestions]);
+
+  useEffect(() => {
+    if (compactHashtag) setNameMenuOpen(false);
+  }, [compactHashtag]);
+
+  useEffect(() => {
+    if (!nameMenuOpen) return;
+    const update = () => updateNameMenuPosition();
+    window.addEventListener('scroll', update, true);
+    window.addEventListener('resize', update);
+    return () => {
+      window.removeEventListener('scroll', update, true);
+      window.removeEventListener('resize', update);
+    };
+  }, [nameMenuOpen]);
+
+  useEffect(() => {
+    setInputValue(queryFromUrl);
+    setNameMenuOpen(false);
+  }, [searchType, queryFromUrl]);
 
   const handleSearchTypeChange = (
     _event: React.MouseEvent<HTMLElement>,
     newType: SearchType | null
   ) => {
-    if (newType) {
-      // Navigate to the appropriate route with the current search query
-      const currentQuery = searchParams.get('q') || '';
-      if (newType === 'users') {
-        navigate(
-          `/search/users${currentQuery ? `?q=${encodeURIComponent(currentQuery)}` : ''}`
-        );
-      } else {
-        navigate(
-          `/search/hashtags${currentQuery ? `?q=${encodeURIComponent(currentQuery)}` : ''}`
-        );
-      }
-    }
+    if (!newType || newType === searchType) return;
+    closeNameMenu();
+    setInputValue('');
+    navigate(`/search/${newType}`);
+  };
+
+  const openNameSuggestions = (query: string) => {
+    updateNameMenuPosition();
+    setNameMenuOpen(true);
+    searchNameSuggestions(query);
   };
 
   const handleSearchChange = (event: React.ChangeEvent<HTMLInputElement>) => {
-    setInputValue(event.target.value);
+    const value = event.target.value;
+    setInputValue(value);
+    const query = value.trim();
+    if (searchType === 'users') {
+      if (!query) {
+        closeNameMenu();
+        return;
+      }
+      openNameSuggestions(query);
+      return;
+    }
+    if (searchType !== 'hashtags') return;
+    if (!query) {
+      setNameMenuOpen(false);
+      setSelectedNameIndex(0);
+      return;
+    }
+    updateNameMenuPosition();
+    setNameMenuOpen(true);
+  };
+
+  const selectSuggestedUser = (name: string) => {
+    setInputValue(name);
+    closeNameMenu();
+    if (onUserClick) {
+      onUserClick(name);
+      return;
+    }
+    navigate(`/user/${name}`);
+  };
+
+  const openHashtag = (topic: string) => {
+    const tag = topic.replace(/^#/, '').trim();
+    if (!tag) return;
+    closeNameMenu();
+    setInputValue(tag);
+    setSearchParams({ q: tag });
   };
 
   const executeSearch = () => {
+    closeNameMenu();
     if (inputValue.trim()) {
       setSearchParams({ q: inputValue.trim() });
     }
   };
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    const hashtagMenu =
+      searchType === 'hashtags' && nameMenuOpen && hashtagSuggestions.length > 0;
+    const userMenu =
+      searchType === 'users' && nameMenuOpen && suggestions.length > 0;
+    const menuLength = hashtagMenu
+      ? hashtagSuggestions.length
+      : userMenu
+        ? suggestions.length
+        : 0;
+    if (menuLength > 0) {
+      if (event.key === 'ArrowDown') {
+        event.preventDefault();
+        setSelectedNameIndex((index) =>
+          index < menuLength - 1 ? index + 1 : index
+        );
+        return;
+      }
+      if (event.key === 'ArrowUp') {
+        event.preventDefault();
+        setSelectedNameIndex((index) => (index > 0 ? index - 1 : 0));
+        return;
+      }
+      if (event.key === 'Enter' || event.key === 'Tab') {
+        event.preventDefault();
+        if (hashtagMenu) {
+          openHashtag(
+            hashtagSuggestions[selectedNameIndex]?.topic ||
+              hashtagSuggestions[0].topic
+          );
+          return;
+        }
+        selectSuggestedUser(suggestions[selectedNameIndex] || suggestions[0]);
+        return;
+      }
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        closeNameMenu();
+        return;
+      }
+    }
     if (event.key === 'Enter') {
       executeSearch();
     }
@@ -198,17 +443,30 @@ export function SearchPage({
 
   return (
     <PageContainer>
-      <Header>
+      {phone ? <div aria-hidden style={{ height: headerHeight }} /> : null}
+      {(phone
+        ? (node: JSX.Element) => createPortal(node, document.body)
+        : (node: JSX.Element) => node)(
+      <Header
+        ref={headerRef}
+        $compact={compactHashtag}
+        data-torq-pinned-header
+        data-hashtag-compact={compactHashtag ? 'true' : 'false'}
+      >
         <TopRow>
-          <BackButton onClick={handleBackClick}>
+          <BackButton onClick={handleBackClick} aria-label="Back">
             <ArrowBackIcon />
           </BackButton>
-          <Typography variant="h6" fontWeight={700}>
-            Search
+          <Typography variant="h6" fontWeight={700} noWrap>
+            {compactHashtag ? `#${activeHashtag}` : 'Discover'}
           </Typography>
         </TopRow>
 
+        <HeaderDetails $open={!compactHashtag}>
+        <div>
+        {searchType !== 'creators' ? (
         <SearchSection>
+          <Box ref={userFieldRef} sx={{ flex: 1, minWidth: 0 }}>
           <TextField
             fullWidth
             placeholder={
@@ -219,6 +477,37 @@ export function SearchPage({
             value={inputValue}
             onChange={handleSearchChange}
             onKeyDown={handleKeyDown}
+            onFocus={() => {
+              const query = inputValue.trim();
+              if (!query) return;
+              if (searchType === 'users') {
+                openNameSuggestions(query);
+                return;
+              }
+              if (searchType === 'hashtags') {
+                updateNameMenuPosition();
+                setNameMenuOpen(true);
+              }
+            }}
+            onBlur={() => {
+              window.setTimeout(() => setNameMenuOpen(false), 0);
+            }}
+            inputProps={{
+              autoComplete: 'off',
+              'aria-autocomplete':
+                searchType === 'users' || searchType === 'hashtags'
+                  ? 'list'
+                  : 'none',
+              'aria-expanded':
+                (searchType === 'users' || searchType === 'hashtags') &&
+                nameMenuOpen,
+              'aria-controls':
+                searchType === 'users' && nameMenuOpen
+                  ? 'discover-user-suggestions'
+                  : searchType === 'hashtags' && nameMenuOpen
+                    ? 'discover-hashtag-suggestions'
+                    : undefined,
+            }}
             InputProps={{
               startAdornment: (
                 <InputAdornment position="start">
@@ -235,6 +524,7 @@ export function SearchPage({
               },
             }}
           />
+          </Box>
           <SearchButton
             variant="contained"
             onClick={executeSearch}
@@ -243,13 +533,23 @@ export function SearchPage({
             Search
           </SearchButton>
         </SearchSection>
+        ) : (
+          <Typography variant="body2" color="text.secondary">
+            See who is active across Torq.
+          </Typography>
+        )}
 
         <StyledToggleButtonGroup
           value={searchType}
           exclusive
           onChange={handleSearchTypeChange}
           fullWidth
+          aria-label="Discover"
         >
+          <ToggleButton value="creators">
+            <LeaderboardIcon fontSize="small" />
+            Creators
+          </ToggleButton>
           <ToggleButton value="users">
             <PersonIcon fontSize="small" />
             Users
@@ -259,11 +559,53 @@ export function SearchPage({
             Hashtags
           </ToggleButton>
         </StyledToggleButtonGroup>
+        </div>
+        </HeaderDetails>
+        {searchType === 'users' && nameMenuOpen ? (
+          <MentionAutocomplete
+            id="discover-user-suggestions"
+            query={inputValue.trim()}
+            suggestions={suggestions}
+            followedNames={followedNames}
+            selectedIndex={selectedNameIndex}
+            isSearching={isSearching}
+            top={nameMenuPosition.top}
+            left={nameMenuPosition.left}
+            width={nameMenuWidth}
+            title="Find a user"
+            listLabel="Username suggestions"
+            onSelect={selectSuggestedUser}
+            onHoverIndex={setSelectedNameIndex}
+          />
+        ) : null}
+        {searchType === 'hashtags' && nameMenuOpen && !compactHashtag ? (
+          <HashtagSuggestions
+            id="discover-hashtag-suggestions"
+            query={inputValue}
+            suggestions={hashtagSuggestions}
+            selectedIndex={selectedNameIndex}
+            isLoading={hashtagsLoading}
+            top={nameMenuPosition.top}
+            left={nameMenuPosition.left}
+            width={nameMenuWidth}
+            onSelect={openHashtag}
+            onHoverIndex={setSelectedNameIndex}
+          />
+        ) : null}
       </Header>
+      )}
 
       <Content>
-        {searchType === 'users' ? (
+        {searchType === 'creators' ? (
+          <TopCreators onUserClick={onUserClick} />
+        ) : searchType === 'users' ? (
           <UserSearchResults onUserClick={onUserClick} />
+        ) : !inputValue.trim() ? (
+          <WhatsHappening
+            heading="Trending"
+            layout="page"
+            onTrendClick={openHashtag}
+          />
         ) : (
           <HashtagSearchResults
             onUserClick={onUserClick}

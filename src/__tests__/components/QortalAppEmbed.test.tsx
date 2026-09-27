@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ThemeProvider, createTheme } from '@mui/material/styles';
+import { EMBED_DISMISS_NOTE } from '../../components/EmbedDismissButton';
 import { QortalAppEmbeds } from '../../components/QortalAppEmbed';
 import { resetQortalAppMetadataCache } from '../../utils/qortalAppMetadata';
 import { resetHubAppRatingCache } from '../../utils/hubAppRating';
@@ -8,21 +9,34 @@ import { resetHubAppRatingCache } from '../../utils/hubAppRating';
 const qortalRequest = vi.fn();
 
 vi.mock('qapp-core', () => ({
-  useGlobal: () => ({ auth: { name: 'alice', address: 'Qalice' } }),
+  useGlobal: () => ({
+    auth: { name: 'alice', address: 'Qalice', publicKey: 'pk-alice' },
+  }),
   showError: vi.fn(),
   showSuccess: vi.fn(),
 }));
 
-function renderEmbeds(source: string) {
+function renderEmbeds(
+  source: string,
+  onDismiss?: (url: string) => void,
+  plainLinks?: string[]
+) {
   return render(
     <ThemeProvider theme={createTheme()}>
-      <QortalAppEmbeds source={source} />
+      <QortalAppEmbeds
+        source={source}
+        onDismiss={onDismiss}
+        plainLinks={plainLinks}
+      />
     </ThemeProvider>
   );
 }
 
 describe('QortalAppEmbeds', () => {
+  let voterPublicKey = '';
+
   beforeEach(() => {
+    voterPublicKey = '';
     resetQortalAppMetadataCache();
     resetHubAppRatingCache();
     vi.clearAllMocks();
@@ -65,6 +79,9 @@ describe('QortalAppEmbeds', () => {
                 { optionName: '5', voteCount: 0 },
                 { optionName: 'initialValue-5', voteCount: 1 },
               ],
+              votes: voterPublicKey
+                ? [{ voterPublicKey }]
+                : [],
             }),
           };
         }
@@ -117,5 +134,58 @@ describe('QortalAppEmbeds', () => {
         optionIndex: 3,
       });
     });
+    expect(screen.getByLabelText('You already rated this app')).toBeInTheDocument();
+  });
+
+  it('shows a green check beside the rating count when this account already voted', async () => {
+    voterPublicKey = 'pk-alice';
+    renderEmbeds('Check qortal://APP/Q-Tube');
+
+    const mark = await screen.findByLabelText('You already rated this app');
+    expect(mark.compareDocumentPosition(screen.getByText(/2 ratings/))).toBe(
+      Node.DOCUMENT_POSITION_PRECEDING
+    );
+    expect(window.getComputedStyle(mark).color).toBe('rgb(46, 125, 50)');
+    fireEvent.mouseOver(mark);
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(
+      'You already rated this app'
+    );
+  });
+
+  it('shows a channel card with the name avatar instead of the Q-Tube app card', () => {
+    const onDismiss = vi.fn();
+    renderEmbeds(
+      'Watch qortal://APP/Q-Tube/channel/Dane%20Wigington/videos',
+      onDismiss
+    );
+
+    const card = screen.getByText(/Channel of/).closest('[data-qtube-channel-embed]');
+    expect(card).toHaveTextContent('Channel of Dane Wigington');
+    expect(screen.getByAltText('Dane Wigington avatar')).toHaveAttribute(
+      'src',
+      expect.stringContaining('/arbitrary/THUMBNAIL/Dane%20Wigington/qortal_avatar')
+    );
+    expect(screen.queryByText('Q-App')).not.toBeInTheDocument();
+    expect(screen.queryByText('Watch videos on Qortal')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: EMBED_DISMISS_NOTE }));
+    expect(onDismiss).toHaveBeenCalledWith(
+      'qortal://APP/Q-Tube/channel/Dane%20Wigington/videos'
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open' }));
+    expect(qortalRequest).toHaveBeenCalledWith({
+      action: 'OPEN_NEW_TAB',
+      qortalLink: 'qortal://APP/Q-Tube/channel/Dane%20Wigington/videos',
+    });
+  });
+
+  it('says website when the rated link is a website', async () => {
+    voterPublicKey = 'pk-alice';
+    renderEmbeds('Check qortal://WEBSITE/MySite');
+
+    expect(
+      await screen.findByLabelText('You already rated this website')
+    ).toBeInTheDocument();
   });
 });

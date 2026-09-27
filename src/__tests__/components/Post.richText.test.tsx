@@ -1,0 +1,195 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { showSuccess } from 'qapp-core';
+import { ThemeProvider, createTheme } from '@mui/material/styles';
+import { releaseCopiedWebLink } from '../../utils/copiedLinkNotice';
+
+vi.mock('qapp-core', () => ({
+  useGlobal: vi.fn(),
+  formatTimestamp: () => '1h',
+  VideoPlayer: () => null,
+  Service: {},
+  QortalMetadata: {},
+  useBlockedNames: () => ({ addToBlockedList: vi.fn() }),
+  showSuccess: vi.fn(),
+  showError: vi.fn(),
+}));
+
+vi.mock('../../hooks/useReplies', () => ({
+  useReplies: () => ({ count: 0, users: [], isLoading: false }),
+}));
+vi.mock('../../hooks/useReplyThread', () => ({
+  useReplyThread: () => ({ comments: [], ready: true, isLoading: false }),
+}));
+vi.mock('../../hooks/useReposts', () => ({
+  useReposts: () => ({ count: 0, users: [], isLoading: false }),
+}));
+vi.mock('../../hooks/useHasReposted', () => ({
+  useHasReposted: () => ({ hasReposted: false, isLoading: false }),
+}));
+vi.mock('../../hooks/useHasLiked', () => ({
+  useHasLiked: () => ({ hasLiked: false, isLoading: false }),
+}));
+vi.mock('../../hooks/useLikes', () => ({
+  useLikes: () => ({ count: 0, likers: [], isLoading: false }),
+}));
+vi.mock('../../hooks/useVideoMetadata', () => ({
+  useVideoMetadata: () => ({ videosWithMetadata: [], isLoading: false }),
+}));
+vi.mock('../../hooks/useParentPost', () => ({
+  useParentPost: () => ({ parentPost: null, isLoadingParent: false }),
+}));
+vi.mock('../../hooks/useIntersectionObserver', () => ({
+  useIntersectionObserver: () => true,
+}));
+vi.mock('../../hooks/useBlockedNames', () => ({
+  useBlockedNames: () => ({
+    blockedNames: new Set(),
+    isLoading: false,
+    error: null,
+    hasFetched: true,
+    refetch: vi.fn(),
+  }),
+}));
+vi.mock('../../hooks/usePollVotes', () => ({
+  usePollVotes: () => ({
+    counts: {},
+    total: 0,
+    myOptionId: null,
+    isLoading: false,
+    isVoting: false,
+    vote: vi.fn(),
+  }),
+}));
+
+import { useGlobal } from 'qapp-core';
+import { makeGlobalMock } from '../../test/qappCoreMock';
+import { createTestStore, jotaiWrapper } from '../../test/jotaiTestHelpers';
+import { bookmarksLoadedForAtom } from '../../state/global/bookmarks';
+import { Post, PostData } from '../../components/Post';
+
+const samplePost: PostData = {
+  data: {
+    text: 'Hello world',
+    richText: '<b>Hello</b> world',
+    timestamp: 1,
+    name: 'bob',
+  },
+  qortalMetadata: {
+    identifier: 'POST_RICH_1',
+    name: 'bob',
+    service: 'DOCUMENT',
+    created: 1,
+  } as PostData['qortalMetadata'],
+};
+
+describe('Post rich text', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(useGlobal).mockReturnValue(
+      makeGlobalMock({ authName: 'alice' }) as ReturnType<typeof useGlobal>
+    );
+  });
+
+  it('renders stored formatting in the feed', () => {
+    const Wrapper = jotaiWrapper(
+      createTestStore([[bookmarksLoadedForAtom, 'alice']])
+    );
+    render(
+      <Wrapper>
+        <ThemeProvider theme={createTheme()}>
+          <Post post={samplePost} />
+        </ThemeProvider>
+      </Wrapper>
+    );
+
+    expect(screen.getByText('Hello').closest('b')).not.toBeNull();
+    expect(screen.getByText(/world/)).toBeInTheDocument();
+    const author = document.querySelector('[data-author-name]');
+    expect(author).toBeTruthy();
+    expect(window.getComputedStyle(author!).width).toBe('fit-content');
+  });
+
+  it('opens the author page from the name and the avatar', () => {
+    const onUserClick = vi.fn();
+    const onClick = vi.fn();
+    const Wrapper = jotaiWrapper(
+      createTestStore([[bookmarksLoadedForAtom, 'alice']])
+    );
+    render(
+      <Wrapper>
+        <ThemeProvider theme={createTheme()}>
+          <Post post={samplePost} onClick={onClick} onUserClick={onUserClick} />
+        </ThemeProvider>
+      </Wrapper>
+    );
+
+    fireEvent.click(document.querySelector('[data-author-name]')!);
+    fireEvent.click(screen.getAllByAltText('bob avatar')[0]);
+
+    expect(onUserClick).toHaveBeenCalledWith('bob');
+    expect(onUserClick).toHaveBeenCalledTimes(2);
+    expect(onClick).not.toHaveBeenCalled();
+  });
+
+  it('copies a web link from the feed and shows the copied notice', async () => {
+    const onClick = vi.fn();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.assign(navigator, { clipboard: { writeText } });
+    const Wrapper = jotaiWrapper(
+      createTestStore([[bookmarksLoadedForAtom, 'alice']])
+    );
+    const plain: PostData = {
+      ...samplePost,
+      data: {
+        ...samplePost.data,
+        text: 'See https://example.com/docs',
+        richText: undefined,
+      },
+    };
+    const { rerender } = render(
+      <Wrapper>
+        <ThemeProvider theme={createTheme()}>
+          <Post post={plain} onClick={onClick} />
+        </ThemeProvider>
+      </Wrapper>
+    );
+
+    const tap = (link: HTMLElement) => {
+      fireEvent.pointerDown(link, { button: 0, clientX: 8, clientY: 8 });
+      fireEvent.pointerUp(link, { button: 0, clientX: 8, clientY: 8 });
+      fireEvent.click(link);
+    };
+
+    releaseCopiedWebLink();
+    const link = screen.getByText('https://example.com/docs');
+    tap(link);
+    fireEvent.click(link);
+    expect(onClick).not.toHaveBeenCalled();
+    expect(writeText).toHaveBeenCalledTimes(1);
+    expect(writeText).toHaveBeenCalledWith('https://example.com/docs');
+    await waitFor(() => {
+      expect(showSuccess).toHaveBeenCalledTimes(1);
+      expect(showSuccess).toHaveBeenCalledWith('Link copied to clipboard!');
+    });
+
+    const rich: PostData = {
+      ...samplePost,
+      data: {
+        ...samplePost.data,
+        text: 'See https://example.com/guide',
+        richText: 'See <b>https://example.com/guide</b>',
+      },
+    };
+    rerender(
+      <Wrapper>
+        <ThemeProvider theme={createTheme()}>
+          <Post post={rich} onClick={onClick} />
+        </ThemeProvider>
+      </Wrapper>
+    );
+    tap(screen.getByText('https://example.com/guide'));
+    expect(onClick).not.toHaveBeenCalled();
+    expect(writeText).toHaveBeenCalledWith('https://example.com/guide');
+  });
+});

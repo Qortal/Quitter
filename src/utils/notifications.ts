@@ -43,10 +43,90 @@ export function markNotificationRead(
   );
 }
 
+export type NotificationTextPart = {
+  text: string;
+  bold?: boolean;
+};
+
+const LIKE_NAMES_SHOWN = 3;
+
+function likeNames(notification: Notification): string[] {
+  if (notification.actorNames && notification.actorNames.length > 0) {
+    return notification.actorNames;
+  }
+  return notification.userName ? [notification.userName] : [];
+}
+
+export function likeNotificationParts(
+  names: string[],
+  action = 'liked your recent post'
+): NotificationTextPart[] {
+  const shown = names.slice(0, LIKE_NAMES_SHOWN);
+  const extra = names.length - shown.length;
+  const parts: NotificationTextPart[] = [];
+
+  shown.forEach((name, index) => {
+    const lastShown = index === shown.length - 1;
+    if (index > 0) {
+      const join =
+        lastShown && extra === 0
+          ? shown.length === 2
+            ? ' and '
+            : ', and '
+          : ', ';
+      parts.push({ text: join });
+    }
+    parts.push({ text: `@${name}`, bold: true });
+  });
+
+  if (extra > 0) {
+    parts.push({ text: ', and ' });
+    parts.push({
+      text: extra === 1 ? '1 more' : `${extra} more`,
+      bold: true,
+    });
+  }
+
+  parts.push({ text: ` ${action}` });
+  return parts;
+}
+
+export function notificationTextParts(
+  notification: Notification
+): NotificationTextPart[] {
+  if (notification.type === 'like') {
+    return likeNotificationParts(likeNames(notification), notification.message);
+  }
+  return [
+    { text: `@${notification.userName}`, bold: true },
+    { text: ` ${notification.message}` },
+  ];
+}
+
+function hasNewLikeActor(previous: Notification, next: Notification): boolean {
+  const before = new Set(
+    likeNames(previous).map((name) => name.trim().toLowerCase())
+  );
+  return likeNames(next).some(
+    (name) => name.trim() && !before.has(name.trim().toLowerCase())
+  );
+}
+
+export function withPreservedReadState(
+  previous: Notification | undefined,
+  next: Notification
+): Notification {
+  if (!previous || previous.unread) return next;
+  if (next.type === 'like' && hasNewLikeActor(previous, next)) {
+    return { ...next, unread: true };
+  }
+  return { ...next, unread: false };
+}
+
 export function resolveNotificationTarget(
   notification: Notification
 ): NotificationTarget | null {
-  if (notification.type === 'follower') {
+  if (notification.type === 'follower' || notification.type === 'unfollow') {
     return { type: 'user', userName: notification.userName };
   }
   if (notification.postId && notification.postName) {

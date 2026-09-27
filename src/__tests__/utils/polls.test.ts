@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { createAnonVoteKey } from '../../utils/anonPoll';
 import {
   createEmptyPollDraft,
+  isAnonymousPoll,
   isValidPoll,
   nextPollOptionId,
   normalizePoll,
@@ -39,6 +41,20 @@ describe('normalizePoll', () => {
       ],
     });
   });
+
+  it('keeps an anon poll sealed with its vote key', () => {
+    const voteKey = createAnonVoteKey();
+    const options = [
+      { id: 'opt_1', text: 'Yes' },
+      { id: 'opt_2', text: 'No' },
+    ];
+    expect(normalizePoll(options, { anonymous: true })).toBeNull();
+    expect(normalizePoll(options, { anonymous: true, voteKey })).toEqual({
+      options,
+      anonymous: true,
+      voteKey,
+    });
+  });
 });
 
 describe('nextPollOptionId', () => {
@@ -65,6 +81,23 @@ describe('isValidPoll', () => {
     expect(isValidPoll({ options: [{ id: 'opt_1', text: 'Yes' }] })).toBe(
       false
     );
+    const voteKey = createAnonVoteKey();
+    const anon = {
+      options: [
+        { id: 'opt_1', text: 'Yes' },
+        { id: 'opt_2', text: 'No' },
+      ],
+      anonymous: true,
+      voteKey,
+    };
+    expect(isValidPoll(anon)).toBe(true);
+    expect(isAnonymousPoll(anon)).toBe(true);
+    expect(
+      isValidPoll({
+        options: anon.options,
+        anonymous: true,
+      })
+    ).toBe(false);
   });
 });
 
@@ -81,5 +114,10 @@ describe('readVoteOptionId', () => {
       })
     ).toBe('opt_4');
     expect(readVoteOptionId({ data: 'not-a-vote' })).toBeNull();
+    expect(
+      readVoteOptionId({
+        metadata: JSON.stringify({ title: 'opt_2', description: 'opt_2' }),
+      })
+    ).toBe('opt_2');
   });
 });

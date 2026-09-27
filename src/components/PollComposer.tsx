@@ -1,6 +1,7 @@
-import { Box, IconButton, TextField, Typography } from '@mui/material';
+import { Box, IconButton, Switch, TextField, Typography } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
 import CloseIcon from '@mui/icons-material/Close';
+import VisibilityOffOutlinedIcon from '@mui/icons-material/VisibilityOffOutlined';
 import {
   MAX_POLL_OPTION_LENGTH,
   MAX_POLL_OPTIONS,
@@ -14,9 +15,15 @@ import {
 export function PollComposer({
   options,
   onChange,
+  anonymous = false,
+  anonymousLocked = false,
+  onAnonymousChange,
 }: {
   options: PollDraftOption[];
   onChange: (options: PollDraftOption[]) => void;
+  anonymous?: boolean;
+  anonymousLocked?: boolean;
+  onAnonymousChange?: (anonymous: boolean) => void;
 }) {
   const updateText = (index: number, text: string) => {
     onChange(
@@ -63,11 +70,40 @@ export function PollComposer({
         }}
       >
         <Typography sx={{ fontSize: 13, fontWeight: 700 }}>
-          Poll
+          {anonymous ? 'Anon Poll' : 'Poll'}
         </Typography>
         <Typography sx={{ color: 'text.secondary', fontSize: 12, mt: 0.25 }}>
-          Add {MIN_POLL_OPTIONS}–{MAX_POLL_OPTIONS} choices. People can pick one.
+          {anonymous
+            ? 'Votes are encrypted. People see anonymous votes, counts, and percentages.'
+            : `Add ${MIN_POLL_OPTIONS}–${MAX_POLL_OPTIONS} choices. People can pick one.`}
         </Typography>
+        <Box
+          sx={{
+            alignItems: 'center',
+            display: 'flex',
+            gap: 1,
+            justifyContent: 'space-between',
+            minHeight: 44,
+            mt: 1,
+          }}
+        >
+          <Box sx={{ alignItems: 'center', display: 'flex', gap: 0.75, minWidth: 0 }}>
+            <VisibilityOffOutlinedIcon sx={{ color: 'text.secondary', fontSize: 18 }} />
+            <Typography sx={{ fontSize: 13, fontWeight: 650 }}>Anon Poll</Typography>
+          </Box>
+          <Switch
+            checked={anonymous}
+            disabled={anonymousLocked || !onAnonymousChange}
+            inputProps={{ 'aria-label': 'Anon Poll' }}
+            onChange={(event) => onAnonymousChange?.(event.target.checked)}
+            size="small"
+          />
+        </Box>
+        {anonymousLocked && (
+          <Typography sx={{ color: 'text.secondary', fontSize: 12, mt: 0.5 }}>
+            Poll type stays as it was published.
+          </Typography>
+        )}
       </Box>
       <Box sx={{ display: 'grid', gap: 1, p: 1.5 }}>
         {options.map((option, index) => (

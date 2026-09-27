@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   buildPublishedPostLink,
+  buildSharedPostLink,
   currentQortalAppName,
+  hubDisplayPath,
   markHubNavigationAsNonManual,
   normalizeHubPath,
   notifyHubDisplayedPath,
@@ -9,6 +11,7 @@ import {
   resolveQdnBase,
   toAppPath,
 } from '../../utils/hubLocation';
+import { hubRefreshRenderUrl, stripHubChromeSearch } from '../../utils/hubBoot';
 
 const qdnWindow = window as Window & {
   _qdnBase?: string;
@@ -52,6 +55,12 @@ describe('hubLocation', () => {
     expect(buildPublishedPostLink('alice', 'POST_9')).toBe(
       'qortal://APP/Torq/post/alice/POST_9'
     );
+    expect(
+      buildSharedPostLink('bob', 'REPLY_B', {
+        name: 'alice',
+        identifier: 'POST_9',
+      })
+    ).toBe('qortal://APP/Torq/post/alice/POST_9/reply/REPLY_B');
   });
 
   it('tells Hub/GO the displayed post path so the address bar can update', () => {
@@ -70,7 +79,6 @@ describe('hubLocation', () => {
         action: 'QDN_RESOURCE_DISPLAYED',
         service: 'APP',
         name: 'Torq',
-        identifier: undefined,
         path: '/post/alice/POST_9',
       },
       '*'
@@ -85,6 +93,61 @@ describe('hubLocation', () => {
       }),
       '*'
     );
+  });
+
+  it('strips Hub iframe chrome query params so refresh can reload the app', () => {
+    expect(
+      normalizeHubPath('/?theme=dark&lang=en&identifier=&time=12')
+    ).toBe('/');
+    expect(hubDisplayPath('/?theme=dark&lang=en&identifier=&time=12')).toBe('');
+    expect(
+      normalizeHubPath('/search/hashtags?q=foo&theme=dark')
+    ).toBe('/search/hashtags');
+    expect(
+      normalizeHubPath('/render/APP/Torq/?theme=light&lang=en&identifier=')
+    ).toBe('/');
+    expect(
+      toAppPath('/render/APP/Torq/post/alice/POST_9?theme=dark&time=9')
+    ).toBe('/post/alice/POST_9');
+
+    expect(
+      hubRefreshRenderUrl(
+        'APP',
+        'Torq',
+        normalizeHubPath('/?theme=dark&lang=en&identifier=&time=12')
+      )
+    ).toBe('/render/APP/Torq/?theme=dark&lang=en&identifier=&time=1');
+    expect(
+      hubRefreshRenderUrl(
+        'APP',
+        'Torq',
+        '/?theme=dark&lang=en&identifier='
+      )
+    ).toContain('identifier=?theme=dark');
+
+    const parent = { postMessage: vi.fn() };
+    vi.spyOn(window, 'parent', 'get').mockReturnValue(
+      parent as unknown as Window
+    );
+    notifyHubDisplayedPath('/?theme=dark&lang=en&identifier=&time=12');
+    expect(parent.postMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'QDN_RESOURCE_DISPLAYED',
+        path: '',
+      }),
+      '*'
+    );
+    expect(parent.postMessage.mock.calls[0][0]).not.toHaveProperty('identifier');
+  });
+
+  it('strips Hub chrome query params from the iframe URL', () => {
+    window.history.pushState(
+      {},
+      '',
+      '/render/APP/Torq/?theme=dark&lang=en&identifier=&time=12'
+    );
+    expect(stripHubChromeSearch()).toBe('/render/APP/Torq/');
+    expect(window.location.search).toBe('');
   });
 
   it('does not add a Hub history entry for back/forward navigation', () => {
@@ -102,7 +165,7 @@ describe('hubLocation', () => {
     expect(parent.postMessage).toHaveBeenCalledWith(
       expect.objectContaining({
         action: 'QDN_RESOURCE_DISPLAYED',
-        path: '/',
+        path: '',
       }),
       '*'
     );

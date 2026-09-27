@@ -1,12 +1,19 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Avatar, type AvatarProps } from '@mui/material';
 import {
   qortalAvatarUrl,
   type QortalAvatarService,
 } from '../utils/mentionSearch';
 import { knockOutNearBlackFromImage } from '../utils/avatarTransparency';
+import {
+  rememberLoadedAvatar,
+  useLoadedAvatar,
+} from '../utils/loadedAvatar';
 
-export const MAX_AVATAR_RETRIES = 4;
+export type AvatarFetchStep = {
+  service: QortalAvatarService;
+  async: boolean;
+};
 
 export function resolveComposerAvatarSrc(
   name?: string,
@@ -18,14 +25,33 @@ export function resolveComposerAvatarSrc(
   return undefined;
 }
 
-export function withAvatarRetry(url: string, attempt: number): string {
-  if (url.startsWith('data:') || url.startsWith('blob:')) return url;
-  return `${url}${url.includes('?') ? '&' : '?'}try=${attempt}`;
+export function avatarFetchSteps(preferOriginal = false): AvatarFetchStep[] {
+  const steps: AvatarFetchStep[] = [
+    { service: 'THUMBNAIL', async: true },
+    { service: 'THUMBNAIL', async: false },
+  ];
+  if (preferOriginal) {
+    steps.push(
+      { service: 'IMAGE', async: false },
+      { service: 'IMAGE', async: true }
+    );
+  }
+  return steps;
+}
+
+export function avatarSrcForStep(
+  name: string | undefined,
+  src: string | undefined,
+  step: AvatarFetchStep
+): string | undefined {
+  if (src) return src;
+  if (!name || name === 'User') return undefined;
+  return qortalAvatarUrl(name, step.service, { async: step.async });
 }
 
 type QortalAvatarProps = AvatarProps & {
   name?: string;
-  /** Prefer the original IMAGE so PNG alpha is not flattened by the thumbnail. */
+  /** After thumbnails fail, also try the original IMAGE. */
   preferOriginal?: boolean;
   /** Transparent plate + knock out leftover black so chosen-name avatars sit cleanly. */
   transparentBackground?: boolean;
@@ -40,29 +66,26 @@ export function QortalAvatar({
   sx,
   ...props
 }: QortalAvatarProps) {
-  const [service, setService] = useState<QortalAvatarService>(
-    preferOriginal ? 'IMAGE' : 'THUMBNAIL'
+  const steps = useMemo(
+    () => avatarFetchSteps(preferOriginal),
+    [preferOriginal]
   );
-  const [attempt, setAttempt] = useState(0);
+  const [stepIndex, setStepIndex] = useState(0);
   const [knockedSrc, setKnockedSrc] = useState<string | undefined>();
-
-  const resolved = resolveComposerAvatarSrc(
-    name,
-    typeof src === 'string' ? src : undefined,
-    service
-  );
+  const cachedSrc = useLoadedAvatar(name);
 
   useEffect(() => {
-    setAttempt(0);
-    setService(preferOriginal ? 'IMAGE' : 'THUMBNAIL');
+    setStepIndex(0);
     setKnockedSrc(undefined);
   }, [name, src, preferOriginal]);
 
-  const currentSrc = knockedSrc
-    ? knockedSrc
-    : resolved
-      ? withAvatarRetry(resolved, attempt)
-      : undefined;
+  const resolved = avatarSrcForStep(
+    name,
+    typeof src === 'string' ? src : undefined,
+    steps[Math.min(stepIndex, steps.length - 1)]
+  );
+
+  const currentSrc = knockedSrc || cachedSrc || resolved;
 
   return (
     <Avatar
@@ -80,24 +103,20 @@ export function QortalAvatar({
         ...imgProps,
         onLoad: (event) => {
           imgProps?.onLoad?.(event);
+          rememberLoadedAvatar(name, event.currentTarget.currentSrc);
           if (!transparentBackground || knockedSrc) return;
           const next = knockOutNearBlackFromImage(event.currentTarget);
           if (next) setKnockedSrc(next);
         },
         onError: (event) => {
           imgProps?.onError?.(event);
-          if (!resolved) return;
-          if (attempt < MAX_AVATAR_RETRIES) {
-            const nextAttempt = attempt + 1;
-            window.setTimeout(() => {
-              setAttempt(nextAttempt);
-            }, 500 * nextAttempt);
-            return;
-          }
-          if (preferOriginal && service === 'IMAGE') {
-            setService('THUMBNAIL');
-            setAttempt(0);
-          }
+          if (typeof src === 'string' || !resolved) return;
+          if (stepIndex + 1 >= steps.length) return;
+          window.setTimeout(() => {
+            setStepIndex((current) =>
+              current + 1 < steps.length ? current + 1 : current
+            );
+          }, 350);
         },
       }}
     />

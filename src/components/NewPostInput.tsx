@@ -3,7 +3,9 @@ import {
   Box,
   useTheme,
   CircularProgress,
+  LinearProgress,
   Select,
+  Menu,
   MenuItem,
   FormControl,
 } from '@mui/material';
@@ -13,14 +15,21 @@ import ImageIcon from '@mui/icons-material/Image';
 import VideoLibraryIcon from '@mui/icons-material/VideoLibrary';
 import GifBoxOutlinedIcon from '@mui/icons-material/GifBoxOutlined';
 import EmojiEmotionsIcon from '@mui/icons-material/EmojiEmotions';
+import TextFormatIcon from '@mui/icons-material/TextFormat';
+import AttachFileIcon from '@mui/icons-material/AttachFile';
+import InsertDriveFileOutlinedIcon from '@mui/icons-material/InsertDriveFileOutlined';
 import CloseIcon from '@mui/icons-material/Close';
 import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import PublicIcon from '@mui/icons-material/Public';
 import LockIcon from '@mui/icons-material/Lock';
-import { useState, useRef, useEffect, useMemo } from 'react';
+import { useState, useRef, useEffect, useMemo, useCallback } from 'react';
 import { createPortal } from 'react-dom';
-import EmojiPicker, { EmojiClickData, EmojiStyle, Theme } from 'emoji-picker-react';
+import EmojiPicker, {
+  EmojiClickData,
+  EmojiStyle,
+  Theme,
+} from 'emoji-picker-react';
 import {
   VideoMetadataDialog,
   VideoMetadata as VideoMetadataType,
@@ -32,7 +41,15 @@ import { showError, showSuccess } from 'qapp-core';
 import { useAtomValue } from 'jotai';
 import { attachedGroupsAtom, ownedGroupsAtom } from '../state/global/profile';
 import { AttachedGroup } from '../utils/profileQdn';
-import { DISABLE_SUBSCRIPTIONS } from '../constants/qdn';
+import { subscriptionsEnabledAtom } from '../state/global/settings';
+import { usePhoneLayout } from '../hooks/usePhoneLayout';
+import { holdElementAboveKeyboard } from '../utils/pageScroll';
+import {
+  popReplyComposer,
+  pushReplyComposer,
+} from '../utils/replyComposerFocus';
+import { fetchGroupInfo, groupAvatarUrl } from '../utils/groupMetadata';
+import { suppressPostNavigation } from '../utils/textSelection';
 import { MAX_POST_GIFS, MAX_POST_IMAGES } from '../constants/media';
 import { GifImage } from './GifImage';
 import { GifPicker } from './GifPicker';
@@ -48,25 +65,34 @@ import {
   findPastedVideoLink,
   pastedVideoLabel,
 } from '../utils/embeddableVideoLinks';
-import { qTubeAttachmentKey, removeUrlFromText } from '../utils/qtubeLinks';
+import {
+  buildQTubeAppLink,
+  findQTubeLinks,
+  qTubeAttachmentKey,
+  removeUrlFromText,
+} from '../utils/qtubeLinks';
 import { followedUsersAtom } from '../state/global/follows';
-import { extractMentionQuery } from '../utils/mentionSearch';
 import {
   elementToPlainText,
   getPlainTextOffset,
+  charBeforeCaret,
   htmlToPlainText,
   insertPlainTextAtCursor,
+  setPlainTextCaret,
 } from '../utils/contentEditableText';
 import { useMentionSearch } from '../hooks/useMentionSearch';
 import { MentionAutocomplete } from './MentionAutocomplete';
 import { QortalAvatar } from './QortalAvatar';
 import { GroupInviteEmbeds } from './GroupInviteEmbed';
+import { QortalAppEmbeds } from './QortalAppEmbed';
 import { SubwireArticleEmbeds } from './SubwireArticleEmbed';
 import { PollComposer } from './PollComposer';
 import PollIcon from '@mui/icons-material/Poll';
+import { createAnonVoteKey } from '../utils/anonPoll';
 import {
   createEmptyPollDraft,
   draftFromPoll,
+  isAnonymousPoll,
   isValidPoll,
   normalizePoll,
   type PollDraftOption,
@@ -74,16 +100,106 @@ import {
 } from '../utils/polls';
 import {
   appendLinkIfMissing,
+  composeAroundCardEmbeds,
   extraTextWithoutPostLinks,
   findTorqPostLinks,
+  isEmbeddableVideoLink,
   shouldPublishAsRepost,
+  splitAroundCardEmbeds,
   type TorqPostLink,
 } from '../utils/quitterCompat';
+import { findGroupJoinLinks } from '../utils/qortalGroupLinks';
+import { findQortalAppOrWebsiteLinks } from '../utils/qortalAppLinks';
+import { findQTubeChannelLinks } from '../utils/qtubeLinks';
+import { findSubwireArticleLinks } from '../utils/subwireLinks';
+import {
+  isPlainQortalLink,
+  prunePlainQortalLinks,
+  rememberPlainQortalLink,
+} from '../utils/plainQortalLinks';
 import {
   previewFromQuotedPost,
   QuotedPostCard,
   type QuotedPostPreview,
 } from './QuotedPostEmbed';
+import {
+  FormatToolbar,
+  type FormatCommand,
+  type ListCommand,
+} from './FormatToolbar';
+import {
+  AttachmentDetailsDialog,
+  PublishFilesDialog,
+  QdnAttachmentDialog,
+} from './AttachmentDialog';
+import {
+  attachmentKey,
+  buildAttachmentEmbed,
+  defaultAttachmentTitle,
+  humanizeAttachmentFilename,
+  createLinkedAttachmentMedia,
+  createSharedThumbnailId,
+  createUploadAttachmentMedia,
+  fileWithName,
+  filterPublishableFiles,
+  findAttachmentRefsInText,
+  formatFileSize,
+  resolveAttachmentInput,
+} from '../utils/qdnAttachments';
+import {
+  hydrateWebBuilderThumbnail,
+  isWebBuilderFolderLink,
+  resolveWebBuilderFolderFiles,
+  webBuilderFileToAttachment,
+  type WebBuilderFolderFile,
+} from '../utils/webBuilderFolders';
+import { AttachmentCover } from './AttachmentCover';
+
+type FormatShortcut = FormatCommand | ListCommand;
+
+function matchFormatShortcut(event: KeyboardEvent): FormatShortcut | null {
+  if (event.isComposing) return null;
+  if (event.altKey || !(event.ctrlKey || event.metaKey)) return null;
+
+  const code = event.code;
+  const key = event.key.toLowerCase();
+
+  if (!event.shiftKey && (code === 'KeyB' || key === 'b')) return 'bold';
+  if (!event.shiftKey && (code === 'KeyI' || key === 'i')) return 'italic';
+  if (!event.shiftKey && (code === 'KeyU' || key === 'u')) return 'underline';
+  if (event.shiftKey && (code === 'Digit8' || key === '*' || key === '8')) {
+    return 'disc';
+  }
+  if (event.shiftKey && (code === 'Minus' || key === '-' || key === '_')) {
+    return 'dash';
+  }
+  if (event.shiftKey && (code === 'Digit7' || key === '&' || key === '7')) {
+    return 'ol';
+  }
+  return null;
+}
+import {
+  caretIsAtStartOfListItem,
+  editorHasRichFormatting,
+  getEditorFormatState,
+  hasRichFormatting,
+  insertNewListItem,
+  markNearestList,
+  readComposerPublishPayload,
+  removeTextFromEditor,
+  highlightCompletedHashtags,
+  mentionQueryAtCaret,
+  replaceMentionQueryAtCursor,
+  sanitizePostRichText,
+  selectionIsInListItem,
+  splitOutOfInlineFormats,
+  unwrapListItemAtCaret,
+  type EditorFormatState,
+} from '../utils/postRichText';
+import {
+  clipboardToPostRichHtml,
+  insertPostRichHtmlAtCursor,
+} from '../utils/markdownToPostRichText';
 
 const StyledAvatar = styled(QortalAvatar)(({ theme }) => ({
   transition: 'transform 0.2s ease',
@@ -120,14 +236,31 @@ const MobileHeader = styled('div')(({ theme }) => ({
 
 export interface PostContent {
   text: string;
+  richText?: string;
   media: MediaAttachment[];
   groupId?: number; // Optional group ID for private posts
   poll?: PostPoll | null;
   quotedPost?: TorqPostLink | null;
+  plainLinks?: string[];
 }
+
+const DiscardDraftButton = styled(IconButton)(({ theme }) => ({
+  display: 'none',
+  '@media (max-width: 1000px)': {
+    display: 'inline-flex',
+    position: 'absolute',
+    top: 4,
+    right: 4,
+    zIndex: 2,
+    width: 28,
+    height: 28,
+    color: theme.palette.text.secondary,
+  },
+}));
 
 const NewPostContainer = styled('div')(({ theme }) => ({
   display: 'flex',
+  position: 'relative',
   padding: theme.spacing(2.5),
   margin: theme.spacing(2, 1.5, 1.5, 1.5),
   borderRadius: theme.spacing(2),
@@ -139,6 +272,11 @@ const NewPostContainer = styled('div')(({ theme }) => ({
       ? '0 2px 8px rgba(0, 0, 0, 0.3)'
       : '0 2px 8px rgba(0, 0, 0, 0.06)',
   transition: 'all 0.3s ease',
+  // The create-post window scrolls as one sheet, so the draft can grow.
+  '&[data-expanded="true"] .torq-composer-field': {
+    maxHeight: 'none',
+    overflowY: 'visible',
+  },
   '&:focus-within': {
     borderColor: theme.palette.primary.main,
     boxShadow:
@@ -151,8 +289,8 @@ const NewPostContainer = styled('div')(({ theme }) => ({
   '@media (max-width: 1000px)': {
     flexDirection: 'column',
     padding: theme.spacing(1.5),
-    margin: 0,
-    borderRadius: 0,
+    margin: theme.spacing(1.25, 1.25, 1),
+    borderRadius: theme.spacing(2),
     gap: theme.spacing(1),
     // Simpler focus state on mobile
     '&:focus-within': {
@@ -161,6 +299,82 @@ const NewPostContainer = styled('div')(({ theme }) => ({
         theme.palette.mode === 'dark'
           ? '0 2px 8px rgba(0, 0, 0, 0.3)'
           : '0 2px 8px rgba(0, 0, 0, 0.06)',
+    },
+    // Idle: avatar and the prompt share one short row, tools stay hidden.
+    '&[data-compact="true"]': {
+      padding: '8px 14px',
+    },
+    '& .torq-composer-body': {
+      display: 'grid',
+      gridTemplateColumns: 'auto minmax(0, 1fr)',
+      alignItems: 'start',
+      columnGap: theme.spacing(1.25),
+      rowGap: theme.spacing(1),
+    },
+    '& .torq-composer-avatar': {
+      gridColumn: 1,
+      gridRow: 1,
+      marginBottom: 0,
+    },
+    '& .torq-composer-field-wrap': {
+      gridColumn: 2,
+      gridRow: 1,
+      alignSelf: 'center',
+    },
+    '& .torq-composer-body > :not(.torq-composer-avatar):not(.torq-composer-field-wrap)':
+      {
+        gridColumn: '1 / -1',
+      },
+    '&[data-compact="true"] .torq-composer-body': {
+      alignItems: 'center',
+      rowGap: 0,
+    },
+    '&[data-compact="true"] .torq-composer-field': {
+      minHeight: '36px',
+      padding: 0,
+      lineHeight: '36px',
+    },
+    '&[data-compact="true"] .torq-composer-actions': {
+      display: 'none',
+    },
+    '&[data-compact="true"] .torq-composer-discard': {
+      display: 'none',
+    },
+    '&:not([data-compact="true"]) .torq-composer-field': {
+      paddingRight: 32,
+    },
+    '&[data-reply="true"]': {
+      margin: '8px 4px 6px',
+      padding: '10px 8px',
+    },
+    '&[data-reply="true"] .torq-composer-actions': {
+      flexWrap: 'nowrap',
+      gap: '4px',
+    },
+    '&[data-reply="true"] .torq-composer-tools': {
+      flex: '1 1 auto',
+      minWidth: 0,
+      gap: '1px',
+    },
+    '&[data-reply="true"] .torq-composer-tools .MuiIconButton-root': {
+      width: 36,
+      height: 36,
+      minWidth: 30,
+      padding: 3,
+      flexShrink: 1,
+    },
+    '&[data-reply="true"] .torq-composer-tools .MuiSvgIcon-root': {
+      fontSize: 21,
+    },
+    '&[data-reply="true"] .torq-composer-tools [aria-label="Text formatting"] .MuiSvgIcon-root':
+      {
+        fontSize: 21,
+        transform: 'translateY(1px) scale(1.02)',
+      },
+    '&[data-reply="true"] .torq-composer-post': {
+      minHeight: 36,
+      padding: '6px 12px',
+      fontSize: '14px',
     },
   },
 }));
@@ -185,12 +399,24 @@ const ActionsBar = styled('div')(({ theme }) => ({
   '@media (max-width: 1000px)': {
     paddingTop: theme.spacing(1),
     marginTop: theme.spacing(0.5),
+    gap: theme.spacing(0.5),
+    flexWrap: 'nowrap',
   },
 }));
 
 const MediaActions = styled('div')(({ theme }) => ({
   display: 'flex',
+  alignItems: 'center',
   gap: '8px',
+  '& .MuiSvgIcon-root': {
+    fontSize: 24,
+    display: 'block',
+  },
+  // TextFormat's "A" sits high in the viewBox; scale and drop it to the others.
+  '& [aria-label="Text formatting"] .MuiSvgIcon-root': {
+    fontSize: 24,
+    transform: 'translateY(3px) scale(1.35)',
+  },
   '& button': {
     transition: 'all 0.2s ease',
     '&:hover': {
@@ -199,7 +425,20 @@ const MediaActions = styled('div')(({ theme }) => ({
   },
   // Mobile adjustments
   '@media (max-width: 1000px)': {
-    gap: '4px',
+    gap: '2px',
+    minWidth: 0,
+    '& .MuiIconButton-root': {
+      width: 30,
+      height: 30,
+      padding: 2,
+    },
+    '& .MuiSvgIcon-root': {
+      fontSize: 18,
+    },
+    '& [aria-label="Text formatting"] .MuiSvgIcon-root': {
+      fontSize: 18,
+      transform: 'translateY(2px) scale(1.1)',
+    },
     '& button:hover': {
       transform: 'none',
     },
@@ -223,12 +462,25 @@ const VisibilitySelector = styled(FormControl)(({ theme }) => ({
       borderColor: theme.palette.primary.main,
     },
   },
-  // Mobile adjustments
+  // Mobile adjustments. Wide enough that the audience icon and the
+  // expand chevron sit apart instead of stacking on each other.
   '@media (max-width: 1000px)': {
-    minWidth: '100px',
+    minWidth: 64,
+    width: 64,
     '& .MuiOutlinedInput-root': {
       fontSize: '13px',
       height: '34px',
+    },
+    '& .MuiSelect-select': {
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'flex-start',
+      minHeight: '0 !important',
+      padding: '6px 28px 6px 8px !important',
+    },
+    '& .MuiSelect-icon': {
+      right: 6,
+      fontSize: 18,
     },
   },
 }));
@@ -284,11 +536,40 @@ const PostButton = styled('button')<{ disabled?: boolean }>(
       transform: disabled ? 'none' : 'translateY(0) scale(0.98)',
     },
     '@media (max-width: 1000px)': {
-      padding: '8px 18px',
+      padding: '7px 12px',
       fontSize: '14px',
     },
   })
 );
+
+function GroupAudienceIcon({
+  groupId,
+  groupName,
+  ownerName,
+}: {
+  groupId: number;
+  groupName: string;
+  ownerName?: string;
+}) {
+  const [failed, setFailed] = useState(false);
+  if (!ownerName || failed) return <LockIcon fontSize="small" />;
+  return (
+    <Box
+      component="img"
+      alt={groupName || 'Encrypted group'}
+      src={groupAvatarUrl(ownerName, groupId)}
+      onError={() => setFailed(true)}
+      sx={{
+        borderRadius: '50%',
+        display: 'block',
+        flexShrink: 0,
+        height: 20,
+        objectFit: 'cover',
+        width: 20,
+      }}
+    />
+  );
+}
 
 const MediaPreviewContainer = styled('div')(({ theme }) => ({
   display: 'grid',
@@ -445,8 +726,46 @@ const StyledContentEditable = styled('div')(({ theme }) => ({
   '&:focus:empty:before': {
     opacity: 0.4,
   },
+  '&[data-continuation="true"]': {
+    fontSize: '18px',
+    minHeight: '36px',
+    paddingBottom: '8px',
+    paddingTop: '8px',
+  },
   '& > div + div': {
     marginTop: '0.75em',
+  },
+  '& b, & strong': {
+    fontWeight: 700,
+  },
+  '& i, & em': {
+    fontStyle: 'italic',
+  },
+  '& u': {
+    textDecoration: 'underline',
+  },
+  '& ul, & ol': {
+    margin: '0.35em 0',
+    paddingLeft: '1.35em',
+    whiteSpace: 'normal',
+  },
+  '& ul': {
+    listStyleType: 'disc',
+  },
+  '& ul[data-list="dash"]': {
+    listStyleType: 'none',
+    paddingLeft: '1.15em',
+  },
+  '& ul[data-list="dash"] > li': {
+    position: 'relative',
+  },
+  '& ul[data-list="dash"] > li::before': {
+    content: '"–"',
+    position: 'absolute',
+    left: '-1em',
+  },
+  '& li': {
+    margin: '0.15em 0',
   },
   '& .hashtag': {
     color: theme.palette.primary.main,
@@ -477,13 +796,17 @@ interface NewPostInputProps {
   userName?: string;
   isPublishing?: boolean;
   initialText?: string;
+  initialRichText?: string;
   initialMedia?: MediaAttachment[];
   initialPoll?: PostPoll;
+  initialPlainLinks?: string[];
   isEditing?: boolean;
   editingPostGroupId?: number; // Group ID of the post being edited (for encrypted posts)
   replyingToGroupId?: number; // Group ID of the post being replied to (for encrypted replies)
   isReplying?: boolean; // Whether this is a reply to any post (public or encrypted)
   onFocusChange?: (isFocused: boolean) => void; // Callback when input focus changes
+  /** Phone create-post screen: show the image, GIF, and video actions immediately. */
+  expanded?: boolean;
 }
 
 // Helper function to get file extension
@@ -494,6 +817,21 @@ const getFileExtension = (file: File): string => {
   return fileName.substring(lastDot + 1).toLowerCase();
 };
 
+function fileChipCaption(item: MediaAttachment): string {
+  const fileName = humanizeAttachmentFilename(
+    item.attachmentFilename ||
+      item.existingAttachment?.filename ||
+      item.file.name
+  );
+  const rawTitle = item.attachmentTitle || item.existingAttachment?.title || '';
+  const title = defaultAttachmentTitle(rawTitle || fileName);
+  const size = item.file.size || item.existingAttachment?.size || 0;
+  const parts = [title];
+  if (fileName && fileName !== title) parts.push(fileName);
+  if (size) parts.push(formatFileSize(size));
+  return parts.join(' · ');
+}
+
 export function NewPostInput({
   onPost = () => {},
   placeholder = "What's happening?",
@@ -501,13 +839,16 @@ export function NewPostInput({
   userName = 'User',
   isPublishing = false,
   initialText = '',
+  initialRichText,
   initialMedia = [],
   initialPoll,
+  initialPlainLinks = [],
   isEditing = false,
   editingPostGroupId,
   replyingToGroupId,
   isReplying = false,
   onFocusChange,
+  expanded = false,
 }: NewPostInputProps) {
   const theme = useTheme();
   const { isHEVC } = useMediaInfo();
@@ -529,6 +870,9 @@ export function NewPostInput({
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const [isAttachingQTube, setIsAttachingQTube] = useState(false);
   const [quotedPost, setQuotedPost] = useState<TorqPostLink | null>(null);
+  const [plainLinks, setPlainLinks] = useState<string[]>(initialPlainLinks);
+  const [detachedEmbeds, setDetachedEmbeds] = useState<string[]>([]);
+  const [afterText, setAfterText] = useState('');
   const [quotedPreview, setQuotedPreview] = useState<QuotedPostPreview | null>(
     null
   );
@@ -536,12 +880,45 @@ export function NewPostInput({
   const [pollOptions, setPollOptions] = useState<PollDraftOption[] | null>(
     initialPoll && isValidPoll(initialPoll) ? draftFromPoll(initialPoll) : null
   );
-  const poll = pollOptions ? normalizePoll(pollOptions) : null;
+  const [pollAnonymous, setPollAnonymous] = useState(() =>
+    isAnonymousPoll(initialPoll)
+  );
+  const [pollVoteKey, setPollVoteKey] = useState<string | null>(() =>
+    isAnonymousPoll(initialPoll) ? initialPoll.voteKey : null
+  );
+  const poll = pollOptions
+    ? normalizePoll(pollOptions, {
+        anonymous: pollAnonymous,
+        voteKey: pollVoteKey,
+      })
+    : null;
+  const pollModeLocked = Boolean(initialPoll && isValidPoll(initialPoll));
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
   const [showGifPicker, setShowGifPicker] = useState(false);
+  const [showFormatToolbar, setShowFormatToolbar] = useState(() =>
+    hasRichFormatting(initialRichText || '')
+  );
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const [mobileDismissed, setMobileDismissed] = useState(false);
+  const mobileOpenRef = useRef(false);
+  mobileOpenRef.current = mobileOpen;
+  const keepComposerRef = useRef(false);
+  const [formatState, setFormatState] = useState<EditorFormatState>({
+    bold: false,
+    italic: false,
+    underline: false,
+    disc: false,
+    dash: false,
+    ol: false,
+  });
+  const subscriptionsEnabled = useAtomValue(subscriptionsEnabledAtom);
+  const phoneLayout = usePhoneLayout();
+  const [groupOwnerNames, setGroupOwnerNames] = useState<
+    Record<number, string>
+  >({});
   // Set initial visibility based on replyingToGroupId (for encrypted replies) or editingPostGroupId (for editing)
   const [visibility, setVisibility] = useState<string>(
-    DISABLE_SUBSCRIPTIONS
+    !subscriptionsEnabled
       ? 'public'
       : replyingToGroupId?.toString() ||
           editingPostGroupId?.toString() ||
@@ -550,7 +927,7 @@ export function NewPostInput({
 
   // Enrich attached groups with groupName from ownedGroups if missing
   const enrichedAttachedGroups = useMemo(() => {
-    if (DISABLE_SUBSCRIPTIONS) return [];
+    if (!subscriptionsEnabled) return [];
 
     const groups = attachedGroups
       .filter((item) => !!ownedGroups.find((g) => g.groupId === item))
@@ -584,7 +961,31 @@ export function NewPostInput({
     }
 
     return groups;
-  }, [attachedGroups, ownedGroups, isEditing, editingPostGroupId]);
+  }, [
+    attachedGroups,
+    editingPostGroupId,
+    isEditing,
+    ownedGroups,
+    subscriptionsEnabled,
+  ]);
+
+  useEffect(() => {
+    let cancelled = false;
+    for (const group of enrichedAttachedGroups) {
+      if (groupOwnerNames[group.groupId]) continue;
+      void fetchGroupInfo(group.groupId).then((info) => {
+        if (cancelled || !info?.ownerName) return;
+        setGroupOwnerNames((current) =>
+          current[group.groupId] === info.ownerName
+            ? current
+            : { ...current, [group.groupId]: info.ownerName }
+        );
+      });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [enrichedAttachedGroups, groupOwnerNames]);
 
   const [hasInitialized, setHasInitialized] = useState(false);
   const [pendingVideo, setPendingVideo] = useState<{
@@ -595,16 +996,36 @@ export function NewPostInput({
   const imageInputRef = useRef<HTMLInputElement>(null);
   const videoInputRef = useRef<HTMLInputElement>(null);
   const contentEditableRef = useRef<HTMLDivElement>(null);
+  const composerRootRef = useRef<HTMLDivElement>(null);
+  const handleFormatRef = useRef<(command: FormatCommand) => void>(() => {});
+  const handleListRef = useRef<(command: ListCommand) => void>(() => {});
   const emojiPickerRef = useRef<HTMLDivElement>(null);
+  const emojiCaretRef = useRef<{ start: number; end: number } | null>(null);
+  const emojiToggleAtRef = useRef(0);
   const mentionPopoverRef = useRef<HTMLDivElement>(null);
   const mentionPopoverPositionSetRef = useRef(false);
   const isComposingRef = useRef(false);
+  const highlightingComposerRef = useRef(false);
   const skipDomSyncRef = useRef(false);
+  const skipAfterDomSyncRef = useRef(false);
+  const afterEditorRef = useRef<HTMLDivElement>(null);
   const paragraphHandledRef = useRef(false);
   const attachingQTubeRef = useRef(false);
   const attachingQuotedRef = useRef(false);
   const attachingGifRef = useRef(false);
+  const attachingFileRef = useRef(false);
+  const postingRef = useRef(false);
   const attachedQTubeKeysRef = useRef<Set<string>>(new Set());
+  const dismissedVideoKeysRef = useRef<Set<string>>(new Set());
+  const dismissedGifKeysRef = useRef<Set<string>>(new Set());
+  const dismissedAttachmentKeysRef = useRef<Set<string>>(new Set());
+  const attemptedFileRefsRef = useRef<Set<string>>(new Set());
+  const [attachMenuEl, setAttachMenuEl] = useState<null | HTMLElement>(null);
+  const [editingFileIndex, setEditingFileIndex] = useState<number | null>(null);
+  const [showPublishFiles, setShowPublishFiles] = useState(false);
+  const [showQdnAttach, setShowQdnAttach] = useState(false);
+  const [isAttachingFile, setIsAttachingFile] = useState(false);
+  const [attachProgress, setAttachProgress] = useState<string | null>(null);
   const mediaRef = useRef(media);
   mediaRef.current = media;
 
@@ -632,8 +1053,14 @@ export function NewPostInput({
       skipDomSyncRef.current = true;
       setText(initialText);
       if (contentEditableRef.current) {
-        contentEditableRef.current.innerHTML =
-          formatTextWithHashtags(initialText);
+        const rich = sanitizePostRichText(initialRichText || '');
+        if (hasRichFormatting(rich)) {
+          contentEditableRef.current.innerHTML = rich;
+          setShowFormatToolbar(true);
+        } else {
+          contentEditableRef.current.innerHTML =
+            formatTextWithHashtags(initialText);
+        }
       }
       setMedia(initialMedia);
       setPollOptions(
@@ -641,8 +1068,10 @@ export function NewPostInput({
           ? draftFromPoll(initialPoll)
           : null
       );
+      setPollAnonymous(isAnonymousPoll(initialPoll));
+      setPollVoteKey(isAnonymousPoll(initialPoll) ? initialPoll.voteKey : null);
       // Set visibility based on editingPostGroupId
-      if (DISABLE_SUBSCRIPTIONS) {
+      if (!subscriptionsEnabled) {
         setVisibility('public');
       } else if (editingPostGroupId) {
         setVisibility(editingPostGroupId.toString());
@@ -659,10 +1088,64 @@ export function NewPostInput({
     isEditing,
     hasInitialized,
     initialText,
+    initialRichText,
     initialMedia,
     initialPoll,
     editingPostGroupId,
+    subscriptionsEnabled,
   ]);
+
+  const rememberEmojiCaret = () => {
+    const editor = contentEditableRef.current;
+    if (!editor) return;
+    const selection = window.getSelection();
+    if (!selection?.rangeCount) return;
+    const range = selection.getRangeAt(0);
+    if (!editor.contains(range.commonAncestorContainer)) return;
+    const start = getPlainTextOffset(editor, range);
+    let end = start;
+    if (!range.collapsed) {
+      const endRange = document.createRange();
+      endRange.setStart(range.endContainer, range.endOffset);
+      endRange.collapse(true);
+      end = getPlainTextOffset(editor, endRange);
+    }
+    emojiCaretRef.current = { start, end };
+  };
+
+  // On a phone, close the keyboard once the picker is open and keep the
+  // picker's search field from focusing, which would bring the keyboard back.
+  useEffect(() => {
+    if (!showEmojiPicker || window.innerWidth > 1000) return;
+    contentEditableRef.current?.blur();
+    const blurSearch = () => {
+      const active = document.activeElement;
+      if (
+        active instanceof HTMLElement &&
+        emojiPickerRef.current?.contains(active)
+      ) {
+        active.blur();
+      }
+    };
+    blurSearch();
+    const soon = window.setTimeout(blurSearch, 0);
+    const later = window.setTimeout(blurSearch, 300);
+    return () => {
+      window.clearTimeout(soon);
+      window.clearTimeout(later);
+    };
+  }, [showEmojiPicker]);
+
+  // The emoji button and picker take focus, which drops the caret to the start.
+  useEffect(() => {
+    const onSelectionChange = () => {
+      if (document.activeElement !== contentEditableRef.current) return;
+      rememberEmojiCaret();
+    };
+    document.addEventListener('selectionchange', onSelectionChange);
+    return () =>
+      document.removeEventListener('selectionchange', onSelectionChange);
+  }, []);
 
   // Close emoji picker when clicking outside
   useEffect(() => {
@@ -709,37 +1192,90 @@ export function NewPostInput({
     };
   }, [showMentionPopover, resetMentionSearch]);
 
-  // Handle focus on mobile - scroll input into view when keyboard appears
+  // On a phone, keep the whole composer in the open band above the keyboard.
+  // A single scroll when the field focuses often runs before the keyboard
+  // finishes opening, so follow the visual viewport until the field blurs.
   useEffect(() => {
+    let releaseKeyboardHold = () => {};
+    let replyNoted = false;
+    const noteReply = (active: boolean) => {
+      const next = active && isReplying && window.innerWidth <= 1000;
+      if (replyNoted === next) return;
+      replyNoted = next;
+      if (next) pushReplyComposer();
+      else popReplyComposer();
+    };
     const handleFocus = () => {
-      if (window.innerWidth <= 1000 && contentEditableRef.current) {
-        // Small delay to let keyboard animation start
-        setTimeout(() => {
-          contentEditableRef.current?.scrollIntoView({
-            behavior: 'smooth',
-            block: 'center',
-          });
-        }, 300);
-      }
-      // Notify parent of focus change
       onFocusChange?.(true);
+      setMobileDismissed(false);
+      setMobileOpen(true);
+      noteReply(true);
+      if (window.innerWidth > 1000) return;
+      releaseKeyboardHold();
+      const composer = composerRootRef.current || contentEditableRef.current;
+      if (composer) releaseKeyboardHold = holdElementAboveKeyboard(composer);
     };
 
     const handleBlur = () => {
-      // Notify parent of focus change
       onFocusChange?.(false);
+      noteReply(false);
+      releaseKeyboardHold();
+      releaseKeyboardHold = () => {};
     };
 
     const element = contentEditableRef.current;
     if (element) {
       element.addEventListener('focus', handleFocus);
       element.addEventListener('blur', handleBlur);
+      if (document.activeElement === element) noteReply(true);
       return () => {
+        noteReply(false);
+        releaseKeyboardHold();
         element.removeEventListener('focus', handleFocus);
         element.removeEventListener('blur', handleBlur);
       };
     }
-  }, [onFocusChange]);
+  }, [isReplying, onFocusChange]);
+
+  keepComposerRef.current =
+    showEmojiPicker ||
+    showGifPicker ||
+    showVideoMetadataDialog ||
+    showPublishFiles ||
+    showQdnAttach ||
+    editingFileIndex !== null ||
+    Boolean(attachMenuEl);
+
+  useEffect(() => {
+    const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target;
+      if (!(target instanceof Node)) return;
+      if (composerRootRef.current?.contains(target)) return;
+      if (emojiPickerRef.current?.contains(target)) return;
+      if (keepComposerRef.current) return;
+      if (
+        target instanceof Element &&
+        target.closest(
+          '[role="dialog"], [role="presentation"], .MuiMenu-root, .MuiPopover-root, .MuiModal-root'
+        )
+      ) {
+        return;
+      }
+      const field = contentEditableRef.current;
+      const composerWasOpen =
+        mobileOpenRef.current || document.activeElement === field;
+      const phone = window.innerWidth <= 1000;
+      if (phone && composerWasOpen && !expanded && !isEditing && !isReplying) {
+        // The same tap would otherwise open the post under the finger.
+        suppressPostNavigation();
+        setMobileDismissed(true);
+        field?.blur();
+      }
+      setMobileOpen(false);
+    };
+    document.addEventListener('pointerdown', handlePointerDown);
+    return () => document.removeEventListener('pointerdown', handlePointerDown);
+  }, [expanded, isEditing, isReplying]);
 
   // Additional mechanism to detect when input loses focus on mobile
   // This handles cases where blur event doesn't fire reliably
@@ -747,13 +1283,15 @@ export function NewPostInput({
     if (typeof window === 'undefined' || window.innerWidth > 1000) return;
 
     const handleClickOutside = (event: MouseEvent | TouchEvent) => {
-      if (
-        contentEditableRef.current &&
-        !contentEditableRef.current.contains(event.target as Node)
-      ) {
-        // User clicked outside the input, manually blur it
-        contentEditableRef.current.blur();
-      }
+      const target = event.target;
+      if (!(target instanceof Node)) return;
+      if (contentEditableRef.current?.contains(target)) return;
+      // Toolbar taps (emoji, GIF, poll) stay inside the composer. Blurring
+      // here dismisses the keyboard before click, so the first tap is lost.
+      if (composerRootRef.current?.contains(target)) return;
+      if (emojiPickerRef.current?.contains(target)) return;
+      if (keepComposerRef.current) return;
+      contentEditableRef.current?.blur();
     };
 
     const handleVisibilityChange = () => {
@@ -775,38 +1313,84 @@ export function NewPostInput({
   }, []);
 
   const handlePost = async () => {
-    const publishText = quotedPost
-      ? appendLinkIfMissing(text, quotedPost.url)
-      : text;
-    if (publishText.trim() || media.length > 0 || poll || quotedPost) {
+    const lead = quotedPost ? appendLinkIfMissing(text, quotedPost.url) : text;
+    const publishText = composeAroundCardEmbeds(
+      lead,
+      detachedEmbeds,
+      afterText
+    );
+    if (
+      publishText.trim() ||
+      media.length > 0 ||
+      poll ||
+      quotedPost ||
+      detachedEmbeds.length > 0
+    ) {
+      if (postingRef.current || isPublishing) return;
+      postingRef.current = true;
       try {
         // Get groupId from visibility if it's not 'public'
         const selectedGroupId =
-          !DISABLE_SUBSCRIPTIONS && visibility !== 'public'
+          subscriptionsEnabled && visibility !== 'public'
             ? parseInt(visibility)
             : undefined;
 
+        const published = readComposerPublishPayload(
+          contentEditableRef.current,
+          lead
+        );
+        const afterPublished = readComposerPublishPayload(
+          afterEditorRef.current,
+          afterText
+        );
+        const publishedLead = quotedPost
+          ? appendLinkIfMissing(published.text, quotedPost.url)
+          : published.text;
+        const publishedText = composeAroundCardEmbeds(
+          publishedLead,
+          detachedEmbeds,
+          afterPublished.text
+        );
         await onPost({
-          text: publishText,
+          text: publishedText,
+          richText: published.richText,
           media,
           groupId: selectedGroupId,
           poll: poll || (isEditing ? null : undefined),
           quotedPost: quotedPost || undefined,
+          plainLinks: prunePlainQortalLinks(plainLinks, publishedText),
         });
         // Clear the form only after successful post
         skipDomSyncRef.current = true;
         setText('');
+        setShowFormatToolbar(false);
+        setFormatState({
+          bold: false,
+          italic: false,
+          underline: false,
+          disc: false,
+          dash: false,
+          ol: false,
+        });
         if (contentEditableRef.current) {
           contentEditableRef.current.innerHTML = '';
         }
         setMedia([]);
         setPollOptions(null);
+        setPollAnonymous(false);
+        setPollVoteKey(null);
         setQuotedPost(null);
         setQuotedPreview(null);
+        setPlainLinks([]);
+        setDetachedEmbeds([]);
+        setAfterText('');
+        if (afterEditorRef.current) afterEditorRef.current.innerHTML = '';
         setVisibility('public'); // Reset to public
       } catch (error) {
         // Don't clear fields if there's an error
         console.error('Error posting:', error);
+      } finally {
+        postingRef.current = false;
       }
     }
   };
@@ -965,18 +1549,266 @@ export function NewPostInput({
 
     const newMedia = [...media];
     if (mediaItem.existingVideo) {
-      attachedQTubeKeysRef.current.delete(
-        qTubeAttachmentKey(mediaItem.existingVideo)
+      const videoKey = qTubeAttachmentKey(mediaItem.existingVideo);
+      attachedQTubeKeysRef.current.delete(videoKey);
+      dismissedVideoKeysRef.current.add(videoKey);
+    }
+    if (mediaItem.libraryGif) {
+      dismissedGifKeysRef.current.add(libraryGifKey(mediaItem.libraryGif));
+    }
+    if (mediaItem.existingAttachment) {
+      dismissedAttachmentKeysRef.current.add(
+        attachmentKey(mediaItem.existingAttachment)
       );
     }
-    if (mediaItem.preview.startsWith('blob:')) {
-      URL.revokeObjectURL(newMedia[index].preview);
+    const sourceUrl =
+      mediaItem.sourceUrl ||
+      (mediaItem.existingAttachment
+        ? buildAttachmentEmbed(mediaItem.existingAttachment)
+        : '');
+    if (sourceUrl) {
+      setDetachedEmbeds((current) =>
+        current.filter((url) => url !== sourceUrl)
+      );
+      setPlainLinks((current) => current.filter((url) => url !== sourceUrl));
+      const nextText = removeUrlFromText(text, sourceUrl);
+      const nextAfter = removeUrlFromText(afterText, sourceUrl);
+      if (nextText !== text) {
+        skipDomSyncRef.current = true;
+        setText(nextText);
+        const editor = contentEditableRef.current;
+        if (editor) {
+          if (editorHasRichFormatting(editor)) {
+            removeTextFromEditor(editor, sourceUrl);
+          } else {
+            editor.innerHTML = formatTextWithHashtags(nextText);
+          }
+        }
+      }
+      if (nextAfter !== afterText) {
+        skipAfterDomSyncRef.current = true;
+        setAfterText(nextAfter);
+        const afterEditor = afterEditorRef.current;
+        if (afterEditor) {
+          if (editorHasRichFormatting(afterEditor)) {
+            removeTextFromEditor(afterEditor, sourceUrl);
+          } else {
+            afterEditor.innerHTML = formatTextWithHashtags(nextAfter);
+          }
+        }
+      }
     }
     newMedia.splice(index, 1);
+    const stillUses = (url: string) =>
+      newMedia.some(
+        (item) => item.preview === url || item.thumbnailPreview === url
+      );
+    if (
+      mediaItem.thumbnailPreview?.startsWith('blob:') &&
+      !stillUses(mediaItem.thumbnailPreview)
+    ) {
+      URL.revokeObjectURL(mediaItem.thumbnailPreview);
+    }
+    if (
+      mediaItem.preview.startsWith('blob:') &&
+      mediaItem.preview !== mediaItem.thumbnailPreview &&
+      !stillUses(mediaItem.preview)
+    ) {
+      URL.revokeObjectURL(mediaItem.preview);
+    }
     setMedia(newMedia);
   };
 
   const gifCount = media.filter((item) => item.type === 'gif').length;
+  const attachmentCount = media.filter((item) => item.type === 'file').length;
+
+  const addResolvedAttachments = (
+    resolved: ReturnType<typeof createLinkedAttachmentMedia>[],
+    sourceText?: string
+  ) => {
+    const already = new Set(
+      mediaRef.current
+        .filter((item) => item.type === 'file' && item.existingAttachment)
+        .map((item) => attachmentKey(item.existingAttachment!))
+    );
+    const incoming = resolved.filter(
+      (item) =>
+        item.existingAttachment &&
+        !already.has(attachmentKey(item.existingAttachment))
+    );
+    if (incoming.length === 0) return incoming.length > 0;
+    setMedia((current) => [...current, ...incoming]);
+    if (sourceText) {
+      const nextText = removeUrlFromText(text, sourceText);
+      skipDomSyncRef.current = true;
+      setText(nextText);
+      if (contentEditableRef.current) {
+        if (editorHasRichFormatting(contentEditableRef.current)) {
+          removeTextFromEditor(contentEditableRef.current, sourceText);
+        } else {
+          contentEditableRef.current.innerHTML =
+            formatTextWithHashtags(nextText);
+        }
+      }
+    }
+    return true;
+  };
+
+  const attachLocalFiles = (list: File[]) => {
+    const { accepted, rejected } = filterPublishableFiles(list);
+    for (const item of rejected) {
+      if (item.reason === 'gif') {
+        showError('Use the GIF picker for GIFs');
+      } else if (item.reason === 'video') {
+        showError('Use the video button for videos');
+      } else {
+        showError('File must be under 2GB');
+      }
+    }
+    if (!accepted.length) return;
+    setShowPublishFiles(false);
+    setAttachMenuEl(null);
+    setAttachProgress(
+      accepted.length === 1
+        ? `Adding ${accepted[0].name}…`
+        : `Adding ${accepted.length} files…`
+    );
+    setMedia((current) => {
+      const next = [
+        ...current,
+        ...accepted.map((file) => createUploadAttachmentMedia({ file })),
+      ];
+      setEditingFileIndex(current.length);
+      return next;
+    });
+    setAttachProgress(null);
+    showSuccess(accepted.length > 1 ? 'Files attached' : 'File attached');
+  };
+
+  const mediaFromFolderFile = async (file: WebBuilderFolderFile) => {
+    const attachment = webBuilderFileToAttachment(file);
+    const media = createLinkedAttachmentMedia(attachment);
+    const hydrated = await hydrateWebBuilderThumbnail(file);
+    if (!hydrated) return media;
+    const existing = media.existingAttachment;
+    return {
+      ...media,
+      preview: hydrated.preview || media.preview,
+      thumbnailPreview: hydrated.preview || media.thumbnailPreview,
+      ...(hydrated.thumbnailFile
+        ? { thumbnailFile: hydrated.thumbnailFile }
+        : {}),
+      existingAttachment:
+        hydrated.thumbnail && existing
+          ? { ...existing, thumbnail: existing.thumbnail || hydrated.thumbnail }
+          : existing,
+    };
+  };
+
+  const handleWebBuilderAttach = async (files: WebBuilderFolderFile[]) => {
+    const names = files
+      .map((file) => file.filename || file.title)
+      .filter(Boolean);
+    setAttachProgress(
+      names.length === 1
+        ? `Attaching ${names[0]}…`
+        : `Attaching ${files.length} files…`
+    );
+    const incoming = await Promise.all(files.map(mediaFromFolderFile));
+    const added = addResolvedAttachments(incoming);
+    if (!added) {
+      showError('Those files are already attached');
+      return;
+    }
+    setShowQdnAttach(false);
+    showSuccess(files.length > 1 ? 'Files attached' : 'File attached');
+  };
+
+  const handleQdnAttach = async (value: string) => {
+    setIsAttachingFile(true);
+    setAttachProgress('Looking up file on QDN…');
+    try {
+      if (isWebBuilderFolderLink(value)) {
+        const files = await resolveWebBuilderFolderFiles(value);
+        if (!files.length) {
+          showError('Could not find that file on QDN');
+          return;
+        }
+        await handleWebBuilderAttach(files);
+        return;
+      }
+      const resolved = await resolveAttachmentInput(value);
+      if (!resolved.length) {
+        showError('Could not find that file on QDN');
+        return;
+      }
+      setAttachProgress(
+        resolved.length === 1
+          ? `Attaching ${resolved[0].filename || 'file'}…`
+          : `Attaching ${resolved.length} files…`
+      );
+      const added = addResolvedAttachments(
+        resolved.map((item) => createLinkedAttachmentMedia(item))
+      );
+      if (!added) {
+        showError('That file is already attached');
+        return;
+      }
+      setShowQdnAttach(false);
+      showSuccess(resolved.length > 1 ? 'Files attached' : 'File attached');
+    } catch (error) {
+      console.error('Failed to attach QDN file:', error);
+      showError('Could not attach that file');
+    } finally {
+      setIsAttachingFile(false);
+      setAttachProgress(null);
+    }
+  };
+
+  const applyAttachmentEdit = (
+    index: number,
+    details: {
+      title: string;
+      filename: string;
+      thumbnailFile?: File;
+      thumbnailPreview?: string;
+      applyToAll?: boolean;
+    }
+  ) => {
+    const shareId = details.applyToAll ? createSharedThumbnailId() : undefined;
+    setMedia((current) =>
+      current.map((item, itemIndex) => {
+        if (item.type !== 'file') return item;
+        const isTarget = itemIndex === index;
+        if (!details.applyToAll && !isTarget) return item;
+        const nextFile = isTarget
+          ? fileWithName(item.file, details.filename)
+          : item.file;
+        return {
+          ...item,
+          ...(isTarget
+            ? {
+                attachmentTitle: details.title,
+                attachmentFilename: details.filename,
+                file: nextFile,
+                existingAttachment: item.existingAttachment
+                  ? {
+                      ...item.existingAttachment,
+                      filename: details.filename,
+                      title: details.title || item.existingAttachment.title,
+                    }
+                  : item.existingAttachment,
+              }
+            : {}),
+          thumbnailFile: details.thumbnailFile ?? item.thumbnailFile,
+          thumbnailPreview: details.thumbnailPreview || item.thumbnailPreview,
+          preview: details.thumbnailPreview || item.preview,
+          sharedThumbnailId: shareId,
+        };
+      })
+    );
+    setEditingFileIndex(null);
+  };
 
   const handleSelectGif = (gif: LibraryGif) => {
     const key = libraryGifKey(gif);
@@ -1022,8 +1854,7 @@ export function NewPostInput({
     index: number
   ) => {
     event.preventDefault();
-    const from =
-      dragIndex ?? Number(event.dataTransfer.getData('text/plain'));
+    const from = dragIndex ?? Number(event.dataTransfer.getData('text/plain'));
     if (Number.isFinite(from)) {
       handleMoveMedia(from, index);
     }
@@ -1059,17 +1890,68 @@ export function NewPostInput({
   useEffect(() => {
     if (isComposingRef.current) return;
     if (!text.includes('qortal://')) return;
+
+    const found = [
+      ...findQortalAppOrWebsiteLinks(text),
+      ...findQTubeChannelLinks(text),
+      ...findGroupJoinLinks(text),
+      ...findSubwireArticleLinks(text),
+    ].filter(
+      (link) =>
+        !isPlainQortalLink(link.url, plainLinks) &&
+        !isEmbeddableVideoLink(link.url)
+    );
+    if (!found.length) return;
+
+    const editor = contentEditableRef.current;
+    const rich = Boolean(editor && editorHasRichFormatting(editor));
+    const split = rich
+      ? {
+          before: found.reduce(
+            (next, link) => removeUrlFromText(next, link.url),
+            text
+          ),
+          after: '',
+          urls: found.map((link) => link.url),
+        }
+      : splitAroundCardEmbeds(text, { plainLinks });
+    if (!split.urls.length) return;
+    setDetachedEmbeds((current) => {
+      const next = [...current];
+      for (const url of split.urls) {
+        if (!next.includes(url)) next.push(url);
+      }
+      return next.length === current.length ? current : next;
+    });
+    if (split.after) {
+      setAfterText((current) =>
+        current.trim() ? `${split.after}\n\n${current.trim()}` : split.after
+      );
+    }
+    if (split.before === text) return;
+
+    skipDomSyncRef.current = true;
+    setText(split.before);
+    if (!editor) return;
+    if (rich) {
+      for (const url of split.urls) removeTextFromEditor(editor, url);
+    } else {
+      editor.innerHTML = formatTextWithHashtags(split.before);
+    }
+  }, [plainLinks, text]);
+
+  useEffect(() => {
+    if (isComposingRef.current) return;
+    if (!text.includes('qortal://')) return;
     if (attachingQTubeRef.current) return;
     if (mediaRef.current.some((item) => item.type === 'video')) return;
 
     const found = findPastedVideoLink(text);
-    if (!found) return;
+    if (!found || isPlainQortalLink(found.url, plainLinks)) return;
 
-    const pendingKey =
-      found.source === 'qtube'
-        ? qTubeAttachmentKey(found.ref)
-        : `${found.ref.name}:${found.ref.identifier}`;
+    const pendingKey = qTubeAttachmentKey(found.ref);
     if (attachedQTubeKeysRef.current.has(pendingKey)) return;
+    if (dismissedVideoKeysRef.current.has(pendingKey)) return;
 
     const label = pastedVideoLabel(found.source);
     attachingQTubeRef.current = true;
@@ -1077,17 +1959,23 @@ export function NewPostInput({
 
     void (async () => {
       try {
-        const metadataRef = await fetchPastedVideoMetadata(found);
-        if (!metadataRef) {
-          showError(`Could not find that ${label}`);
-          return;
-        }
+        const metadataRef =
+          (await fetchPastedVideoMetadata(found)) ||
+          (found.source === 'qtube'
+            ? found.ref
+            : {
+                name: found.ref.name,
+                identifier: found.ref.identifier,
+                service: 'DOCUMENT' as const,
+              });
 
         if (mediaRef.current.some((item) => item.type === 'video')) {
           return;
         }
 
         attachedQTubeKeysRef.current.add(qTubeAttachmentKey(metadataRef));
+        const sourceUrl =
+          found.source === 'qtube' ? buildQTubeAppLink(found.ref) : found.url;
         const placeholder = new File([''], 'embedded-video.mp4', {
           type: 'video/mp4',
         });
@@ -1102,7 +1990,7 @@ export function NewPostInput({
               file: placeholder,
               preview: '',
               existingVideo: metadataRef,
-              sourceUrl: found.url,
+              sourceUrl,
             },
           ];
         });
@@ -1111,12 +1999,13 @@ export function NewPostInput({
         skipDomSyncRef.current = true;
         setText(nextText);
         if (contentEditableRef.current) {
-          contentEditableRef.current.innerHTML =
-            formatTextWithHashtags(nextText);
-          setCursorPosition(
-            contentEditableRef.current,
-            nextText.length
-          );
+          if (editorHasRichFormatting(contentEditableRef.current)) {
+            removeTextFromEditor(contentEditableRef.current, found.url);
+          } else {
+            contentEditableRef.current.innerHTML =
+              formatTextWithHashtags(nextText);
+            setCursorPosition(contentEditableRef.current, nextText.length);
+          }
         }
         showSuccess(`${label} attached`);
       } catch (error) {
@@ -1127,6 +2016,15 @@ export function NewPostInput({
         setIsAttachingQTube(false);
       }
     })();
+  }, [plainLinks, text]);
+
+  useEffect(() => {
+    const present = new Set(
+      findQTubeLinks(text).map((item) => qTubeAttachmentKey(item.ref))
+    );
+    for (const key of [...dismissedVideoKeysRef.current]) {
+      if (!present.has(key)) dismissedVideoKeysRef.current.delete(key);
+    }
   }, [text]);
 
   useEffect(() => {
@@ -1135,7 +2033,9 @@ export function NewPostInput({
     if (attachingQuotedRef.current) return;
     if (quotedPost) return;
 
-    const found = findTorqPostLinks(text)[0];
+    const found = findTorqPostLinks(text).find(
+      (link) => !isPlainQortalLink(link.url, plainLinks)
+    );
     if (!found) return;
 
     attachingQuotedRef.current = true;
@@ -1156,9 +2056,13 @@ export function NewPostInput({
         skipDomSyncRef.current = true;
         setText(nextText);
         if (contentEditableRef.current) {
-          contentEditableRef.current.innerHTML =
-            formatTextWithHashtags(nextText);
-          setCursorPosition(contentEditableRef.current, nextText.length);
+          if (editorHasRichFormatting(contentEditableRef.current)) {
+            removeTextFromEditor(contentEditableRef.current, found.url);
+          } else {
+            contentEditableRef.current.innerHTML =
+              formatTextWithHashtags(nextText);
+            setCursorPosition(contentEditableRef.current, nextText.length);
+          }
         }
         showSuccess('Post attached');
       } catch (error) {
@@ -1169,7 +2073,20 @@ export function NewPostInput({
         setIsAttachingQuotedPost(false);
       }
     })();
-  }, [quotedPost, text]);
+  }, [plainLinks, quotedPost, text]);
+
+  useEffect(() => {
+    setPlainLinks((current) => {
+      const next = prunePlainQortalLinks(current, text);
+      if (
+        next.length === current.length &&
+        next.every((url, index) => url === current[index])
+      ) {
+        return current;
+      }
+      return next;
+    });
+  }, [text]);
 
   useEffect(() => {
     if (isComposingRef.current) return;
@@ -1185,7 +2102,10 @@ export function NewPostInput({
         .map((item) => libraryGifKey(item.libraryGif!))
     );
     const found = findLibraryGifEmbeds(text).find(
-      (item) => !already.has(libraryGifKey(item.gif))
+      (item) =>
+        !already.has(libraryGifKey(item.gif)) &&
+        !dismissedGifKeysRef.current.has(libraryGifKey(item.gif)) &&
+        !isPlainQortalLink(item.url, plainLinks)
     );
     if (!found) return;
 
@@ -1195,10 +2115,57 @@ export function NewPostInput({
     skipDomSyncRef.current = true;
     setText(nextText);
     if (contentEditableRef.current) {
-      contentEditableRef.current.innerHTML = formatTextWithHashtags(nextText);
+      if (editorHasRichFormatting(contentEditableRef.current)) {
+        removeTextFromEditor(contentEditableRef.current, found.url);
+      } else {
+        contentEditableRef.current.innerHTML = formatTextWithHashtags(nextText);
+      }
     }
     attachingGifRef.current = false;
-  }, [gifCount, media, text]);
+  }, [gifCount, media, plainLinks, text]);
+
+  useEffect(() => {
+    if (isComposingRef.current) return;
+    if (attachingFileRef.current) return;
+
+    const already = new Set(
+      media
+        .filter((item) => item.type === 'file' && item.existingAttachment)
+        .map((item) => attachmentKey(item.existingAttachment!))
+    );
+    const found = findAttachmentRefsInText(text).find((ref) => {
+      if (isPlainQortalLink(ref.url, plainLinks)) return false;
+      if (attemptedFileRefsRef.current.has(ref.url)) return false;
+      if (ref.name && ref.service) {
+        const key =
+          `${ref.name}:${ref.service}:${ref.identifier}`.toLowerCase();
+        if (dismissedAttachmentKeysRef.current.has(key)) return false;
+        return !already.has(key);
+      }
+      return true;
+    });
+    if (!found) return;
+    attemptedFileRefsRef.current.add(found.url);
+
+    attachingFileRef.current = true;
+    setIsAttachingFile(true);
+    void (async () => {
+      try {
+        const resolved = await resolveAttachmentInput(found.url);
+        const incoming = resolved
+          .filter((item) => !already.has(attachmentKey(item)))
+          .map((item) => createLinkedAttachmentMedia(item));
+        if (!incoming.length) return;
+        addResolvedAttachments(incoming, found.url);
+        showSuccess(incoming.length > 1 ? 'Files attached' : 'File attached');
+      } catch (error) {
+        console.error('Failed to attach file:', error);
+      } finally {
+        attachingFileRef.current = false;
+        setIsAttachingFile(false);
+      }
+    })();
+  }, [attachmentCount, media, plainLinks, text]);
 
   const extractPlainText = (source: HTMLElement | string): string =>
     typeof source === 'string'
@@ -1263,25 +2230,25 @@ export function NewPostInput({
   // DOM, the IME cannot replace that word and concatenates instead
   // ("notif" + "notificat" + "notification").
   const handleContentEditableInput = () => {
-    if (!contentEditableRef.current) return;
+    if (!contentEditableRef.current || highlightingComposerRef.current) return;
 
     const selection = window.getSelection();
     const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
-    const rangeInEditor =
-      !!range &&
-      contentEditableRef.current.contains(range.commonAncestorContainer);
-
-    const cursorPosition =
-      rangeInEditor && range
-        ? getCursorPosition(contentEditableRef.current, range)
-        : extractPlainText(contentEditableRef.current).length;
 
     const plainText = extractPlainText(contentEditableRef.current);
     skipDomSyncRef.current = true;
     setText(plainText);
 
-    const textBeforeCursor = plainText.substring(0, cursorPosition);
-    const mentionQuery = extractMentionQuery(textBeforeCursor);
+    const mentionQuery = mentionQueryAtCaret(contentEditableRef.current);
+
+    if (!isComposingRef.current) {
+      highlightingComposerRef.current = true;
+      try {
+        highlightCompletedHashtags(contentEditableRef.current);
+      } finally {
+        highlightingComposerRef.current = false;
+      }
+    }
 
     if (mentionQuery !== null) {
       if (!mentionPopoverPositionSetRef.current && range) {
@@ -1307,6 +2274,7 @@ export function NewPostInput({
   const applyHighlights = (restoreCursor = false) => {
     const element = contentEditableRef.current;
     if (!element || isComposingRef.current) return;
+    if (editorHasRichFormatting(element)) return;
 
     const plainText = extractPlainText(element);
     const formatted = formatTextWithHashtags(plainText);
@@ -1338,26 +2306,76 @@ export function NewPostInput({
     const element = contentEditableRef.current;
     if (!element) return;
     if (document.activeElement === element) return;
+    if (editorHasRichFormatting(element)) return;
     if (extractPlainText(element) === text) return;
 
     element.innerHTML = formatTextWithHashtags(text);
   }, [text]);
 
-  const handleEmojiClick = (emojiData: EmojiClickData) => {
-    if (contentEditableRef.current) {
-      const selection = window.getSelection();
-      const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
+  useEffect(() => {
+    if (skipAfterDomSyncRef.current) {
+      skipAfterDomSyncRef.current = false;
+      return;
+    }
+    const element = afterEditorRef.current;
+    if (!element) return;
+    if (document.activeElement === element) return;
+    if (elementToPlainText(element) === afterText) return;
+    element.innerHTML = formatTextWithHashtags(afterText);
+  }, [afterText, detachedEmbeds.length]);
 
-      if (range) {
-        range.deleteContents();
-        const textNode = document.createTextNode(emojiData.emoji);
-        range.insertNode(textNode);
-        range.setStartAfter(textNode);
-        range.collapse(true);
-        selection?.removeAllRanges();
-        selection?.addRange(range);
+  useEffect(() => {
+    if (isComposingRef.current) return;
+    if (!afterText.includes('qortal://')) return;
+    const split = splitAroundCardEmbeds(afterText, { plainLinks });
+    if (!split.urls.length) return;
+    setDetachedEmbeds((current) => {
+      const next = [...current];
+      for (const url of split.urls) {
+        if (!next.includes(url)) next.push(url);
       }
+      return next.length === current.length ? current : next;
+    });
+    const next = [split.before, split.after].filter(Boolean).join('\n\n');
+    if (next === afterText) return;
+    skipAfterDomSyncRef.current = true;
+    setAfterText(next);
+    if (afterEditorRef.current) {
+      afterEditorRef.current.innerHTML = formatTextWithHashtags(next);
+    }
+  }, [afterText, plainLinks]);
 
+  const handleEmojiClick = (emojiData: EmojiClickData) => {
+    const editor = contentEditableRef.current;
+    const emoji = emojiData.emoji;
+    if (editor && emoji) {
+      const place = emojiCaretRef.current;
+      editor.focus({ preventScroll: true });
+      if (place && place.end > place.start) {
+        setPlainTextCaret(editor, place.end);
+        const endRange = window.getSelection()?.getRangeAt(0)?.cloneRange();
+        setPlainTextCaret(editor, place.start);
+        const selection = window.getSelection();
+        const startRange = selection?.rangeCount
+          ? selection.getRangeAt(0)
+          : null;
+        if (startRange && endRange) {
+          try {
+            startRange.setEnd(endRange.endContainer, endRange.endOffset);
+            selection?.removeAllRanges();
+            selection?.addRange(startRange);
+          } catch {
+            setPlainTextCaret(editor, place.start);
+          }
+        }
+      } else {
+        setPlainTextCaret(
+          editor,
+          place ? place.start : Number.MAX_SAFE_INTEGER
+        );
+      }
+      insertPlainTextAtCursor(emoji);
+      rememberEmojiCaret();
       handleContentEditableInput();
     }
     setShowEmojiPicker(false);
@@ -1366,43 +2384,43 @@ export function NewPostInput({
   // Handle mention selection from autocomplete
   const handleMentionSelect = (mentionName: string) => {
     if (contentEditableRef.current) {
-      const selection = window.getSelection();
-      if (selection?.rangeCount) {
-        const plainText = extractPlainText(contentEditableRef.current);
-        const cursorPosition = getCursorPosition(
-          contentEditableRef.current,
-          selection.getRangeAt(0)
-        );
+      const editor = contentEditableRef.current;
+      const replaced = replaceMentionQueryAtCursor(editor, mentionName);
+      if (replaced) {
+        handleContentEditableInput();
+        editor.focus();
+      } else if (!editorHasRichFormatting(editor)) {
+        const selection = window.getSelection();
+        if (selection?.rangeCount) {
+          const plainText = extractPlainText(editor);
+          const cursorPosition = getCursorPosition(
+            editor,
+            selection.getRangeAt(0)
+          );
 
-        // Find the @ symbol position
-        const textBeforeCursor = plainText.substring(0, cursorPosition);
-        const lastAtIndex = textBeforeCursor.lastIndexOf('@');
+          const textBeforeCursor = plainText.substring(0, cursorPosition);
+          const lastAtIndex = textBeforeCursor.lastIndexOf('@');
 
-        if (lastAtIndex !== -1) {
-          // Format mention: wrap in {} only if name contains space
-          const formattedMention = mentionName.includes(' ')
-            ? `@{${mentionName}}`
-            : `@${mentionName}`;
+          if (lastAtIndex !== -1) {
+            const formattedMention = mentionName.includes(' ')
+              ? `@{${mentionName}}`
+              : `@${mentionName}`;
 
-          // Replace from @ to cursor with formatted mention
-          const newText =
-            plainText.substring(0, lastAtIndex) +
-            formattedMention +
-            ' ' +
-            plainText.substring(cursorPosition);
+            const newText =
+              plainText.substring(0, lastAtIndex) +
+              formattedMention +
+              ' ' +
+              plainText.substring(cursorPosition);
 
-          skipDomSyncRef.current = true;
-          setText(newText);
-
-          contentEditableRef.current.innerHTML =
-            formatTextWithHashtags(newText);
-
-          // Set cursor after the mention and space
-          const newCursorPosition = lastAtIndex + formattedMention.length + 1; // +1 for space
-          setCursorPosition(contentEditableRef.current, newCursorPosition);
-
-          // Focus back on the contentEditable
-          contentEditableRef.current.focus();
+            skipDomSyncRef.current = true;
+            setText(newText);
+            editor.innerHTML = formatTextWithHashtags(newText);
+            setCursorPosition(
+              editor,
+              lastAtIndex + formattedMention.length + 1
+            );
+            editor.focus();
+          }
         }
       }
     }
@@ -1413,18 +2431,131 @@ export function NewPostInput({
     resetMentionSearch();
   };
 
+  const refreshFormatState = useCallback(() => {
+    setFormatState(getEditorFormatState(contentEditableRef.current));
+  }, []);
+
   const insertParagraphGap = (softBreak = false) => {
     if (paragraphHandledRef.current) return;
     paragraphHandledRef.current = true;
-    insertPlainTextAtCursor(softBreak ? '\n' : '\n\n');
+    const editor = contentEditableRef.current;
+    if (editor && selectionIsInListItem(editor)) {
+      insertNewListItem(editor);
+    } else {
+      if (editor) splitOutOfInlineFormats(editor);
+      // The first break needs two newlines: one is the blank line, and one is
+      // the line the caret sits on. Another Enter only needs one more newline,
+      // or the gap grows by two lines.
+      const gap = softBreak || charBeforeCaret() === '\n' ? '\n' : '\n\n';
+      insertPlainTextAtCursor(gap);
+    }
     handleContentEditableInput();
+    refreshFormatState();
     queueMicrotask(() => {
       paragraphHandledRef.current = false;
     });
   };
 
+  const exitListAtCaret = () => {
+    const editor = contentEditableRef.current;
+    if (!editor || !caretIsAtStartOfListItem(editor)) return false;
+    unwrapListItemAtCaret(editor);
+    handleContentEditableInput();
+    refreshFormatState();
+    return true;
+  };
+
+  const focusComposer = () => {
+    if (
+      contentEditableRef.current &&
+      document.activeElement !== contentEditableRef.current
+    ) {
+      contentEditableRef.current.focus();
+    }
+  };
+
+  const handleFormat = (command: FormatCommand) => {
+    setShowFormatToolbar(true);
+    focusComposer();
+    try {
+      document.execCommand(command, false);
+    } catch {
+      // execCommand is unavailable in some test environments.
+    }
+    handleContentEditableInput();
+    refreshFormatState();
+  };
+
+  const handleList = (command: ListCommand) => {
+    setShowFormatToolbar(true);
+    focusComposer();
+    const current = getEditorFormatState(contentEditableRef.current);
+    try {
+      if (command === 'ol') {
+        document.execCommand('insertOrderedList', false);
+      } else if (
+        (command === 'disc' && current.disc) ||
+        (command === 'dash' && current.dash)
+      ) {
+        document.execCommand('insertUnorderedList', false);
+      } else if (current.disc || current.dash) {
+        markNearestList(contentEditableRef.current, command);
+      } else {
+        document.execCommand('insertUnorderedList', false);
+        markNearestList(contentEditableRef.current, command);
+      }
+    } catch {
+      // execCommand is unavailable in some test environments.
+    }
+    handleContentEditableInput();
+    refreshFormatState();
+  };
+
+  handleFormatRef.current = handleFormat;
+  handleListRef.current = handleList;
+
+  const applyFormatShortcut = (event: KeyboardEvent): boolean => {
+    if (event.isComposing || isComposingRef.current) return false;
+    const match = matchFormatShortcut(event);
+    if (!match) return false;
+
+    event.preventDefault();
+    if (match === 'bold' || match === 'italic' || match === 'underline') {
+      handleFormatRef.current(match);
+    } else {
+      handleListRef.current(match);
+    }
+    return true;
+  };
+
+  useEffect(() => {
+    const root = composerRootRef.current;
+    if (!root) return;
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (applyFormatShortcut(event)) {
+        event.stopPropagation();
+      }
+    };
+
+    root.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      root.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, []);
+
   const handleBeforeInput = (e: React.FormEvent<HTMLDivElement>) => {
     const inputType = (e.nativeEvent as InputEvent).inputType;
+    if (
+      (inputType === 'deleteContentBackward' ||
+        inputType === 'deleteSoftLineBackward') &&
+      caretIsAtStartOfListItem(contentEditableRef.current)
+    ) {
+      e.preventDefault();
+      exitListAtCaret();
+      return;
+    }
+
     const isParagraphInput =
       inputType === 'insertParagraph' || inputType === 'insertLineBreak';
     if (!isParagraphInput || isComposingRef.current) return;
@@ -1436,6 +2567,9 @@ export function NewPostInput({
 
   // Handle keyboard navigation in mention popover, and Enter as a paragraph gap
   const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (e.nativeEvent.defaultPrevented) return;
+    if (applyFormatShortcut(e.nativeEvent)) return;
+
     if (showMentionPopover) {
       if (e.key === 'ArrowDown') {
         if (mentionSuggestions.length === 0) return;
@@ -1462,6 +2596,17 @@ export function NewPostInput({
     }
 
     if (
+      e.key === 'Backspace' &&
+      !e.nativeEvent.isComposing &&
+      !isComposingRef.current &&
+      caretIsAtStartOfListItem(contentEditableRef.current)
+    ) {
+      e.preventDefault();
+      exitListAtCaret();
+      return;
+    }
+
+    if (
       e.key === 'Enter' &&
       !e.nativeEvent.isComposing &&
       !isComposingRef.current
@@ -1471,9 +2616,156 @@ export function NewPostInput({
     }
   };
 
+  useEffect(() => {
+    if (!showFormatToolbar) return;
+    const handleSelectionChange = () => refreshFormatState();
+    document.addEventListener('selectionchange', handleSelectionChange);
+    refreshFormatState();
+    return () => {
+      document.removeEventListener('selectionchange', handleSelectionChange);
+    };
+  }, [refreshFormatState, showFormatToolbar]);
+
+  useEffect(() => {
+    if (!expanded) return;
+    contentEditableRef.current?.focus();
+  }, [expanded]);
+
+  const embedSource = useMemo(() => {
+    const extra = detachedEmbeds.filter((url) => !text.includes(url));
+    if (!extra.length) return text;
+    return `${text}${text.trim() ? '\n\n' : ''}${extra.join('\n')}`;
+  }, [detachedEmbeds, text]);
+
+  const keepEmbedAsLink = (url: string) => {
+    const remaining = detachedEmbeds.filter((item) => item !== url);
+    setDetachedEmbeds(remaining);
+    setPlainLinks((current) => rememberPlainQortalLink(current, url));
+    const restored = appendLinkIfMissing(text, url);
+    const trail = remaining.length === 0 ? afterText.trim() : '';
+    const nextText = trail
+      ? `${restored}${restored.trim() ? '\n\n' : ''}${trail}`
+      : restored;
+    if (trail) {
+      skipAfterDomSyncRef.current = true;
+      setAfterText('');
+      if (afterEditorRef.current) afterEditorRef.current.innerHTML = '';
+    }
+    skipDomSyncRef.current = true;
+    setText(nextText);
+    const editor = contentEditableRef.current;
+    if (!editor) return;
+    if (editorHasRichFormatting(editor)) {
+      const current = editor.innerText || editor.textContent || '';
+      if (!current.includes(url)) {
+        editor.append(
+          document.createTextNode(`${current.trim() ? '\n\n' : ''}${url}`)
+        );
+      }
+      if (trail && !current.includes(trail)) {
+        editor.append(document.createTextNode(`\n\n${trail}`));
+      }
+    } else {
+      editor.innerHTML = formatTextWithHashtags(nextText);
+    }
+  };
+
+  const hasComposerDraft = Boolean(
+    text.trim() ||
+      afterText.trim() ||
+      detachedEmbeds.length ||
+      media.length ||
+      pollOptions ||
+      quotedPost ||
+      isAttachingQTube ||
+      isAttachingQuotedPost ||
+      isAttachingFile ||
+      attachProgress ||
+      showEmojiPicker ||
+      showGifPicker ||
+      showVideoMetadataDialog ||
+      showFormatToolbar
+  );
+  const discardDraft = () => {
+    for (const item of mediaRef.current) {
+      if (item.thumbnailPreview?.startsWith('blob:')) {
+        URL.revokeObjectURL(item.thumbnailPreview);
+      }
+      if (
+        item.preview.startsWith('blob:') &&
+        item.preview !== item.thumbnailPreview
+      ) {
+        URL.revokeObjectURL(item.preview);
+      }
+    }
+    if (pendingVideo?.preview.startsWith('blob:')) {
+      URL.revokeObjectURL(pendingVideo.preview);
+    }
+    skipDomSyncRef.current = true;
+    setText('');
+    setShowFormatToolbar(false);
+    setFormatState({
+      bold: false,
+      italic: false,
+      underline: false,
+      disc: false,
+      dash: false,
+      ol: false,
+    });
+    if (contentEditableRef.current) {
+      contentEditableRef.current.innerHTML = '';
+    }
+    setMedia([]);
+    setPollOptions(null);
+    setPollAnonymous(false);
+    setPollVoteKey(null);
+    setQuotedPost(null);
+    setQuotedPreview(null);
+    setPlainLinks([]);
+    setDetachedEmbeds([]);
+    setAfterText('');
+    if (afterEditorRef.current) afterEditorRef.current.innerHTML = '';
+    setShowEmojiPicker(false);
+    setShowGifPicker(false);
+    setShowVideoMetadataDialog(false);
+    setPendingVideo(null);
+    setAttachMenuEl(null);
+    setVisibility('public');
+    setMobileOpen(false);
+    setMobileDismissed(true);
+    contentEditableRef.current?.blur();
+  };
+
+  const mobileCompact =
+    !expanded &&
+    !isEditing &&
+    !isReplying &&
+    !mobileOpen &&
+    (mobileDismissed || !hasComposerDraft);
+
   return (
     <>
-      <NewPostContainer>
+      <NewPostContainer
+        ref={composerRootRef}
+        data-compact={mobileCompact ? 'true' : 'false'}
+        data-expanded={expanded ? 'true' : 'false'}
+        data-reply={isReplying ? 'true' : 'false'}
+        onPointerDown={() => {
+          setMobileDismissed(false);
+          setMobileOpen(true);
+        }}
+      >
+        {!expanded && !isEditing && !isReplying && (
+          <DiscardDraftButton
+            className="torq-composer-discard"
+            aria-label="Discard post"
+            data-testid="discard-post"
+            onPointerDown={(event) => event.stopPropagation()}
+            onClick={discardDraft}
+          >
+            <CloseIcon sx={{ fontSize: 18 }} />
+          </DiscardDraftButton>
+        )}
         {/* Desktop Avatar */}
         <DesktopAvatar>
           <StyledAvatar name={userName} src={userAvatar} alt={userName}>
@@ -1481,16 +2773,20 @@ export function NewPostInput({
           </StyledAvatar>
         </DesktopAvatar>
 
-        <InputSection>
+        <InputSection className="torq-composer-body">
           {/* Mobile Header - Avatar inline with placeholder */}
-          <MobileHeader>
+          <MobileHeader
+            className="torq-composer-avatar"
+            onClick={() => contentEditableRef.current?.focus()}
+          >
             <StyledAvatar name={userName} src={userAvatar} alt={userName}>
               {userName[0]}
             </StyledAvatar>
           </MobileHeader>
 
-          <TextFieldWrapper>
+          <TextFieldWrapper className="torq-composer-field-wrap">
             <StyledContentEditable
+              className="torq-composer-field"
               ref={contentEditableRef}
               contentEditable
               data-testid="new-post-composer"
@@ -1544,11 +2840,14 @@ export function NewPostInput({
                       const currentImageCount = media.filter(
                         (m) => m.type === 'image'
                       ).length;
-                      const remainingSlots = MAX_POST_IMAGES - currentImageCount;
+                      const remainingSlots =
+                        MAX_POST_IMAGES - currentImageCount;
 
                       if (remainingSlots <= 0) {
                         e.preventDefault();
-                        alert(`Maximum ${MAX_POST_IMAGES} images allowed per post`);
+                        alert(
+                          `Maximum ${MAX_POST_IMAGES} images allowed per post`
+                        );
                         return;
                       }
 
@@ -1572,23 +2871,43 @@ export function NewPostInput({
                 if (!hasImageFile) {
                   e.preventDefault();
                   const plainText = e.clipboardData.getData('text/plain');
+                  const htmlText = e.clipboardData.getData('text/html');
+                  const converted = clipboardToPostRichHtml(
+                    plainText,
+                    htmlText
+                  );
                   const selection = window.getSelection();
                   if (selection?.rangeCount) {
-                    const range = selection.getRangeAt(0);
-                    range.deleteContents();
-                    const textNode = document.createTextNode(plainText);
-                    range.insertNode(textNode);
-                    range.setStartAfter(textNode);
-                    range.collapse(true);
-                    selection.removeAllRanges();
-                    selection.addRange(range);
+                    if (hasRichFormatting(converted)) {
+                      if (contentEditableRef.current) {
+                        splitOutOfInlineFormats(contentEditableRef.current);
+                      }
+                      insertPostRichHtmlAtCursor(converted);
+                    } else {
+                      const range = selection.getRangeAt(0);
+                      range.deleteContents();
+                      const textNode = document.createTextNode(plainText);
+                      range.insertNode(textNode);
+                      range.setStartAfter(textNode);
+                      range.collapse(true);
+                      selection.removeAllRanges();
+                      selection.addRange(range);
+                    }
                   }
                   handleContentEditableInput();
+                  refreshFormatState();
                 }
               }}
               suppressContentEditableWarning
             />
           </TextFieldWrapper>
+          {showFormatToolbar && (
+            <FormatToolbar
+              active={formatState}
+              onFormat={handleFormat}
+              onList={handleList}
+            />
+          )}
 
           {isAttachingQTube && (
             <Box sx={{ fontSize: 13, color: 'text.secondary' }}>
@@ -1600,150 +2919,317 @@ export function NewPostInput({
               Attaching post…
             </Box>
           )}
+          {(isAttachingFile || attachProgress) && (
+            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.75 }}>
+              <Box sx={{ fontSize: 13, color: 'text.secondary' }}>
+                {attachProgress || 'Attaching file…'}
+              </Box>
+              <LinearProgress />
+            </Box>
+          )}
           {quotedPost && (
             <QuotedPostCard
               link={quotedPost}
               preview={quotedPreview}
               onRemove={() => {
+                const url = quotedPost.url;
+                setPlainLinks((current) =>
+                  rememberPlainQortalLink(current, url)
+                );
                 setQuotedPost(null);
                 setQuotedPreview(null);
+                const nextText = appendLinkIfMissing(text, url);
+                skipDomSyncRef.current = true;
+                setText(nextText);
+                const editor = contentEditableRef.current;
+                if (editor) {
+                  if (editorHasRichFormatting(editor)) {
+                    const current =
+                      editor.innerText || editor.textContent || '';
+                    if (!current.includes(url)) {
+                      editor.append(
+                        document.createTextNode(
+                          `${current.trim() ? '\n\n' : ''}${url}`
+                        )
+                      );
+                    }
+                  } else {
+                    editor.innerHTML = formatTextWithHashtags(nextText);
+                  }
+                }
               }}
             />
           )}
 
-          <GroupInviteEmbeds source={text} />
-          <SubwireArticleEmbeds source={text} />
+          <GroupInviteEmbeds
+            source={embedSource}
+            plainLinks={plainLinks}
+            onDismiss={keepEmbedAsLink}
+          />
+          <SubwireArticleEmbeds
+            source={embedSource}
+            plainLinks={plainLinks}
+            onDismiss={keepEmbedAsLink}
+          />
+          <QortalAppEmbeds
+            source={embedSource}
+            plainLinks={plainLinks}
+            onDismiss={keepEmbedAsLink}
+          />
+          {detachedEmbeds.length > 0 ? (
+            <StyledContentEditable
+              className="torq-composer-field"
+              ref={afterEditorRef}
+              contentEditable
+              data-continuation="true"
+              data-testid="composer-text-after-embed"
+              data-placeholder="Write under the card"
+              onInput={() => {
+                const element = afterEditorRef.current;
+                if (!element) return;
+                skipAfterDomSyncRef.current = true;
+                setAfterText(elementToPlainText(element));
+              }}
+              onPaste={(event) => {
+                event.preventDefault();
+                const plain = event.clipboardData.getData('text/plain');
+                const selection = window.getSelection();
+                if (!selection?.rangeCount) return;
+                const range = selection.getRangeAt(0);
+                range.deleteContents();
+                const node = document.createTextNode(plain);
+                range.insertNode(node);
+                range.setStartAfter(node);
+                range.collapse(true);
+                selection.removeAllRanges();
+                selection.addRange(range);
+                const element = afterEditorRef.current;
+                if (!element) return;
+                skipAfterDomSyncRef.current = true;
+                setAfterText(elementToPlainText(element));
+              }}
+              suppressContentEditableWarning
+            />
+          ) : null}
 
           {pollOptions && (
-            <PollComposer options={pollOptions} onChange={setPollOptions} />
+            <PollComposer
+              anonymous={pollAnonymous}
+              anonymousLocked={pollModeLocked}
+              onAnonymousChange={(next) => {
+                setPollAnonymous(next);
+                if (next) {
+                  setPollVoteKey((current) => current || createAnonVoteKey());
+                }
+              }}
+              options={pollOptions}
+              onChange={setPollOptions}
+            />
           )}
 
           {media.length > 0 && (
             <>
-            <MediaPreviewContainer>
-              {media.map((item, index) => {
-                // For existing videos, find the metadata
-                const existingVideoMetadata =
-                  item.type === 'video' && item.existingVideo
-                    ? videosWithMetadata.find(
-                        (v) =>
-                          v.metadataIdentifier ===
-                          item.existingVideo!.identifier
-                      )
-                    : null;
+              <MediaPreviewContainer>
+                {media.map((item, index) => {
+                  // For existing videos, find the metadata
+                  const existingVideoMetadata =
+                    item.type === 'video' && item.existingVideo
+                      ? videosWithMetadata.find(
+                          (v) =>
+                            v.metadataIdentifier ===
+                            item.existingVideo!.identifier
+                        )
+                      : null;
 
-                return (
-                  <MediaPreviewItem
-                    key={`${item.preview}-${index}`}
-                    $dragging={dragIndex === index}
-                    draggable
-                    onDragStart={(event) => handleMediaDragStart(event, index)}
-                    onDragOver={handleMediaDragOver}
-                    onDrop={(event) => handleMediaDrop(event, index)}
-                    onDragEnd={() => setDragIndex(null)}
-                  >
-                    {item.type === 'image' ? (
-                      <MediaPreview
-                        src={item.preview}
-                        alt={item.file.name || `Image ${index + 1}`}
-                      />
-                    ) : item.type === 'gif' && item.libraryGif ? (
-                      <>
-                        <GifImage
-                          eager
-                          fill
-                          fit="cover"
-                          gif={item.libraryGif}
-                          spinnerSize={16}
+                  return (
+                    <MediaPreviewItem
+                      key={`${item.preview}-${index}`}
+                      $dragging={dragIndex === index}
+                      draggable
+                      onDragStart={(event) =>
+                        handleMediaDragStart(event, index)
+                      }
+                      onDragOver={handleMediaDragOver}
+                      onDrop={(event) => handleMediaDrop(event, index)}
+                      onDragEnd={() => setDragIndex(null)}
+                    >
+                      {item.type === 'image' ? (
+                        <MediaPreview
+                          src={item.preview}
+                          alt={item.file.name || `Image ${index + 1}`}
                         />
-                        <VideoMetadataOverlay>GIF</VideoMetadataOverlay>
-                      </>
-                    ) : item.existingVideo ? (
-                      existingVideoMetadata ? (
+                      ) : item.type === 'file' ? (
                         <>
-                          <MediaPreview
-                            src={
-                              existingVideoMetadata.metadata.videoImage ||
-                              '/default-video-thumb.png'
-                            }
-                            alt={
-                              existingVideoMetadata.metadata.title ||
-                              'Q-Tube video'
-                            }
-                          />
+                          <Box
+                            role="button"
+                            tabIndex={0}
+                            aria-label={`Edit attachment ${
+                              item.attachmentFilename ||
+                              item.existingAttachment?.filename ||
+                              item.file.name
+                            }`}
+                            onClick={() => setEditingFileIndex(index)}
+                            onKeyDown={(event) => {
+                              if (event.key === 'Enter' || event.key === ' ') {
+                                event.preventDefault();
+                                setEditingFileIndex(index);
+                              }
+                            }}
+                            sx={{
+                              width: '100%',
+                              height: '100%',
+                              cursor: 'pointer',
+                            }}
+                          >
+                            {item.preview ? (
+                              <MediaPreview
+                                src={item.preview}
+                                alt={item.attachmentTitle || item.file.name}
+                                onError={(event) => {
+                                  event.currentTarget.style.visibility =
+                                    'hidden';
+                                }}
+                              />
+                            ) : item.existingAttachment?.thumbnail ? (
+                              <Box
+                                sx={{
+                                  width: '100%',
+                                  height: '100%',
+                                  '& img': {
+                                    width: '100%',
+                                    height: '100%',
+                                    objectFit: 'cover',
+                                  },
+                                }}
+                              >
+                                <AttachmentCover
+                                  thumbnail={item.existingAttachment.thumbnail}
+                                  fallback={<InsertDriveFileOutlinedIcon />}
+                                />
+                              </Box>
+                            ) : (
+                              <Box
+                                sx={{
+                                  width: '100%',
+                                  height: '100%',
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                  bgcolor: 'action.hover',
+                                }}
+                              >
+                                <InsertDriveFileOutlinedIcon />
+                              </Box>
+                            )}
+                          </Box>
                           <VideoMetadataOverlay>
-                            {existingVideoMetadata.metadata.title}
+                            {fileChipCaption(item)}
                           </VideoMetadataOverlay>
                         </>
+                      ) : item.type === 'gif' && item.libraryGif ? (
+                        <>
+                          <GifImage
+                            eager
+                            fill
+                            fit="cover"
+                            gif={item.libraryGif}
+                            spinnerSize={16}
+                          />
+                          <VideoMetadataOverlay>GIF</VideoMetadataOverlay>
+                        </>
+                      ) : item.existingVideo ? (
+                        existingVideoMetadata ? (
+                          <>
+                            <MediaPreview
+                              src={
+                                existingVideoMetadata.metadata.videoImage ||
+                                '/default-video-thumb.png'
+                              }
+                              alt={
+                                existingVideoMetadata.metadata.title ||
+                                'Q-Tube video'
+                              }
+                            />
+                            <VideoMetadataOverlay>
+                              {existingVideoMetadata.metadata.title}
+                            </VideoMetadataOverlay>
+                          </>
+                        ) : (
+                          <Box
+                            sx={{
+                              width: '100%',
+                              height: '100%',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              bgcolor: 'action.hover',
+                            }}
+                          >
+                            <CircularProgress size={24} />
+                          </Box>
+                        )
                       ) : (
-                        <Box
-                          sx={{
-                            width: '100%',
-                            height: '100%',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            bgcolor: 'action.hover',
-                          }}
-                        >
-                          <CircularProgress size={24} />
-                        </Box>
-                      )
-                    ) : (
-                      // New video upload
-                      <>
-                        <VideoPreview src={item.preview} controls />
-                        {item.videoMetadata && (
-                          <VideoMetadataOverlay>
-                            {item.videoMetadata.title}
-                          </VideoMetadataOverlay>
-                        )}
-                      </>
-                    )}
-                    <RemoveMediaButton
-                      size="small"
-                      aria-label={`Remove ${item.type} ${index + 1}`}
-                      onMouseDown={(event) => event.stopPropagation()}
-                      onClick={() => handleRemoveMedia(index)}
-                    >
-                      <CloseIcon fontSize="small" />
-                    </RemoveMediaButton>
-                    {media.length > 1 && (
-                      <ReorderBar>
-                        <ReorderButton
-                          size="small"
-                          aria-label={`Move ${item.type} left`}
-                          disabled={index === 0}
-                          onMouseDown={(event) => event.stopPropagation()}
-                          onClick={() => handleMoveMedia(index, index - 1)}
-                        >
-                          <ChevronLeftIcon fontSize="small" />
-                        </ReorderButton>
-                        <ReorderButton
-                          size="small"
-                          aria-label={`Move ${item.type} right`}
-                          disabled={index === media.length - 1}
-                          onMouseDown={(event) => event.stopPropagation()}
-                          onClick={() => handleMoveMedia(index, index + 1)}
-                        >
-                          <ChevronRightIcon fontSize="small" />
-                        </ReorderButton>
-                      </ReorderBar>
-                    )}
-                  </MediaPreviewItem>
-                );
-              })}
-            </MediaPreviewContainer>
-            {media.length > 1 && (
-              <Box sx={{ fontSize: 12, color: 'text.secondary' }}>
-                Drag or use the arrows to rearrange
-              </Box>
-            )}
+                        // New video upload
+                        <>
+                          <VideoPreview src={item.preview} controls />
+                          {item.videoMetadata && (
+                            <VideoMetadataOverlay>
+                              {item.videoMetadata.title}
+                            </VideoMetadataOverlay>
+                          )}
+                        </>
+                      )}
+                      <RemoveMediaButton
+                        size="small"
+                        aria-label={`Remove ${item.type} ${index + 1}`}
+                        onMouseDown={(event) => event.stopPropagation()}
+                        onClick={() => handleRemoveMedia(index)}
+                      >
+                        <CloseIcon fontSize="small" />
+                      </RemoveMediaButton>
+                      {media.length > 1 && (
+                        <ReorderBar>
+                          <ReorderButton
+                            size="small"
+                            aria-label={`Move ${item.type} left`}
+                            disabled={index === 0}
+                            onMouseDown={(event) => event.stopPropagation()}
+                            onClick={() => handleMoveMedia(index, index - 1)}
+                          >
+                            <ChevronLeftIcon fontSize="small" />
+                          </ReorderButton>
+                          <ReorderButton
+                            size="small"
+                            aria-label={`Move ${item.type} right`}
+                            disabled={index === media.length - 1}
+                            onMouseDown={(event) => event.stopPropagation()}
+                            onClick={() => handleMoveMedia(index, index + 1)}
+                          >
+                            <ChevronRightIcon fontSize="small" />
+                          </ReorderButton>
+                        </ReorderBar>
+                      )}
+                    </MediaPreviewItem>
+                  );
+                })}
+              </MediaPreviewContainer>
+              {media.some((item) => item.type === 'file') && (
+                <Box sx={{ fontSize: 12, color: 'text.secondary' }}>
+                  Click a file to add a thumbnail
+                  {media.length > 1 ? ', or drag to rearrange' : ''}
+                </Box>
+              )}
+              {media.length > 1 &&
+                !media.some((item) => item.type === 'file') && (
+                  <Box sx={{ fontSize: 12, color: 'text.secondary' }}>
+                    Drag or use the arrows to rearrange
+                  </Box>
+                )}
             </>
           )}
 
-          <ActionsBar>
-            <MediaActions>
+          <ActionsBar className="torq-composer-actions">
+            <MediaActions className="torq-composer-tools">
               <input
                 ref={imageInputRef}
                 type="file"
@@ -1827,17 +3313,50 @@ export function NewPostInput({
               <IconButton
                 size="small"
                 color="primary"
-                onClick={() =>
-                  setPollOptions((current) =>
-                    current ? null : createEmptyPollDraft()
-                  )
-                }
+                onClick={(event) => setAttachMenuEl(event.currentTarget)}
+                title="Add attachment"
+                aria-label="Add attachment"
+              >
+                <AttachFileIcon />
+              </IconButton>
+              <Menu
+                anchorEl={attachMenuEl}
+                open={Boolean(attachMenuEl)}
+                onClose={() => setAttachMenuEl(null)}
+              >
+                <MenuItem
+                  onClick={() => {
+                    setAttachMenuEl(null);
+                    setShowPublishFiles(true);
+                  }}
+                >
+                  Publish Files
+                </MenuItem>
+                <MenuItem
+                  onClick={() => {
+                    setAttachMenuEl(null);
+                    setShowQdnAttach(true);
+                  }}
+                >
+                  Add from QDN
+                </MenuItem>
+              </Menu>
+
+              <IconButton
+                size="small"
+                color="primary"
+                onClick={() => {
+                  if (pollOptions) {
+                    setPollOptions(null);
+                    setPollAnonymous(false);
+                    setPollVoteKey(null);
+                    return;
+                  }
+                  setPollOptions(createEmptyPollDraft());
+                }}
                 title={pollOptions ? 'Remove poll' : 'Add poll'}
-                sx={
-                  pollOptions
-                    ? { bgcolor: 'action.selected' }
-                    : undefined
-                }
+                aria-label={pollOptions ? 'Remove poll' : 'Add poll'}
+                sx={pollOptions ? { bgcolor: 'action.selected' } : undefined}
               >
                 <PollIcon />
               </IconButton>
@@ -1845,35 +3364,122 @@ export function NewPostInput({
               <IconButton
                 size="small"
                 color="primary"
+                onPointerDown={(event) => {
+                  // Keep the caret. preventDefault stops this tap from blurring
+                  // the field, which on a phone closes the keyboard and drops
+                  // the click.
+                  event.preventDefault();
+                  rememberEmojiCaret();
+                  const now = Date.now();
+                  if (now - emojiToggleAtRef.current < 400) return;
+                  emojiToggleAtRef.current = now;
+                  setShowEmojiPicker((open) => !open);
+                }}
                 onClick={() => {
-                  // Focus on the input before opening emoji picker
-                  if (
-                    contentEditableRef.current &&
-                    document.activeElement !== contentEditableRef.current
-                  ) {
-                    contentEditableRef.current.focus();
-                  }
-                  setShowEmojiPicker(!showEmojiPicker);
+                  const now = Date.now();
+                  if (now - emojiToggleAtRef.current < 400) return;
+                  emojiToggleAtRef.current = now;
+                  rememberEmojiCaret();
+                  setShowEmojiPicker((open) => !open);
                 }}
                 title="Add emoji"
               >
                 <EmojiEmotionsIcon />
               </IconButton>
+
+              <IconButton
+                size="small"
+                color="primary"
+                onClick={() => {
+                  focusComposer();
+                  setShowEmojiPicker(false);
+                  setShowFormatToolbar((open) => !open);
+                }}
+                title={
+                  showFormatToolbar ? 'Hide text formatting' : 'Text formatting'
+                }
+                aria-label="Text formatting"
+                aria-pressed={showFormatToolbar}
+                sx={
+                  showFormatToolbar ? { bgcolor: 'action.selected' } : undefined
+                }
+              >
+                <TextFormatIcon />
+              </IconButton>
             </MediaActions>
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+            <Box
+              sx={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 1,
+                flexShrink: 0,
+              }}
+            >
               {/* Only show visibility selector when creating a new post (not editing or replying) */}
-              {!DISABLE_SUBSCRIPTIONS && !isEditing && !isReplying && (
-                <VisibilitySelector size="small">
+              {subscriptionsEnabled && !isEditing && !isReplying && (
+                <VisibilitySelector
+                  size="small"
+                  sx={phoneLayout ? { width: 64, minWidth: 64 } : undefined}
+                >
                   <Select
                     value={visibility}
-                    onChange={(e) => setVisibility(e.target.value)}
+                    onChange={(e) => setVisibility(String(e.target.value))}
                     displayEmpty
+                    inputProps={{
+                      'aria-label':
+                        visibility === 'public'
+                          ? 'Public'
+                          : enrichedAttachedGroups.find(
+                              (group) => String(group.groupId) === visibility
+                            )?.groupName || 'Encrypted group',
+                    }}
+                    renderValue={(selected) => {
+                      const id = String(selected);
+                      if (id === 'public') {
+                        return phoneLayout ? (
+                          <PublicIcon fontSize="small" />
+                        ) : (
+                          <Box
+                            sx={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: 1,
+                            }}
+                          >
+                            <PublicIcon fontSize="small" />
+                            <span>Public</span>
+                          </Box>
+                        );
+                      }
+                      const group = enrichedAttachedGroups.find(
+                        (item) => String(item.groupId) === id
+                      );
+                      const mark = (
+                        <GroupAudienceIcon
+                          groupId={Number(id)}
+                          groupName={group?.groupName || ''}
+                          ownerName={groupOwnerNames[Number(id)]}
+                        />
+                      );
+                      if (phoneLayout) return mark;
+                      return (
+                        <Box
+                          sx={{ display: 'flex', alignItems: 'center', gap: 1 }}
+                        >
+                          {mark}
+                          <span>{group?.groupName || 'Encrypted'}</span>
+                        </Box>
+                      );
+                    }}
                     sx={{
                       fontSize: '14px',
                       height: '36px',
                       '& .MuiSelect-select': {
-                        padding: '8px 14px',
+                        padding: phoneLayout ? '6px 28px 6px 8px' : '8px 14px',
                       },
+                      ...(phoneLayout
+                        ? { '& .MuiSelect-icon': { right: 6, fontSize: 18 } }
+                        : {}),
                     }}
                   >
                     <MenuItem value="public">
@@ -1885,11 +3491,18 @@ export function NewPostInput({
                       </Box>
                     </MenuItem>
                     {enrichedAttachedGroups.map((group: AttachedGroup) => (
-                      <MenuItem key={group.groupId} value={group.groupId}>
+                      <MenuItem
+                        key={group.groupId}
+                        value={String(group.groupId)}
+                      >
                         <Box
                           sx={{ display: 'flex', alignItems: 'center', gap: 1 }}
                         >
-                          <LockIcon fontSize="small" />
+                          <GroupAudienceIcon
+                            groupId={group.groupId}
+                            groupName={group.groupName}
+                            ownerName={groupOwnerNames[group.groupId]}
+                          />
                           <span>{group.groupName}</span>
                         </Box>
                       </MenuItem>
@@ -1898,11 +3511,14 @@ export function NewPostInput({
                 </VisibilitySelector>
               )}
               <PostButton
+                className="torq-composer-post"
                 disabled={
                   (!text.trim() &&
+                    !afterText.trim() &&
                     media.length === 0 &&
                     !poll &&
-                    !quotedPost) ||
+                    !quotedPost &&
+                    detachedEmbeds.length === 0) ||
                   isPublishing
                 }
                 onClick={handlePost}
@@ -1916,6 +3532,7 @@ export function NewPostInput({
                         text,
                         hasMedia: media.length > 0,
                         hasPoll: Boolean(poll),
+                        plainLinks,
                       })
                     ? 'Repost'
                     : 'Post'}
@@ -1941,17 +3558,15 @@ export function NewPostInput({
               onClick={() => setShowEmojiPicker(false)}
             />
             <EmojiPickerContainer ref={emojiPickerRef}>
-                <EmojiPicker
-                  onEmojiClick={handleEmojiClick}
-                  autoFocusSearch={false}
-                  emojiStyle={EmojiStyle.NATIVE}
-                  theme={
-                    theme.palette.mode === 'dark' ? Theme.DARK : Theme.LIGHT
-                  }
-                  height={Math.min(400, window.innerHeight - 48)}
-                  width={Math.min(350, window.innerWidth - 24)}
-                  lazyLoadEmojis={true}
-                />
+              <EmojiPicker
+                onEmojiClick={handleEmojiClick}
+                autoFocusSearch={false}
+                emojiStyle={EmojiStyle.NATIVE}
+                theme={theme.palette.mode === 'dark' ? Theme.DARK : Theme.LIGHT}
+                height={Math.min(400, window.innerHeight - 48)}
+                width={Math.min(350, window.innerWidth - 24)}
+                lazyLoadEmojis={true}
+              />
             </EmojiPickerContainer>
           </>,
           document.body
@@ -1964,15 +3579,75 @@ export function NewPostInput({
       />
 
       {showVideoMetadataDialog && (
-          <VideoMetadataDialog
-            open={showVideoMetadataDialog}
-            videoFile={pendingVideo?.file || null}
-            videoPreview={pendingVideo?.preview || null}
-            onConfirm={handleVideoMetadataConfirm}
-            onCancel={handleVideoMetadataCancel}
-            isEncrypted={visibility !== 'public'}
-          />
+        <VideoMetadataDialog
+          open={showVideoMetadataDialog}
+          videoFile={pendingVideo?.file || null}
+          videoPreview={pendingVideo?.preview || null}
+          onConfirm={handleVideoMetadataConfirm}
+          onCancel={handleVideoMetadataCancel}
+          isEncrypted={visibility !== 'public'}
+        />
       )}
+
+      <AttachmentDetailsDialog
+        open={editingFileIndex !== null}
+        mode="edit"
+        fileCount={attachmentCount}
+        file={editingFileIndex !== null ? media[editingFileIndex]?.file : null}
+        title={
+          editingFileIndex !== null
+            ? media[editingFileIndex]?.attachmentTitle ||
+              media[editingFileIndex]?.existingAttachment?.title ||
+              media[editingFileIndex]?.file.name
+            : undefined
+        }
+        filename={
+          editingFileIndex !== null
+            ? media[editingFileIndex]?.attachmentFilename ||
+              media[editingFileIndex]?.existingAttachment?.filename ||
+              media[editingFileIndex]?.file.name
+            : undefined
+        }
+        size={
+          editingFileIndex !== null
+            ? media[editingFileIndex]?.file.size ||
+              media[editingFileIndex]?.existingAttachment?.size
+            : undefined
+        }
+        mimeType={
+          editingFileIndex !== null
+            ? media[editingFileIndex]?.file.type ||
+              media[editingFileIndex]?.existingAttachment?.mimeType
+            : undefined
+        }
+        thumbnailPreview={
+          editingFileIndex !== null
+            ? media[editingFileIndex]?.thumbnailPreview ||
+              media[editingFileIndex]?.preview
+            : undefined
+        }
+        onCancel={() => {
+          setEditingFileIndex(null);
+        }}
+        onConfirm={(details) => {
+          if (editingFileIndex === null) return;
+          applyAttachmentEdit(editingFileIndex, details);
+        }}
+      />
+      <PublishFilesDialog
+        open={showPublishFiles}
+        onCancel={() => setShowPublishFiles(false)}
+        onFiles={attachLocalFiles}
+      />
+      <QdnAttachmentDialog
+        open={showQdnAttach}
+        loading={isAttachingFile}
+        progressLabel={attachProgress || undefined}
+        onCancel={() => setShowQdnAttach(false)}
+        onSubmit={(value) => {
+          void handleQdnAttach(value);
+        }}
+      />
 
       {showMentionPopover &&
         createPortal(

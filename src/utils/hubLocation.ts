@@ -51,7 +51,9 @@ export function currentQortalService(): 'APP' | 'WEBSITE' {
 }
 
 export function normalizeHubPath(path: string): string {
-  const [pathname, search = ''] = path.split(/(\?.*)$/);
+  // Hub refresh does `/render/{service}/{name}${path}?theme=&identifier=&time=`.
+  // Any `?` we report is concatenated into that URL and corrupts `identifier`.
+  const [pathname] = String(path || '').split(/[?#]/);
   let next = pathname || '/';
   const base = resolveQdnBase();
   if (base && (next === base || next.startsWith(`${base}/`))) {
@@ -60,7 +62,24 @@ export function normalizeHubPath(path: string): string {
   next = next.replace(RENDER_BASE_RE, '') || '/';
   if (!next.startsWith('/')) next = `/${next}`;
   if (next.length > 1) next = next.replace(/\/$/, '');
-  return `${next}${search}`;
+  return next;
+}
+
+/** Hub copy-link is `qortal://APP/{name}{path}`. Home must be empty, not `/?theme=`. */
+export function hubDisplayPath(path: string): string {
+  const normalized = normalizeHubPath(path);
+  return normalized === '/' ? '' : normalized;
+}
+
+function hubResourceIdentifier(): string | undefined {
+  const identifier = String(qdnWindow()?._qdnIdentifier || '').trim();
+  if (!identifier || identifier === 'null' || identifier === 'undefined') {
+    return undefined;
+  }
+  if (identifier.startsWith('?') || /[&=]/.test(identifier)) {
+    return undefined;
+  }
+  return identifier;
 }
 
 export function toAppPath(path: To): To {
@@ -70,6 +89,20 @@ export function toAppPath(path: To): To {
 
 export function buildPublishedPostLink(name: string, identifier: string): string {
   return `qortal://APP/${currentQortalAppName()}/post/${encodeURIComponent(name)}/${encodeURIComponent(identifier)}`;
+}
+
+/** A reply link opens the parent conversation and focuses that reply. */
+export function buildSharedPostLink(
+  name: string,
+  identifier: string,
+  parent?: { name?: string; identifier?: string } | null
+): string {
+  const parentName = parent?.name?.trim() || '';
+  const parentId = parent?.identifier?.trim() || '';
+  if (parentName && parentId && parentId !== identifier) {
+    return `${buildPublishedPostLink(parentName, parentId)}/reply/${encodeURIComponent(identifier)}`;
+  }
+  return buildPublishedPostLink(name, identifier);
 }
 
 export function markHubNavigationAsNonManual() {
@@ -96,13 +129,14 @@ export function resetHubLocationHistory() {
 }
 
 export function notifyHubDisplayedPath(path: string) {
-  const normalized = normalizeHubPath(path);
+  const normalized = hubDisplayPath(path);
+  const identifier = hubResourceIdentifier();
   postToHub({
     action: 'QDN_RESOURCE_DISPLAYED',
     service: currentQortalService(),
     name: currentQortalAppName(),
-    identifier: qdnWindow()?._qdnIdentifier,
     path: normalized,
+    ...(identifier ? { identifier } : {}),
   });
 
   if (skipNextHistoryEntry) {

@@ -6,6 +6,7 @@ import {
   type MouseEvent,
   type PointerEvent,
 } from 'react';
+import { flushSync } from 'react-dom';
 import { Dialog, IconButton, Typography } from '@mui/material';
 import { styled } from '@mui/system';
 import CloseIcon from '@mui/icons-material/Close';
@@ -15,10 +16,12 @@ import ZoomOutIcon from '@mui/icons-material/ZoomOut';
 import ArrowBackIosNewIcon from '@mui/icons-material/ArrowBackIosNew';
 import ArrowForwardIosIcon from '@mui/icons-material/ArrowForwardIos';
 import { showError, showSuccess } from 'qapp-core';
+import { suppressPostNavigation } from '../utils/textSelection';
 import {
   filenameForImageDataUrl,
   saveImageFromDataUrl,
 } from '../utils/saveImage';
+import { lockScreenOrientation } from '../utils/screenOrientation';
 import {
   DOUBLE_TAP_ZOOM,
   IMAGE_ZOOM_STEP,
@@ -38,19 +41,35 @@ import {
 
 const SWIPE_THRESHOLD_PX = 56;
 const SETTLE_MS = 220;
+const SLIDE_MS = 380;
+
+function phoneGallery() {
+  if (typeof window.matchMedia !== 'function') return false;
+  return window.matchMedia('(max-width: 1000px), (pointer: coarse)').matches;
+}
 
 const ViewerDialog = styled(Dialog)(() => ({
   '& .MuiDialog-paper': {
     maxWidth: '100vw',
-    maxHeight: '100vh',
+    maxHeight: 'var(--torq-app-height)',
     width: '100vw',
-    height: '100vh',
+    height: 'var(--torq-app-height)',
     backgroundColor: 'rgba(0, 0, 0, 0.96)',
     boxShadow: 'none',
     margin: 0,
     borderRadius: 0,
     overflow: 'hidden',
   },
+  '& .MuiDialog-paper:fullscreen, & .MuiDialog-paper:-webkit-full-screen': {
+    width: '100%',
+    height: '100%',
+    maxWidth: '100%',
+    maxHeight: '100%',
+  },
+  '& .MuiDialog-paper:fullscreen .image-stage, & .MuiDialog-paper:-webkit-full-screen .image-stage':
+    {
+      height: '100%',
+    },
   '& .MuiBackdrop-root': {
     backgroundColor: 'rgba(0, 0, 0, 0.92)',
   },
@@ -62,26 +81,87 @@ const Stage = styled('div')({
   alignItems: 'center',
   justifyContent: 'center',
   width: '100%',
-  height: '100vh',
+  height: 'var(--torq-app-height)',
+  backgroundColor: '#000',
+  pointerEvents: 'auto',
   touchAction: 'none',
   overflow: 'hidden',
   userSelect: 'none',
   overscrollBehavior: 'none',
 });
 
+const Reel = styled('div')({
+  position: 'absolute',
+  inset: 0,
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  willChange: 'transform',
+  pointerEvents: 'none',
+});
+
+const phoneFill = {
+  '@media (max-width: 1000px), (pointer: coarse)': {
+    maxWidth: '100%',
+    maxHeight: '100%',
+    width: '100%',
+    height: '100%',
+  },
+};
+
+const Neighbor = styled('img')({
+  position: 'absolute',
+  maxWidth: '92vw',
+  maxHeight: '78%',
+  objectFit: 'contain',
+  userSelect: 'none',
+  pointerEvents: 'none',
+  ...phoneFill,
+});
+
 const Photo = styled('img')({
   maxWidth: '92vw',
-  maxHeight: '78vh',
+  maxHeight: '78%',
   objectFit: 'contain',
   userSelect: 'none',
   pointerEvents: 'none',
   transformOrigin: 'center center',
   willChange: 'transform',
   backfaceVisibility: 'hidden',
+  ...phoneFill,
 });
 
+function holdPhonePortrait() {
+  if (!phoneGallery()) return;
+  // Hub turns the whole activity sideways for any HTML fullscreen view.
+  // The photo already fills the app, so keep the phone upright instead.
+  void lockScreenOrientation('portrait');
+}
+
+function leaveImageFullscreen() {
+  const doc = document as Document & {
+    webkitFullscreenElement?: Element | null;
+    webkitExitFullscreen?: () => Promise<void> | void;
+  };
+  if (doc.fullscreenElement || doc.webkitFullscreenElement) {
+    const exit =
+      doc.exitFullscreen?.bind(doc) || doc.webkitExitFullscreen?.bind(doc);
+    try {
+      const pending = exit?.();
+      if (pending && typeof pending.catch === 'function') {
+        void pending.catch(() => undefined);
+      }
+    } catch {
+      // Already left fullscreen.
+    }
+  }
+  holdPhonePortrait();
+}
+
 function isViewerChrome(target: EventTarget | null) {
-  return target instanceof Element && Boolean(target.closest('[data-viewer-chrome]'));
+  return (
+    target instanceof Element && Boolean(target.closest('[data-viewer-chrome]'))
+  );
 }
 
 function stopChromePointer(event: { stopPropagation(): void }) {
@@ -94,10 +174,17 @@ const Toolbar = styled('div')(({ theme }) => ({
   right: theme.spacing(1.5),
   display: 'flex',
   alignItems: 'center',
+  flexWrap: 'wrap',
+  justifyContent: 'flex-end',
   gap: theme.spacing(0.75),
   zIndex: 3,
+  maxWidth: 'calc(100vw - 16px)',
   paddingTop: 'env(safe-area-inset-top)',
   pointerEvents: 'auto',
+  [theme.breakpoints.down('sm')]: {
+    top: theme.spacing(1),
+    right: theme.spacing(1),
+  },
 }));
 
 const ToolButton = styled(IconButton)({
@@ -162,6 +249,8 @@ interface ImageViewerProps {
   onClose: () => void;
   onIndexChange: (index: number) => void;
   onImageError?: () => void;
+  /** Publisher whose name is written into the saved file title. */
+  authorName?: string;
 }
 
 const REST_VIEW: ImageView = { scale: MIN_IMAGE_ZOOM, x: 0, y: 0 };
@@ -173,11 +262,16 @@ export function ImageViewer({
   onClose,
   onIndexChange,
   onImageError,
+  authorName,
 }: ImageViewerProps) {
   const [view, setView] = useState<ImageView>(REST_VIEW);
   const [isSaving, setIsSaving] = useState(false);
+  const [chromeOn, setChromeOn] = useState(false);
   const stageRef = useRef<HTMLDivElement | null>(null);
+  const reelRef = useRef<HTMLDivElement | null>(null);
   const photoRef = useRef<HTMLImageElement | null>(null);
+  const slideLockRef = useRef(false);
+  const slideTimerRef = useRef<number | null>(null);
   const viewRef = useRef<ImageView>(REST_VIEW);
   const rafRef = useRef<number | null>(null);
   const pointersRef = useRef(new Map<number, { x: number; y: number }>());
@@ -191,6 +285,7 @@ export function ImageViewer({
     originX: number;
     originY: number;
     moved: boolean;
+    sliding: boolean;
   } | null>(null);
   const lastTapRef = useRef(0);
   const wheelTimerRef = useRef<number | null>(null);
@@ -205,7 +300,10 @@ export function ImageViewer({
         x: (rect?.left || 0) + (rect?.width || 0) / 2,
         y: (rect?.top || 0) + (rect?.height || 0) / 2,
       },
-      size: { width: rect?.width || window.innerWidth, height: rect?.height || window.innerHeight },
+      size: {
+        width: rect?.width || window.innerWidth,
+        height: rect?.height || window.innerHeight,
+      },
     };
   }, []);
 
@@ -228,9 +326,7 @@ export function ImageViewer({
 
   const commit = useCallback(
     (next: ImageView, animate: boolean) => {
-      const settled = animate
-        ? settleView(next, stageMetrics().size)
-        : next;
+      const settled = animate ? settleView(next, stageMetrics().size) : next;
       viewRef.current = settled;
       paint(settled, animate);
       setView(settled);
@@ -253,7 +349,10 @@ export function ImageViewer({
   useEffect(() => {
     return () => {
       if (rafRef.current != null) window.cancelAnimationFrame(rafRef.current);
-      if (wheelTimerRef.current != null) window.clearTimeout(wheelTimerRef.current);
+      if (wheelTimerRef.current != null)
+        window.clearTimeout(wheelTimerRef.current);
+      if (slideTimerRef.current != null)
+        window.clearTimeout(slideTimerRef.current);
     };
   }, []);
 
@@ -264,6 +363,49 @@ export function ImageViewer({
       onIndexChange(wrapped);
     },
     [count, onIndexChange]
+  );
+
+  const paintSlide = useCallback((px: number, animate: boolean) => {
+    const reel = reelRef.current;
+    if (!reel) return;
+    reel.style.transition = animate
+      ? `transform ${SLIDE_MS}ms cubic-bezier(0.22, 1, 0.36, 1)`
+      : 'none';
+    reel.style.transform = `translate3d(${px}px, 0, 0)`;
+  }, []);
+
+  const finishSlide = useCallback(
+    (step: number) => {
+      if (slideTimerRef.current != null) {
+        window.clearTimeout(slideTimerRef.current);
+      }
+      slideTimerRef.current = window.setTimeout(() => {
+        slideTimerRef.current = null;
+        flushSync(() => {
+          goTo(index + step);
+        });
+        paintSlide(0, false);
+        slideLockRef.current = false;
+      }, SLIDE_MS);
+    },
+    [goTo, index, paintSlide]
+  );
+
+  const stageWidth = () => stageRef.current?.clientWidth || window.innerWidth;
+
+  const animateSlide = useCallback(
+    (step: number) => {
+      if (count < 2 || step === 0 || slideLockRef.current) return;
+      if (!phoneGallery() || viewRef.current.scale > 1.02) {
+        goTo(index + step);
+        return;
+      }
+      slideLockRef.current = true;
+      const width = stageWidth();
+      paintSlide(step > 0 ? -width : width, true);
+      finishSlide(step);
+    },
+    [count, finishSlide, goTo, index, paintSlide]
   );
 
   const zoomByStep = useCallback(
@@ -285,10 +427,11 @@ export function ImageViewer({
     if (!current || isSaving) return;
     setIsSaving(true);
     try {
-      await saveImageFromDataUrl(
+      const result = await saveImageFromDataUrl(
         current,
-        filenameForImageDataUrl(current, index)
+        filenameForImageDataUrl(current, index, authorName)
       );
+      if (result === 'cancelled') return;
       showSuccess('Image saved');
     } catch (error) {
       console.error('Failed to save image:', error);
@@ -297,6 +440,40 @@ export function ImageViewer({
       setIsSaving(false);
     }
   };
+
+  useEffect(() => {
+    if (!open) {
+      setChromeOn(false);
+      return;
+    }
+    setChromeOn(false);
+    holdPhonePortrait();
+    return () => leaveImageFullscreen();
+  }, [open]);
+
+  const applyWheelZoomRef = useRef<(event: WheelEvent) => void>(
+    () => undefined
+  );
+  const detachWheelRef = useRef<(() => void) | null>(null);
+
+  const setStageNode = useCallback((node: HTMLDivElement | null) => {
+    detachWheelRef.current?.();
+    detachWheelRef.current = null;
+    stageRef.current = node;
+    if (!node) return;
+    // Chrome treats wheel listeners on window and document as passive, so a
+    // touchpad pinch never reaches the photo. Listening on the stage lets the
+    // page take the gesture: fingers apart zoom in, fingers together zoom out.
+    const onWheel = (event: WheelEvent) => {
+      event.preventDefault();
+      event.stopPropagation();
+      applyWheelZoomRef.current(event);
+    };
+    node.addEventListener('wheel', onWheel, { passive: false, capture: true });
+    detachWheelRef.current = () => {
+      node.removeEventListener('wheel', onWheel, { capture: true });
+    };
+  }, []);
 
   useEffect(() => {
     if (!open) return;
@@ -329,36 +506,36 @@ export function ImageViewer({
     dragRef.current = null;
   };
 
-  const applyWheelZoom = useCallback((event: WheelEvent) => {
-    const { origin, size } = stageMetrics();
-    const { factor } = wheelZoomDelta(event);
-    const next = zoomToward(
-      viewRef.current,
-      rubberBand(viewRef.current.scale * factor, MIN_IMAGE_ZOOM, MAX_IMAGE_ZOOM),
-      { x: event.clientX, y: event.clientY },
-      origin
-    );
-    viewRef.current = clampOffset(next, size);
-    schedulePaint();
-    if (wheelTimerRef.current != null) window.clearTimeout(wheelTimerRef.current);
-    wheelTimerRef.current = window.setTimeout(() => {
-      commit(viewRef.current, true);
-    }, 80);
-  }, [commit, schedulePaint, stageMetrics]);
-
-  useEffect(() => {
-    if (!open) return;
-    const onWheel = (event: WheelEvent) => {
-      event.preventDefault();
-      event.stopPropagation();
-      applyWheelZoom(event);
-    };
-    window.addEventListener('wheel', onWheel, { passive: false, capture: true });
-    return () => window.removeEventListener('wheel', onWheel, { capture: true });
-  }, [applyWheelZoom, open]);
+  const applyWheelZoom = useCallback(
+    (event: WheelEvent) => {
+      const { origin, size } = stageMetrics();
+      const { factor } = wheelZoomDelta(event);
+      const next = zoomToward(
+        viewRef.current,
+        rubberBand(
+          viewRef.current.scale * factor,
+          MIN_IMAGE_ZOOM,
+          MAX_IMAGE_ZOOM
+        ),
+        { x: event.clientX, y: event.clientY },
+        origin
+      );
+      viewRef.current = clampOffset(next, size);
+      schedulePaint();
+      if (wheelTimerRef.current != null)
+        window.clearTimeout(wheelTimerRef.current);
+      wheelTimerRef.current = window.setTimeout(() => {
+        commit(viewRef.current, true);
+      }, 80);
+    },
+    [commit, schedulePaint, stageMetrics]
+  );
+  applyWheelZoomRef.current = applyWheelZoom;
 
   const handlePointerDown = (event: PointerEvent<HTMLDivElement>) => {
     if (isViewerChrome(event.target)) return;
+    event.stopPropagation();
+    suppressPostNavigation();
     event.currentTarget.setPointerCapture?.(event.pointerId);
     pointersRef.current.set(event.pointerId, {
       x: event.clientX,
@@ -374,11 +551,15 @@ export function ImageViewer({
       originX: viewRef.current.x,
       originY: viewRef.current.y,
       moved: false,
+      sliding: false,
     };
   };
 
   const handlePointerMove = (event: PointerEvent<HTMLDivElement>) => {
-    if (isViewerChrome(event.target) && !pointersRef.current.has(event.pointerId)) {
+    if (
+      isViewerChrome(event.target) &&
+      !pointersRef.current.has(event.pointerId)
+    ) {
       return;
     }
     if (!pointersRef.current.has(event.pointerId) && !dragRef.current) return;
@@ -399,7 +580,12 @@ export function ImageViewer({
       const nextScale = rubberBand(rawScale, MIN_IMAGE_ZOOM, MAX_IMAGE_ZOOM);
       const { origin, size } = stageMetrics();
       const live = clampOffset(
-        zoomToward(pinch.view, nextScale, pointerMidpoint(points[0], points[1]), origin),
+        zoomToward(
+          pinch.view,
+          nextScale,
+          pointerMidpoint(points[0], points[1]),
+          origin
+        ),
         size
       );
       viewRef.current = live;
@@ -412,6 +598,17 @@ export function ImageViewer({
     const dx = event.clientX - drag.x;
     const dy = event.clientY - drag.y;
     if (Math.hypot(dx, dy) > 4) drag.moved = true;
+    if (
+      phoneGallery() &&
+      count > 1 &&
+      viewRef.current.scale <= 1.02 &&
+      Math.abs(dx) > 8 &&
+      Math.abs(dx) > Math.abs(dy)
+    ) {
+      drag.sliding = true;
+      paintSlide(dx, false);
+      return;
+    }
     if (viewRef.current.scale > 1.02) {
       const { size } = stageMetrics();
       viewRef.current = clampOffset(
@@ -427,9 +624,14 @@ export function ImageViewer({
   };
 
   const endPointers = (event: PointerEvent<HTMLDivElement>) => {
-    if (isViewerChrome(event.target) && !pointersRef.current.has(event.pointerId)) {
+    if (
+      isViewerChrome(event.target) &&
+      !pointersRef.current.has(event.pointerId)
+    ) {
       return;
     }
+    event.stopPropagation();
+    suppressPostNavigation();
     pointersRef.current.delete(event.pointerId);
     if (pointersRef.current.size >= 2) {
       beginPinch();
@@ -470,6 +672,18 @@ export function ImageViewer({
     }
     lastTapRef.current = now;
 
+    if (drag.sliding) {
+      const dx = event.clientX - drag.x;
+      if (Math.abs(dx) < SWIPE_THRESHOLD_PX) {
+        paintSlide(0, true);
+        return;
+      }
+      animateSlide(dx < 0 ? 1 : -1);
+      return;
+    }
+    if (!drag.moved && phoneGallery()) {
+      setChromeOn((shown) => !shown);
+    }
     if (viewRef.current.scale > 1.02) {
       commit(viewRef.current, true);
       return;
@@ -482,81 +696,132 @@ export function ImageViewer({
     goTo(dx < 0 ? index + 1 : index - 1);
   };
 
+  const controlsVisible = !phoneGallery() || chromeOn;
+
   return (
     <ViewerDialog
       open={open}
-      onClose={onClose}
+      onClose={(_event, reason) => {
+        if (reason === 'backdropClick') {
+          if (phoneGallery()) setChromeOn((shown) => !shown);
+          return;
+        }
+        onClose();
+      }}
       maxWidth={false}
-      onClick={(event) => event.stopPropagation()}
+      hideBackdrop={false}
+      slotProps={{
+        backdrop: {
+          onPointerDown: (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            suppressPostNavigation();
+          },
+          onClick: (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            suppressPostNavigation();
+          },
+        },
+      }}
+      onPointerDown={(event) => {
+        event.stopPropagation();
+        suppressPostNavigation();
+      }}
+      onClick={(event) => {
+        event.stopPropagation();
+        suppressPostNavigation();
+      }}
     >
       <Stage
-        ref={stageRef}
+        ref={setStageNode}
+        className="image-stage"
         onClick={(event) => event.stopPropagation()}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={endPointers}
         onPointerCancel={endPointers}
       >
-        <Toolbar
-          data-viewer-chrome
-          onPointerDown={stopChromePointer}
-          onPointerUp={stopChromePointer}
-          onPointerCancel={stopChromePointer}
-          onClick={stopChromePointer}
-        >
-          <ToolButton
-            aria-label="Save image"
-            onClick={(event) => void handleSave(event)}
-            disabled={!current || isSaving}
-          >
-            <DownloadIcon />
-          </ToolButton>
-          <ToolButton
-            aria-label="Zoom out"
-            onClick={(event) => {
-              event.stopPropagation();
-              zoomByStep(-IMAGE_ZOOM_STEP);
-            }}
-            disabled={view.scale <= MIN_IMAGE_ZOOM}
-          >
-            <ZoomOutIcon />
-          </ToolButton>
-          <ToolButton
-            aria-label="Zoom in"
-            onClick={(event) => {
-              event.stopPropagation();
-              zoomByStep(IMAGE_ZOOM_STEP);
-            }}
-            disabled={view.scale >= MAX_IMAGE_ZOOM}
-          >
-            <ZoomInIcon />
-          </ToolButton>
-          <ToolButton
-            aria-label="Close image"
+        {controlsVisible ? (
+          <Toolbar
+            data-viewer-chrome
             onPointerDown={stopChromePointer}
-            onClick={(event) => {
-              event.stopPropagation();
-              onClose();
-            }}
+            onPointerUp={stopChromePointer}
+            onPointerCancel={stopChromePointer}
+            onClick={stopChromePointer}
           >
-            <CloseIcon />
-          </ToolButton>
-        </Toolbar>
-
-        {current ? (
-          <Photo
-            ref={photoRef}
-            src={current}
-            alt={`Photo ${index + 1}`}
-            decoding="async"
-            draggable={false}
-            data-scale={view.scale}
-            style={{ transform: imageTransform(view) }}
-            onError={() => onImageError?.()}
-          />
+            <ToolButton
+              aria-label="Save image"
+              onClick={(event) => void handleSave(event)}
+              disabled={!current || isSaving}
+            >
+              <DownloadIcon />
+            </ToolButton>
+            <ToolButton
+              aria-label="Zoom out"
+              onClick={(event) => {
+                event.stopPropagation();
+                zoomByStep(-IMAGE_ZOOM_STEP);
+              }}
+              disabled={view.scale <= MIN_IMAGE_ZOOM}
+            >
+              <ZoomOutIcon />
+            </ToolButton>
+            <ToolButton
+              aria-label="Zoom in"
+              onClick={(event) => {
+                event.stopPropagation();
+                zoomByStep(IMAGE_ZOOM_STEP);
+              }}
+              disabled={view.scale >= MAX_IMAGE_ZOOM}
+            >
+              <ZoomInIcon />
+            </ToolButton>
+            <ToolButton
+              aria-label="Close image"
+              onPointerDown={stopChromePointer}
+              onClick={(event) => {
+                event.stopPropagation();
+                onClose();
+              }}
+            >
+              <CloseIcon />
+            </ToolButton>
+          </Toolbar>
         ) : null}
 
-        {count > 1 ? (
+        <Reel ref={reelRef} data-testid="image-reel">
+          {count > 1 && images[(index - 1 + count) % count] ? (
+            <Neighbor
+              alt=""
+              draggable={false}
+              src={images[(index - 1 + count) % count]}
+              style={{ transform: `translate3d(-${stageWidth()}px, 0, 0)` }}
+            />
+          ) : null}
+          {current ? (
+            <Photo
+              ref={photoRef}
+              src={current}
+              alt={`Photo ${index + 1}`}
+              decoding="async"
+              draggable={false}
+              data-scale={view.scale}
+              style={{ transform: imageTransform(view) }}
+              onError={() => onImageError?.()}
+            />
+          ) : null}
+          {count > 1 && images[(index + 1) % count] ? (
+            <Neighbor
+              alt=""
+              draggable={false}
+              src={images[(index + 1) % count]}
+              style={{ transform: `translate3d(${stageWidth()}px, 0, 0)` }}
+            />
+          ) : null}
+        </Reel>
+
+        {count > 1 && controlsVisible ? (
           <>
             <NavButton
               data-viewer-chrome
@@ -564,7 +829,7 @@ export function ImageViewer({
               onPointerDown={stopChromePointer}
               onClick={(event) => {
                 event.stopPropagation();
-                goTo(index - 1);
+                animateSlide(-1);
               }}
               sx={{ left: 12 }}
             >
@@ -576,7 +841,7 @@ export function ImageViewer({
               onPointerDown={stopChromePointer}
               onClick={(event) => {
                 event.stopPropagation();
-                goTo(index + 1);
+                animateSlide(1);
               }}
               sx={{ right: 12 }}
             >
@@ -593,7 +858,12 @@ export function ImageViewer({
                   type="button"
                   $active={dotIndex === index}
                   aria-label={`Show image ${dotIndex + 1}`}
-                  onClick={() => onIndexChange(dotIndex)}
+                  onClick={() => {
+                    if (dotIndex === index) return;
+                    const forward = (dotIndex - index + count) % count;
+                    const back = (index - dotIndex + count) % count;
+                    animateSlide(forward <= back ? forward : -back);
+                  }}
                 />
               ))}
               <Typography

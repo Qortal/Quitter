@@ -6,17 +6,14 @@ import {
   MenuItem,
   ListItemIcon,
   ListItemText,
-  Dialog,
   Skeleton,
-  Snackbar,
   CircularProgress,
   Box,
   Tooltip,
   Popover,
 } from '@mui/material';
 import { styled } from '@mui/system';
-import FavoriteIcon from '@mui/icons-material/Favorite';
-import FavoriteBorderIcon from '@mui/icons-material/FavoriteBorder';
+import { LikeHeart } from './LikeHeart';
 import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutline';
 import RepeatIcon from '@mui/icons-material/Repeat';
 import ShareIcon from '@mui/icons-material/Share';
@@ -31,30 +28,48 @@ import PersonAddIcon from '@mui/icons-material/PersonAdd';
 import PersonRemoveIcon from '@mui/icons-material/PersonRemove';
 import BookmarkIcon from '@mui/icons-material/Bookmark';
 import BookmarkBorderIcon from '@mui/icons-material/BookmarkBorder';
-import CloseIcon from '@mui/icons-material/Close';
 import PlayCircleIcon from '@mui/icons-material/PlayCircle';
 import LockIcon from '@mui/icons-material/Lock';
 import ImageIcon from '@mui/icons-material/Image';
 import VideoLibraryIcon from '@mui/icons-material/VideoLibrary';
 import GifBoxOutlinedIcon from '@mui/icons-material/GifBoxOutlined';
-import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
+import AttachFileIcon from '@mui/icons-material/AttachFile';
+import AudioFileIcon from '@mui/icons-material/AudioFile';
 import {
   formatTimestamp,
   QortalMetadata,
   useGlobal,
-  VideoPlayer,
   Service,
   useBlockedNames as useBlockedNamesQapp,
   showSuccess,
   showError,
 } from 'qapp-core';
 import { Post as PostType, base64ToBytes } from '../utils/postQdn';
+import { EditHistoryButton } from './EditHistoryButton';
+import { postImageDisplayUrls } from '../utils/postImageUrl';
+import { qortalAvatarUrl } from '../utils/mentionSearch';
+import { rememberLoadedAvatar, useLoadedAvatar } from '../utils/loadedAvatar';
 import { copyToClipboard } from '../utils/clipboard';
+import {
+  claimCopiedWebLink,
+  releaseCopiedWebLink,
+  showCopiedWebLink,
+} from '../utils/copiedLinkNotice';
 
 // Declare qortalRequest as a global function (provided by Qortal runtime)
 
 import { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import { useAtom, useAtomValue } from 'jotai';
+import {
+  applyOptimisticEdit,
+  optimisticEditsAtom,
+} from '../utils/optimisticEdit';
+import { likeBurstAtom } from '../state/global/likes';
+import { repostBusyAtom } from '../state/global/reposts';
+import { useUnrepost } from '../hooks/useUnrepost';
+import { useDidTurnOff } from './Vanish';
+import { hexToRgba, inlineReplyThreadEnabled } from '../hooks/replyThread';
+import { useReplyCountSnapshot } from '../hooks/replyCountStore';
 import { useReplies } from '../hooks/useReplies';
 import { useReplyThread } from '../hooks/useReplyThread';
 import { useReposts } from '../hooks/useReposts';
@@ -80,17 +95,50 @@ import { SubwireArticleEmbeds } from './SubwireArticleEmbed';
 import { QortalAppEmbeds } from './QortalAppEmbed';
 import { QuotedPostEmbeds } from './QuotedPostEmbed';
 import { PostGifEmbeds } from './PostGifEmbeds';
+import { PostAttachments } from './PostAttachments';
+import { QuotedPostMedia } from './QuotedPostMedia';
+import { AttachmentVideo } from './AttachmentVideo';
+import { InlinePostVideo } from './InlinePostVideo';
+import { backgroundVideoPostContext } from '../utils/backgroundVideos';
+import { POST_AVATAR_GUTTER } from '../utils/videoFrame';
 import { PostPoll } from './PostPoll';
+import { PollChoiceMark, usePollChoiceLabel } from './PollChoiceMark';
 import {
   gifsFromPostSources,
   libraryGifResourceUrl,
   type PostLibraryGif,
 } from '../utils/libraryGifs';
 import { isValidPoll, type PostPoll as PostPollData } from '../utils/polls';
-import { shouldHideQuitterCompatLink } from '../utils/quitterCompat';
-import { shouldIgnorePostNavigation } from '../utils/textSelection';
+import {
+  cardEmbedTextParts,
+  parseTorqPostLink,
+  shouldHideQuitterCompatLink,
+  visiblePostText,
+  visibleRichPostText,
+} from '../utils/quitterCompat';
+import {
+  attachmentKey,
+  attachmentsFromPostSources,
+  isVideoAttachment,
+  type PostAttachment,
+} from '../utils/qdnAttachments';
+import { fetchGroupInfo, groupAvatarUrl } from '../utils/groupMetadata';
+import { subscriberOnlyMessage } from '../utils/subscriberPostMessage';
+import {
+  shouldIgnorePostNavigation,
+  shouldRecoverCancelledPostPress,
+  suppressPostNavigation,
+} from '../utils/textSelection';
+import {
+  readReplyLocation,
+  rememberAncestryNode,
+} from '../utils/replyAncestry';
+import { rememberFeedScroll } from '../utils/pageScroll';
 import { ImageViewer } from './ImageViewer';
 import { hiddenUsersAtom } from '../state/global/settings';
+import { publishedPollChoicesAtom } from '../state/global/polls';
+import { RichPostText } from './RichPostText';
+import { hasRichFormatting } from '../utils/postRichText';
 import {
   addHiddenUsers,
   isHiddenUser,
@@ -119,13 +167,15 @@ const DesktopAvatar = styled('div')(({ theme }) => ({
   },
 }));
 
-const MobilePostHeader = styled('div')(({ theme }) => ({
+const MobilePostHeader = styled('div', {
+  shouldForwardProp: (prop) => prop !== '$replyLead',
+})<{ $replyLead?: boolean }>(({ theme, $replyLead }) => ({
   display: 'none',
   '@media (max-width: 1000px)': {
     display: 'flex',
     alignItems: 'flex-start',
     gap: theme.spacing(1),
-    marginBottom: theme.spacing(1),
+    marginBottom: $replyLead ? 0 : theme.spacing(1),
     width: '100%',
   },
 }));
@@ -138,36 +188,51 @@ const MobileHeaderContent = styled('div')({
   gap: '4px',
 });
 
-const PostContainer = styled('div')(({ theme }) => ({
+const PostContainer = styled('div', {
+  shouldForwardProp: (prop) =>
+    prop !== '$threadDepth' &&
+    prop !== '$inThread' &&
+    prop !== '$threadTint' &&
+    prop !== '$wide',
+})<{
+  $threadDepth?: number;
+  $inThread?: boolean;
+  $threadTint?: string;
+  $wide?: boolean;
+}>(({ theme, $threadDepth, $inThread, $threadTint, $wide }) => ({
   display: 'flex',
-  padding: theme.spacing(2.5),
-  margin: theme.spacing(1.5),
+  '--torq-avatar-gutter': POST_AVATAR_GUTTER,
+  padding: $inThread
+    ? theme.spacing(($threadDepth || 0) > 0 ? 1.5 : 2)
+    : theme.spacing(2.5),
+  margin: $inThread
+    ? ($threadDepth || 0) > 0
+      ? '6px 0'
+      : theme.spacing(1, 1.25)
+    : theme.spacing(1.5),
   marginTop: 0,
   width: '100%',
   maxWidth: '100%',
-  minHeight: '180px', // Prevent layout shift by reserving minimum space
+  boxSizing: 'border-box',
+  minHeight: $inThread ? 'auto' : '180px', // Prevent layout shift by reserving minimum space
   borderRadius: theme.spacing(2),
-  backgroundColor: theme.palette.background.paper,
+  backgroundColor:
+    $inThread && $threadTint
+      ? hexToRgba($threadTint, theme.palette.mode === 'dark' ? 0.16 : 0.08)
+      : theme.palette.background.paper,
   cursor: 'pointer',
-  border: `1px solid ${theme.palette.divider}`,
+  border: `1px solid ${
+    $inThread && $threadTint
+      ? hexToRgba($threadTint, theme.palette.mode === 'dark' ? 0.32 : 0.18)
+      : theme.palette.divider
+  }`,
   boxShadow: '0 1px 3px rgba(0, 0, 0, 0.06)',
   position: 'relative',
-  // Performance optimizations
-  willChange: 'transform', // Hint browser to optimize for transform changes
-  // Only transition transform for GPU acceleration - fast and snappy
-  transition: 'transform 0.1s ease-out, box-shadow 0.15s ease-out',
-  // Smooth fade-in animation when content loads
-  '@keyframes fadeInUp': {
-    from: {
-      opacity: 0,
-      transform: 'translateY(10px)',
-    },
-    to: {
-      opacity: 1,
-      transform: 'translateY(0)',
-    },
+  transition: 'box-shadow 0.15s ease-out',
+  '@media (pointer: coarse)': {
+    contentVisibility: 'auto',
+    containIntrinsicSize: 'auto 280px',
   },
-  animation: 'fadeInUp 0.3s ease-out',
   // Use pseudo-element for hover overlay (GPU-accelerated)
   '&::before': {
     content: '""',
@@ -186,8 +251,6 @@ const PostContainer = styled('div')(({ theme }) => ({
     pointerEvents: 'none',
   },
   '&:hover': {
-    // Use transform for GPU acceleration (much faster than box-shadow alone)
-    transform: 'translateZ(0) scale(1.005)', // Subtle scale, translateZ forces GPU
     boxShadow:
       theme.palette.mode === 'dark'
         ? '0 4px 12px rgba(0, 0, 0, 0.3)'
@@ -199,14 +262,26 @@ const PostContainer = styled('div')(({ theme }) => ({
   // Mobile optimizations - change to column layout
   '@media (max-width: 1000px)': {
     flexDirection: 'column',
+    '--torq-avatar-gutter': '0px',
     padding: theme.spacing(1.5),
-    margin: 0,
-    borderRadius: 0,
+    alignSelf: 'stretch',
+    width: $inThread || $wide ? '100%' : `calc(100% - ${theme.spacing(2.5)})`,
+    maxWidth: '100%',
+    margin: $wide
+      ? 0
+      : $inThread
+        ? ($threadDepth || 0) > 0
+          ? '6px 0'
+          : theme.spacing(1, 0)
+        : theme.spacing(0, 'auto', 1.25),
+    borderRadius: theme.spacing(2),
     minHeight: 'auto',
   },
 }));
 
-const PostContent = styled('div')(({ theme }) => ({
+const PostContent = styled('div', {
+  shouldForwardProp: (prop) => prop !== '$replyLead',
+})<{ $replyLead?: boolean }>(({ theme, $replyLead }) => ({
   flex: 1,
   marginLeft: theme.spacing(1.5),
   minWidth: 0, // Allow flex item to shrink below content size
@@ -215,6 +290,14 @@ const PostContent = styled('div')(({ theme }) => ({
   wordWrap: 'break-word',
   wordBreak: 'break-word',
   overflowWrap: 'break-word',
+  // Reply cards put the author line first so it sits beside the avatar.
+  ...($replyLead
+    ? {
+        display: 'flex',
+        flexDirection: 'column' as const,
+        alignItems: 'stretch',
+      }
+    : {}),
   // Mobile adjustments
   '@media (max-width: 1000px)': {
     marginLeft: 0,
@@ -222,7 +305,9 @@ const PostContent = styled('div')(({ theme }) => ({
   },
 }));
 
-const PostHeader = styled('div')(({ theme }) => ({
+const PostHeader = styled('div', {
+  shouldForwardProp: (prop) => prop !== '$replyLead',
+})<{ $replyLead?: boolean }>(({ theme, $replyLead }) => ({
   display: 'flex',
   alignItems: 'center',
   justifyContent: 'space-between',
@@ -231,6 +316,8 @@ const PostHeader = styled('div')(({ theme }) => ({
   width: '100%',
   gap: theme.spacing(1),
   flexWrap: 'wrap',
+  order: $replyLead ? -1 : undefined,
+  ...($replyLead ? { marginBottom: 0 } : {}),
   // Hide on mobile - we use MobilePostHeader instead
   '@media (max-width: 1000px)': {
     display: 'none',
@@ -273,6 +360,18 @@ const ActionButton = styled(IconButton)(({ theme }) => ({
         : 'rgba(29, 155, 240, 0.1)',
     transform: 'scale(1.1)',
   },
+  '[data-reaction-users]:hover &': {
+    backgroundColor: 'transparent',
+    transform: 'none',
+  },
+  '@media (pointer: coarse)': {
+    minWidth: 44,
+    minHeight: 44,
+    transition: 'none',
+    '&:hover': {
+      transform: 'none',
+    },
+  },
 }));
 
 const ActionGroup = styled('div')({
@@ -297,6 +396,12 @@ const MediaContainer = styled('div')(({ theme }) => ({
   '&:hover': {
     transform: 'scale(1.01)',
   },
+  '@media (pointer: coarse)': {
+    transition: 'none',
+    '&:hover': {
+      transform: 'none',
+    },
+  },
 }));
 
 const MediaGrid = styled('div')<{ count: number }>(({ theme, count }) => {
@@ -307,10 +412,22 @@ const MediaGrid = styled('div')<{ count: number }>(({ theme, count }) => {
     gridTemplateColumns: `repeat(${columns}, 1fr)`,
     gap: '2px',
     maxHeight:
-      count === 1 ? '500px' : compact ? 'none' : count === 3 ? '450px' : '300px',
+      count === 1
+        ? '500px'
+        : compact
+          ? 'none'
+          : count === 3
+            ? '450px'
+            : '300px',
     minHeight: count === 1 ? '300px' : compact ? '140px' : '200px',
     gridAutoRows:
-      count === 1 ? '100%' : compact ? '140px' : count === 3 ? '200px' : '200px',
+      count === 1
+        ? '100%'
+        : compact
+          ? '140px'
+          : count === 3
+            ? '200px'
+            : '200px',
     maxWidth: '100%',
     width: '100%',
     '@media (max-width: 1000px)': {
@@ -326,49 +443,19 @@ const MediaGrid = styled('div')<{ count: number }>(({ theme, count }) => {
                 ? '450px'
                 : '300px',
       minHeight: count === 1 ? 'auto' : compact ? '140px' : '180px',
-      gridAutoRows:
-        count === 1 ? 'auto' : compact ? '140px' : '200px',
+      gridAutoRows: count === 1 ? 'auto' : compact ? '140px' : '200px',
     },
   };
 });
 
-const VideoContainer = styled('div')({
-  position: 'relative',
-  width: '100%',
-  height: '100%',
-  minHeight: '150px',
-});
-
-const VideoMetadataOverlay = styled('div')(({ theme }) => ({
-  position: 'absolute',
-  bottom: 0,
-  left: 0,
-  right: 0,
-  background: 'linear-gradient(to top, rgba(0, 0, 0, 0.9), transparent)',
-  padding: theme.spacing(1.5, 1.5, 1, 1.5),
-  color: '#fff',
-  pointerEvents: 'none',
+const VideoStack = styled('div')(({ theme }) => ({
   display: 'flex',
   flexDirection: 'column',
-  gap: theme.spacing(0.5),
+  gap: theme.spacing(1.5),
+  marginTop: theme.spacing(1.5),
+  marginBottom: theme.spacing(1),
+  width: '100%',
 }));
-
-const VideoTitle = styled('div')({
-  fontSize: '14px',
-  fontWeight: 600,
-  overflow: 'hidden',
-  textOverflow: 'ellipsis',
-  whiteSpace: 'nowrap',
-});
-
-const VideoPlayIconOverlay = styled('div')({
-  position: 'absolute',
-  top: '50%',
-  left: '50%',
-  transform: 'translate(-50%, -50%)',
-  pointerEvents: 'none',
-  zIndex: 1,
-});
 
 const VideoSkeletonContainer = styled('div')({
   position: 'relative',
@@ -390,44 +477,6 @@ const VideoSkeletonContent = styled('div')({
   justifyContent: 'center',
 });
 
-const ImageViewerDialog = styled(Dialog)(() => ({
-  '& .MuiDialog-paper': {
-    maxWidth: '100vw',
-    maxHeight: '100vh',
-    width: '100vw',
-    height: '100vh',
-    backgroundColor: 'rgba(0, 0, 0, 0.95)',
-    boxShadow: 'none',
-    margin: 0,
-    borderRadius: 0,
-  },
-  '& .MuiBackdrop-root': {
-    backgroundColor: 'rgba(0, 0, 0, 0.9)',
-  },
-}));
-
-const ImageViewerContent = styled('div')({
-  position: 'relative',
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  width: '100%',
-  height: '100vh',
-});
-
-const CloseButton = styled(IconButton)(({ theme }) => ({
-  position: 'absolute',
-  top: theme.spacing(2),
-  right: theme.spacing(2),
-  color: '#fff',
-  backgroundColor: 'rgba(0, 0, 0, 0.5)',
-  '&:hover': {
-    backgroundColor: 'rgba(0, 0, 0, 0.7)',
-  },
-  zIndex: 1,
-}));
-
-
 const PinnedIndicator = styled('div')(({ theme }) => ({
   display: 'flex',
   alignItems: 'center',
@@ -443,27 +492,32 @@ const PinnedIndicator = styled('div')(({ theme }) => ({
   },
 }));
 
-const ReplyingToIndicator = styled('div')(({ theme }) => ({
+const ReplyingToIndicator = styled('div', {
+  shouldForwardProp: (prop) => prop !== '$static',
+})<{ $static?: boolean }>(({ theme, $static }) => ({
   display: 'flex',
   alignItems: 'center',
   gap: theme.spacing(0.5),
   color: theme.palette.text.secondary,
   fontSize: '13px',
-  marginBottom: theme.spacing(0.5),
-  cursor: 'pointer',
+  marginTop: 0,
+  marginBottom: theme.spacing(0.75),
+  cursor: $static ? 'default' : 'pointer',
   width: 'fit-content',
   maxWidth: '100%',
-  padding: theme.spacing(0.5, 0),
+  padding: 0,
   borderRadius: theme.spacing(0.5),
   transition: 'all 0.2s ease',
   wordBreak: 'break-word',
-  '&:hover': {
-    color: theme.palette.primary.main,
-    backgroundColor:
-      theme.palette.mode === 'dark'
-        ? 'rgba(29, 155, 240, 0.1)'
-        : 'rgba(29, 155, 240, 0.05)',
-  },
+  '&:hover': $static
+    ? undefined
+    : {
+        color: theme.palette.primary.main,
+        backgroundColor:
+          theme.palette.mode === 'dark'
+            ? 'rgba(29, 155, 240, 0.1)'
+            : 'rgba(29, 155, 240, 0.05)',
+      },
 }));
 
 const RepostedByIndicator = styled('div')(({ theme }) => ({
@@ -654,11 +708,17 @@ const EncryptedContentContainer = styled('div')(({ theme }) => ({
   display: 'flex',
   flexDirection: 'column',
   alignItems: 'center',
-  gap: theme.spacing(2),
-  padding: theme.spacing(3),
+  gap: theme.spacing(1.5),
+  width: '100%',
+  boxSizing: 'border-box',
+  padding: theme.spacing(2),
   marginTop: theme.spacing(1.5),
   marginBottom: theme.spacing(1),
   borderRadius: theme.spacing(2),
+  [theme.breakpoints.up('sm')]: {
+    gap: theme.spacing(2),
+    padding: theme.spacing(3),
+  },
   border: `2px dashed ${theme.palette.divider}`,
   backgroundColor:
     theme.palette.mode === 'dark'
@@ -694,79 +754,6 @@ const ResourceTypeChip = styled('div')(({ theme }) => ({
   fontWeight: 500,
 }));
 
-// Helper function to extract components from qortal:// URLs
-const extractQortalComponents = (url: string) => {
-  if (!url || !url.startsWith('qortal://')) {
-    return null;
-  }
-
-  // Skip links starting with "qortal://use-"
-  if (url.startsWith('qortal://use-')) {
-    return null;
-  }
-
-  const cleanUrl = url.replace(/^(qortal:\/\/)/, '');
-  if (cleanUrl.includes('/')) {
-    const parts = cleanUrl.split('/');
-    const service = parts[0].toUpperCase();
-    parts.shift();
-    const name = parts[0];
-    parts.shift();
-    let identifier;
-    const path = parts.join('/');
-    return { service, name, identifier, path };
-  }
-
-  return null;
-};
-
-// Helper function to detect image MIME type from base64 data
-const detectImageMimeType = (base64: string): string => {
-  try {
-    const binary = atob(base64.substring(0, 20));
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i++) {
-      bytes[i] = binary.charCodeAt(i);
-    }
-
-    // PNG: 89 50 4E 47
-    if (
-      bytes[0] === 0x89 &&
-      bytes[1] === 0x50 &&
-      bytes[2] === 0x4e &&
-      bytes[3] === 0x47
-    ) {
-      return 'image/png';
-    }
-    // JPEG: FF D8 FF
-    if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
-      return 'image/jpeg';
-    }
-    // WebP: RIFF ... WEBP
-    if (
-      bytes[0] === 0x52 &&
-      bytes[1] === 0x49 &&
-      bytes[2] === 0x46 &&
-      bytes[3] === 0x46 &&
-      bytes[8] === 0x57 &&
-      bytes[9] === 0x45 &&
-      bytes[10] === 0x42 &&
-      bytes[11] === 0x50
-    ) {
-      return 'image/webp';
-    }
-    // GIF: 47 49 46
-    if (bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46) {
-      return 'image/gif';
-    }
-
-    // Default to WebP as that's what compressImage uses
-    return 'image/webp';
-  } catch (error) {
-    return 'image/webp';
-  }
-};
-
 export interface PostData {
   data: PostType;
   qortalMetadata: QortalMetadata;
@@ -775,22 +762,63 @@ export interface PostData {
   reposterService?: string; // Service of the user who reposted
 }
 
+function useMaxWidth(query: string): boolean {
+  const [matches, setMatches] = useState(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia(query).matches
+      : false
+  );
+
+  useEffect(() => {
+    if (typeof window.matchMedia !== 'function') return;
+    const media = window.matchMedia(query);
+    const update = () => setMatches(media.matches);
+    update();
+    media.addEventListener('change', update);
+    return () => media.removeEventListener('change', update);
+  }, [query]);
+
+  return matches;
+}
+
 interface PostProps {
   post: PostData;
   onLike?: (postId: string, isLiked: boolean) => void;
   onRetweet?: (postId: string, post: PostData) => void;
   onReply?: (postId: string, postName: string, groupId?: number) => void;
-  onShare?: (postId: string, postName: string) => void;
+  onShare?: (
+    postId: string,
+    postName: string,
+    parentId?: string,
+    parentName?: string
+  ) => void;
   onEdit?: (postId: string, post: PostData) => void;
   onDelete?: (post: PostData) => void;
   onPin?: (postId: string, postName: string) => void;
-  onClick?: (postId: string, postName: string) => void;
+  onClick?: (postId: string, postName: string, focusReplyId?: string) => void;
+  onOpenReply?: (replyId: string, replyName: string) => void;
   onUserClick?: (userName: string) => void;
   onHashtagClick?: (hashtag: string) => void;
   onFollow?: (userName: string) => void;
   onUnfollow?: (userName: string) => void;
   isPinned?: boolean;
-  isReplyInThread?: boolean; // When true, hide the "Replying to" section for nested replies
+  isReplyInThread?: boolean; // When true, hide the quoted parent card in a conversation
+  /** Replies are already listed under this card, so hover should not repeat them. */
+  repliesBelow?: boolean;
+  showThreadReplyTo?: boolean;
+  threadDepth?: number;
+  threadTint?: string;
+  replyCountOverride?: number;
+  feedAnchor?: string;
+  wide?: boolean;
+}
+
+function continuationHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/\n/g, '<br>');
 }
 
 export function Post({
@@ -803,12 +831,19 @@ export function Post({
   onDelete,
   onPin,
   onClick = () => {},
+  onOpenReply,
   onUserClick,
   onHashtagClick,
   onFollow,
   onUnfollow,
   isPinned = false,
   isReplyInThread = false,
+  repliesBelow = false,
+  threadDepth,
+  threadTint,
+  replyCountOverride,
+  feedAnchor,
+  wide = false,
 }: PostProps) {
   const { auth } = useGlobal();
   const { addToBlockedList } = useBlockedNamesQapp();
@@ -824,29 +859,17 @@ export function Post({
   const [selectedImageIndex, setSelectedImageIndex] = useState<number | null>(
     null
   );
-  const [selectedVideoIndex, setSelectedVideoIndex] = useState<number | null>(
-    null
-  );
-  const [copiedLink, setCopiedLink] = useState(false);
   const [encryptedBadgeAnchorEl, setEncryptedBadgeAnchorEl] =
     useState<null | HTMLElement>(null);
-  const videoRef = useRef<HTMLVideoElement>(null);
-
   // Ref for intersection observer to detect when post is visible
   const postRef = useRef<HTMLDivElement>(null);
   const postPointerStartRef = useRef<{ x: number; y: number } | null>(null);
+  const openedFromPointerRef = useRef(false);
   const isVisible = useIntersectionObserver(postRef, {
     threshold: 0.1,
     rootMargin: '100px',
     triggerOnce: true,
   });
-  const [fetchSecondary, setFetchSecondary] = useState(false);
-
-  useEffect(() => {
-    if (!isVisible) return;
-    const timer = window.setTimeout(() => setFetchSecondary(true), 160);
-    return () => window.clearTimeout(timer);
-  }, [isVisible]);
 
   const menuOpen = Boolean(anchorEl);
   const blockMenuOpen = Boolean(blockMenuAnchorEl);
@@ -856,7 +879,18 @@ export function Post({
     count: replyCount,
     users: replyUsers,
     isLoading: isLoadingReplies,
-  } = useReplies(post.qortalMetadata.identifier, post.data?.groupId, isVisible);
+  } = useReplies(
+    post.qortalMetadata.identifier,
+    post.data?.groupId,
+    isVisible && replyCountOverride == null
+  );
+  const rememberedReplies = useReplyCountSnapshot(
+    post.qortalMetadata.identifier
+  );
+  const shownReplyCount = Math.max(
+    replyCountOverride ?? replyCount ?? 0,
+    rememberedReplies.count
+  );
   const [replyPeekOpen, setReplyPeekOpen] = useState(false);
   const {
     comments: replyComments,
@@ -865,28 +899,60 @@ export function Post({
   } = useReplyThread(
     post.qortalMetadata.identifier,
     post.data?.groupId,
-    replyPeekOpen && (replyCount || 0) > 0
+    inlineReplyThreadEnabled(
+      repliesBelow,
+      isVisible,
+      replyPeekOpen,
+      shownReplyCount
+    )
   );
 
   // Decryption state for private group posts
   const [decryptedContent, setDecryptedContent] = useState<{
     text: string;
+    richText?: string;
     images?: any[];
     videos?: any[];
     gifs?: PostLibraryGif[];
+    attachments?: PostAttachment[];
     poll?: PostPollData;
+    plainLinks?: string[];
   } | null>(null);
   const [selectedGifIndex, setSelectedGifIndex] = useState<number | null>(null);
   const [isDecrypting, setIsDecrypting] = useState(false);
   const [decryptionFailed, setDecryptionFailed] = useState(false);
+  const [encryptedGroupName, setEncryptedGroupName] = useState<string | null>(
+    null
+  );
+  const [encryptedGroupOwner, setEncryptedGroupOwner] = useState<string | null>(
+    null
+  );
 
   // Fetch parent post if this is a reply
-  const { parentPost, isLoadingParent } = useParentPost(post.data?.location);
+  const optimisticEdits = useAtomValue(optimisticEditsAtom);
+  const {
+    parentPost: loadedParent,
+    parentName,
+    isLoadingParent,
+  } = useParentPost(post.data?.location, isVisible);
+  const parentPost = useMemo(
+    () =>
+      loadedParent
+        ? applyOptimisticEdit(loadedParent, optimisticEdits)
+        : loadedParent,
+    [loadedParent, optimisticEdits]
+  );
+  const replyToName =
+    post.data?.location?.name?.trim() || parentName?.trim() || '';
+  const parentAvatar = useLoadedAvatar(parentPost?.qortalMetadata.name);
 
   // Attempt to decrypt encrypted group posts
   useEffect(() => {
+    if (!isVisible) return;
+    let cancelled = false;
     const attemptDecryption = async () => {
-      // Check if this is an encrypted group post
+      // An optimistic edit drops encryptedContent so the new plaintext shows
+      // immediately. Clear any earlier decrypt so it cannot cover that text.
       if (post.data?.encryptedContent && post.data?.groupId) {
         setIsDecrypting(true);
         try {
@@ -896,6 +962,7 @@ export function Post({
             base64: post.data.encryptedContent,
           });
 
+          if (cancelled) return;
           // Parse the decrypted content
           const jsonString = decodeURIComponent(escape(atob(decrypted)));
           const parsedContent = JSON.parse(jsonString);
@@ -903,16 +970,41 @@ export function Post({
           setDecryptedContent(parsedContent);
           setDecryptionFailed(false);
         } catch (error) {
+          if (cancelled) return;
           console.error('Failed to decrypt post content:', error);
           setDecryptionFailed(true);
         } finally {
-          setIsDecrypting(false);
+          if (!cancelled) setIsDecrypting(false);
         }
+      } else {
+        setDecryptedContent(null);
+        setDecryptionFailed(false);
+        setIsDecrypting(false);
       }
     };
 
-    attemptDecryption();
-  }, [post.data?.encryptedContent, post.data?.groupId]);
+    void attemptDecryption();
+    return () => {
+      cancelled = true;
+    };
+  }, [isVisible, post.data?.encryptedContent, post.data?.groupId]);
+
+  const knownEncryptedGroupName = post.data?.groupId
+    ? memberGroups?.get(post.data.groupId) || null
+    : null;
+
+  useEffect(() => {
+    if (!post.data?.groupId) return;
+    let cancelled = false;
+    void fetchGroupInfo(post.data.groupId).then((info) => {
+      if (cancelled || !info) return;
+      setEncryptedGroupName(info.groupName || null);
+      setEncryptedGroupOwner(info.ownerName || null);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [post.data?.groupId]);
 
   const MAX_TEXT_LENGTH = 280;
   // Determine if this is a repost
@@ -927,43 +1019,49 @@ export function Post({
   const originalPostAuthor = isRepost
     ? post.data.repostMetadata?.originalPostName || post.qortalMetadata.name
     : post.qortalMetadata.name;
+  const replyPollChoice = usePollChoiceLabel(
+    isReplyInThread ? originalPostAuthor : null
+  );
 
   // Get reposts for this post (only when visible)
   const {
     count: repostCount,
     users: repostUsers,
     isLoading: isLoadingReposts,
-  } = useReposts(
-    post.qortalMetadata.identifier,
-    originalPostAuthor,
-    fetchSecondary
-  );
+  } = useReposts(post.qortalMetadata.identifier, originalPostAuthor, isVisible);
 
   // Check if the current user has already reposted this original post (only when visible)
-  const { hasReposted: hasAlreadyReposted, isLoading: isLoadingRepost } =
-    useHasReposted(
-      post.qortalMetadata.identifier,
-      originalPostAuthor,
-      fetchSecondary
-    );
+  const {
+    hasReposted: hasAlreadyReposted,
+    isLoading: isLoadingRepost,
+    repostResource,
+  } = useHasReposted(
+    post.qortalMetadata.identifier,
+    originalPostAuthor,
+    isVisible
+  );
+  const unrepost = useUnrepost();
+  const repostBusy =
+    useAtomValue(repostBusyAtom)[post.qortalMetadata.identifier];
+  const repostRelease = useDidTurnOff(hasAlreadyReposted);
 
   // For reposts, use the original post identifier for likes
   const likeIdentifier = isRepost
     ? post.data.repostMetadata?.originalPostIdentifier ||
       post.qortalMetadata.identifier
     : post.qortalMetadata.identifier;
+  const pollChoices = useAtomValue(publishedPollChoicesAtom)[likeIdentifier];
 
   // Check if the current user has liked this post (or the original post for reposts) (only when visible)
-  const { hasLiked, isLoading: isLoadingLike } = useHasLiked(
-    likeIdentifier,
-    isVisible
-  );
+  const { hasLiked } = useHasLiked(likeIdentifier, isVisible);
+  const likeBurst = useAtomValue(likeBurstAtom)[likeIdentifier] ?? 0;
 
   // Get likes for this post (or the original post for reposts) (only when visible)
-  const { count: likeCount, likers, isLoading: isLoadingLikers } = useLikes(
-    likeIdentifier,
-    isVisible
-  );
+  const {
+    count: likeCount,
+    likers,
+    isLoading: isLoadingLikers,
+  } = useLikes(likeIdentifier, isVisible);
 
   // Disable repost button if:
   // 1. No auth.name (not logged in)
@@ -980,6 +1078,11 @@ export function Post({
 
   // Disable like button if user is the original post author (can't like your own post even if it's reposted)
   const cannotLike = !auth?.name || auth?.name === originalPostAuthor;
+  const ownLikePreview = auth?.name === originalPostAuthor && likeCount > 0;
+  const ownRepostPreview = auth?.name === originalPostAuthor && repostCount > 0;
+  const receivedLikes =
+    Boolean(auth?.name) && auth.name === originalPostAuthor && likeCount > 0;
+  const showLiked = hasLiked || receivedLikes;
 
   // Disable reply button if no auth.name
   const cannotReply = !auth?.name;
@@ -1042,8 +1145,11 @@ export function Post({
   );
   const canHideAuthor = Boolean(originalPostAuthor && !isOwnName);
   const authorIsHidden = isHiddenUser(originalPostAuthor, hiddenUsers);
-  const { toggleBookmark, store: bookmarkStore, moveToFolder } =
-    useBookmarksList();
+  const {
+    toggleBookmark,
+    store: bookmarkStore,
+    moveToFolder,
+  } = useBookmarksList();
   const isBookmarked = useIsBookmarked(
     originalPostAuthor,
     post.qortalMetadata.identifier
@@ -1148,35 +1254,160 @@ export function Post({
     onPin?.(post.qortalMetadata.identifier, originalPostAuthor);
   };
 
+  const quotedNavigationBlocked = (event: React.MouseEvent) =>
+    shouldIgnorePostNavigation(event, null, {
+      controlRoot: event.currentTarget,
+    });
+
+  const openQuotedPost = (identifier: string, name: string) => {
+    const postName = name.trim();
+    const postId = identifier.trim();
+    if (!postId || !postName) return;
+    if (
+      parentPost &&
+      parentPost.qortalMetadata.identifier === postId &&
+      parentPost.data
+    ) {
+      rememberAncestryNode({
+        name: postName,
+        identifier: postId,
+        data: parentPost.data,
+        resource: {
+          data: parentPost.data,
+          qortalMetadata: {
+            name: postName,
+            identifier: postId,
+            service: parentPost.qortalMetadata.service,
+            created: parentPost.qortalMetadata.created,
+          },
+        },
+      });
+    }
+    onClick(postId, postName);
+  };
+
   const handleReplyToClick = (event: React.MouseEvent) => {
     event.stopPropagation();
-    if (shouldIgnorePostNavigation(event, postPointerStartRef.current)) return;
-    if (post.data?.location?.identifier) {
-      onClick(
-        post.data.location.identifier,
-        post.data.location.name || post.qortalMetadata.name
-      );
-    }
+    if (quotedNavigationBlocked(event)) return;
+    const identifier = post.data?.location?.identifier || '';
+    const name =
+      replyToName || parentPost?.qortalMetadata.name || parentName || '';
+    openQuotedPost(identifier, name);
   };
 
   const handleParentPostClick = (event: React.MouseEvent) => {
     event.stopPropagation();
-    if (shouldIgnorePostNavigation(event, postPointerStartRef.current)) return;
-    if (parentPost) {
-      onClick(
-        parentPost.qortalMetadata.identifier,
-        parentPost.qortalMetadata.name
-      );
+    if (quotedNavigationBlocked(event)) return;
+    if (!parentPost) return;
+    openQuotedPost(
+      parentPost.qortalMetadata.identifier,
+      parentPost.qortalMetadata.name?.trim() ||
+        parentName?.trim() ||
+        post.data?.location?.name?.trim() ||
+        ''
+    );
+  };
+
+  const rememberThisPost = () => {
+    const name = post.qortalMetadata.name;
+    const identifier = post.qortalMetadata.identifier;
+    if (name && identifier && post.data) {
+      rememberAncestryNode({
+        name,
+        identifier,
+        data: post.data,
+        resource: {
+          data: post.data,
+          qortalMetadata: {
+            name,
+            identifier,
+            service: post.qortalMetadata.service,
+            created: post.qortalMetadata.created,
+            updated: post.qortalMetadata.updated,
+          },
+        },
+      });
     }
+    return { name, identifier };
+  };
+
+  const markFeedPlace = () => {
+    if (feedAnchor) rememberFeedScroll(feedAnchor);
   };
 
   const handlePostPointerDown = (event: React.PointerEvent) => {
-    postPointerStartRef.current = { x: event.clientX, y: event.clientY };
+    if (event.button !== 0) return;
+    if (selectedImageIndex !== null || selectedGifIndex !== null) return;
+    const pressed = event.target;
+    if (
+      pressed instanceof Element &&
+      pressed.closest(
+        '[data-post-control], [data-post-actions], [data-reaction-users], [data-post-attachments], [data-audio-player], a, button'
+      )
+    ) {
+      return;
+    }
+    const start = { x: event.clientX, y: event.clientY };
+    postPointerStartRef.current = start;
+    let settled = false;
+    const finish = (up: PointerEvent) => {
+      if (settled) return;
+      settled = true;
+      window.removeEventListener('pointerup', finish, true);
+      window.removeEventListener('pointercancel', finish, true);
+      if (shouldIgnorePostNavigation(up, start)) return;
+      if (
+        up.type === 'pointercancel' &&
+        !shouldRecoverCancelledPostPress(up, start)
+      ) {
+        return;
+      }
+      const { name, identifier } = rememberThisPost();
+      openedFromPointerRef.current = true;
+      markFeedPlace();
+      onClick(identifier, name);
+    };
+    window.addEventListener('pointerup', finish, true);
+    window.addEventListener('pointercancel', finish, true);
+  };
+
+  const openHoveredReply = (replyId: string, replyName: string) => {
+    const name = post.qortalMetadata.name;
+    const identifier = post.qortalMetadata.identifier;
+    if (name && identifier && post.data) {
+      rememberAncestryNode({
+        name,
+        identifier,
+        data: post.data,
+        resource: {
+          data: post.data,
+          qortalMetadata: {
+            name,
+            identifier,
+            service: post.qortalMetadata.service,
+            created: post.qortalMetadata.created,
+            updated: post.qortalMetadata.updated,
+          },
+        },
+      });
+    }
+    if (onOpenReply) {
+      onOpenReply(replyId, replyName);
+      return;
+    }
+    onClick(identifier, name, replyId);
   };
 
   const handlePostClick = (event: React.MouseEvent) => {
+    if (selectedImageIndex !== null || selectedGifIndex !== null) return;
+    if (openedFromPointerRef.current) {
+      openedFromPointerRef.current = false;
+      return;
+    }
     if (shouldIgnorePostNavigation(event, postPointerStartRef.current)) return;
-    onClick(post.qortalMetadata.identifier, post.qortalMetadata.name);
+    const { name, identifier } = rememberThisPost();
+    markFeedPlace();
+    onClick(identifier, name);
   };
 
   const handleUserClick = (event: React.MouseEvent) => {
@@ -1238,23 +1469,53 @@ export function Post({
   };
 
   const encryptedBadgePopoverOpen = Boolean(encryptedBadgeAnchorEl);
+  const subscriptionGroupName =
+    (post.data?.groupId && memberGroups?.get(post.data.groupId)) ||
+    encryptedGroupName;
+  const encryptedBadge = post.data?.groupId ? (
+    <EncryptedIndicator
+      sx={{ cursor: 'pointer' }}
+      onClick={handleEncryptedBadgeClick}
+    >
+      <LockIcon />
+      <span className="encrypted-text">Encrypted</span>
+      {encryptedGroupOwner && subscriptionGroupName ? (
+        <Tooltip title={subscriptionGroupName} arrow placement="top">
+          <Box
+            component="span"
+            sx={{ display: 'inline-flex', lineHeight: 0, ml: 0.25 }}
+          >
+            <Box
+              component="img"
+              alt={subscriptionGroupName}
+              src={groupAvatarUrl(encryptedGroupOwner, post.data.groupId)}
+              sx={{
+                borderRadius: '50%',
+                display: 'block',
+                height: 16,
+                objectFit: 'cover',
+                width: 16,
+              }}
+            />
+          </Box>
+        </Tooltip>
+      ) : null}
+    </EncryptedIndicator>
+  ) : null;
 
   const handleLinkClick = useCallback(
     async (event: React.MouseEvent, url: string) => {
       event.stopPropagation();
       event.preventDefault();
+      if (!claimCopiedWebLink(url)) return;
 
       try {
-        // Copy link to clipboard
         await copyToClipboard(url);
-        setCopiedLink(true);
-
-        // Hide the indicator after 2 seconds
-        setTimeout(() => {
-          setCopiedLink(false);
-        }, 2000);
+        showCopiedWebLink('Link copied to clipboard!');
       } catch (err) {
+        releaseCopiedWebLink();
         console.error('Failed to copy link:', err);
+        showError('Could not copy link');
       }
     },
     []
@@ -1268,48 +1529,27 @@ export function Post({
     []
   );
 
-  const handleCloseCopiedSnackbar = useCallback(() => {
-    setCopiedLink(false);
-  }, []);
-
   const handleQortalLinkClick = useCallback(
     async (event: React.MouseEvent, url: string) => {
       event.stopPropagation();
       event.preventDefault();
 
       try {
-        let copyUrl: string = url;
-        copyUrl = copyUrl?.replace(/^(qortal:\/\/)/, '');
-
-        // Handle the new 'use' format
-        if (copyUrl && copyUrl?.startsWith('use-')) {
-          const parts = copyUrl.split('/');
-          parts.shift();
-          const action = parts.length > 0 ? parts[0].split('-')[1] : null; // e.g., 'invite' from 'action-invite'
-          parts.shift();
-          const id = parts.length > 0 ? parts[0].split('-')[1] : null; // e.g., '321' from 'groupid-321'
-          if (action === 'join' && id) {
-            await qortalRequest({
-              action: 'JOIN_GROUP',
-              groupId: +id,
-            });
-            return;
-          }
+        const parsedPost = parseTorqPostLink(url);
+        if (parsedPost) {
+          onClick(parsedPost.identifier, parsedPost.name, parsedPost.focusId);
+          return;
         }
 
-        // Handle regular qortal:// links
-        const res = extractQortalComponents(url);
-        if (res) {
-          await qortalRequest({
-            action: 'OPEN_NEW_TAB',
-            qortalLink: url,
-          });
-        }
+        await qortalRequest({
+          action: 'OPEN_NEW_TAB',
+          qortalLink: url,
+        });
       } catch (error) {
         console.error('Failed to handle qortal link:', error);
       }
     },
-    []
+    [onClick]
   );
 
   const handleShowMoreClick = useCallback(
@@ -1322,16 +1562,11 @@ export function Post({
 
   // Convert base64 images to data URLs with proper MIME type detection
   // Use decrypted images if available, otherwise use original post images
-  const imagesToDisplay = decryptedContent?.images || post.data?.images;
+  // Keep a previous group decrypt from covering an edit that is already plaintext.
+  const activeDecrypted = post.data?.encryptedContent ? decryptedContent : null;
+  const imagesToDisplay = activeDecrypted?.images || post.data?.images;
   const imageUrls = useMemo(
-    () =>
-      (imagesToDisplay || []).map((image) => {
-        if (!image.src || image.src.length === 0) {
-          return '';
-        }
-        const mimeType = detectImageMimeType(image.src);
-        return `data:${mimeType};base64,${image.src}`;
-      }),
+    () => postImageDisplayUrls(imagesToDisplay),
     [imagesToDisplay]
   );
 
@@ -1339,6 +1574,7 @@ export function Post({
     (event: React.MouseEvent, imageIndex: number) => {
       event.stopPropagation();
       event.preventDefault();
+      suppressPostNavigation();
       setSelectedImageIndex(imageIndex);
     },
     []
@@ -1351,52 +1587,127 @@ export function Post({
     setSelectedImageIndex(null);
   }, []);
 
-  // Video click handlers
-  const handleVideoClick = useCallback(
-    (event: React.MouseEvent, mediaIndex: number) => {
-      event.stopPropagation();
-      event.preventDefault();
-      setSelectedVideoIndex(mediaIndex);
-    },
-    []
-  );
-
-  const handleCloseVideoViewer = useCallback((event?: React.MouseEvent) => {
-    if (event) {
-      event.stopPropagation();
-    }
-    setSelectedVideoIndex(null);
-  }, []);
-
-  // Keyboard navigation for video viewer
-  useEffect(() => {
-    if (selectedVideoIndex === null) return;
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        handleCloseVideoViewer();
-      }
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [selectedVideoIndex, handleCloseVideoViewer]);
-
   const displayGifs = useMemo(
     () =>
       gifsFromPostSources({
-        gifs: decryptedContent?.gifs || post.data?.gifs,
-        text: decryptedContent?.text || post.data?.text,
+        gifs: activeDecrypted?.gifs || post.data?.gifs,
+        text: activeDecrypted?.text || post.data?.text,
       }),
-    [decryptedContent?.gifs, decryptedContent?.text, post.data?.gifs, post.data?.text]
+    [
+      activeDecrypted?.gifs,
+      activeDecrypted?.text,
+      post.data?.gifs,
+      post.data?.text,
+    ]
+  );
+
+  const displayAttachments = useMemo(
+    () =>
+      attachmentsFromPostSources({
+        attachments: activeDecrypted?.attachments || post.data?.attachments,
+        text: activeDecrypted?.text || post.data?.text,
+        richText: activeDecrypted?.richText || post.data?.richText,
+      }),
+    [
+      activeDecrypted?.attachments,
+      activeDecrypted?.richText,
+      activeDecrypted?.text,
+      post.data?.attachments,
+      post.data?.richText,
+      post.data?.text,
+    ]
+  );
+
+  const parentAttachments = useMemo(
+    () =>
+      attachmentsFromPostSources({
+        attachments: parentPost?.data?.attachments,
+        text: parentPost?.data?.text,
+        richText: parentPost?.data?.richText,
+      }),
+    [parentPost]
+  );
+  const fileAttachments = displayAttachments.filter(
+    (attachment) => !isVideoAttachment(attachment)
+  );
+  const videoAttachments = displayAttachments.filter(isVideoAttachment);
+  const parentFileAttachments = parentAttachments.filter(
+    (attachment) => !isVideoAttachment(attachment)
+  );
+  const parentVideoAttachments = parentAttachments.filter(isVideoAttachment);
+
+  const parentGifs = useMemo(
+    () =>
+      gifsFromPostSources({
+        gifs: parentPost?.data?.gifs,
+        text: parentPost?.data?.text,
+      }),
+    [parentPost]
+  );
+
+  const parentImageUrls = useMemo(
+    () => postImageDisplayUrls(parentPost?.data?.images),
+    [parentPost]
+  );
+
+  const parentVisibleText = useMemo(() => {
+    const text = parentPost?.data?.text || '';
+    const visible = visiblePostText(text, {
+      hasEmbeddedAttachment: parentAttachments.length > 0,
+      hasEmbeddedGif: parentGifs.length > 0,
+      hasEmbeddedVideo: Boolean(parentPost?.data?.videos?.length),
+    });
+    if (!parentAttachments.length) return visible;
+    return visible
+      .replace(/qortal:\/\/use-embed\/ATTACHMENT\?[^\s]*/gi, '')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+  }, [parentAttachments.length, parentGifs.length, parentPost]);
+
+  const hideLinkOptions = useMemo(
+    () => ({
+      postName: originalPostAuthor,
+      postIdentifier: isRepost
+        ? post.data.repostMetadata?.originalPostIdentifier ||
+          post.qortalMetadata.identifier
+        : post.qortalMetadata.identifier,
+      hasPoll: isValidPoll(activeDecrypted?.poll || post.data?.poll),
+      hasEmbeddedVideo: Boolean(
+        (activeDecrypted?.videos || post.data?.videos)?.length
+      ),
+      hasEmbeddedGif: displayGifs.length > 0,
+      hasEmbeddedAttachment: displayAttachments.length > 0,
+      plainLinks: activeDecrypted?.plainLinks || post.data?.plainLinks,
+    }),
+    [
+      activeDecrypted?.plainLinks,
+      activeDecrypted?.poll,
+      activeDecrypted?.videos,
+      displayAttachments.length,
+      displayGifs.length,
+      isRepost,
+      originalPostAuthor,
+      post.data?.plainLinks,
+      post.data?.poll,
+      post.data?.repostMetadata?.originalPostIdentifier,
+      post.data?.videos,
+      post.qortalMetadata.identifier,
+    ]
+  );
+
+  const postBodyText = activeDecrypted?.text || post.data?.text || '';
+  const embedParts = useMemo(
+    () => cardEmbedTextParts(postBodyText, hideLinkOptions),
+    [hideLinkOptions, postBodyText]
   );
 
   // Parse text and render with clickable hashtags, mentions, and links
   const renderTextWithHashtags = useMemo(() => {
-    // Use decrypted content if available, otherwise use original post text
-    const text = decryptedContent?.text || post.data?.text || '';
-    const shouldTruncate = text.length > MAX_TEXT_LENGTH && !isExpanded;
-    const displayText = shouldTruncate ? text.slice(0, MAX_TEXT_LENGTH) : text;
+    const visible = embedParts.before;
+    const shouldTruncate = visible.length > MAX_TEXT_LENGTH && !isExpanded;
+    const displayText = shouldTruncate
+      ? visible.slice(0, MAX_TEXT_LENGTH)
+      : visible;
 
     // Combined regex to match hashtags, mentions (both formats), HTTP URLs, and qortal:// URLs
     // Only match @ and # when preceded by whitespace or at start of text to avoid matching email addresses
@@ -1468,28 +1779,16 @@ export function Post({
         }
         matchIndex++;
       } else if (url) {
-        if (
-          shouldHideQuitterCompatLink(url, {
-            postName: originalPostAuthor,
-            postIdentifier: isRepost
-              ? post.data.repostMetadata?.originalPostIdentifier ||
-                post.qortalMetadata.identifier
-              : post.qortalMetadata.identifier,
-            hasPoll: isValidPoll(decryptedContent?.poll || post.data?.poll),
-            hasEmbeddedVideo: Boolean(
-              (decryptedContent?.videos || post.data?.videos)?.length
-            ),
-            hasEmbeddedGif: displayGifs.length > 0,
-          })
-        ) {
+        if (shouldHideQuitterCompatLink(url, hideLinkOptions)) {
           matchIndex++;
-        } else if (
-          url.startsWith('qortal://') &&
-          !url.startsWith('qortal://use-embed/')
-        ) {
+        } else if (url.startsWith('qortal://')) {
           elements.push(
             <QortalLinkText
               key={matchIndex}
+              data-post-control=""
+              onPointerDown={(e) => e.stopPropagation()}
+              onMouseDown={(e) => e.stopPropagation()}
+              onTouchStart={(e) => e.stopPropagation()}
               onClick={(e) => handleQortalLinkClick(e, url)}
               onContextMenu={(e) => e.stopPropagation()}
             >
@@ -1502,6 +1801,10 @@ export function Post({
           elements.push(
             <LinkText
               key={matchIndex}
+              data-post-control=""
+              onPointerDown={(e) => e.stopPropagation()}
+              onMouseDown={(e) => e.stopPropagation()}
+              onTouchStart={(e) => e.stopPropagation()}
               onClick={(e) => handleLinkClick(e, url)}
               onContextMenu={(e) => handleLinkContextMenu(e, url)}
             >
@@ -1522,14 +1825,15 @@ export function Post({
 
     return elements;
   }, [
-    post.data?.text,
+    embedParts.before,
     post.data?.poll,
     post.data?.videos,
     post.data?.repostMetadata?.originalPostIdentifier,
-    decryptedContent?.text,
-    decryptedContent?.poll,
-    decryptedContent?.videos,
+    activeDecrypted?.text,
+    activeDecrypted?.poll,
+    activeDecrypted?.videos,
     displayGifs.length,
+    hideLinkOptions,
     originalPostAuthor,
     isRepost,
     handleHashtagClick,
@@ -1540,15 +1844,24 @@ export function Post({
     isExpanded,
   ]);
 
-  const postBodyText = decryptedContent?.text || post.data?.text || '';
-  const needsShowMore = postBodyText.length > MAX_TEXT_LENGTH;
-  const hasVisiblePostText = renderTextWithHashtags.some((element) =>
-    typeof element === 'string' ? element.trim().length > 0 : Boolean(element)
-  );
+  const postRichText = activeDecrypted?.richText || post.data?.richText || '';
+  const hasRichPostText = hasRichFormatting(postRichText);
+  const visibleBodyText = [embedParts.before, embedParts.after]
+    .filter(Boolean)
+    .join('\n\n');
+  const visibleRichText = hasRichPostText
+    ? visibleRichPostText(postRichText, hideLinkOptions)
+    : '';
+  const needsShowMore =
+    (hasRichPostText ? visibleRichText : visibleBodyText).length >
+    MAX_TEXT_LENGTH;
+  const hasLeadText = hasRichPostText
+    ? visibleRichText.length > 0
+    : embedParts.before.length > 0;
 
   // Fetch video metadata for new format videos
   // Use decrypted videos if available, otherwise use original post videos
-  const videosToFetch = decryptedContent?.videos || post.data?.videos;
+  const videosToFetch = activeDecrypted?.videos || post.data?.videos;
   const { videosWithMetadata, isLoading: isLoadingVideos } = useVideoMetadata(
     videosToFetch,
     post.data?.groupId
@@ -1564,6 +1877,14 @@ export function Post({
           index,
         }))
       : [];
+
+  const compactLayout = useMaxWidth('(max-width: 1000px)');
+  const avatarName =
+    isRepost && originalPostAuthor
+      ? originalPostAuthor
+      : post.qortalMetadata.name;
+  const cachedAvatar = useLoadedAvatar(avatarName);
+  const avatarSrc = cachedAvatar || qortalAvatarUrl(avatarName);
 
   const allMedia = [
     ...imageUrls.map((url) => ({
@@ -1583,48 +1904,74 @@ export function Post({
         }))),
   ];
 
+  const pictureMedia = allMedia.filter(
+    (media) => media.type === 'image' && media.url
+  );
+  const videoMedia = allMedia.filter((media) => media.type === 'video');
+  const replyAuthorLeads = Boolean(post.data?.location) && !isReplyInThread;
+
   return (
     <PostContainer
       ref={postRef}
+      data-torq-post-card=""
+      data-feed-anchor={feedAnchor || undefined}
       onPointerDown={handlePostPointerDown}
       onClick={handlePostClick}
+      $inThread={isReplyInThread}
+      $wide={wide}
+      $threadDepth={threadDepth}
+      $threadTint={threadTint}
     >
       <DesktopAvatar>
         <StyledAvatar
-          src={`/arbitrary/THUMBNAIL/${isRepost && originalPostAuthor ? originalPostAuthor : post.qortalMetadata.name}/qortal_avatar?async=true`}
-          alt={`${isRepost && originalPostAuthor ? originalPostAuthor : post.qortalMetadata.name} avatar`}
+          src={compactLayout ? undefined : avatarSrc}
+          alt={`${avatarName} avatar`}
+          imgProps={{
+            onLoad: (event) =>
+              rememberLoadedAvatar(avatarName, event.currentTarget.currentSrc),
+          }}
           onClick={handleUserClick}
+          data-post-control=""
           sx={{ cursor: onUserClick ? 'pointer' : 'default' }}
         >
-          {isRepost && originalPostAuthor
-            ? originalPostAuthor[0]
-            : post.qortalMetadata.name[0]}
+          {avatarName[0]}
         </StyledAvatar>
       </DesktopAvatar>
-      <PostContent>
+      <PostContent $replyLead={replyAuthorLeads}>
         {/* Mobile Header - Avatar inline with username */}
-        <MobilePostHeader>
+        <MobilePostHeader $replyLead={replyAuthorLeads}>
           <StyledAvatar
-            src={`/arbitrary/THUMBNAIL/${isRepost && originalPostAuthor ? originalPostAuthor : post.qortalMetadata.name}/qortal_avatar?async=true`}
-            alt={`${isRepost && originalPostAuthor ? originalPostAuthor : post.qortalMetadata.name} avatar`}
+            src={compactLayout ? avatarSrc : undefined}
+            alt={`${avatarName} avatar`}
+            imgProps={{
+              onLoad: (event) =>
+                rememberLoadedAvatar(
+                  avatarName,
+                  event.currentTarget.currentSrc
+                ),
+            }}
             onClick={handleUserClick}
+            data-post-control=""
             sx={{ cursor: onUserClick ? 'pointer' : 'default' }}
           >
-            {isRepost && originalPostAuthor
-              ? originalPostAuthor[0]
-              : post.qortalMetadata.name[0]}
+            {avatarName[0]}
           </StyledAvatar>
           <MobileHeaderContent>
             <Typography
               variant="body1"
               fontWeight={700}
               onClick={handleUserClick}
+              data-post-control=""
+              data-author-name=""
               sx={{
                 cursor: onUserClick ? 'pointer' : 'default',
                 '&:hover': onUserClick ? { textDecoration: 'underline' } : {},
                 wordBreak: 'break-word',
                 overflowWrap: 'break-word',
                 minWidth: 0,
+                width: 'fit-content',
+                maxWidth: '100%',
+                alignSelf: 'flex-start',
               }}
             >
               <QortalDisplayName
@@ -1635,46 +1982,50 @@ export function Post({
                 }
               />
             </Typography>
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-              <Typography
-                variant="body2"
-                color="text.secondary"
+            <Box
+              sx={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 1,
+                minWidth: 0,
+              }}
+            >
+              {replyPollChoice ? (
+                <PollChoiceMark text={replyPollChoice} />
+              ) : null}
+              <Box
                 sx={{
-                  fontSize: '14px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 0.75,
+                  minWidth: 0,
+                  flexWrap: 'wrap',
                 }}
               >
-                {formatTimestamp(post.qortalMetadata.created)}
-              </Typography>
-              {post.data?.groupId &&
-                (memberGroups && memberGroups.get(post.data.groupId) ? (
-                  <Tooltip
-                    title={`Subscription: ${memberGroups.get(post.data.groupId)}`}
-                    arrow
-                    placement="top"
-                  >
-                    <EncryptedIndicator
-                      sx={{ cursor: 'pointer' }}
-                      onClick={handleEncryptedBadgeClick}
-                    >
-                      <LockIcon />
-                      <span className="encrypted-text">Encrypted</span>
-                      <InfoOutlinedIcon
-                        className="info-icon"
-                        sx={{
-                          fontSize: '14px',
-                        }}
-                      />
-                    </EncryptedIndicator>
-                  </Tooltip>
-                ) : (
-                  <EncryptedIndicator
-                    onClick={handleEncryptedBadgeClick}
-                    sx={{ cursor: 'pointer' }}
-                  >
-                    <LockIcon />
-                    <span className="encrypted-text">Encrypted</span>
-                  </EncryptedIndicator>
-                ))}
+                <Typography
+                  variant="body2"
+                  color="text.secondary"
+                  sx={{
+                    fontSize: '14px',
+                  }}
+                >
+                  {formatTimestamp(post.qortalMetadata.created)}
+                </Typography>
+                <EditHistoryButton
+                  created={post.qortalMetadata.created}
+                  updated={post.qortalMetadata.updated}
+                  name={post.qortalMetadata.name}
+                  identifier={post.qortalMetadata.identifier}
+                  text={activeDecrypted?.text || post.data?.text || ''}
+                  images={activeDecrypted?.images || post.data?.images}
+                  videos={activeDecrypted?.videos || post.data?.videos}
+                  gifs={activeDecrypted?.gifs || post.data?.gifs}
+                  attachments={
+                    activeDecrypted?.attachments || post.data?.attachments
+                  }
+                />
+              </Box>
+              {encryptedBadge}
             </Box>
           </MobileHeaderContent>
           {(isBookmarked || isOwnPost || showOtherUserMenu) && (
@@ -1730,11 +2081,25 @@ export function Post({
             <Typography variant="caption">Pinned</Typography>
           </PinnedIndicator>
         )}
-        {!isReplyInThread && post.data?.location && (
-          <ReplyingToIndicator onClick={handleReplyToClick}>
+        {post.data?.location && !isReplyInThread && (
+          <ReplyingToIndicator
+            $static={isReplyInThread}
+            data-post-control=""
+            onClick={
+              isReplyInThread
+                ? (event) => event.stopPropagation()
+                : handleReplyToClick
+            }
+          >
             <Typography variant="caption" sx={{ fontWeight: 500 }}>
-              Replying to{' '}
-              <QortalDisplayName name={post.data.location.name} prefix="@" />
+              {replyToName ? (
+                <>
+                  Replying to{' '}
+                  <QortalDisplayName name={replyToName} prefix="@" />
+                </>
+              ) : (
+                'Replying to a post'
+              )}
             </Typography>
           </ReplyingToIndicator>
         )}
@@ -1754,9 +2119,15 @@ export function Post({
           </ParentPostSkeleton>
         )}
         {!isReplyInThread && post.data?.location && parentPost && (
-          <ParentPostContainer onClick={handleParentPostClick}>
+          <ParentPostContainer
+            data-testid="parent-post"
+            data-post-control=""
+            onClick={handleParentPostClick}
+          >
             <StyledAvatar
-              src={`/arbitrary/THUMBNAIL/${parentPost.qortalMetadata.name}/qortal_avatar?async=true`}
+              src={
+                parentAvatar || qortalAvatarUrl(parentPost.qortalMetadata.name)
+              }
               alt={`${parentPost.qortalMetadata.name} avatar`}
               sx={{
                 width: 40,
@@ -1780,50 +2151,32 @@ export function Post({
                   · {formatTimestamp(parentPost.qortalMetadata.created)}
                 </Typography>
               </ParentPostHeader>
-              {parentPost.data?.text && (
+              {parentVisibleText && (
                 <ParentPostText>
-                  {parentPost.data.text.replace(/@\{([^}]+)\}/g, '@$1')}
+                  {parentVisibleText.replace(/@\{([^}]+)\}/g, '@$1')}
                 </ParentPostText>
               )}
-              {parentPost.data?.images && parentPost.data.images.length > 0 && (
-                <Typography
-                  variant="caption"
-                  sx={{
-                    color: 'text.secondary',
-                    fontStyle: 'italic',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 0.5,
-                  }}
-                >
-                  📷 {parentPost.data.images.length}{' '}
-                  {parentPost.data.images.length === 1 ? 'image' : 'images'}
-                </Typography>
+              {parentFileAttachments.length > 0 && (
+                <PostAttachments attachments={parentFileAttachments} compact />
               )}
-              {parentPost.data?.videos && parentPost.data.videos.length > 0 && (
-                <Typography
-                  variant="caption"
-                  sx={{
-                    color: 'text.secondary',
-                    fontStyle: 'italic',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 0.5,
-                  }}
-                >
-                  🎥 {parentPost.data.videos.length}{' '}
-                  {parentPost.data.videos.length === 1 ? 'video' : 'videos'}
-                </Typography>
-              )}
+              <QuotedPostMedia
+                imageUrls={parentImageUrls}
+                gifs={parentGifs}
+                videos={parentPost.data?.videos}
+                attachmentVideos={parentVideoAttachments}
+                groupId={parentPost.data?.groupId}
+                post={backgroundVideoPostContext(parentPost)}
+              />
             </ParentPostContent>
           </ParentPostContainer>
         )}
-        <PostHeader>
+        <PostHeader $replyLead={replyAuthorLeads} data-post-author="">
           <UserInfo>
             <Typography
               variant="body1"
               fontWeight={700}
               onClick={handleUserClick}
+              data-post-control=""
               sx={{
                 cursor: onUserClick ? 'pointer' : 'default',
                 '&:hover': onUserClick ? { textDecoration: 'underline' } : {},
@@ -1840,6 +2193,7 @@ export function Post({
                 }
               />
             </Typography>
+            {replyPollChoice ? <PollChoiceMark text={replyPollChoice} /> : null}
             <Typography
               variant="body2"
               color="text.secondary"
@@ -1850,37 +2204,21 @@ export function Post({
             >
               · {formatTimestamp(post.qortalMetadata.created)}
             </Typography>
+            <EditHistoryButton
+              created={post.qortalMetadata.created}
+              updated={post.qortalMetadata.updated}
+              name={post.qortalMetadata.name}
+              identifier={post.qortalMetadata.identifier}
+              text={activeDecrypted?.text || post.data?.text || ''}
+              images={activeDecrypted?.images || post.data?.images}
+              videos={activeDecrypted?.videos || post.data?.videos}
+              gifs={activeDecrypted?.gifs || post.data?.gifs}
+              attachments={
+                activeDecrypted?.attachments || post.data?.attachments
+              }
+            />
           </UserInfo>
-          {post.data?.groupId &&
-            (memberGroups && memberGroups.get(post.data.groupId) ? (
-              <Tooltip
-                title={`Subscription: ${memberGroups.get(post.data.groupId)}`}
-                arrow
-                placement="top"
-              >
-                <EncryptedIndicator
-                  sx={{ cursor: 'pointer' }}
-                  onClick={handleEncryptedBadgeClick}
-                >
-                  <LockIcon />
-                  <span className="encrypted-text">Encrypted</span>
-                  <InfoOutlinedIcon
-                    className="info-icon"
-                    sx={{
-                      fontSize: '14px',
-                    }}
-                  />
-                </EncryptedIndicator>
-              </Tooltip>
-            ) : (
-              <EncryptedIndicator
-                onClick={handleEncryptedBadgeClick}
-                sx={{ cursor: 'pointer' }}
-              >
-                <LockIcon />
-                <span className="encrypted-text">Encrypted</span>
-              </EncryptedIndicator>
-            ))}
+          {encryptedBadge}
           {isOwnPost ? (
             <>
               {renderFolderPicker()}
@@ -2015,7 +2353,10 @@ export function Post({
                     </MenuItem>
                   ) : null}
                   {canBlockAuthor ? (
-                    <MenuItem onClick={handleBlock} sx={{ color: 'error.main' }}>
+                    <MenuItem
+                      onClick={handleBlock}
+                      sx={{ color: 'error.main' }}
+                    >
                       <ListItemIcon>
                         <BlockIcon fontSize="small" color="error" />
                       </ListItemIcon>
@@ -2043,11 +2384,17 @@ export function Post({
             <Typography
               variant="body2"
               color="text.secondary"
-              sx={{ textAlign: 'center', maxWidth: '400px' }}
+              sx={{
+                maxWidth: '480px',
+                overflowWrap: 'anywhere',
+                textAlign: 'center',
+                width: '100%',
+              }}
             >
-              You don't have access to view this private group post. Join the
-              group to see the content. If you are part of the group, wait until
-              the admins re-encrypt the keys.
+              {subscriberOnlyMessage(
+                originalPostAuthor,
+                knownEncryptedGroupName || encryptedGroupName
+              )}
             </Typography>
             {post.data.resourcesTypes &&
               post.data.resourcesTypes.length > 0 && (
@@ -2076,6 +2423,16 @@ export function Post({
                           <GifBoxOutlinedIcon sx={{ fontSize: 16 }} />
                           <span>GIF</span>
                         </>
+                      ) : type === 'audio' ? (
+                        <>
+                          <AudioFileIcon sx={{ fontSize: 16 }} />
+                          <span>Audio</span>
+                        </>
+                      ) : type === 'file' ? (
+                        <>
+                          <AttachFileIcon sx={{ fontSize: 16 }} />
+                          <span>File</span>
+                        </>
                       ) : (
                         <span>{type}</span>
                       )}
@@ -2095,30 +2452,94 @@ export function Post({
 
         {/* Show decrypted or public content */}
         {(!post.data?.encryptedContent ||
-          (decryptedContent && !decryptionFailed)) && (
+          (activeDecrypted && !decryptionFailed)) && (
           <>
-            {(hasVisiblePostText || needsShowMore) && (
-              <Typography
-                variant="body1"
-                sx={{ mb: 1, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}
-              >
-                {renderTextWithHashtags}
-                {needsShowMore && (
-                  <>
-                    {!isExpanded && '... '}
-                    <ShowMoreButton onClick={handleShowMoreClick}>
+            {(hasLeadText || needsShowMore) &&
+              (hasRichPostText ? (
+                <Box sx={{ mb: displayAttachments.length ? 0.5 : 1 }}>
+                  <Box
+                    sx={{
+                      maxHeight: !isExpanded && needsShowMore ? 220 : 'none',
+                      overflow: 'hidden',
+                    }}
+                  >
+                    <RichPostText
+                      html={postRichText}
+                      onHashtagClick={handleHashtagClick}
+                      onMentionClick={handleMentionClick}
+                      onLinkClick={handleLinkClick}
+                      onLinkContextMenu={handleLinkContextMenu}
+                      onQortalLinkClick={handleQortalLinkClick}
+                      shouldHideUrl={(url) =>
+                        shouldHideQuitterCompatLink(url, hideLinkOptions)
+                      }
+                    />
+                  </Box>
+                  {needsShowMore && (
+                    <ShowMoreButton
+                      data-post-control=""
+                      onPointerDown={(event) => event.stopPropagation()}
+                      onClick={handleShowMoreClick}
+                    >
                       {isExpanded ? 'Show less' : 'Show more'}
                     </ShowMoreButton>
-                  </>
-                )}
-              </Typography>
-            )}
+                  )}
+                </Box>
+              ) : (
+                <Typography
+                  variant="body1"
+                  sx={{
+                    mb: displayAttachments.length ? 0.5 : 1,
+                    whiteSpace: 'pre-wrap',
+                    wordBreak: 'break-word',
+                  }}
+                >
+                  {renderTextWithHashtags}
+                  {needsShowMore && (
+                    <>
+                      {!isExpanded && '... '}
+                      <ShowMoreButton
+                        data-post-control=""
+                        onPointerDown={(event) => event.stopPropagation()}
+                        onClick={handleShowMoreClick}
+                      >
+                        {isExpanded ? 'Show less' : 'Show more'}
+                      </ShowMoreButton>
+                    </>
+                  )}
+                </Typography>
+              ))}
 
-            <GroupInviteEmbeds source={postBodyText} />
-            <SubwireArticleEmbeds source={postBodyText} />
-            <QortalAppEmbeds source={postBodyText} />
+            <GroupInviteEmbeds
+              source={postBodyText}
+              plainLinks={activeDecrypted?.plainLinks || post.data?.plainLinks}
+            />
+            <SubwireArticleEmbeds
+              source={postBodyText}
+              plainLinks={activeDecrypted?.plainLinks || post.data?.plainLinks}
+            />
+            <QortalAppEmbeds
+              source={postBodyText}
+              plainLinks={activeDecrypted?.plainLinks || post.data?.plainLinks}
+            />
+            {embedParts.after ? (
+              <Box sx={{ mt: 1 }}>
+                <RichPostText
+                  html={continuationHtml(embedParts.after)}
+                  onHashtagClick={handleHashtagClick}
+                  onMentionClick={handleMentionClick}
+                  onLinkClick={handleLinkClick}
+                  onLinkContextMenu={handleLinkContextMenu}
+                  onQortalLinkClick={handleQortalLinkClick}
+                  shouldHideUrl={(url) =>
+                    shouldHideQuitterCompatLink(url, hideLinkOptions)
+                  }
+                />
+              </Box>
+            ) : null}
             <QuotedPostEmbeds
               source={postBodyText}
+              plainLinks={activeDecrypted?.plainLinks || post.data?.plainLinks}
               excludeName={originalPostAuthor}
               excludeIdentifier={
                 isRepost
@@ -2132,8 +2553,9 @@ export function Post({
               gifs={displayGifs}
               onOpen={(index) => setSelectedGifIndex(index)}
             />
+            <PostAttachments attachments={fileAttachments} />
 
-                {isValidPoll(decryptedContent?.poll || post.data?.poll) && (
+            {isValidPoll(activeDecrypted?.poll || post.data?.poll) && (
               <PostPoll
                 postId={
                   isRepost
@@ -2141,79 +2563,111 @@ export function Post({
                       post.qortalMetadata.identifier
                     : post.qortalMetadata.identifier
                 }
-                poll={decryptedContent?.poll || post.data.poll!}
+                poll={activeDecrypted?.poll || post.data.poll!}
                 isAuthor={auth?.name === originalPostAuthor}
                 shouldFetch={isVisible}
+                groupId={post.data?.groupId}
                 onUserClick={onUserClick}
               />
             )}
 
-            {allMedia.length > 0 && (
-              <MediaContainer onClick={(e) => e.stopPropagation()}>
-                <MediaGrid count={allMedia.length}>
-                  {allMedia.map((media, index) =>
-                    media.type === 'image' ? (
-                      <LazyImage
-                        key={index}
-                        src={media.url}
-                        alt={`Media ${index + 1}`}
-                        onClick={(e) => handleImageClick(e, index)}
-                      />
-                    ) : media.type === 'video-skeleton' ? (
-                      <VideoSkeletonContainer key={`skeleton-${index}`}>
-                        <VideoSkeletonContent>
-                          <Skeleton
-                            variant="rectangular"
-                            width="100%"
-                            height="100%"
-                            animation="wave"
-                            sx={{
-                              position: 'absolute',
-                              top: 0,
-                              left: 0,
-                              right: 0,
-                              bottom: 0,
-                              bgcolor: 'rgba(255, 255, 255, 0.1)',
-                            }}
-                          />
-                          <PlayCircleIcon
-                            sx={{
-                              fontSize: 64,
-                              color: 'rgba(255, 255, 255, 0.3)',
-                              position: 'relative',
-                              zIndex: 1,
-                            }}
-                          />
-                        </VideoSkeletonContent>
-                      </VideoSkeletonContainer>
-                    ) : (
-                      <VideoContainer key={index}>
-                        <LazyImage
-                          src={
-                            media.metadata?.videoImage ||
-                            '/default-video-thumb.png'
-                          }
-                          alt={media.metadata?.title || `Video ${index + 1}`}
-                          onClick={(e) => handleVideoClick(e, index)}
-                        />
-                        <VideoPlayIconOverlay>
-                          <PlayCircleIcon
-                            sx={{
-                              fontSize: 64,
-                              color: 'rgba(255, 255, 255, 0.9)',
-                            }}
-                          />
-                        </VideoPlayIconOverlay>
-                        {media.metadata && (
-                          <VideoMetadataOverlay>
-                            <VideoTitle>{media.metadata.title}</VideoTitle>
-                          </VideoMetadataOverlay>
-                        )}
-                      </VideoContainer>
-                    )
-                  )}
+            {pictureMedia.length > 0 && (
+              <MediaContainer
+                data-post-attachments
+                onClick={(e) => e.stopPropagation()}
+                onPointerDown={(e) => e.stopPropagation()}
+                onMouseDown={(e) => e.stopPropagation()}
+                onTouchStart={(e) => e.stopPropagation()}
+              >
+                <MediaGrid count={pictureMedia.length}>
+                  {pictureMedia.map((media, index) => (
+                    <LazyImage
+                      key={index}
+                      src={media.url}
+                      alt={`Media ${index + 1}`}
+                      onClick={(e) => handleImageClick(e, index)}
+                    />
+                  ))}
                 </MediaGrid>
               </MediaContainer>
+            )}
+            {(videoSkeletons.length > 0 ||
+              videoMedia.length > 0 ||
+              videoAttachments.length > 0) && (
+              <VideoStack
+                data-post-attachments
+                onClick={(event) => event.stopPropagation()}
+                onPointerDown={(event) => event.stopPropagation()}
+                onMouseDown={(event) => event.stopPropagation()}
+                onTouchStart={(event) => event.stopPropagation()}
+              >
+                {videoSkeletons.map((media) => (
+                  <VideoSkeletonContainer key={`skeleton-${media.index}`}>
+                    <VideoSkeletonContent>
+                      <Skeleton
+                        variant="rectangular"
+                        width="100%"
+                        height="100%"
+                        animation="wave"
+                        sx={{
+                          position: 'absolute',
+                          inset: 0,
+                          bgcolor: 'rgba(255, 255, 255, 0.1)',
+                        }}
+                      />
+                      <PlayCircleIcon
+                        sx={{
+                          fontSize: 64,
+                          color: 'rgba(255, 255, 255, 0.3)',
+                          position: 'relative',
+                          zIndex: 1,
+                        }}
+                      />
+                    </VideoSkeletonContent>
+                  </VideoSkeletonContainer>
+                ))}
+                {videoMedia.map((media) => {
+                  const reference = media.metadata?.videoReference;
+                  if (!reference) return null;
+                  const title =
+                    media.metadata?.title ||
+                    media.metadata?.filename ||
+                    'Video';
+                  return (
+                    <InlinePostVideo
+                      key={`${reference.name}-${reference.identifier}`}
+                      title={title}
+                      poster={media.metadata?.videoImage}
+                      filename={media.metadata?.filename}
+                      resource={reference}
+                      post={backgroundVideoPostContext(
+                        post,
+                        activeDecrypted?.text || post.data?.text
+                      )}
+                      encryption={
+                        media.key && media.iv
+                          ? {
+                              encryptionType: 'streamed-v1',
+                              iv: media.iv,
+                              key: media.key,
+                              mimeType: media.mimeType || 'video/mp4',
+                            }
+                          : undefined
+                      }
+                    />
+                  );
+                })}
+                {videoAttachments.map((attachment) => (
+                  <AttachmentVideo
+                    key={attachmentKey(attachment)}
+                    attachment={attachment}
+                    post={backgroundVideoPostContext(
+                      post,
+                      activeDecrypted?.text || post.data?.text
+                    )}
+                  />
+                ))}
+              </VideoStack>
             )}
           </>
         )}
@@ -2230,12 +2684,32 @@ export function Post({
             <ActionGroup>
               <ReactionUsers
                 kind="reply"
-                count={replyCount || 0}
+                count={shownReplyCount}
                 users={replyUsers}
-                isLoading={isLoadingReplies}
+                isLoading={isLoadingReplies && shownReplyCount === 0}
                 comments={replyCommentsReady ? replyComments : null}
                 commentsLoading={isLoadingReplyComments}
+                showPreview={!isReplyInThread && !repliesBelow}
+                alsoLiked={likers}
+                alsoReposted={repostUsers}
+                pollChoices={pollChoices}
                 onOpenChange={setReplyPeekOpen}
+                onOpenThread={() => {
+                  if (onOpenReply && isReplyInThread) {
+                    openHoveredReply(
+                      post.qortalMetadata.identifier,
+                      post.qortalMetadata.name
+                    );
+                    return;
+                  }
+                  onClick(
+                    post.qortalMetadata.identifier,
+                    post.qortalMetadata.name
+                  );
+                }}
+                onOpenComment={(comment) =>
+                  openHoveredReply(comment.identifier, comment.userName)
+                }
                 onQuickReply={() => {
                   if (!cannotReply) {
                     onReply(
@@ -2269,7 +2743,9 @@ export function Post({
                       );
                     }
                   }}
-                  sx={cannotReply ? { opacity: 0.5, cursor: 'not-allowed' } : {}}
+                  sx={
+                    cannotReply ? { opacity: 0.5, cursor: 'not-allowed' } : {}
+                  }
                   disabled={cannotReply}
                 >
                   <ChatBubbleOutlineIcon fontSize="small" />
@@ -2286,31 +2762,60 @@ export function Post({
                   users={repostUsers}
                   isLoading={isLoadingReposts}
                   accent={hasAlreadyReposted}
+                  alsoLiked={likers}
+                  alsoCommented={replyUsers}
                   onUserClick={onUserClick}
+                  openOnPress={ownRepostPreview}
                 >
                   <ActionButton
                     size="small"
+                    aria-label={hasAlreadyReposted ? 'Unrepost' : 'Repost'}
                     onClick={(e) => {
                       e.stopPropagation();
-                      // Prevent reposting own content or already retweeted content
-                      if (!cannotRepost && !isLoadingRepost) {
+                      if (isLoadingRepost || repostBusy) return;
+                      if (hasAlreadyReposted) {
+                        void unrepost(
+                          post.qortalMetadata.identifier,
+                          repostResource
+                        );
+                        return;
+                      }
+                      if (!cannotRepost) {
                         onRetweet(post.qortalMetadata.identifier, post);
                       }
                     }}
                     sx={
                       hasAlreadyReposted
                         ? { color: 'success.main' }
-                        : cannotRepost || isLoadingRepost
+                        : (cannotRepost && !ownRepostPreview) ||
+                            isLoadingRepost ||
+                            repostBusy
                           ? { opacity: 0.5, cursor: 'not-allowed' }
                           : {}
                     }
-                    disabled={cannotRepost || isLoadingRepost}
+                    disabled={
+                      isLoadingRepost ||
+                      repostBusy ||
+                      (!hasAlreadyReposted && cannotRepost && !ownRepostPreview)
+                    }
                   >
-                    {isLoadingRepost ? (
-                      <CircularProgress size={20} sx={{ color: 'inherit' }} />
-                    ) : (
-                      <RepeatIcon fontSize="small" />
-                    )}
+                    <RepeatIcon
+                      fontSize="small"
+                      sx={
+                        repostRelease
+                          ? {
+                              '@keyframes torqRepostRelease': {
+                                '0%': { opacity: 1, transform: 'scale(1)' },
+                                '100%': {
+                                  opacity: 0.35,
+                                  transform: 'scale(0.82)',
+                                },
+                              },
+                              animation: 'torqRepostRelease 280ms ease',
+                            }
+                          : undefined
+                      }
+                    />
                   </ActionButton>
                 </ReactionUsers>
               </ActionGroup>
@@ -2321,34 +2826,43 @@ export function Post({
                 count={likeCount}
                 likers={likers}
                 isLoading={isLoadingLikers}
-                accent={hasLiked}
+                accent={showLiked}
+                alsoReposted={repostUsers}
+                alsoCommented={replyUsers}
                 onUserClick={onUserClick}
+                openOnPress={ownLikePreview}
               >
                 <ActionButton
                   size="small"
+                  aria-label="Like"
+                  aria-pressed={showLiked}
                   onClick={(e) => {
                     e.stopPropagation();
                     // For reposts, like the original post instead
-                    if (!cannotLike && !isLoadingLike) {
+                    if (!cannotLike) {
                       onLike(likeIdentifier, hasLiked);
                     }
                   }}
                   sx={
-                    hasLiked
-                      ? { color: 'error.main' }
-                      : cannotLike || isLoadingLike
+                    showLiked
+                      ? {
+                          color: 'error.main',
+                          opacity: 1,
+                          '&.Mui-disabled': {
+                            color: 'error.main',
+                            opacity: 1,
+                          },
+                        }
+                      : cannotLike && !ownLikePreview
                         ? { opacity: 0.5, cursor: 'not-allowed' }
                         : {}
                   }
-                  disabled={cannotLike || isLoadingLike}
+                  disabled={cannotLike && !ownLikePreview}
                 >
-                  {isLoadingLike ? (
-                    <CircularProgress size={20} sx={{ color: 'inherit' }} />
-                  ) : hasLiked ? (
-                    <FavoriteIcon fontSize="small" />
-                  ) : (
-                    <FavoriteBorderIcon fontSize="small" />
-                  )}
+                  <LikeHeart
+                    liked={showLiked}
+                    burst={hasLiked ? likeBurst : 0}
+                  />
                 </ActionButton>
               </LikedBy>
             </ActionGroup>
@@ -2358,9 +2872,12 @@ export function Post({
                 size="small"
                 onClick={(e) => {
                   e.stopPropagation();
+                  const parent = readReplyLocation(post.data);
                   onShare(
                     post.qortalMetadata.identifier,
-                    post.qortalMetadata.name
+                    post.qortalMetadata.name,
+                    parent?.identifier,
+                    parent?.name
                   );
                 }}
               >
@@ -2375,6 +2892,7 @@ export function Post({
         open={selectedImageIndex !== null}
         images={imageUrls}
         index={selectedImageIndex ?? 0}
+        authorName={avatarName}
         onClose={() => handleCloseImageViewer()}
         onIndexChange={setSelectedImageIndex}
       />
@@ -2383,108 +2901,9 @@ export function Post({
         open={selectedGifIndex !== null}
         images={displayGifs.map((gif) => libraryGifResourceUrl(gif))}
         index={selectedGifIndex ?? 0}
+        authorName={avatarName}
         onClose={() => setSelectedGifIndex(null)}
         onIndexChange={setSelectedGifIndex}
-      />
-
-      {/* Video Viewer Dialog */}
-      <ImageViewerDialog
-        open={selectedVideoIndex !== null}
-        onClose={() => handleCloseVideoViewer()}
-        maxWidth={false}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <ImageViewerContent onClick={(e) => e.stopPropagation()}>
-          <CloseButton onClick={(e) => handleCloseVideoViewer(e)}>
-            <CloseIcon />
-          </CloseButton>
-
-          {selectedVideoIndex !== null &&
-            allMedia[selectedVideoIndex] &&
-            allMedia[selectedVideoIndex].type === 'video' &&
-            (() => {
-              const selectedVideo = allMedia[selectedVideoIndex];
-              if (selectedVideo.type !== 'video') return null;
-
-              return (
-                <div
-                  style={{
-                    maxWidth: '1200px',
-                    width: '100%',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    alignItems: 'center',
-                    padding: '20px',
-                  }}
-                >
-                  {/* Video Player */}
-                  {selectedVideo.metadata?.videoReference && (
-                    <div style={{ width: '100%', height: '70vh' }}>
-                      <VideoPlayer
-                        poster={selectedVideo.metadata.videoImage}
-                        videoRef={videoRef}
-                        qortalVideoResource={{
-                          name: selectedVideo.metadata.videoReference.name,
-                          service: selectedVideo.metadata.videoReference
-                            .service as Service,
-                          identifier:
-                            selectedVideo.metadata.videoReference.identifier,
-                        }}
-                        autoPlay={true}
-                        filename={selectedVideo.metadata.filename}
-                        styling={{
-                          progressSlider: {
-                            thumbColor: 'white',
-                            railColor: '',
-                            trackColor: '#4285f4',
-                          },
-                        }}
-                        {...(selectedVideo.key &&
-                          selectedVideo.iv && {
-                            encryption: {
-                              encryptionType: 'streamed-v1',
-                              iv: selectedVideo.iv,
-                              key: selectedVideo.key,
-                              mimeType: selectedVideo.mimeType || 'video/mp4',
-                            },
-                          })}
-                      />
-                    </div>
-                  )}
-
-                  {/* Video metadata */}
-                  {selectedVideo.metadata && (
-                    <div
-                      style={{
-                        marginTop: '20px',
-                        color: 'white',
-                        width: '100%',
-                      }}
-                    >
-                      <Typography variant="h5" sx={{ fontWeight: 600, mb: 1 }}>
-                        {selectedVideo.metadata.title}
-                      </Typography>
-                    </div>
-                  )}
-                </div>
-              );
-            })()}
-        </ImageViewerContent>
-      </ImageViewerDialog>
-
-      {/* Copied Link Notification */}
-      <Snackbar
-        open={copiedLink}
-        autoHideDuration={2000}
-        onClose={handleCloseCopiedSnackbar}
-        message="Link copied to clipboard!"
-        anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
-        sx={{
-          '& .MuiSnackbarContent-root': {
-            backgroundColor: (theme) => theme.palette.success.main,
-            fontWeight: 500,
-          },
-        }}
       />
 
       {/* Encrypted Badge Popover */}

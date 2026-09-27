@@ -13,13 +13,25 @@ export interface QTubeVideoRef {
   service: 'DOCUMENT';
 }
 
+export interface QTubeChannelLink {
+  url: string;
+  name: string;
+}
+
 const QTUBE_APP_RE =
   /qortal:\/\/APP\/Q-?Tube\/video\/([^/\s?#]+)\/([^/\s?#]+)/i;
+const QTUBE_WEB_RE =
+  /(?:https?:\/\/[^\s/]+\/(?:render\/)?)?APP\/Q-?Tube\/video\/([^/\s?#]+)\/([^/\s?#]+)/i;
 const QTUBE_RESOURCE_RE =
   /qortal:\/\/(?:use-embed\/)?(VIDEO|DOCUMENT)\/([^/\s?#]+)\/([^/\s?#]+)/i;
+const QTUBE_EMBED_QUERY_RE = /^qortal:\/\/use-embed\/VIDEO\?(.+)$/i;
 const QTUBE_LINK_RE =
-  /qortal:\/\/(?:APP\/Q-?Tube\/video\/[^\s]+|(?:use-embed\/)?(?:VIDEO|DOCUMENT)\/[^\s]+)/gi;
+  /https?:\/\/[^\s<>"']+\/(?:render\/)?APP\/Q-?Tube\/video\/[^\s<>"']+|\/(?:render\/)?APP\/Q-?Tube\/video\/[^\s<>"']+|qortal:\/\/(?:APP\/Q-?Tube\/video\/[^\s]+|(?:use-embed\/)?(?:VIDEO|DOCUMENT)(?:\/[^\s]+|\?[^\s]+))/gi;
 const QTUBE_ID_RE = /^(qtube_vid_|MYTEST3_vid_|MYTEST_vid_)/i;
+const QTUBE_CHANNEL_RE =
+  /^qortal:\/\/APP\/Q-?Tube\/channel\/([^/?#\s]+)(?:\/[^\s?#]*)?(?:[?#][^\s]*)?$/i;
+const QTUBE_CHANNEL_FIND_RE =
+  /qortal:\/\/APP\/Q-?Tube\/channel\/[^\s<>"']+/gi;
 
 export function decodeLinkPart(value: string): string {
   try {
@@ -77,36 +89,87 @@ export function readQdnJson(
   return null;
 }
 
+function videoRef(name: string, identifier: string, fromVideo = false): QTubeVideoRef {
+  return {
+    name: decodeLinkPart(name).trim(),
+    identifier: toMetadataIdentifier(decodeLinkPart(identifier), fromVideo),
+    service: 'DOCUMENT',
+  };
+}
+
+export function buildQTubeAppLink(ref: QTubeVideoRef): string {
+  return `qortal://APP/Q-Tube/video/${encodeURIComponent(ref.name)}/${encodeURIComponent(ref.identifier)}`;
+}
+
+export function parseQTubeChannelLink(
+  input: string | null | undefined
+): QTubeChannelLink | null {
+  const url = String(input || '')
+    .trim()
+    .replace(/[.,;:!?)\]]+$/, '');
+  const match = url.match(QTUBE_CHANNEL_RE);
+  if (!match) return null;
+  const name = decodeLinkPart(match[1]).trim();
+  if (!name) return null;
+  return { url, name };
+}
+
+export function findQTubeChannelLinks(text: string): QTubeChannelLink[] {
+  const found: QTubeChannelLink[] = [];
+  const seen = new Set<string>();
+  const matches = text.match(QTUBE_CHANNEL_FIND_RE) || [];
+
+  for (const raw of matches) {
+    const parsed = parseQTubeChannelLink(raw);
+    if (!parsed) continue;
+    const key = parsed.url.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    found.push(parsed);
+  }
+
+  return found;
+}
+
+export function isQTubeChannelLink(url: string): boolean {
+  return parseQTubeChannelLink(url) !== null;
+}
+
 export function parseQTubeLink(url: string): QTubeVideoRef | null {
   const trimmed = url.trim().replace(/[.,;:!?)\]]+$/, '');
 
   const appMatch = trimmed.match(QTUBE_APP_RE);
   if (appMatch) {
-    return {
-      name: decodeLinkPart(appMatch[1]),
-      identifier: toMetadataIdentifier(decodeLinkPart(appMatch[2]), false),
-      service: 'DOCUMENT',
-    };
+    return videoRef(appMatch[1], appMatch[2]);
   }
 
   const resourceMatch = trimmed.match(QTUBE_RESOURCE_RE);
-  if (!resourceMatch) {
-    return null;
+  if (resourceMatch) {
+    const service = resourceMatch[1].toUpperCase();
+    const name = resourceMatch[2];
+    const identifier = resourceMatch[3];
+    if (service === 'DOCUMENT' && !isQTubeIdentifier(identifier)) {
+      return null;
+    }
+    return videoRef(name, identifier, service === 'VIDEO');
   }
 
-  const service = resourceMatch[1].toUpperCase();
-  const name = decodeLinkPart(resourceMatch[2]);
-  const identifier = decodeLinkPart(resourceMatch[3]);
-
-  if (service === 'DOCUMENT' && !isQTubeIdentifier(identifier)) {
-    return null;
+  const embedQuery = trimmed.match(QTUBE_EMBED_QUERY_RE);
+  if (embedQuery) {
+    const params = new URLSearchParams(embedQuery[1]);
+    const name = (params.get('name') || '').trim();
+    const identifier = (params.get('identifier') || '').trim();
+    if (name && identifier) {
+      return videoRef(name, identifier, true);
+    }
   }
 
-  return {
-    name,
-    identifier: toMetadataIdentifier(identifier, service === 'VIDEO'),
-    service: 'DOCUMENT',
-  };
+  const webMatch = trimmed.match(QTUBE_WEB_RE);
+  if (webMatch) {
+    return videoRef(webMatch[1], webMatch[2]);
+  }
+
+  return null;
 }
 
 export function findQTubeLinks(
@@ -143,10 +206,12 @@ function readVideoMetadata(
   response: unknown
 ): { videoReference?: unknown } | null {
   const parsed = readQdnJson(response);
-  if (!parsed?.videoReference) {
-    return null;
+  if (!parsed) return null;
+  if (parsed.videoReference) return parsed;
+  if (parsed.video && typeof parsed.video === 'object') {
+    return { videoReference: parsed.video };
   }
-  return parsed;
+  return null;
 }
 
 export async function fetchQTubeMetadata(
@@ -179,7 +244,8 @@ export async function fetchQTubeMetadata(
 }
 
 export function qTubeAttachmentKey(ref: QTubeVideoRef): string {
-  return `${ref.name}:${ref.identifier}`;
+  const identifier = ref.identifier.replace(/_metadata$/i, '');
+  return `${ref.name}:${identifier}`.toLowerCase();
 }
 
 export function isQTubeVideoBase(identifier: string): boolean {

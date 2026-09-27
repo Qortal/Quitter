@@ -85,12 +85,12 @@ const StyledDialogContent = styled(DialogContent)(({ theme }) => ({
   flexDirection: 'column',
   gap: theme.spacing(2.5),
   overflow: 'auto',
-  maxHeight: '80vh',
+  maxHeight: 'calc(var(--torq-app-height) * 0.8)',
   // Mobile adjustments
   '@media (max-width: 1000px)': {
     padding: theme.spacing(2),
     gap: theme.spacing(2),
-    maxHeight: 'calc(100vh - 120px)', // Account for header and buttons
+    maxHeight: 'calc(var(--torq-app-height) - 120px)', // Account for header and buttons
   },
 }));
 

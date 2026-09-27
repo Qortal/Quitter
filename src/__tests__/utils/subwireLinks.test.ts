@@ -1,9 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   fetchSubwireArticle,
+  fetchSubwireArticleBody,
   findSubwireArticleLinks,
   parseSubwireArticleLink,
   resetSubwirePreviewCache,
+  resolveSubwireArticleMedia,
   resolveSubwireCoverImage,
   subwireArticleExcerpt,
 } from '../../utils/subwireLinks';
@@ -102,6 +104,214 @@ describe('fetchSubwireArticle', () => {
       name: 'JonahQ',
       service: 'DOCUMENT',
       identifier: '7l1NGsWiY0SgPb-eEGFM7-T60ZadsfPsbLTh-53qmcEK52mrIPme-v1',
+    });
+  });
+
+  it('unlocks a group episode so its video can play in Torq', async () => {
+    qortalRequestMock.mockImplementation(
+      async (params: { action?: string }) => {
+        if (params.action === 'DECRYPT_QORTAL_GROUP_DATA') {
+          return {
+            content: 'Private notes',
+            media: [
+              {
+                name: 'JonahQ',
+                identifier: 'group-video',
+                service: 'DOCUMENT',
+                mimeType: 'video/mp4',
+                key: 'file-key',
+                iv: 'file-iv',
+              },
+            ],
+          };
+        }
+        return {
+          title: 'Members',
+          name: 'JonahQ',
+          groupId: 9,
+          encryptedContent: 'cipher',
+        };
+      }
+    );
+    const ref = parseSubwireArticleLink(publicationLink);
+    const body = await fetchSubwireArticleBody(ref!);
+    expect(body?.locked).toBe(false);
+    expect(body?.groupId).toBe(9);
+    expect(body?.html).toContain('Private notes');
+    expect(body?.media).toEqual([
+      {
+        name: 'JonahQ',
+        identifier: 'group-video',
+        service: 'DOCUMENT',
+        mimeType: 'video/mp4',
+        key: 'file-key',
+        iv: 'file-iv',
+      },
+    ]);
+  });
+
+  it('keeps episode video and audio on the article body', async () => {
+    qortalRequestMock.mockResolvedValue({
+      title: 'Episode',
+      content: 'Show notes',
+      name: 'JonahQ',
+      media: [
+        {
+          name: 'JonahQ',
+          identifier: 'video-meta',
+          service: 'DOCUMENT',
+          mimeType: 'video/mp4',
+        },
+        {
+          name: 'JonahQ',
+          identifier: 'notes.pdf',
+          service: 'DOCUMENT',
+          mimeType: 'application/pdf',
+        },
+      ],
+    });
+    const ref = parseSubwireArticleLink(publicationLink);
+    const body = await fetchSubwireArticleBody(ref!);
+    expect(body?.media).toEqual([
+      {
+        name: 'JonahQ',
+        identifier: 'video-meta',
+        service: 'DOCUMENT',
+        mimeType: 'video/mp4',
+      },
+    ]);
+  });
+});
+
+describe('resolveSubwireArticleMedia', () => {
+  const qortalRequestMock = vi.fn();
+
+  beforeEach(() => {
+    qortalRequestMock.mockReset();
+    (
+      global as unknown as { qortalRequest: typeof qortalRequestMock }
+    ).qortalRequest = qortalRequestMock;
+  });
+
+  it('plays public video and audio from their metadata documents', async () => {
+    qortalRequestMock.mockImplementation(
+      async (params: { identifier?: string }) => {
+        if (params.identifier === 'video-meta') {
+          return {
+            title: 'Episode',
+            filename: 'ep.mp4',
+            videoType: 'video/mp4',
+            videoImage: 'UklGRmVt',
+            videoReference: {
+              name: 'JonahQ',
+              service: 'VIDEO',
+              identifier: 'qtube1',
+            },
+          };
+        }
+        if (params.identifier === 'audio-meta') {
+          return {
+            title: 'Talk',
+            filename: 'talk.mp3',
+            mimeType: 'audio/mpeg',
+            fileSize: 12,
+            audioReference: {
+              name: 'JonahQ',
+              service: 'AUDIO',
+              identifier: 'audio1',
+            },
+          };
+        }
+        return null;
+      }
+    );
+
+    const result = await resolveSubwireArticleMedia(
+      [
+        {
+          name: 'JonahQ',
+          identifier: 'video-meta',
+          service: 'DOCUMENT',
+          mimeType: 'video/mp4',
+        },
+        {
+          name: 'JonahQ',
+          identifier: 'audio-meta',
+          service: 'DOCUMENT',
+          mimeType: 'audio/mpeg',
+          key: 'secret-key',
+          iv: 'secret-iv',
+        },
+      ],
+      4
+    );
+
+    expect(result.videos[0]).toMatchObject({
+      title: 'Episode',
+      filename: 'ep.mp4',
+      poster: 'data:image/webp;base64,UklGRmVt',
+      resource: { name: 'JonahQ', service: 'VIDEO', identifier: 'qtube1' },
+    });
+    expect(result.videos[0].encryption).toBeUndefined();
+    expect(result.audios[0]).toMatchObject({
+      title: 'Talk',
+      name: 'JonahQ',
+      service: 'AUDIO',
+      identifier: 'audio1',
+      mimeType: 'audio/mpeg',
+      key: 'secret-key',
+      iv: 'secret-iv',
+    });
+  });
+
+  it('decrypts group media metadata before playing the file', async () => {
+    qortalRequestMock.mockImplementation(
+      async (params: { action?: string; identifier?: string }) => {
+        if (params.action === 'DECRYPT_QORTAL_GROUP_DATA') {
+          return {
+            title: 'Private episode',
+            videoType: 'video/mp4',
+            filename: 'private.mp4',
+            videoReference: {
+              name: 'JonahQ',
+              service: 'FILE',
+              identifier: 'group-video',
+            },
+          };
+        }
+        if (params.identifier === 'group-video') return 'encrypted-metadata';
+        return null;
+      }
+    );
+
+    const result = await resolveSubwireArticleMedia(
+      [
+        {
+          name: 'JonahQ',
+          identifier: 'group-video',
+          service: 'DOCUMENT',
+          mimeType: 'video/mp4',
+          key: 'file-key',
+          iv: 'file-iv',
+        },
+      ],
+      9
+    );
+
+    expect(qortalRequestMock).toHaveBeenCalledWith({
+      action: 'DECRYPT_QORTAL_GROUP_DATA',
+      groupId: 9,
+      base64: 'encrypted-metadata',
+    });
+    expect(result.videos[0]).toMatchObject({
+      title: 'Private episode',
+      resource: { name: 'JonahQ', service: 'FILE', identifier: 'group-video' },
+      encryption: {
+        encryptionType: 'streamed-v1',
+        key: 'file-key',
+        iv: 'file-iv',
+        mimeType: 'video/mp4',
+      },
     });
   });
 });

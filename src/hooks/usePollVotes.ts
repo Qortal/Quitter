@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAtom } from 'jotai';
 import { showError, useGlobal } from 'qapp-core';
 import {
@@ -7,17 +7,27 @@ import {
   setOptimisticVote,
 } from '../state/global/polls';
 import { ENTITY_VOTE } from '../constants/qdn';
-import { POLL_VOTE_SEARCH_LIMIT } from '../constants/polls';
 import {
   collectPublishedPollVotes,
   voteHashStrength,
   voteOnPoll,
 } from '../utils/pollQdn';
+import { readVoteOptionId } from '../utils/polls';
 import {
   cachedHashString,
   invalidateQdnSearchesForIdentifier,
   searchQdnResources,
 } from '../utils/qdnResourceSearch';
+import {
+  invalidatePollVotes,
+  peekPollVotes,
+  writePollVotes,
+} from '../utils/qdnMemoryCache';
+import {
+  clearStoredPollVote,
+  readStoredPollVote,
+  writeStoredPollVote,
+} from '../utils/pollVoteMemory';
 
 export interface PollVote {
   userName: string;
@@ -25,28 +35,48 @@ export interface PollVote {
   timestamp: number;
 }
 
+function votePublisherName(entry: unknown): string {
+  if (!entry || typeof entry !== 'object') return '';
+  const record = entry as {
+    name?: string;
+    qortalMetadata?: { name?: string };
+  };
+  return (record.name || record.qortalMetadata?.name || '').trim();
+}
+
 export function usePollVotes(
   postIdentifier: string,
-  shouldFetch: boolean = true
+  shouldFetch: boolean = true,
+  voteKey?: string,
+  groupId?: number
 ) {
   const { identifierOperations, auth, lists } = useGlobal();
-  const [hasFetched, setHasFetched] = useState(false);
+  const cachedVotes = peekPollVotes(postIdentifier);
+  const [isLoading, setIsLoading] = useState(
+    () => shouldFetch && !(cachedVotes && cachedVotes.length > 0)
+  );
   const [isVoting, setIsVoting] = useState(false);
-  const [remoteVotes, setRemoteVotes] = useState<PollVote[]>([]);
+  const [remoteVotes, setRemoteVotes] = useState<PollVote[]>(cachedVotes ?? []);
   const [optimisticVotes, setOptimisticVotes] = useAtom(optimisticVotesAtom);
   const optimistic = optimisticVotes[postIdentifier];
+  const listsRef = useRef(lists);
+  const operationsRef = useRef(identifierOperations);
+  listsRef.current = lists;
+  operationsRef.current = identifierOperations;
+  const hasOperations = Boolean(identifierOperations);
 
   useEffect(() => {
-    setHasFetched(false);
-    setRemoteVotes([]);
-  }, [postIdentifier]);
-
-  useEffect(() => {
-    if (!shouldFetch || hasFetched || !postIdentifier || !identifierOperations) {
+    const identifierOperations = operationsRef.current;
+    const lists = listsRef.current;
+    const cached = peekPollVotes(postIdentifier);
+    setRemoteVotes(cached ?? []);
+    if (!shouldFetch || !postIdentifier || !identifierOperations) {
+      setIsLoading(false);
       return;
     }
 
     let cancelled = false;
+    setIsLoading(!(cached && cached.length > 0));
 
     const fetchVotes = async () => {
       try {
@@ -61,31 +91,60 @@ export function usePollVotes(
           postIdentifier,
           strength
         );
-        if (!voteHash || !postHash) {
-          setHasFetched(true);
-          return;
-        }
+        if (!voteHash || !postHash) return;
         const identifier = voteHash + postHash;
         const res = await searchQdnResources(lists, {
           identifier,
           service: 'DOCUMENT',
+          limit: 0,
+          mode: 'LATEST',
+          includeMetadata: true,
           includemetadata: true,
-          prefix: false,
-          limit: POLL_VOTE_SEARCH_LIMIT,
         });
+        if (cancelled) return;
         lists.addList(identifier, res);
-        const nextVotes = await collectPublishedPollVotes(res || [], {
-          fetch: true,
+        const resources = res || [];
+        const byName = new Map<string, PollVote>();
+        const remember = (vote: PollVote) => {
+          const existing = byName.get(vote.userName);
+          if (existing && existing.timestamp > vote.timestamp) return;
+          byName.set(vote.userName, vote);
+          if (!cancelled) setRemoteVotes(Array.from(byName.values()));
+        };
+        // Titles on the search hit are the choice. That is the same one-request
+        // path likes use, so the tally does not wait on a download per voter.
+        const fromSearch = await collectPublishedPollVotes(resources, {
+          fetch: false,
+          voteKey,
+          groupId,
+          onVote: remember,
         });
-        if (!cancelled) {
-          setRemoteVotes(nextVotes);
+        if (cancelled) return;
+        const named = resources.filter((entry) => votePublisherName(entry));
+        const choicesAreOnTheSearch =
+          !voteKey &&
+          !groupId &&
+          named.every((entry) => readVoteOptionId(entry as never));
+        if (fromSearch.length > 0) writePollVotes(postIdentifier, fromSearch);
+        if (choicesAreOnTheSearch || named.length === 0) {
+          if (fromSearch.length === 0) invalidatePollVotes(postIdentifier);
+          setRemoteVotes(fromSearch);
+          return;
         }
+        const nextVotes = await collectPublishedPollVotes(resources, {
+          fetch: true,
+          voteKey,
+          groupId,
+          onVote: remember,
+        });
+        if (cancelled) return;
+        if (nextVotes.length > 0) writePollVotes(postIdentifier, nextVotes);
+        else invalidatePollVotes(postIdentifier);
+        setRemoteVotes(nextVotes);
       } catch (error) {
         console.error('Error fetching poll votes:', error);
       } finally {
-        if (!cancelled) {
-          setHasFetched(true);
-        }
+        if (!cancelled) setIsLoading(false);
       }
     };
 
@@ -93,18 +152,25 @@ export function usePollVotes(
     return () => {
       cancelled = true;
     };
-  }, [
-    postIdentifier,
-    identifierOperations,
-    shouldFetch,
-    hasFetched,
-    lists,
-  ]);
+  }, [groupId, postIdentifier, shouldFetch, voteKey, hasOperations]);
+
+  const storedOption =
+    auth?.name && postIdentifier
+      ? readStoredPollVote(auth.name, postIdentifier)
+      : null;
 
   const votes = useMemo(() => {
     const byName = new Map<string, PollVote>();
     for (const vote of remoteVotes) {
       byName.set(vote.userName, vote);
+    }
+    if (auth?.name && storedOption) {
+      const existing = byName.get(auth.name);
+      byName.set(auth.name, {
+        userName: auth.name,
+        optionId: storedOption,
+        timestamp: existing?.timestamp ?? Date.now(),
+      });
     }
     if (optimistic?.userName) {
       byName.set(optimistic.userName, {
@@ -114,7 +180,7 @@ export function usePollVotes(
       });
     }
     return Array.from(byName.values());
-  }, [optimistic, remoteVotes]);
+  }, [auth?.name, optimistic, remoteVotes, storedOption]);
 
   const counts = useMemo(() => {
     const next: Record<string, number> = {};
@@ -155,6 +221,7 @@ export function usePollVotes(
           userName: auth.name,
         })
       );
+      writeStoredPollVote(auth.name, postIdentifier, optionId);
       setRemoteVotes((current) => {
         const next = current.filter((entry) => entry.userName !== auth.name);
         next.push({
@@ -162,22 +229,40 @@ export function usePollVotes(
           optionId,
           timestamp: Date.now(),
         });
+        writePollVotes(postIdentifier, next);
         return next;
       });
       setIsVoting(true);
       try {
-        const voteIdentifier = await voteOnPoll(
-          postIdentifier,
-          optionId,
-          identifierOperations,
-          auth.name,
-          lists.addNewResources
-        );
+        const voteIdentifier =
+          voteKey || groupId
+            ? await voteOnPoll(
+                postIdentifier,
+                optionId,
+                identifierOperations,
+                auth.name,
+                lists.addNewResources,
+                voteKey,
+                groupId
+              )
+            : await voteOnPoll(
+                postIdentifier,
+                optionId,
+                identifierOperations,
+                auth.name,
+                lists.addNewResources
+              );
         invalidateQdnSearchesForIdentifier(voteIdentifier);
+        setRemoteVotes((current) => {
+          if (current.length > 0) writePollVotes(postIdentifier, current);
+          return current;
+        });
       } catch (error) {
         setOptimisticVotes((current) =>
           clearOptimisticVote(current, postIdentifier)
         );
+        if (myOptionId) writeStoredPollVote(auth.name, postIdentifier, myOptionId);
+        else clearStoredPollVote(auth.name, postIdentifier);
         setRemoteVotes((current) => {
           const withoutMe = current.filter((entry) => entry.userName !== auth.name);
           if (myOptionId) {
@@ -187,6 +272,8 @@ export function usePollVotes(
               timestamp: Date.now(),
             });
           }
+          if (withoutMe.length > 0) writePollVotes(postIdentifier, withoutMe);
+          else invalidatePollVotes(postIdentifier);
           return withoutMe;
         });
         showError(
@@ -202,8 +289,10 @@ export function usePollVotes(
       isVoting,
       lists.addNewResources,
       myOptionId,
+      groupId,
       postIdentifier,
       setOptimisticVotes,
+      voteKey,
     ]
   );
 
@@ -213,7 +302,7 @@ export function usePollVotes(
     counts,
     total: votes.length,
     myOptionId,
-    isLoading: Boolean(shouldFetch && postIdentifier && !hasFetched),
+    isLoading: Boolean(shouldFetch && isLoading),
     isVoting,
     vote,
   };

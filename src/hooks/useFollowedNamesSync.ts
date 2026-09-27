@@ -297,6 +297,7 @@ export function useFollowedNamesSync(): void {
     if (!userName) return;
 
     fetchIntervalRef.current = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       if (pendingIdentifiersRef.current.size > 0) {
         fetchBatch(userName);
       } else {
@@ -318,6 +319,7 @@ export function useFollowedNamesSync(): void {
     if (!userName) return;
 
     validationIntervalRef.current = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       validateIdentifiers(userName);
     }, VALIDATION_INTERVAL_MS);
 

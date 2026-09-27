@@ -3,6 +3,8 @@ import {
   HUB_BLUE,
   UI_THEME_HUB,
   UI_THEME_QUITTER,
+  UI_THEME_WHITE,
+  UI_THEME_X,
   resolveTorqTheme,
 } from '../../styles/theme/theme';
 
@@ -30,5 +32,21 @@ describe('resolveTorqTheme', () => {
     const light = resolveTorqTheme('light', UI_THEME_HUB);
     expect(light.palette.background.default).toBe('#DDD6CA');
     expect(light.palette.background.paper).toBe('#F6F2EA');
+  });
+
+  it('uses the X lights-out palette and a white theme', () => {
+    const x = resolveTorqTheme('dark', UI_THEME_X);
+    expect(x.torq.id).toBe(UI_THEME_X);
+    expect(x.palette.background.default).toBe('#000000');
+    expect(x.palette.background.elevated).toBe('#16181c');
+    expect(x.palette.primary.main).toBe('#1d9bf0');
+    expect(x.palette.text.secondary).toBe('#71767b');
+    expect(x.palette.divider).toBe('#2f3336');
+
+    const white = resolveTorqTheme('dark', UI_THEME_WHITE);
+    expect(white.torq.id).toBe(UI_THEME_WHITE);
+    expect(white.palette.mode).toBe('light');
+    expect(white.palette.background.default).toBe('#ffffff');
+    expect(white.palette.text.primary).toBe('#111111');
   });
 });

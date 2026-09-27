@@ -1,7 +1,7 @@
 {
   "name": "quitter",
   "private": true,
-  "version": "0.0.5",
+  "version": "1.1.1",
   "type": "module",
   "scripts": {
     "build": "vite build",
@@ -28,6 +28,7 @@
     "jotai": "^2.12.4",
     "localforage": "^1.10.0",
     "mediainfo.js": "^0.3.6",
+    "pdfjs-dist": "^4.10.38",
     "qapp-core": "^1.0.79",
     "quill-image-resize-module-react": "^3.0.0",
     "react": "^19.0.0",

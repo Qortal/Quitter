@@ -9,6 +9,7 @@ import {
   notifyHubDisplayedPath,
   toAppPath,
 } from '../utils/hubLocation';
+import { readHubFrameTheme, stripHubChromeSearch } from '../utils/hubBoot';
 
 type Language = 'ar' | 'de' | 'en' | 'es' | 'et' | 'fr' | 'it' | 'pt' | 'ru' | 'ja' | 'zh';
 type Theme = 'dark' | 'light';
@@ -27,11 +28,12 @@ export const useIframe = () => {
   const navigate = useNavigate();
 
   useEffect(() => {
-    notifyHubDisplayedPath(`${location.pathname}${location.search}`);
-  }, [location.pathname, location.search]);
+    stripHubChromeSearch();
+    notifyHubDisplayedPath(location.pathname);
+  }, [location.pathname]);
 
   useEffect(() => {
-    const themeColorDefault = customWindow?._qdnTheme;
+    const themeColorDefault = readHubFrameTheme();
     if (themeColorDefault === 'dark') {
       setTheme(EnumTheme.DARK);
     } else if (themeColorDefault === 'light') {

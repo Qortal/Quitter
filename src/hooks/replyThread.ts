@@ -1,6 +1,101 @@
+import {
+  commentMediaLabelFor,
+  commentPreviewMedia,
+  kindFromStoredAttachment,
+  orderCommentMedia,
+  type CommentMediaKind,
+} from '../utils/commentPreviewMedia';
+import type { PostPoll } from '../utils/polls';
+import { onQdnCacheReset } from '../utils/qdnResourceSearch';
+
+/** Load the reply tree for the open post, not only while the hover list is open. */
+export function inlineReplyThreadEnabled(
+  repliesOnPage: boolean,
+  visible: boolean,
+  peekOpen: boolean,
+  replyCount: number
+): boolean {
+  return (peekOpen || (repliesOnPage && visible)) && replyCount > 0;
+}
+
 export const MAX_REPLY_THREAD_DEPTH = 4;
 export const MAX_REPLY_THREAD_NODES = 30;
 export const REPLY_FETCH_CONCURRENCY = 4;
+export const CONVERSATION_PAGE_SIZE = 20;
+export const CONVERSATION_AUTO_EXPAND_DEPTH = 40;
+export const CONVERSATION_AUTO_EXPAND_LIMIT = 500;
+export const CONVERSATION_CARD_CAP = 500;
+
+export const THREAD_FAMILY_COLORS_DARK = [
+  '#8b98a5',
+  '#1a8cd8',
+  '#657786',
+  '#4a7aa8',
+] as const;
+
+export const THREAD_FAMILY_COLORS_LIGHT = [
+  '#536471',
+  '#1a8cd8',
+  '#8899a6',
+  '#3d6f99',
+] as const;
+
+export const THREAD_FAMILY_COLORS_HUB_DARK = [
+  '#989BA7',
+  '#5A8FE0',
+  '#6B7280',
+  '#4d6fa3',
+] as const;
+
+export const THREAD_FAMILY_COLORS_HUB_LIGHT = [
+  '#58606E',
+  '#5A8FE0',
+  '#7A8494',
+  '#4d73b5',
+] as const;
+
+export function threadFamilyPalette(
+  mode: 'light' | 'dark',
+  uiTheme?: string
+): readonly string[] {
+  if (uiTheme === 'hub30') {
+    return mode === 'dark'
+      ? THREAD_FAMILY_COLORS_HUB_DARK
+      : THREAD_FAMILY_COLORS_HUB_LIGHT;
+  }
+  return mode === 'dark'
+    ? THREAD_FAMILY_COLORS_DARK
+    : THREAD_FAMILY_COLORS_LIGHT;
+}
+
+export function threadFamilyColor(
+  familyIndex: number,
+  palette: readonly string[] = THREAD_FAMILY_COLORS_DARK
+): string {
+  const index =
+    ((familyIndex % palette.length) + palette.length) % palette.length;
+  return palette[index];
+}
+
+export function hexToRgba(hex: string, alpha: number): string {
+  const raw = hex.replace('#', '');
+  const value =
+    raw.length === 3
+      ? raw
+          .split('')
+          .map((part) => part + part)
+          .join('')
+      : raw;
+  const n = Number.parseInt(value, 16);
+  const r = (n >> 16) & 255;
+  const g = (n >> 8) & 255;
+  const b = n & 255;
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+export function threadFamilyFill(color: string, dark: boolean): string {
+  return hexToRgba(color, dark ? 0.16 : 0.08);
+}
 
 export interface ReplyPreview {
   identifier: string;
@@ -8,6 +103,7 @@ export interface ReplyPreview {
   timestamp: number;
   text: string;
   mediaLabel?: string;
+  mediaKinds?: CommentMediaKind[];
   isEncrypted: boolean;
   replies: ReplyPreview[];
 }
@@ -22,9 +118,11 @@ export interface ReplyResourceMeta {
 export function summarizeReplyBody(data: unknown): {
   text: string;
   mediaLabel?: string;
+  mediaKinds?: CommentMediaKind[];
   isEncrypted: boolean;
 } {
-  const body = data && typeof data === 'object' ? (data as Record<string, unknown>) : {};
+  const body =
+    data && typeof data === 'object' ? (data as Record<string, unknown>) : {};
 
   if (typeof body.encryptedContent === 'string' && body.encryptedContent) {
     return { text: '', isEncrypted: true };
@@ -35,12 +133,17 @@ export function summarizeReplyBody(data: unknown): {
     .replace(/@\{([^}]+)\}/g, '@$1')
     .replace(/\s+/g, ' ')
     .trim();
+  const preview = commentPreviewMedia(text);
+  const kinds = new Set<CommentMediaKind>(preview.kinds);
 
-  const hasImages = Array.isArray(body.images) && body.images.length > 0;
-  const hasVideos = Array.isArray(body.videos) && body.videos.length > 0;
-
-  if (text) {
-    return { text, isEncrypted: false };
+  if (Array.isArray(body.images) && body.images.length > 0) kinds.add('image');
+  if (Array.isArray(body.videos) && body.videos.length > 0) kinds.add('video');
+  if (Array.isArray(body.gifs) && body.gifs.length > 0) kinds.add('gif');
+  if (Array.isArray(body.attachments)) {
+    for (const attachment of body.attachments) {
+      const kind = kindFromStoredAttachment(attachment);
+      if (kind) kinds.add(kind);
+    }
   }
 
   const poll = body.poll;
@@ -48,22 +151,20 @@ export function summarizeReplyBody(data: unknown): {
     poll &&
     typeof poll === 'object' &&
     Array.isArray((poll as { options?: unknown[] }).options) &&
-    ((poll as { options: unknown[] }).options.length >= 2);
+    (poll as { options: unknown[] }).options.length >= 2;
+  if (hasPoll) kinds.add('poll');
 
-  if (hasImages && hasVideos) {
-    return { text: '', mediaLabel: 'Shared media', isEncrypted: false };
-  }
-  if (hasImages) {
-    return { text: '', mediaLabel: 'Shared a photo', isEncrypted: false };
-  }
-  if (hasVideos) {
-    return { text: '', mediaLabel: 'Shared a video', isEncrypted: false };
-  }
-  if (hasPoll) {
-    return { text: '', mediaLabel: 'Started a poll', isEncrypted: false };
-  }
+  const mediaKinds = orderCommentMedia(kinds);
+  const mediaLabel = preview.text
+    ? undefined
+    : commentMediaLabelFor(mediaKinds);
 
-  return { text: '', isEncrypted: false };
+  return {
+    text: preview.text,
+    ...(mediaLabel ? { mediaLabel } : {}),
+    ...(mediaKinds.length > 0 ? { mediaKinds } : {}),
+    isEncrypted: false,
+  };
 }
 
 export async function mapPool<T, R>(
@@ -91,19 +192,245 @@ export async function mapPool<T, R>(
   return results;
 }
 
-export function sortReplyMetas(resources: ReplyResourceMeta[]): ReplyResourceMeta[] {
+export function sortReplyMetas(
+  resources: ReplyResourceMeta[]
+): ReplyResourceMeta[] {
   return [...resources].sort(
     (a, b) => (a.created || a.updated || 0) - (b.created || b.updated || 0)
   );
 }
 
-function optimisticIds(item: {
-  id: string;
-  publishedId?: string;
-}): string[] {
+export function readReplyParentId(data: unknown): string | null {
+  if (!data || typeof data !== 'object') return null;
+  const location = (data as { location?: { identifier?: unknown } }).location;
+  if (!location || typeof location !== 'object') return null;
+  return typeof location.identifier === 'string' && location.identifier.trim()
+    ? location.identifier.trim()
+    : null;
+}
+
+export function isDirectReplyTo(data: unknown, parentId: string): boolean {
+  const parent = readReplyParentId(data);
+  return !parent || parent === parentId;
+}
+
+export function isTopLevelConversationReply(
+  data: unknown,
+  rootId: string
+): boolean {
+  const parent = readReplyParentId(data);
+  return !parent || parent === rootId;
+}
+
+export function isConversationChildOf(
+  data: unknown,
+  parentId: string,
+  rootId: string,
+  rootTopLevelIds?: Set<string>,
+  identifier?: string
+): boolean {
+  const parent = readReplyParentId(data);
+  if (parent) return parent === parentId;
+  if (parentId === rootId) return true;
+  if (identifier && rootTopLevelIds?.has(identifier)) return false;
+  return true;
+}
+
+export function dedupeReplyMetas(
+  resources: ReplyResourceMeta[]
+): ReplyResourceMeta[] {
+  const seen = new Set<string>();
+  let anonymous = 0;
+  return resources.filter((resource) => {
+    const identifier = resource.identifier?.trim();
+    const key = identifier || `__anon_${anonymous++}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+export function filterDirectChildMetas(
+  metas: ReplyResourceMeta[],
+  posts: Record<string, { data?: unknown }>,
+  parentId: string
+): ReplyResourceMeta[] {
+  return dedupeReplyMetas(metas).filter((meta) => {
+    const identifier = meta.identifier;
+    if (!identifier || identifier === parentId) return false;
+    const post = posts[identifier];
+    if (!post) return true;
+    return isDirectReplyTo(post.data, parentId);
+  });
+}
+
+export function isNestedUnderIdentifier(
+  identifier: string,
+  ancestorId: string
+): boolean {
+  if (!identifier || !ancestorId || identifier === ancestorId) return false;
+  return (
+    identifier.startsWith(`${ancestorId}_`) ||
+    identifier.startsWith(`${ancestorId}-`)
+  );
+}
+
+export function excludeNestedSiblingMetas(
+  metas: ReplyResourceMeta[]
+): ReplyResourceMeta[] {
+  const unique = dedupeReplyMetas(metas);
+  const ids = unique
+    .map((meta) => meta.identifier)
+    .filter((identifier): identifier is string => Boolean(identifier));
+
+  return unique.filter((meta) => {
+    const identifier = meta.identifier;
+    if (!identifier) return true;
+    return !ids.some(
+      (other) =>
+        other !== identifier && isNestedUnderIdentifier(identifier, other)
+    );
+  });
+}
+
+export function refineChildMetas(
+  metas: ReplyResourceMeta[],
+  posts: Record<string, { data?: unknown }>,
+  parentId: string
+): ReplyResourceMeta[] {
+  return filterDirectChildMetas(
+    excludeNestedSiblingMetas(metas),
+    posts,
+    parentId
+  );
+}
+
+export interface DescendantCountBranch {
+  rawMetas?: ReplyResourceMeta[];
+  metas?: ReplyResourceMeta[];
+  inheritedMetas?: ReplyResourceMeta[];
+  posts?: Record<string, { data?: unknown }>;
+}
+
+/**
+ * Every reply under parentId: direct replies, replies to those replies, and
+ * anything nested further. The parent itself is not included.
+ */
+export function countDescendantReplies(
+  branches: Record<string, DescendantCountBranch>,
+  parentId: string,
+  removedIds?: Set<string>,
+  optimistic: Array<{ id: string; parentId: string; publishedId?: string }> = []
+): number {
+  if (!parentId) return 0;
+  const seen = new Set<string>();
+  const queue = [parentId];
+  let total = 0;
+
+  const push = (childId?: string) => {
+    const id = childId?.trim();
+    if (!id || id === parentId || seen.has(id) || removedIds?.has(id)) return;
+    seen.add(id);
+    queue.push(id);
+    total += 1;
+  };
+
+  const addPreviewNodes = (nodes: ReplyPreview[]) => {
+    for (const node of nodes) {
+      const id = node.identifier?.trim();
+      if (id && removedIds?.has(id)) continue;
+      push(id);
+      if (node.replies?.length) addPreviewNodes(node.replies);
+    }
+  };
+
+  while (queue.length > 0) {
+    const id = queue.shift()!;
+    const branch = branches[id];
+    if (branch) {
+      const direct = refineChildMetas(
+        mergeReplyMetas(branch.rawMetas, branch.metas, branch.inheritedMetas),
+        branch.posts || {},
+        id
+      );
+      for (const meta of direct) push(meta.identifier);
+    }
+    const previews = readReplyPreviews(id);
+    if (previews?.length) addPreviewNodes(previews);
+    for (const item of optimistic) {
+      if (item.parentId === id) push(item.publishedId || item.id);
+    }
+  }
+
+  return total;
+}
+
+export function mergeReplyMetas(
+  ...lists: Array<ReplyResourceMeta[] | undefined>
+): ReplyResourceMeta[] {
+  return dedupeReplyMetas(lists.flatMap((list) => list || []));
+}
+
+export function assignRepliesByLocation(
+  metas: ReplyResourceMeta[],
+  posts: Record<string, { data?: unknown }>,
+  searchedParentId: string
+): Map<string, ReplyResourceMeta[]> {
+  const buckets = new Map<string, ReplyResourceMeta[]>();
+  for (const meta of metas) {
+    const identifier = meta.identifier;
+    const located =
+      identifier && posts[identifier]
+        ? readReplyParentId(posts[identifier].data)
+        : null;
+    const parentId = located || searchedParentId;
+    const list = buckets.get(parentId);
+    if (list) list.push(meta);
+    else buckets.set(parentId, [meta]);
+  }
+  return buckets;
+}
+
+export function postsForMetas<T>(
+  metas: ReplyResourceMeta[],
+  posts: Record<string, T>
+): Record<string, T> {
+  const picked: Record<string, T> = {};
+  for (const meta of metas) {
+    const id = meta.identifier;
+    if (id && posts[id]) picked[id] = posts[id];
+  }
+  return picked;
+}
+
+function optimisticIds(item: { id: string; publishedId?: string }): string[] {
   return [item.id, item.publishedId].filter((value): value is string =>
     Boolean(value)
   );
+}
+
+/** Temporary ids replaced once the reply has a published identifier. */
+export function retiredOptimisticIds(
+  optimistic: Array<{ id: string; publishedId?: string }>
+): Set<string> {
+  const retired = new Set<string>();
+  for (const item of optimistic) {
+    if (item.publishedId && item.publishedId !== item.id) retired.add(item.id);
+  }
+  return retired;
+}
+
+function withoutRetiredPreviews(
+  nodes: ReplyPreview[],
+  retired: Set<string>
+): ReplyPreview[] {
+  if (retired.size === 0) return nodes;
+  return nodes
+    .filter((node) => !retired.has(node.identifier))
+    .map((node) => ({
+      ...node,
+      replies: withoutRetiredPreviews(node.replies, retired),
+    }));
 }
 
 export function mergeOptimisticResources(
@@ -152,6 +479,7 @@ function toOptimisticPreview(item: {
   text: string;
   timestamp: number;
   mediaLabel?: string;
+  mediaKinds?: CommentMediaKind[];
   publishedId?: string;
 }): ReplyPreview {
   return {
@@ -160,6 +488,7 @@ function toOptimisticPreview(item: {
     timestamp: item.timestamp,
     text: item.text,
     mediaLabel: item.mediaLabel,
+    ...(item.mediaKinds ? { mediaKinds: item.mediaKinds } : {}),
     isEncrypted: false,
     replies: [],
   };
@@ -191,11 +520,13 @@ export function mergeOptimisticComments(
     text: string;
     timestamp: number;
     mediaLabel?: string;
+    mediaKinds?: CommentMediaKind[];
     publishedId?: string;
   }>,
   parentId: string
 ): ReplyPreview[] {
-  const result = comments.map(clonePreview);
+  const retired = retiredOptimisticIds(optimistic);
+  const result = withoutRetiredPreviews(comments, retired).map(clonePreview);
   const existing = new Set<string>();
   const walk = (nodes: ReplyPreview[]) => {
     for (const node of nodes) {
@@ -222,3 +553,624 @@ export function mergeOptimisticComments(
 
   return result;
 }
+
+export function shouldAutoExpandConversation(
+  loadedFullCards: number,
+  depth: number
+): boolean {
+  return (
+    depth < CONVERSATION_AUTO_EXPAND_DEPTH &&
+    loadedFullCards < CONVERSATION_AUTO_EXPAND_LIMIT
+  );
+}
+
+export function toOptimisticConversationPost(item: {
+  id: string;
+  parentId: string;
+  userName: string;
+  text: string;
+  timestamp: number;
+  publishedId?: string;
+  parentName?: string;
+  poll?: PostPoll;
+  images?: string[];
+}) {
+  const parentName = item.parentName?.trim() || '';
+  const images = (item.images || []).filter((src) => src.trim());
+  return {
+    qortalMetadata: {
+      name: item.userName,
+      identifier: item.publishedId || item.id,
+      service: 'DOCUMENT',
+      created: item.timestamp,
+    },
+    data: {
+      text: item.text,
+      name: item.userName,
+      timestamp: item.timestamp,
+      ...(item.poll ? { poll: item.poll } : {}),
+      ...(images.length > 0 ? { images: images.map((src) => ({ src })) } : {}),
+      location: {
+        identifier: item.parentId,
+        service: 'DOCUMENT',
+        ...(parentName ? { name: parentName } : {}),
+      },
+    },
+  };
+}
+
+export interface LoadedReplyBranch {
+  metas: ReplyResourceMeta[];
+  inheritedMetas: ReplyResourceMeta[];
+  posts: Record<
+    string,
+    {
+      data?: unknown;
+      qortalMetadata?: { name?: string; created?: number };
+    }
+  >;
+  bodiesLoaded: boolean;
+}
+
+/** Build the hover preview from replies the conversation has already loaded. */
+export function replyPreviewsFromBranches(
+  branches: Record<string, LoadedReplyBranch>,
+  parentId: string,
+  visited = new Set<string>()
+): ReplyPreview[] | null {
+  const branch = branches[parentId];
+  if (!branch?.bodiesLoaded) return null;
+
+  const previews: ReplyPreview[] = [];
+  for (const meta of excludeNestedSiblingMetas(
+    mergeReplyMetas(branch.metas, branch.inheritedMetas)
+  )) {
+    const identifier = meta.identifier?.trim();
+    const post = identifier ? branch.posts[identifier] : undefined;
+    const userName =
+      meta.name?.trim() || post?.qortalMetadata?.name?.trim() || '';
+    if (!identifier || !userName || visited.has(identifier)) continue;
+    visited.add(identifier);
+    const summary = summarizeReplyBody(post?.data);
+    const child = branches[identifier];
+    const replies = child?.bodiesLoaded
+      ? (replyPreviewsFromBranches(branches, identifier, visited) ?? [])
+      : [];
+    previews.push({
+      identifier,
+      userName,
+      timestamp:
+        meta.updated || meta.created || post?.qortalMetadata?.created || 0,
+      text: summary.text,
+      mediaLabel: summary.mediaLabel,
+      ...(summary.mediaKinds ? { mediaKinds: summary.mediaKinds } : {}),
+      isEncrypted: summary.isEncrypted,
+      replies,
+    });
+  }
+  return previews;
+}
+
+const replyPreviewCache = new Map<string, ReplyPreview[]>();
+const completePreviewParents = new Set<string>();
+let replyPreviewVersion = 0;
+const replyPreviewListeners = new Set<() => void>();
+
+export function isCompleteReplyPreviewList(
+  comments: ReplyPreview[] | undefined,
+  parentId: string
+): boolean {
+  return comments != null && completePreviewParents.has(parentId);
+}
+
+function sameReplyPreviews(
+  left: ReplyPreview[],
+  right: ReplyPreview[]
+): boolean {
+  if (left.length !== right.length) return false;
+  return left.every((item, index) => {
+    const other = right[index];
+    return (
+      item.identifier === other.identifier &&
+      item.text === other.text &&
+      item.userName === other.userName &&
+      sameReplyPreviews(item.replies, other.replies)
+    );
+  });
+}
+
+export function replyBodyText(data: unknown): string {
+  if (!data || typeof data !== 'object') return '';
+  const text = (data as { text?: unknown }).text;
+  return typeof text === 'string' ? text.trim() : '';
+}
+
+/** A reply card the viewer can actually read: text, media, a poll, or a lock. */
+export function replyHasVisibleContent(data: unknown): boolean {
+  if (replyBodyText(data)) return true;
+  const summary = summarizeReplyBody(data);
+  return Boolean(
+    summary.isEncrypted || summary.mediaLabel || summary.mediaKinds?.length
+  );
+}
+
+/** Keep a hover comment that already has text when a later list is still empty. */
+export function mergeReplyPreviewLists(
+  previous: ReplyPreview[] | undefined,
+  incoming: ReplyPreview[]
+): ReplyPreview[] {
+  const next = incoming.map(clonePreview);
+  if (!previous?.length) return next;
+  const byId = new Map<string, ReplyPreview>();
+  for (const item of previous) byId.set(item.identifier, item);
+  for (const item of next) {
+    const prior = byId.get(item.identifier);
+    if (!prior) {
+      byId.set(item.identifier, item);
+      continue;
+    }
+    const priorText = prior.text?.trim() || '';
+    const nextText = item.text?.trim() || '';
+    const chosen = nextText.length >= priorText.length ? item : prior;
+    byId.set(item.identifier, {
+      ...chosen,
+      text: nextText.length >= priorText.length ? item.text : prior.text,
+      mediaLabel: item.mediaLabel || prior.mediaLabel,
+      ...(item.mediaKinds?.length
+        ? { mediaKinds: item.mediaKinds }
+        : prior.mediaKinds
+          ? { mediaKinds: prior.mediaKinds }
+          : {}),
+      replies: mergeReplyPreviewLists(prior.replies, item.replies),
+    });
+  }
+  const seen = new Set<string>();
+  const ordered: ReplyPreview[] = [];
+  for (const item of [...next, ...previous]) {
+    if (!item.identifier || seen.has(item.identifier)) continue;
+    seen.add(item.identifier);
+    const merged = byId.get(item.identifier);
+    if (merged) ordered.push(merged);
+  }
+  return ordered;
+}
+
+export function rememberReplyPreviews(
+  parentId: string,
+  comments: ReplyPreview[],
+  complete = false
+) {
+  if (!parentId) return;
+  const wasComplete = completePreviewParents.has(parentId);
+  const previous = replyPreviewCache.get(parentId);
+  const merged = mergeReplyPreviewLists(previous, comments);
+  const nowComplete = complete || wasComplete;
+  if (nowComplete) completePreviewParents.add(parentId);
+  if (
+    previous &&
+    sameReplyPreviews(previous, merged) &&
+    wasComplete === nowComplete
+  ) {
+    return;
+  }
+  replyPreviewCache.set(parentId, merged);
+  replyPreviewVersion += 1;
+  replyPreviewListeners.forEach((listener) => listener());
+}
+
+/** Store a hover thread, including each nested reply under its own parent. */
+export function rememberReplyPreviewTree(
+  parentId: string,
+  comments: ReplyPreview[],
+  complete = false
+) {
+  if (!parentId) return;
+  let changed = false;
+  const visit = (id: string, nodes: ReplyPreview[], markComplete: boolean) => {
+    const wasComplete = completePreviewParents.has(id);
+    const previous = replyPreviewCache.get(id);
+    const merged = mergeReplyPreviewLists(previous, nodes);
+    const nowComplete = markComplete || wasComplete;
+    if (nowComplete) completePreviewParents.add(id);
+    if (
+      !previous ||
+      !sameReplyPreviews(previous, merged) ||
+      wasComplete !== nowComplete
+    ) {
+      replyPreviewCache.set(id, merged);
+      changed = true;
+    }
+    for (const node of merged) {
+      if (node.replies.length > 0) {
+        visit(node.identifier, node.replies, markComplete);
+      }
+    }
+  };
+  visit(parentId, comments, complete);
+  if (!changed) return;
+  replyPreviewVersion += 1;
+  replyPreviewListeners.forEach((listener) => listener());
+}
+
+function previewTreeHasRetired(
+  nodes: ReplyPreview[],
+  retired: Set<string>
+): boolean {
+  for (const node of nodes) {
+    if (
+      retired.has(node.identifier) ||
+      previewTreeHasRetired(node.replies, retired)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Branch snapshots merge into the preview cache and keep older rows.
+ * A temp id from the reply just sent has to be removed after that merge,
+ * or it stays on screen next to the published reply.
+ */
+export function stripRetiredReplyPreviews(retired: Set<string>) {
+  if (retired.size === 0) return;
+  let changed = false;
+  for (const [parentId, previews] of replyPreviewCache) {
+    if (!previewTreeHasRetired(previews, retired)) continue;
+    replyPreviewCache.set(parentId, withoutRetiredPreviews(previews, retired));
+    changed = true;
+  }
+  if (!changed) return;
+  replyPreviewVersion += 1;
+  replyPreviewListeners.forEach((listener) => listener());
+}
+
+/** Keep a reply the viewer just published on the hover card without skipping the real fetch. */
+export function rememberOptimisticReplies(
+  parentId: string,
+  items: Array<{
+    id: string;
+    parentId: string;
+    userName: string;
+    text: string;
+    timestamp: number;
+    publishedId?: string;
+    mediaLabel?: string;
+    mediaKinds?: ReplyPreview['mediaKinds'];
+  }>
+) {
+  const mine = items.filter(
+    (item) =>
+      item.parentId === parentId &&
+      item.userName &&
+      (item.text.trim() ||
+        item.mediaLabel ||
+        (item.mediaKinds && item.mediaKinds.length > 0))
+  );
+  if (!mine.length) return;
+  const retired = retiredOptimisticIds(mine);
+  if (retired.size > 0) stripRetiredReplyPreviews(retired);
+  rememberReplyPreviews(
+    parentId,
+    mine.map((item) => ({
+      identifier: item.publishedId || item.id,
+      userName: item.userName,
+      timestamp: item.timestamp,
+      text: item.text,
+      ...(item.mediaLabel ? { mediaLabel: item.mediaLabel } : {}),
+      ...(item.mediaKinds ? { mediaKinds: item.mediaKinds } : {}),
+      isEncrypted: false,
+      replies: [],
+    })),
+    false
+  );
+}
+
+const PREVIEW_BODY = Symbol.for('torq.replyPreviewBody');
+
+export function isReplyPreviewBody(data: unknown): boolean {
+  return Boolean(
+    data && typeof data === 'object' && PREVIEW_BODY in (data as object)
+  );
+}
+
+export function previewReplyBody(
+  text: string,
+  parentId: string
+): Record<string, unknown> {
+  const data: Record<string, unknown> = {
+    text,
+    location: { identifier: parentId, name: '', service: 'DOCUMENT' },
+  };
+  Object.defineProperty(data, PREVIEW_BODY, { value: true });
+  return data;
+}
+
+export interface SeededReplyPost {
+  qortalMetadata: {
+    name: string;
+    identifier: string;
+    service: 'DOCUMENT';
+    created: number;
+    updated?: number;
+  };
+  data: Record<string, unknown>;
+}
+
+/** A comment the hover card already loaded, shaped like a conversation post. */
+export function seededReplyPost(
+  preview: ReplyPreview,
+  parentId: string,
+  cachedBody?: unknown
+): SeededReplyPost {
+  const cached =
+    cachedBody &&
+    typeof cachedBody === 'object' &&
+    !isReplyPreviewBody(cachedBody)
+      ? { ...(cachedBody as Record<string, unknown>) }
+      : null;
+  const data = cached || previewReplyBody(preview.text, parentId);
+  if (!replyBodyText(data) && preview.text.trim()) {
+    data.text = preview.text;
+  }
+  if (!readReplyParentId(data)) {
+    data.location = { identifier: parentId, name: '', service: 'DOCUMENT' };
+  }
+  return {
+    qortalMetadata: {
+      name: preview.userName,
+      identifier: preview.identifier,
+      service: 'DOCUMENT',
+      created: preview.timestamp || Date.now(),
+    },
+    data,
+  };
+}
+
+export function recognizedReplyCount(
+  parentId: string,
+  optimistic: Array<{
+    id: string;
+    parentId: string;
+    publishedId?: string;
+  }> = [],
+  removedIds?: Set<string>
+): number {
+  const retired = retiredOptimisticIds(optimistic);
+  const ids = new Set<string>();
+  for (const preview of readReplyPreviews(parentId) || []) {
+    if (
+      preview.identifier &&
+      !retired.has(preview.identifier) &&
+      !removedIds?.has(preview.identifier)
+    ) {
+      ids.add(preview.identifier);
+    }
+  }
+  for (const item of optimistic) {
+    if (item.parentId !== parentId) continue;
+    const identifier = item.publishedId || item.id;
+    if (identifier && !removedIds?.has(identifier)) ids.add(identifier);
+  }
+  return ids.size;
+}
+
+type OverlayPost = {
+  qortalMetadata: { identifier: string };
+  data?: unknown;
+};
+
+/** Show hover text and just-published replies in the thread before their bodies return. */
+export function overlayRecognizedReplies<T extends OverlayPost>(
+  posts: T[],
+  parentId: string,
+  optimistic: Array<{
+    id: string;
+    parentId: string;
+    userName: string;
+    text: string;
+    timestamp: number;
+    publishedId?: string;
+    parentName?: string;
+    mediaLabel?: string;
+    poll?: PostPoll;
+    images?: string[];
+  }> = []
+): T[] {
+  const next = posts.slice();
+  const indexById = new Map<string, number>();
+  next.forEach((post, index) => {
+    const identifier = post.qortalMetadata.identifier;
+    if (identifier) indexById.set(identifier, index);
+  });
+  let changed = false;
+  const place = (identifier: string, text: string, post: T) => {
+    if (!identifier || !text.trim()) return;
+    const existingIndex = indexById.get(identifier);
+    if (existingIndex == null) {
+      indexById.set(identifier, next.length);
+      next.push(post);
+      changed = true;
+      return;
+    }
+    if (!replyHasVisibleContent(next[existingIndex].data)) {
+      next[existingIndex] = post;
+      changed = true;
+    }
+  };
+
+  const retired = retiredOptimisticIds(optimistic);
+  for (const preview of readReplyPreviews(parentId) || []) {
+    if (
+      !preview.identifier ||
+      !preview.userName ||
+      retired.has(preview.identifier) ||
+      !previewShowsInThread(preview)
+    ) {
+      continue;
+    }
+    place(
+      preview.identifier,
+      preview.text.trim() || preview.mediaLabel || 'reply',
+      seededReplyPost(preview, parentId) as T
+    );
+  }
+  for (const item of optimistic) {
+    if (item.parentId !== parentId) continue;
+    place(
+      item.publishedId || item.id,
+      item.text || item.mediaLabel || (item.poll ? 'poll' : ''),
+      toOptimisticConversationPost(item) as T
+    );
+  }
+  return changed ? next : posts;
+}
+
+type SeedBranch = {
+  rawMetas: ReplyResourceMeta[];
+  inheritedMetas: ReplyResourceMeta[];
+  metas: ReplyResourceMeta[];
+  posts: Record<string, { data?: unknown }>;
+};
+
+/**
+ * Put comments the hover card already fetched onto the conversation branches
+ * so the thread can show them without waiting for another search.
+ */
+export function seedBranchesFromReplyPreviews<T extends SeedBranch>(
+  branches: Record<string, T>,
+  emptyBranch: (parentId: string) => T,
+  parentId: string,
+  previews: ReplyPreview[],
+  cachedBody?: (preview: ReplyPreview) => unknown
+): Record<string, T> {
+  if (!parentId || previews.length === 0) return branches;
+  let next = branches;
+
+  const apply = (id: string, nodes: ReplyPreview[]) => {
+    if (nodes.length === 0) return;
+    const branch = next[id] || emptyBranch(id);
+    let posts = branch.posts;
+    let metas = branch.metas;
+    let rawMetas = branch.rawMetas;
+    let changed = false;
+
+    for (const preview of nodes) {
+      if (!preview.identifier || !preview.userName) continue;
+      const seeded = seededReplyPost(preview, id, cachedBody?.(preview));
+      const existing = posts[preview.identifier];
+      const existingFull = Boolean(
+        existing && !isReplyPreviewBody(existing.data)
+      );
+      const existingText = replyBodyText(existing?.data);
+      const incomingText = replyBodyText(seeded.data);
+      const keepExisting = Boolean(
+        existing &&
+          ((existingFull && (existingText || !incomingText)) ||
+            (existingText &&
+              (!incomingText || existingText === incomingText)) ||
+            (!existingText && !incomingText))
+      );
+      if (!keepExisting) {
+        if (posts === branch.posts) posts = { ...posts };
+        posts[preview.identifier] = seeded as T['posts'][string];
+        changed = true;
+      }
+      if (!metas.some((meta) => meta.identifier === preview.identifier)) {
+        const meta: ReplyResourceMeta = {
+          identifier: preview.identifier,
+          name: preview.userName,
+          created: preview.timestamp,
+          updated: preview.timestamp,
+        };
+        metas = [...metas, meta];
+        rawMetas = mergeReplyMetas(rawMetas, [meta]);
+        changed = true;
+      }
+    }
+
+    if (changed) {
+      if (next === branches) next = { ...branches };
+      next[id] = { ...branch, posts, metas, rawMetas };
+    }
+
+    for (const preview of nodes) {
+      if (preview.replies.length > 0)
+        apply(preview.identifier, preview.replies);
+    }
+  };
+
+  apply(parentId, previews);
+  return next;
+}
+
+export function readReplyPreviews(
+  parentId: string
+): ReplyPreview[] | undefined {
+  return replyPreviewCache.get(parentId);
+}
+
+/** A hover reply should open in the thread even when it has no text yet. */
+export function previewShowsInThread(preview: {
+  text?: string;
+  mediaLabel?: string;
+  isEncrypted?: boolean;
+  replies?: unknown[];
+}): boolean {
+  return Boolean(
+    preview.text?.trim() ||
+      preview.mediaLabel ||
+      preview.isEncrypted ||
+      (preview.replies && preview.replies.length > 0)
+  );
+}
+
+export function directPreviewIds(parentId: string): string[] {
+  return (readReplyPreviews(parentId) || [])
+    .filter((preview) => preview.identifier && previewShowsInThread(preview))
+    .map((preview) => preview.identifier);
+}
+
+function directPreviewParentId(childId: string): string | null {
+  for (const [parentId, previews] of replyPreviewCache) {
+    if (parentId === childId) continue;
+    if (previews.some((preview) => preview.identifier === childId))
+      return parentId;
+  }
+  return null;
+}
+
+/** Parents of a hover reply, outermost first, using the tree the popup already loaded. */
+export function expandParentsForPreview(replyId: string): string[] {
+  if (!replyId) return [];
+  const parents: string[] = [];
+  const seen = new Set<string>([replyId]);
+  let current = directPreviewParentId(replyId);
+  while (current && !seen.has(current)) {
+    seen.add(current);
+    parents.push(current);
+    current = directPreviewParentId(current);
+  }
+  return parents.reverse();
+}
+
+export function resetReplyPreviewCache() {
+  if (replyPreviewCache.size === 0 && completePreviewParents.size === 0) return;
+  replyPreviewCache.clear();
+  completePreviewParents.clear();
+  replyPreviewVersion += 1;
+  replyPreviewListeners.forEach((listener) => listener());
+}
+
+export function subscribeReplyPreviews(listener: () => void): () => void {
+  replyPreviewListeners.add(listener);
+  return () => {
+    replyPreviewListeners.delete(listener);
+  };
+}
+
+export function replyPreviewVersionSnapshot(): number {
+  return replyPreviewVersion;
+}
+
+onQdnCacheReset(resetReplyPreviewCache);
