@@ -16,7 +16,14 @@ import {
   isPhoneWidth,
   phoneNotificationBellAction,
 } from '../utils/notificationBell';
-import { useNavigate, useParams, useLocation } from 'react-router-dom';
+import {
+  useNavigate,
+  useParams,
+  useLocation,
+  type NavigateFunction,
+  type NavigateOptions,
+  type To,
+} from 'react-router-dom';
 import { alpha } from '@mui/material/styles';
 import { Fab, Zoom } from '@mui/material';
 import KeyboardArrowUpIcon from '@mui/icons-material/KeyboardArrowUp';
@@ -122,6 +129,7 @@ import {
 } from '../state/global/optimisticReplies';
 import {
   clearOptimisticEdit,
+  editableContentFromShown,
   optimisticEditFromContent,
   optimisticEditKey,
   optimisticEditsAtom,
@@ -331,6 +339,13 @@ const CenterSection = styled('div')(({ theme }) => ({
   },
   // Add bottom padding on mobile to account for bottom navigation
   '@media (max-width: 1000px)': {
+    // Centered pages shrink to their content. One post that cannot shrink,
+    // like a wide image, then widened the whole page past both screen edges.
+    alignItems: 'stretch',
+    '& > *': {
+      minWidth: 0,
+      maxWidth: '100%',
+    },
     paddingBottom: 'calc(70px + var(--torq-safe-bottom))',
     overflowX: 'hidden', // Prevent horizontal scroll only on mobile
     // Hide scrollbar on mobile
@@ -419,7 +434,19 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
   installHiddenPublisherListFilter(lists);
   ensureQortalRequestWrapped();
   const { publishMultipleResources } = usePublish();
-  const navigate = useNavigate();
+  // useNavigate() changes on every route change (each path is its own route).
+  // The handlers below go to every feed card, so a changing navigate would
+  // re-render the whole hidden feed each time a post or profile opens.
+  const routerNavigate = useNavigate();
+  const routerNavigateRef = useRef(routerNavigate);
+  routerNavigateRef.current = routerNavigate;
+  const navigate = useCallback(
+    ((to: To | number, options?: NavigateOptions) =>
+      typeof to === 'number'
+        ? routerNavigateRef.current(to)
+        : routerNavigateRef.current(to, options)) as NavigateFunction,
+    []
+  );
   const location = useLocation();
   const subscriptionsEnabled = useAtomValue(subscriptionsEnabledAtom);
   const params = useParams<{
@@ -437,6 +464,7 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
     decryptedContent?: {
       text: string;
       richText?: string;
+      richTextAfter?: string;
       images?: any[];
       videos?: any[];
       gifs?: PostLibraryGif[];
@@ -505,10 +533,14 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
     }
   }, [location.pathname, location.search, navigate, subscriptionsEnabled]);
 
+  // Once per signed-in name. A refused or failed request must not repeat on
+  // every render.
+  const blockedNamesRequestedFor = useRef<string | null>(null);
   useEffect(() => {
-    if (auth?.name && !hasBlockedNamesFetched) {
-      refetchBlockedNames();
-    }
+    if (!auth?.name || hasBlockedNamesFetched) return;
+    if (blockedNamesRequestedFor.current === auth.name) return;
+    blockedNamesRequestedFor.current = auth.name;
+    void refetchBlockedNames();
   }, [auth?.name, hasBlockedNamesFetched, refetchBlockedNames]);
 
   const setFollowedUsers = useSetAtom(followedUsersAtom);
@@ -663,6 +695,16 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
 
   // Empty handler functions for now
   const handleNavigate = (page: string) => {
+    // Opening the section already on screen replaces it, so Back does not
+    // step through the same page again.
+    const go = (path: string) => {
+      const here = location.pathname;
+      const same =
+        here === path ||
+        (path.startsWith('/search/') && here.startsWith('/search/')) ||
+        (path.startsWith('/user/') && here.startsWith(`${path}/`));
+      navigate(path, same ? { replace: true } : undefined);
+    };
     if (page === 'home') {
       requestHomeRefresh();
       if (location.pathname !== '/') {
@@ -674,10 +716,10 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
     } else if (page === 'profile') {
       // Navigate to current user's profile
       if (auth?.name) {
-        navigate(`/user/${auth.name}`);
+        go(`/user/${auth.name}`);
       }
     } else if (page === 'search') {
-      navigate('/search/creators');
+      go('/search/creators');
     } else if (page === 'notifications') {
       const phone = isPhoneWidth();
       if (
@@ -694,20 +736,20 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
         }
         return;
       }
-      navigate('/notifications');
+      go('/notifications');
       if (phone) {
         scrollPageToTop();
         window.requestAnimationFrame(scrollPageToTop);
         window.setTimeout(scrollPageToTop, 250);
       }
     } else if (page === 'bookmarks') {
-      navigate('/bookmarks');
+      go('/bookmarks');
     } else if (page === 'settings') {
-      navigate('/settings');
+      go('/settings');
     } else if (page === 'blocked') {
-      navigate('/blocked');
+      go('/blocked');
     } else if (subscriptionsEnabled && page === 'groups') {
-      navigate('/groups');
+      go('/groups');
     }
   };
 
@@ -798,6 +840,9 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
           parentName: replyingToPost.name,
           userName: auth.name,
           text: content.text,
+          richText: content.richText,
+          richTextAfter: content.richTextAfter,
+          plainLinks: content.plainLinks,
           media: content.media,
           poll: content.poll,
         });
@@ -809,6 +854,7 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
           const identifier = await publishReply({
             text: content.text,
             richText: content.richText,
+            richTextAfter: content.richTextAfter,
             media: content.media,
             identifierOperations,
             addNewResources: lists.addNewResources,
@@ -860,6 +906,7 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
             optimisticEditFromContent(editedPost.data, {
               text: content.text,
               richText: content.richText,
+              richTextAfter: content.richTextAfter,
               media: content.media,
               poll: content.poll,
               plainLinks: content.plainLinks,
@@ -883,7 +930,8 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
             decryptedContent,
             content.poll,
             content.richText,
-            content.plainLinks
+            content.plainLinks,
+            content.richTextAfter
           );
           setOptimisticEdits((edits) =>
             saveOptimisticEdit(
@@ -960,6 +1008,7 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
         const identifier = await publishPost({
           text: content.text,
           richText: content.richText,
+          richTextAfter: content.richTextAfter,
           media: content.media,
           identifierOperations,
           addNewResources: lists.addNewResources,
@@ -1185,6 +1234,9 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
         parentName: postName,
         userName: auth.name,
         text: content.text,
+        richText: content.richText,
+        richTextAfter: content.richTextAfter,
+        plainLinks: content.plainLinks,
         media: content.media,
         poll: content.poll,
       });
@@ -1194,6 +1246,7 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
         const identifier = await publishReply({
           text: content.text,
           richText: content.richText,
+          richTextAfter: content.richTextAfter,
           media: content.media,
           identifierOperations,
           addNewResources: lists.addNewResources,
@@ -1286,28 +1339,7 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
             ...post,
             data: encryptedSource as unknown as PostData['data'],
           },
-          decryptedContent: {
-            text: typeof shown.text === 'string' ? shown.text : '',
-            ...(typeof shown.richText === 'string'
-              ? { richText: shown.richText }
-              : {}),
-            ...(Array.isArray(shown.images) ? { images: shown.images } : {}),
-            ...(Array.isArray(shown.videos) ? { videos: shown.videos } : {}),
-            ...(Array.isArray(shown.gifs) ? { gifs: shown.gifs } : {}),
-            ...(Array.isArray(shown.attachments)
-              ? { attachments: shown.attachments }
-              : {}),
-            ...(shown.poll && typeof shown.poll === 'object'
-              ? { poll: shown.poll as PostPoll }
-              : {}),
-            ...(Array.isArray(shown.plainLinks)
-              ? {
-                  plainLinks: shown.plainLinks.filter(
-                    (link): link is string => typeof link === 'string'
-                  ),
-                }
-              : {}),
-          },
+          decryptedContent: editableContentFromShown(shown),
         });
         setIsPostModalOpen(true);
         return;
@@ -1350,15 +1382,20 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
 
   const handleDelete = useCallback(
     async (post: PostData) => {
-      // Check if post has videos
-      const hasVideos = post.data?.videos && post.data.videos.length > 0;
+      // Uploaded videos and files are deleted with the post.
+      const hasUploads = Boolean(
+        post.data?.videos?.length ||
+          post.data?.attachments?.some(
+            (attachment: { source?: string }) => attachment.source === 'upload'
+          )
+      );
 
       // Confirm before deleting
       setConfirmDialog({
         open: true,
         title: 'Delete this post?',
-        message: hasVideos
-          ? 'Are you sure you want to delete this post? This action cannot be undone.\n\nNote: Videos will not be deleted. To delete videos, please use the Q-Tube app.'
+        message: hasUploads
+          ? 'Are you sure you want to delete this post? This action cannot be undone.\n\nVideos and files uploaded with it are deleted too.'
           : 'Are you sure you want to delete this post? This action cannot be undone.',
         confirmText: 'Delete',
         onConfirm: async () => {
@@ -1539,16 +1576,24 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
     [navigate]
   );
 
+  // Read in handlers that must keep one identity for the memoized cards.
+  const pathnameRef = useRef(location.pathname);
+  pathnameRef.current = location.pathname;
+
   const handleTrendClick = (trend: string) => {
     // Navigate to hashtag search page with hashtag query
     const hashtag = trend.startsWith('#') ? trend.substring(1) : trend;
-    navigate(`/search/hashtags?q=${encodeURIComponent(hashtag)}`);
+    navigate(`/search/hashtags?q=${encodeURIComponent(hashtag)}`, {
+      replace: pathnameRef.current.startsWith('/search/'),
+    });
   };
 
   const handleHashtagClick = useCallback(
     (hashtag: string) => {
-      // Navigate to hashtag search page with hashtag query
-      navigate(`/search/hashtags?q=${encodeURIComponent(hashtag)}`);
+      // Another hashtag from Discover replaces the search, like a new query.
+      navigate(`/search/hashtags?q=${encodeURIComponent(hashtag)}`, {
+        replace: pathnameRef.current.startsWith('/search/'),
+      });
     },
     [navigate]
   );
@@ -1892,6 +1937,21 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
                 ? stripQuitterCompatRichText(
                     editingPost.decryptedContent?.richText ||
                       editingPost.post.data.richText,
+                    {
+                      name: editingPost.post.qortalMetadata.name,
+                      identifier: editingPost.id,
+                      plainLinks:
+                        editingPost.decryptedContent?.plainLinks ||
+                        editingPost.post.data.plainLinks,
+                    }
+                  )
+                : undefined
+            }
+            initialRichTextAfter={
+              editingPost
+                ? stripQuitterCompatRichText(
+                    editingPost.decryptedContent?.richTextAfter ||
+                      editingPost.post.data.richTextAfter,
                     {
                       name: editingPost.post.qortalMetadata.name,
                       identifier: editingPost.id,

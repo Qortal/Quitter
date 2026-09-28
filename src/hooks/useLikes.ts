@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useSearchRetry } from './useSearchRetry';
 import { useAtomValue } from 'jotai';
 import { EnumCollisionStrength, useGlobal, useListReturn } from 'qapp-core';
 import { applyOptimisticLike, optimisticLikesAtom } from '../state/global/likes';
@@ -8,6 +9,7 @@ import {
   searchQdnResources,
 } from '../utils/qdnResourceSearch';
 import { peekLikeSnapshot, writeLikeSnapshot } from '../utils/qdnMemoryCache';
+import { feedCountsReady } from '../utils/feedCounts';
 
 export type Liker = ReactionUser;
 
@@ -33,6 +35,7 @@ export function useLikes(
   );
   const [hasFetched, setHasFetched] = useState(false);
   const listReturn = useListReturn(likeIdentifier || null);
+  const { attempt, retryLater } = useSearchRetry(postIdentifier);
 
   useEffect(() => {
     const cached = peekLikeSnapshot(postIdentifier);
@@ -70,6 +73,8 @@ export function useLikes(
         const identifier = likeHash + postHash;
         setLikeIdentifier(identifier);
 
+        // The feed may be fetching every visible post's likes in one search.
+        await feedCountsReady();
         const res = await searchQdnResources(lists, {
           identifier,
           service: 'DOCUMENT',
@@ -84,12 +89,20 @@ export function useLikes(
         setHasFetched(true);
       } catch (error) {
         console.error('Error fetching likes:', error);
-        setHasFetched(true);
+        if (!retryLater()) setHasFetched(true);
       }
     };
 
     void fetchLikes();
-  }, [postIdentifier, identifierOperations, shouldFetch, hasFetched, lists]);
+  }, [
+    postIdentifier,
+    identifierOperations,
+    shouldFetch,
+    hasFetched,
+    lists,
+    attempt,
+    retryLater,
+  ]);
 
   const likers = useMemo(
     () =>

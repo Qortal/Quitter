@@ -40,6 +40,11 @@ import {
 } from '../utils/qortalAppMetadata';
 import { isPlainQortalLink } from '../utils/plainQortalLinks';
 import { EmbedDismissButton } from './EmbedDismissButton';
+import { RichQAppCard } from './QAppRichCards';
+import {
+  parseRichQAppLink,
+  type RichQAppLink,
+} from '../utils/qappRichLinks';
 
 const SITE_ACCENT = '#12b886';
 
@@ -431,9 +436,9 @@ function AppCard({
               value={rating.average}
             />
             <Typography sx={{ color: 'text.secondary', fontSize: 12.5, fontWeight: 650 }}>
-              {rating.average > 0 ? rating.average.toFixed(1) : '—'}
-              {' · '}
-              {formatRatingCount(rating.count)}
+              {rating.average > 0
+                ? `${rating.average.toFixed(1)} · ${formatRatingCount(rating.count)}`
+                : formatRatingCount(rating.count)}
             </Typography>
             {alreadyRated ? (
               <Tooltip title={alreadyRatedLabel(link.service)}>
@@ -486,11 +491,17 @@ export function QortalAppEmbeds({
   channelsOnly = false,
   plainLinks,
   onDismiss,
+  withQshareShares = false,
 }: {
   source: string;
   channelsOnly?: boolean;
   plainLinks?: string[];
   onDismiss?: (url: string) => void;
+  /**
+   * Show Q-Share share links as cards. Off in the composer, which attaches
+   * their files instead, and on posts whose files are already attached.
+   */
+  withQshareShares?: boolean;
 }) {
   const links = useMemo(
     () =>
@@ -501,6 +512,15 @@ export function QortalAppEmbeds({
       ),
     [channelsOnly, plainLinks, source]
   );
+  const shares = useMemo(
+    () =>
+      channelsOnly || !withQshareShares
+        ? []
+        : findQshareShareLinks(source).filter(
+            (link) => !isPlainQortalLink(link.url, plainLinks)
+          ),
+    [channelsOnly, plainLinks, source, withQshareShares]
+  );
   const channels = useMemo(
     () =>
       findQTubeChannelLinks(source).filter(
@@ -508,19 +528,57 @@ export function QortalAppEmbeds({
       ),
     [plainLinks, source]
   );
-  if (links.length === 0 && channels.length === 0) return null;
+  if (links.length === 0 && channels.length === 0 && shares.length === 0) {
+    return null;
+  }
   return (
     <>
       {channels.map((link) => (
         <ChannelCard key={link.url} link={link} onDismiss={onDismiss} />
       ))}
-      {links.map((link) => (
-        <AppCard
-          key={`${link.service}:${link.name}:${link.url}`}
+      {shares.map((link) => (
+        <RichQAppCard
+          key={link.url}
           link={link}
-          onDismiss={onDismiss}
+          onDismiss={onDismiss ? () => onDismiss(link.url) : undefined}
         />
       ))}
+      {links.map((link) => {
+        // Deep links into apps Torq knows get that app's own card.
+        const rich =
+          link.service === 'APP' ? parseRichQAppLink(link.url) : null;
+        return rich ? (
+          <RichQAppCard
+            key={`rich:${link.url}`}
+            link={rich}
+            onDismiss={onDismiss ? () => onDismiss(link.url) : undefined}
+          />
+        ) : (
+          <AppCard
+            key={`${link.service}:${link.name}:${link.url}`}
+            link={link}
+            onDismiss={onDismiss}
+          />
+        );
+      })}
     </>
   );
+}
+
+function findQshareShareLinks(
+  text: string
+): Array<Extract<RichQAppLink, { kind: 'qshare-share' }>> {
+  const found: Array<Extract<RichQAppLink, { kind: 'qshare-share' }>> = [];
+  const seen = new Set<string>();
+  const matches =
+    text.match(/qortal:\/\/APP\/Q-?Share\/share\/[^\s<>"']+/gi) || [];
+  for (const raw of matches) {
+    const link = parseRichQAppLink(raw);
+    if (link?.kind !== 'qshare-share') continue;
+    const key = `${link.name}:${link.identifier}`.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    found.push(link);
+  }
+  return found;
 }

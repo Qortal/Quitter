@@ -18,7 +18,6 @@ import { useAtomValue } from 'jotai';
 import { memberGroupsAtom } from '../state/global/profile';
 import {
   fetchGroupInfo,
-  groupAvatarUrl,
   isGroupMember,
   rememberJoinedGroup,
   type GroupInfo,
@@ -26,6 +25,7 @@ import {
 import { findGroupJoinLinks } from '../utils/qortalGroupLinks';
 import { isPlainQortalLink } from '../utils/plainQortalLinks';
 import { EmbedDismissButton } from './EmbedDismissButton';
+import { useGroupAvatarSrc } from '../hooks/useGroupAvatarSrc';
 import { embedFill } from '../styles/theme/theme';
 
 declare const qortalRequest: (params: {
@@ -116,7 +116,6 @@ function InviteCard({
     'loading'
   );
   const [group, setGroup] = useState<GroupInfo | null>(null);
-  const [avatarLoaded, setAvatarLoaded] = useState(false);
   const [isJoining, setIsJoining] = useState(false);
   const [actionState, setActionState] = useState<'idle' | 'joined' | 'pending'>(
     'idle'
@@ -164,9 +163,7 @@ function InviteCard({
     return () => observer?.disconnect();
   }, [group?.description]);
 
-  const avatarUrl = group?.ownerName
-    ? groupAvatarUrl(group.ownerName, groupId)
-    : undefined;
+  const avatarUrl = useGroupAvatarSrc(group?.ownerName, groupId);
 
   const join = useCallback(
     async (event: React.MouseEvent) => {
@@ -341,10 +338,6 @@ function InviteCard({
           >
           <Avatar
             alt={group.groupName}
-            imgProps={{
-              onError: () => setAvatarLoaded(false),
-              onLoad: () => setAvatarLoaded(true),
-            }}
             src={avatarUrl}
             sx={{
               bgcolor: 'action.hover',
@@ -356,7 +349,7 @@ function InviteCard({
               width: { xs: 56, sm: 77 },
             }}
           >
-            {!avatarLoaded ? group.groupName.slice(0, 1).toUpperCase() : null}
+            {group.groupName.slice(0, 1).toUpperCase()}
           </Avatar>
           <Box sx={{ flex: 1, minWidth: 0 }}>
             <Box

@@ -39,6 +39,63 @@ describe('patchQappFeedRefresh', () => {
     expect(patched).not.toContain(
       'lists.deleteList(listName);\n    getResourceList();'
     );
+    expect(patched).toContain('function torqPlayableVideoType(mimeType, filename)');
+    expect(patched).toContain('video/x-m4v');
+    expect(patched).toContain('video/3gpp');
+    expect(patched).toContain('ext === "webm"');
+    expect(patched).toContain('type: torqPlayableVideoType(encryption.mimeType, filename)');
+    expect(patched).toContain('type: torqPlayableVideoType(type, filename)');
+    expect(patched).not.toContain('type: encryption.mimeType || "video/mp4"');
     expect(patchQappFeedRefresh(patched)).toBe(patched);
+  });
+
+  it('pages the feed as soon as the reader needs it', () => {
+    const patched = patchQappFeedRefresh(source);
+
+    // One load-more per list at a time; callers learn how many posts came.
+    expect(patched).toContain('__torqLoadMoreInflight');
+    expect(patched.match(/const getResourceMoreListRaw = /g)).toHaveLength(2);
+    expect(
+      patched.match(/return \(responseData \|\| \[\]\)\.length;/g)
+    ).toHaveLength(2);
+    expect(
+      patched.match(/return getResourceMoreList\(displayLimit\);/g)
+    ).toHaveLength(2);
+    // The bottom sentinel re-arms when its page arrives, not on a 12s timer.
+    expect(patched).toContain('setTorqRearm((value) => value + 1)');
+    expect(patched).not.toContain('hasTriggeredRef.firedAt');
+    // The home feed's first page does not sit behind a 500ms pause.
+    expect(patched).toContain(
+      'listName !== "LIST_POSTS_FEED" && listName !== "LIST_POSTS_FEED_FOLLOWING_SUB"'
+    );
+  });
+
+  it('downloads bodies only for the posts a merged page shows', () => {
+    const patched = patchQappFeedRefresh(source);
+    const merge = patched.slice(
+      patched.indexOf('const fetchResourcesWithPriority = useCallback6('),
+      patched.indexOf('const addNewResources = useCallback6(')
+    );
+
+    expect(merge).toContain('existingIdentifiers,\n              true\n');
+    expect(merge).toContain(
+      'fetchDataFromResults(allResults, returnType);\n      return allResults;'
+    );
+    expect(
+      patched.match(/if \(!skipBodies\) fetchDataFromResults\(/g)
+    ).toHaveLength(4);
+  });
+
+  it('keeps one empty list for list hooks that have no list yet', () => {
+    const patched = patchQappFeedRefresh(source);
+    const start = patched.indexOf('function useListReturn(listName) {');
+    const hook = patched.slice(start, patched.indexOf('\n}\n', start));
+
+    expect(patched).toContain('var TORQ_NO_LIST_ITEMS = Object.freeze([]);');
+    expect(hook).toContain(
+      'state.lists[listName]?.items : TORQ_NO_LIST_ITEMS) || TORQ_NO_LIST_ITEMS'
+    );
+    expect(hook).toContain('if (!listName) return TORQ_NO_LIST_ITEMS;');
+    expect(hook).not.toMatch(/: \[\]\)/);
   });
 });

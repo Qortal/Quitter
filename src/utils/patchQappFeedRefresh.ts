@@ -188,11 +188,13 @@ globalThis.__torqReleaseRequestQueues = () => {
       const alreadyShowing = (useListStore.getState().lists[listName]?.items?.length || 0) > 0;
       if (!alreadyShowing) {
         setIsLoading(true);
-        await new Promise((res) => {
-          setTimeout(() => {
-            res(null);
-          }, 500);
-        });
+        if (listName !== "LIST_POSTS_FEED" && listName !== "LIST_POSTS_FEED_FOLLOWING_SUB") {
+          await new Promise((res) => {
+            setTimeout(() => {
+              res(null);
+            }, 500);
+          });
+        }
       }
       lastItemTimestampRef.current = null;
       const parsedParams = { ...JSON.parse(memoizedParams) };
@@ -206,8 +208,10 @@ globalThis.__torqReleaseRequestQueues = () => {
         parsedSecondarySources,
         listName,
         returnType,
-        !alreadyShowing,
-        // cancelRequests
+        // cancelRequests: every list shares one qapp-core lists object, so
+        // cancelling here aborted the home feed's post bodies whenever another
+        // list opened. The generation check below drops stale results instead.
+        false,
         "initial",
         // paginationMode
         filterDuplicateIdentifiers?.enabled || false,
@@ -355,20 +359,23 @@ globalThis.__torqReleaseRequestQueues = () => {
       }, 1e3);
     }
   }, [inView]);`,
-    `  useEffect25(() => {
-    if (!inView) {
-      hasTriggeredRef.current = false;
-      return;
-    }
-    if (hasTriggeredRef.current) return;
-    if (Date.now() - (hasTriggeredRef.firedAt || 0) < 12e3) return;
+    `  const [torqRearm, setTorqRearm] = useState20(0);
+  useEffect25(() => {
+    if (!inView || hasTriggeredRef.current) return;
     hasTriggeredRef.current = true;
-    hasTriggeredRef.firedAt = Date.now();
     setIsLoading(true);
-    onLoadMore().finally(() => {
+    let added = 0;
+    Promise.resolve(onLoadMore()).then((count) => {
+      added = typeof count === "number" ? count : 0;
+    }).catch(() => {
+    }).finally(() => {
       setIsLoading(false);
+      setTimeout(() => {
+        hasTriggeredRef.current = false;
+        setTorqRearm((value) => value + 1);
+      }, added > 0 ? 300 : 3e3);
     });
-  }, [inView]);`,
+  }, [inView, torqRearm]);`,
     1,
     'load more rearm'
   );
@@ -381,8 +388,49 @@ globalThis.__torqReleaseRequestQueues = () => {
   );
   next = replaceExactly(
     next,
+    '  const getResourceMoreList = useCallback26(',
+    '  const getResourceMoreListRaw = useCallback26(',
+    1,
+    'feed load more body'
+  );
+  next = replaceExactly(
+    next,
+    '  const getResourceMoreList = useCallback27(',
+    '  const getResourceMoreListRaw = useCallback27(',
+    1,
+    'preloaded load more body'
+  );
+  next = replaceExactly(
+    next,
+    '        addItems(listName, responseData || []);',
+    `        addItems(listName, responseData || []);
+        return (responseData || []).length;`,
+    2,
+    'load more count'
+  );
+  next = replaceExactly(
+    next,
+    '      getResourceMoreList(displayLimit);',
+    '      return getResourceMoreList(displayLimit);',
+    2,
+    'load more promise'
+  );
+  next = replaceExactly(
+    next,
     `  const disabledVirutalizationStyles = useMemo22(() => {`,
-    `  useEffect26(() => {
+    `  const getResourceMoreList = useCallback26(
+    (displayLimit) => {
+      const inflight = globalThis.__torqLoadMoreInflight || (globalThis.__torqLoadMoreInflight = {});
+      if (inflight[listName]) return inflight[listName];
+      const run = Promise.resolve(getResourceMoreListRaw(displayLimit)).finally(() => {
+        if (inflight[listName] === run) delete inflight[listName];
+      });
+      inflight[listName] = run;
+      return run;
+    },
+    [getResourceMoreListRaw, listName]
+  );
+  useEffect26(() => {
     if (ref?.current) ref.current.loadMoreRequest = () => getResourceMoreList();
   }, [getResourceMoreList]);
   const disabledVirutalizationStyles = useMemo22(() => {`,
@@ -392,7 +440,19 @@ globalThis.__torqReleaseRequestQueues = () => {
   next = replaceExactly(
     next,
     `  const disabledVirutalizationStyles = useMemo23(() => {`,
-    `  useEffect27(() => {
+    `  const getResourceMoreList = useCallback27(
+    (displayLimit) => {
+      const inflight = globalThis.__torqLoadMoreInflight || (globalThis.__torqLoadMoreInflight = {});
+      if (inflight[listName]) return inflight[listName];
+      const run = Promise.resolve(getResourceMoreListRaw(displayLimit)).finally(() => {
+        if (inflight[listName] === run) delete inflight[listName];
+      });
+      inflight[listName] = run;
+      return run;
+    },
+    [getResourceMoreListRaw, listName]
+  );
+  useEffect27(() => {
     if (ref?.current) ref.current.loadMoreRequest = () => getResourceMoreList();
   }, [getResourceMoreList]);
   const disabledVirutalizationStyles = useMemo23(() => {`,
@@ -502,6 +562,173 @@ globalThis.__torqReleaseRequestQueues = () => {
     ].join('\n'),
     1,
     'keep new posts on the feed list'
+  );
+
+  next = replaceExactly(
+    next,
+    `async function getVideoMimeTypeFromUrl(qortalVideoResource) {`,
+    `function torqPlayableVideoType(mimeType, filename) {
+  const mime = String(mimeType || "").split(";")[0].trim().toLowerCase();
+  const name = String(filename || "").toLowerCase();
+  const ext = name.includes(".") ? name.slice(name.lastIndexOf(".") + 1) : "";
+  if (mime === "video/webm") return "video/webm";
+  if (mime === "video/mp4" || mime === "video/quicktime" || mime === "video/x-quicktime" || mime === "video/x-m4v" || mime === "video/m4v" || mime === "video/3gpp") {
+    return "video/mp4";
+  }
+  if (ext === "webm") return "video/webm";
+  if (ext === "mp4" || ext === "m4v" || ext === "mov" || ext === "qt" || ext === "3gp") return "video/mp4";
+  if (mime.indexOf("video/") === 0) return mime;
+  return "video/mp4";
+}
+async function getVideoMimeTypeFromUrl(qortalVideoResource) {`,
+    1,
+    'quicktime playback helper'
+  );
+  next = replaceExactly(
+    next,
+    `type: encryption.mimeType || "video/mp4"`,
+    `type: torqPlayableVideoType(encryption.mimeType, filename)`,
+    2,
+    'encrypted quicktime playback type'
+  );
+  next = replaceExactly(
+    next,
+    `type: type || "video/mp4"`,
+    `type: torqPlayableVideoType(type, filename)`,
+    1,
+    'public quicktime playback type'
+  );
+
+  next = replaceExactly(
+    next,
+    'async (params, listName, returnType = "JSON", cancelRequests, filterOutDuplicateIdentifiers, existingIdentifiers) => {',
+    'async (params, listName, returnType = "JSON", cancelRequests, filterOutDuplicateIdentifiers, existingIdentifiers, skipBodies) => {',
+    1,
+    'search without bodies'
+  );
+  next = replaceExactly(
+    next,
+    'async (params, listOfResources, listName, returnType = "JSON", cancelRequests) => {',
+    'async (params, listOfResources, listName, returnType = "JSON", cancelRequests, skipBodies) => {',
+    1,
+    'preloaded search without bodies'
+  );
+  next = replaceExactly(
+    next,
+    'fetchDataFromResults(searchCache, returnType);',
+    'if (!skipBodies) fetchDataFromResults(searchCache, returnType);',
+    2,
+    'cached search bodies'
+  );
+  next = replaceExactly(
+    next,
+    'fetchDataFromResults(filteredResults, returnType);',
+    'if (!skipBodies) fetchDataFromResults(filteredResults, returnType);',
+    2,
+    'search bodies'
+  );
+  next = replaceExactly(
+    next,
+    `              filterDuplicateIdentifiers,
+              existingIdentifiers
+            );`,
+    `              filterDuplicateIdentifiers,
+              existingIdentifiers,
+              true
+            );`,
+    1,
+    'merged page sources'
+  );
+  next = replaceExactly(
+    next,
+    '      return allResults;',
+    `      fetchDataFromResults(allResults, returnType);
+      return allResults;`,
+    1,
+    'merged page bodies'
+  );
+
+  // Every usePublish() caller subscribed to the whole publish store, and each
+  // list to the whole cache store, so every post body that arrived re-rendered
+  // every mounted post card. Subscribe to the one entry each of them reads.
+  next = replaceExactly(
+    next,
+    '  const publish = usePublishStore().getPublish(metadata || null, true);',
+    '  const publish = usePublishStore((state) => state.getPublish(metadata || null, true));',
+    1,
+    'publish store selector'
+  );
+  next = replaceExactly(
+    next,
+    '  const temporaryResources = useCacheStore().getTemporaryResources(listName);',
+    `  const temporaryResources = useCacheStore(
+    (s) => s.getTemporaryResources(listName),
+    (a, b) => a === b || Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((item, index) => item === b[index])
+  );`,
+    2,
+    'temporary resources selector'
+  );
+  next = replaceExactly(
+    next,
+    '  const isListExpired = useCacheStore().isListExpired(listName);',
+    '  const isListExpired = useCacheStore((s) => s.isListExpired(listName));',
+    2,
+    'list expiry selector'
+  );
+
+  next = replaceExactly(
+    next,
+    `      const responseData = await lists.fetchPreloadedResources(
+        parsedParams,
+        listOfResources,
+        listName,
+        returnType,
+        true
+      );`,
+    `      const responseData = await lists.fetchPreloadedResources(
+        parsedParams,
+        listOfResources,
+        listName,
+        returnType,
+        false
+      );`,
+    1,
+    'preloaded list keeps other bodies'
+  );
+
+  // The new-post check searched the list's own identifier. Following's list
+  // identifier is a placeholder, so that check could never find a post.
+  next = replaceExactly(
+    next,
+    '        parsedParams.identifier = generatedIdentifier;',
+    '        parsedParams.identifier = parsedParams.identifier || generatedIdentifier;',
+    1,
+    'new post check identifier'
+  );
+
+  // useListReturn(null) selected a new [] on every list-store update, so each
+  // like, follow and follower-count hook waiting for its identifier re-rendered
+  // its whole post card whenever any list anywhere changed.
+  next = replaceExactly(
+    next,
+    `function useListReturn(listName) {
+  const list = useListStore((state) => listName ? state.lists[listName]?.items : []) || [];`,
+    `var TORQ_NO_LIST_ITEMS = Object.freeze([]);
+function useListReturn(listName) {
+  const list = useListStore((state) => listName ? state.lists[listName]?.items : TORQ_NO_LIST_ITEMS) || TORQ_NO_LIST_ITEMS;`,
+    1,
+    'stable empty list selection'
+  );
+  next = replaceExactly(
+    next,
+    `  const temporaryResources = listName ? getTemporaryResources(listName) : [];
+  return useMemo14(() => {
+    if (!listName) return [];`,
+    `  const temporaryResources = listName ? getTemporaryResources(listName) : TORQ_NO_LIST_ITEMS;
+  return useMemo14(() => {
+    if (!listName) return TORQ_NO_LIST_ITEMS;`,
+    1,
+    'stable empty list result'
   );
 
   return `${MARKER}\n${next}`;

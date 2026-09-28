@@ -17,7 +17,10 @@ import { useFollowedNamesDB } from './useFollowingListDB';
 import { ENTITY_POST, ENTITY_REPLY, ENTITY_ROOT } from '../constants/qdn';
 import { loadLikeNotifications } from '../utils/likeNotifications';
 import { prefetchNotificationPosts } from '../utils/notificationPosts';
-import { withPreservedReadState } from '../utils/notifications';
+import {
+  sameNotifications,
+  withPreservedReadState,
+} from '../utils/notifications';
 import {
   followedPostNotificationSearch,
   mentionNotificationSearch,
@@ -39,12 +42,30 @@ type NotificationResource = {
   created?: number;
 };
 
-// Declare qortalRequest as a global function
+const NOTIFICATION_POLL_MS = 80_000;
+/** Home and the logo force a full refresh; taps closer together than this reuse the cache. */
+const FORCED_REFRESH_GAP_MS = 30_000;
+/** Only the newest notifications get their posts warmed up ahead of a click. */
+const NOTIFICATION_PREFETCH_LIMIT = 20;
+
+function whenIdle(task: () => void) {
+  const idle = (
+    globalThis as {
+      requestIdleCallback?: (
+        callback: () => void,
+        options?: { timeout: number }
+      ) => number;
+    }
+  ).requestIdleCallback;
+  if (typeof idle === 'function') idle(task, { timeout: 5000 });
+  else setTimeout(task, 1500);
+}
 
 /**
  * Hook to fetch and track notifications for the authenticated user
  * Automatically fetches when the user's name becomes available
- * Polls every 80 seconds for new notifications
+ * Polls every 80 seconds while the app is on screen, and only publishes
+ * a new list when something changed
  * Stores data in Jotai atoms for app-wide access
  * Clears notifications when user name changes
  */
@@ -66,16 +87,28 @@ export function useNotifications(): {
   const previousNameRef = useRef<string | undefined>(auth?.name);
   const notificationsRef = useRef(notifications);
   notificationsRef.current = notifications;
+  const inFlightRef = useRef(false);
+  const lastForcedRef = useRef(0);
+  const lastLoadedRef = useRef(0);
 
   const fetchNotifications = useCallback(async (fresh = false) => {
+    let force = fresh;
+    if (force) {
+      const now = Date.now();
+      if (now - lastForcedRef.current < FORCED_REFRESH_GAP_MS) force = false;
+      else lastForcedRef.current = now;
+    }
+    // A tick while a refresh is still running would only repeat it.
+    if (inFlightRef.current && !force) return;
     const search = (params: Parameters<typeof searchQdnResources>[1]) =>
-      searchQdnResources(lists, params, { fresh });
+      searchQdnResources(lists, params, { fresh: force });
     try {
       if (!auth?.name || !identifierOperations) {
-        setNotifications([]);
+        if (notificationsRef.current.length > 0) setNotifications([]);
         setNotificationsUserName(null);
         return;
       }
+      inFlightRef.current = true;
 
       if (notificationsRef.current.length === 0) setIsLoading(true);
       setError(null);
@@ -324,15 +357,23 @@ export function useNotifications(): {
       // Sort by timestamp (newest first)
       finalNotifications.sort((a, b) => b.timestamp - a.timestamp);
 
-      setNotifications(finalNotifications);
+      // An unchanged list must not re-render the app shell and every post.
+      if (!sameNotifications(notificationsRef.current, finalNotifications)) {
+        setNotifications(finalNotifications);
+        const warm = finalNotifications.slice(0, NOTIFICATION_PREFETCH_LIMIT);
+        whenIdle(() => {
+          void prefetchNotificationPosts(warm, fetchPublish);
+        });
+      }
       setNotificationsUserName(auth.name);
-      void prefetchNotificationPosts(finalNotifications, fetchPublish);
+      lastLoadedRef.current = Date.now();
     } catch (err) {
       console.error('Error fetching notifications:', err);
       setError(
         err instanceof Error ? err.message : 'Failed to fetch notifications'
       );
     } finally {
+      inFlightRef.current = false;
       setIsLoading(false);
     }
   }, [
@@ -381,13 +422,22 @@ export function useNotifications(): {
       // Initial fetch
       fetchNotifications();
 
-      // Set up polling every 80 seconds
+      // Poll while the app is on screen. Coming back after a while
+      // refreshes at once instead of waiting for the next tick.
       intervalRef.current = setInterval(() => {
         if (typeof document !== 'undefined' && document.hidden) return;
         fetchNotifications();
-      }, 80000);
+      }, NOTIFICATION_POLL_MS);
+      const onVisibility = () => {
+        if (document.hidden) return;
+        if (Date.now() - lastLoadedRef.current >= NOTIFICATION_POLL_MS) {
+          void fetchNotifications();
+        }
+      };
+      document.addEventListener('visibilitychange', onVisibility);
 
       return () => {
+        document.removeEventListener('visibilitychange', onVisibility);
         if (intervalRef.current) {
           clearInterval(intervalRef.current);
           intervalRef.current = null;

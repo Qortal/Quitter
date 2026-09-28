@@ -47,6 +47,23 @@ describe('useBookmarksList', () => {
     vi.mocked(publishBookmarksToQdn).mockResolvedValue('BOOKMARK_HASH');
   });
 
+  it('keeps the same empty store while logged-out cards mount', async () => {
+    vi.mocked(useGlobal).mockReturnValue(
+      makeGlobalMock({ authName: '' }) as unknown as ReturnType<
+        typeof useGlobal
+      >
+    );
+    const store = createTestStore();
+    const empty = store.get(bookmarksStoreAtom);
+
+    renderHook(() => useBookmarksList(), { wrapper: jotaiWrapper(store) });
+    renderHook(() => useBookmarksList(), { wrapper: jotaiWrapper(store) });
+
+    await waitFor(() => expect(store.get(bookmarksLoadedForAtom)).toBeNull());
+    // A new object here re-rendered every mounted post card.
+    expect(store.get(bookmarksStoreAtom)).toBe(empty);
+  });
+
   it('uses the newer QDN bookmark store when loading an account', async () => {
     const local = {
       ...addBookmark(emptyBookmarkStore(), 'bob', 'OLD', 1),

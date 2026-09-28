@@ -4,6 +4,7 @@ import {
   applyEditToReplyPreviews,
   applyOptimisticEdit,
   clearOptimisticEdit,
+  editableContentFromShown,
   optimisticEditFromContent,
   saveOptimisticEdit,
 } from '../../utils/optimisticEdit';
@@ -33,6 +34,58 @@ describe('optimistic edits', () => {
     expect(shown.images).toEqual([{ src: 'blob:new-photo' }]);
     expect(shown.poll).toBeUndefined();
     expect(shown.richText).toBe('<p>Updated reply</p>');
+  });
+
+  it('carries formatting under a card embed and drops it when removed', () => {
+    const withAfter = optimisticEditFromContent(existing, {
+      text: 'Lead',
+      media: [],
+      richTextAfter: 'Under the <i>card</i>',
+    }) as typeof existing & { richTextAfter?: string };
+    expect(withAfter.richTextAfter).toBe('Under the <i>card</i>');
+
+    const cleared = optimisticEditFromContent(withAfter, {
+      text: 'Lead',
+      media: [],
+    }) as typeof existing & { richTextAfter?: string };
+    expect('richTextAfter' in cleared).toBe(false);
+  });
+
+  it('reopens every field an optimistic edit shows', () => {
+    // Reopening a group post reads the card's body back into the composer.
+    // A field the edit writes but reopening skips is deleted on the next
+    // save, which is how the formatting under a card got lost.
+    const gif = {
+      identifier: 'gif-dance',
+      libraryGif: true,
+      mimeType: 'image/gif',
+      name: 'GIFs',
+      service: 'IMAGE',
+      timestamp: 1,
+    };
+    const shown = optimisticEditFromContent(
+      {},
+      {
+        text: 'Lead',
+        richText: '<b>Lead</b>',
+        richTextAfter: 'Under the <i>card</i>',
+        poll: { options: [{ id: 'a', text: 'Yes' }, { id: 'b', text: 'No' }] },
+        plainLinks: ['qortal://APP/Q-Tube/video/Alice/vid'],
+        media: [
+          { type: 'image', preview: 'blob:photo' },
+          { type: 'video', existingVideo: { identifier: 'vid' } },
+          { type: 'gif', libraryGif: gif },
+          { existingAttachment: { identifier: 'file-1' } },
+        ],
+      }
+    ) as Record<string, unknown>;
+
+    const reopened = editableContentFromShown(shown);
+
+    const written = Object.keys(shown).filter((key) => key !== 'timestamp');
+    expect(written.sort()).toEqual(Object.keys(reopened).sort());
+    expect(reopened.richTextAfter).toBe('Under the <i>card</i>');
+    expect(reopened.richText).toBe('<b>Lead</b>');
   });
 
   it('replaces a card that already has text, including a shorter edit', () => {

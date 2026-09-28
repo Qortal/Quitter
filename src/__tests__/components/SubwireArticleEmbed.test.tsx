@@ -1,11 +1,36 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import {
+  describe,
+  it,
+  expect,
+  vi,
+  beforeAll,
+  beforeEach,
+  afterEach,
+} from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ThemeProvider, createTheme } from '@mui/material/styles';
 
-const { hashString, fetchLikes } = vi.hoisted(() => ({
+const { hashString, fetchLikes, hoverCapable } = vi.hoisted(() => ({
   hashString: vi.fn(async (value: string) => `h-${value}`),
-  fetchLikes: vi.fn(async () => []),
+  fetchLikes: vi.fn(
+    async () => [] as Array<{ name?: string; created?: number }>
+  ),
+  hoverCapable: { current: false },
 }));
+
+vi.mock('@mui/material', async () => {
+  const actual =
+    await vi.importActual<typeof import('@mui/material')>('@mui/material');
+  return {
+    ...actual,
+    useMediaQuery: (query: unknown, options?: unknown) => {
+      if (query === '(hover: hover) and (pointer: fine)') {
+        return hoverCapable.current;
+      }
+      return actual.useMediaQuery(query as never, options as never);
+    },
+  };
+});
 
 vi.mock('qapp-core', () => ({
   useGlobal: () => ({
@@ -30,20 +55,36 @@ const publicationLink =
 
 const qortalRequestMock = vi.fn();
 
-function renderEmbeds(source: string) {
+function renderEmbeds(
+  source: string,
+  onUserClick?: (userName: string) => void
+) {
   return render(
     <ThemeProvider theme={createTheme()}>
-      <SubwireArticleEmbeds source={source} />
+      <SubwireArticleEmbeds source={source} onUserClick={onUserClick} />
     </ThemeProvider>
   );
 }
 
 describe('SubwireArticleEmbeds', () => {
+  // The reader lazy-loads both players. Under the full suite, transforming
+  // those chunks on first use can outlast findBy's timeout, so this test
+  // failed only when run with everything else. Load them up front.
+  beforeAll(async () => {
+    await Promise.all([
+      import('../../components/InlinePostVideo'),
+      import('../../components/ThemedAudioPlayer'),
+    ]);
+  });
+
   afterEach(() => {
     vi.unstubAllGlobals();
   });
 
   beforeEach(() => {
+    hoverCapable.current = false;
+    fetchLikes.mockReset();
+    fetchLikes.mockResolvedValue([]);
     resetSubwirePreviewCache();
     qortalRequestMock.mockReset();
     qortalRequestMock.mockResolvedValue({
@@ -90,6 +131,47 @@ describe('SubwireArticleEmbeds', () => {
         data64: btoa('this article has been liked'),
       });
     });
+  });
+
+  it('shows who liked an article when the like count is clicked', async () => {
+    fetchLikes.mockResolvedValue([
+      { name: 'bob', created: 2 },
+      { name: 'cara', created: 1 },
+    ]);
+    const onUserClick = vi.fn();
+    renderEmbeds(`Read ${publicationLink}`, onUserClick);
+
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Read article' })
+    );
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Liked by 2 people' })
+    );
+
+    expect(await screen.findByText('@bob')).toBeInTheDocument();
+    expect(screen.getByText('@cara')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /@bob/i }));
+    expect(onUserClick).toHaveBeenCalledWith('bob');
+    await waitFor(() => {
+      expect(
+        screen.queryByText('Hello from the article.')
+      ).not.toBeInTheDocument();
+    });
+  });
+
+  it('shows who liked an article when the likes are hovered', async () => {
+    hoverCapable.current = true;
+    fetchLikes.mockResolvedValue([{ name: 'bob', created: 2 }]);
+    renderEmbeds(`Read ${publicationLink}`);
+
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Read article' })
+    );
+    await screen.findByRole('button', { name: 'Liked by 1 person' });
+    fireEvent.mouseEnter(screen.getByTestId('like-accounts-hover'));
+
+    expect(await screen.findByText('@bob')).toBeInTheDocument();
+    expect(screen.getByTestId('like-accounts-panel')).toBeInTheDocument();
   });
 
   it('opens the article in Subwire from the card', async () => {
@@ -173,10 +255,17 @@ describe('SubwireArticleEmbeds', () => {
       expect(screen.getByText('Show notes')).toBeInTheDocument();
     });
     fireEvent.click(screen.getByRole('button', { name: 'Read article' }));
+    // The reader loads both players lazily; a busy test run needs longer.
     expect(
-      await screen.findByRole('button', { name: 'Play Episode' })
+      await screen.findByRole(
+        'button',
+        { name: 'Play Episode' },
+        { timeout: 5000 }
+      )
     ).toBeInTheDocument();
-    expect(await screen.findByTestId('audio-title')).toHaveTextContent('Talk');
+    expect(
+      await screen.findByTestId('audio-title', {}, { timeout: 5000 })
+    ).toHaveTextContent('Talk');
     expect(qortalRequestMock).not.toHaveBeenCalledWith(
       expect.objectContaining({ action: 'OPEN_NEW_TAB' })
     );

@@ -30,6 +30,7 @@ import {
 } from '../utils/textSelection';
 import { AttachmentCover } from './AttachmentCover';
 import { ImageViewer } from './ImageViewer';
+import { ParkButton, useParkAttachment } from './ParkButton';
 
 export const AUDIO_PLAYBACK_RATES = [0.5, 0.75, 1, 1.25, 1.5, 2];
 
@@ -276,13 +277,19 @@ export function ThemedAudioPlayer({
   coverUrl,
   tracks,
   onSave,
+  parkable = true,
 }: {
   attachment?: PostAttachment;
   compact?: boolean;
   coverUrl?: string;
   tracks?: PostAttachment[];
   onSave?: (attachment: PostAttachment) => void;
+  /** Offer the side panel while fetching. Off inside the side panel itself. */
+  parkable?: boolean;
 }) {
+  const park = useParkAttachment();
+  // Bumped when a fetch is handed to the side panel, so it never plays here.
+  const fetchRun = useRef(0);
   const list = tracks?.length ? tracks : attachment ? [attachment] : [];
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [index, setIndex] = useState(0);
@@ -383,6 +390,7 @@ export function ThemedAudioPlayer({
       return;
     }
     setFetching(true);
+    const run = ++fetchRun.current;
     void waitForQdnResource(
       currentTrack.name,
       currentTrack.service,
@@ -392,12 +400,21 @@ export function ThemedAudioPlayer({
       }
     ).then((ok) => {
       setReady(ok);
+      if (run !== fetchRun.current) return;
       if (ok) {
         play();
         return;
       }
       setFetching(false);
     });
+  };
+
+  const parkTrack = () => {
+    if (!currentTrack) return;
+    fetchRun.current += 1;
+    setFetching(false);
+    setPlaying(false);
+    park(currentTrack);
   };
 
   if (!currentTrack) return null;
@@ -717,10 +734,13 @@ export function ThemedAudioPlayer({
           </Typography>
         </Box>
         {showFetchProgress ? (
-          <Typography variant="caption" color="text.secondary">
-            {`Fetching from QDN… ${Math.round(fetchPercent)}%`}
-            {fetchStatus ? ` · ${fetchStatus.toLowerCase()}` : ''}
-          </Typography>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+            <Typography variant="caption" color="text.secondary" sx={{ flex: 1 }}>
+              {`Fetching from QDN… ${Math.round(fetchPercent)}%`}
+              {fetchStatus ? ` · ${fetchStatus.toLowerCase()}` : ''}
+            </Typography>
+            {parkable ? <ParkButton onClick={parkTrack} /> : null}
+          </Box>
         ) : null}
       </Player>
       {list.length > 1 ? (

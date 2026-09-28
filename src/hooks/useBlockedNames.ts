@@ -1,3 +1,4 @@
+import { useCallback } from 'react';
 import { useAtom } from 'jotai';
 import {
   blockedNamesAtom,
@@ -26,7 +27,7 @@ export function useBlockedNames(): {
   const [error, setError] = useAtom(blockedNamesErrorAtom);
   const [hasFetched, setHasFetched] = useAtom(hasFetchedBlockedNamesAtom);
 
-  const fetchBlockedNames = async () => {
+  const fetchBlockedNames = useCallback(async () => {
     try {
       setIsLoading(true);
       setError(null);
@@ -58,7 +59,7 @@ export function useBlockedNames(): {
     } finally {
       setIsLoading(false);
     }
-  };
+  }, [setBlockedNames, setError, setHasFetched, setIsLoading]);
 
   return {
     blockedNames,

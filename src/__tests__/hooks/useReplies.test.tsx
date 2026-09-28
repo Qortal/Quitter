@@ -13,6 +13,7 @@ import { optimisticRepliesAtom } from '../../state/global/optimisticReplies';
 import { removedResourcesAtom } from '../../state/global/removedContent';
 import { makeGlobalMock } from '../../test/qappCoreMock';
 import { resetQdnResourceCaches } from '../../utils/qdnResourceSearch';
+import { SEARCH_RETRY_DELAYS_MS } from '../../hooks/useSearchRetry';
 import {
   peekReplyCount,
   publishReplyCount,
@@ -33,6 +34,42 @@ describe('useReplies', () => {
     vi.clearAllMocks();
     resetQdnResourceCaches();
     resetReplyCounts();
+  });
+
+  it('asks again when the reply search fails instead of showing 0', async () => {
+    vi.useFakeTimers();
+    try {
+      const mock = makeGlobalMock();
+      let failures = 1;
+      mock.lists.fetchResourcesResultsOnly = vi.fn(async () => {
+        if (failures > 0) {
+          failures -= 1;
+          throw new Error('torq request released');
+        }
+        return [{ name: 'alice', identifier: 'reply-a', created: 10 }];
+      });
+      vi.mocked(useGlobal).mockReturnValue(
+        mock as unknown as ReturnType<typeof useGlobal>
+      );
+
+      const { result } = renderUseReplies('post-1');
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(100);
+      });
+      expect(mock.lists.fetchResourcesResultsOnly).toHaveBeenCalledTimes(1);
+      expect(result.current.count).toBe(0);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(SEARCH_RETRY_DELAYS_MS[0]);
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(100);
+      });
+      expect(result.current.count).toBe(1);
+      expect(result.current.isLoading).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('keeps the reply count and unique commenter list', async () => {
@@ -201,6 +238,43 @@ describe('useReplies', () => {
     const nested = renderUseReplies('reply-a');
     await waitFor(() => expect(nested.result.current.count).toBe(2));
     expect(nested.result.current.directCount).toBe(1);
+  });
+
+  it('does not treat a reply to a reply as a second reply on the post', async () => {
+    const direct = 'APP-REPLY-postHash-uid-v1';
+    const nested = 'APP-REPLY-replyHash-uid-v1';
+    const mock = makeGlobalMock();
+    mock.identifierOperations.buildSearchPrefix = vi.fn(
+      async (_entity: string, parentId: string) => {
+        if (parentId === 'POST_1') return 'APP-REPLY-postHash-';
+        if (parentId === direct) return 'APP-REPLY-replyHash-';
+        return `PREFIX:${parentId}`;
+      }
+    );
+    mock.lists.fetchResourcesResultsOnly = vi.fn(
+      async (params: { identifier?: string }) => {
+        if (params.identifier === 'APP-REPLY-postHash-') {
+          return [
+            { name: 'alice', identifier: direct, created: 10 },
+            { name: 'carol', identifier: nested, created: 20 },
+          ];
+        }
+        if (params.identifier === 'APP-REPLY-replyHash-') {
+          return [{ name: 'carol', identifier: nested, created: 20 }];
+        }
+        return [];
+      }
+    );
+    vi.mocked(useGlobal).mockReturnValue(mock as any);
+
+    const { result } = renderUseReplies('POST_1');
+
+    await waitFor(() => expect(result.current.count).toBe(2));
+    expect(result.current.directCount).toBe(1);
+    expect(result.current.users.map((user) => user.userName)).toEqual([
+      'carol',
+      'alice',
+    ]);
   });
 
   it('counts a new reply published under a nested reply', async () => {

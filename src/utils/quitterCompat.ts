@@ -17,6 +17,7 @@ import {
   isAttachmentEmbedMarker,
   isAttachmentEmbedUrl,
   isQdnAttachmentLink,
+  isQshareShareLink,
 } from './qdnAttachments';
 import {
   resolvePublishedRichText,
@@ -181,6 +182,7 @@ const EDITOR_HIDDEN_LINK_OPTIONS: HiddenCompatLinkOptions = {
   hasEmbeddedVideo: true,
   hasEmbeddedGif: true,
   hasEmbeddedAttachment: true,
+  keepCardEmbeds: true,
 };
 
 export function stripQuitterCompatLinks(
@@ -285,6 +287,12 @@ export type HiddenCompatLinkOptions = {
   hasEmbeddedGif?: boolean;
   hasEmbeddedAttachment?: boolean;
   plainLinks?: string[];
+  /**
+   * Keep Q-App, website, group, and article links. The editor turns them
+   * back into cards; they live only in the text, so hiding them there
+   * dropped them from the post on save.
+   */
+  keepCardEmbeds?: boolean;
 };
 
 const POST_URL_RE = /https?:\/\/[^\s<>"']+|qortal:\/\/[^\s<>"']+/gi;
@@ -294,10 +302,17 @@ export function shouldHideQuitterCompatLink(
   options: HiddenCompatLinkOptions = {}
 ): boolean {
   if (isPlainQortalLink(url, options.plainLinks)) return false;
+  if (options.keepCardEmbeds && isCardEmbedUrl(url, options)) return false;
+  // Shown as a Q-Share card, or as the post's attached files.
+  if (isQshareShareLink(url)) return true;
   if (
     isGroupJoinLink(url) ||
     isSubwireArticleLink(url) ||
     isQTubeChannelLink(url) ||
+    // Subscreen links always render as their own card here. They used to reach
+    // this branch through isQortalAppOrWebsiteLink, which now skips them
+    // because isKnownRichEmbedLink claims them first.
+    parseSubscreenLink(url) !== null ||
     isQortalAppOrWebsiteLink(url)
   ) {
     return true;

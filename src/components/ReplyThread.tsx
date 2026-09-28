@@ -1,10 +1,4 @@
-import {
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAtomValue } from 'jotai';
 import {
   Box,
@@ -34,12 +28,13 @@ import {
 } from '../hooks/replyCountStore';
 import { usePhoneLayout } from '../hooks/usePhoneLayout';
 import { useIntersectionObserver } from '../hooks/useIntersectionObserver';
+import { useReplyPreviewVersion } from '../hooks/useReplyPreviewVersion';
 import type { UseConversationThreadResult } from '../hooks/useConversationThread';
 import { optimisticRepliesAtom } from '../state/global/optimisticReplies';
 import { settledRemovedIdentifierSet } from '../state/global/removedContent';
 import { useRemovedSnapshot } from '../hooks/useRemovedSnapshot';
 import { expandNestedRepliesAtom } from '../state/global/settings';
-import { focusReplyOnPage } from '../utils/pageScroll';
+import { focusReplyOnPage, glideRevealIntoView } from '../utils/pageScroll';
 import {
   isTopLevelConversationReply,
   mergeReplyMetas,
@@ -49,15 +44,16 @@ import {
   readReplyPreviews,
   countDescendantReplies,
   recognizedReplyCount,
+  repliesStillArriving,
   retiredOptimisticIds,
   seededReplyPost,
-  replyPreviewVersionSnapshot,
-  subscribeReplyPreviews,
   threadFamilyColor,
   threadFamilyPalette,
 } from '../hooks/replyThread';
 
 const THREAD_REVEAL_MS = 420;
+/** Past this many cards, off-screen replies skip paint again (see index.css). */
+const LONG_THREAD_CARDS = 80;
 
 const threadReveal = keyframes`
   from {
@@ -113,22 +109,6 @@ function countReadyReplyCards(
     consider(post.qortalMetadata.identifier, post.data);
   }
   return seen.size;
-}
-
-function repliesStillArriving(
-  branches: UseConversationThreadResult['branches']
-): boolean {
-  return Object.values(branches).some((branch) => {
-    if (!branch) return false;
-    if (branch.loading || branch.loadingMore) return true;
-    if (branch.expanded && !branch.bodiesLoaded) return true;
-    if (!branch.expanded || !branch.bodiesLoaded) return false;
-    return branch.metas.some((meta) => {
-      const id = meta.identifier;
-      if (!id) return false;
-      return !branch.posts[id];
-    });
-  });
 }
 
 const ThreadBranch = styled('div')({
@@ -381,7 +361,7 @@ interface ReplyNodeProps extends Omit<ReplyThreadProps, 'rootId'> {
   familyColor: string;
   composingId: string | null;
   setComposingId: (id: string | null) => void;
-  renderedIds: Set<string>;
+  renderedIds: RenderedReplies;
 }
 
 function replyCountLabel(count: number) {
@@ -402,12 +382,32 @@ function visibleMetaCount(
   ).length;
 }
 
-function takeUnseenPosts(posts: PostData[], renderedIds: Set<string>) {
+/**
+ * Which parent shows each reply, so a reply listed under two parents renders
+ * once. A parent that re-renders on its own keeps its children: the set of
+ * ids alone made them look already shown and they vanished while scrolling.
+ */
+type RenderedReplies = Map<string, string>;
+
+function claimReply(
+  renderedIds: RenderedReplies,
+  identifier: string,
+  parentId: string
+): boolean {
+  const owner = renderedIds.get(identifier);
+  if (owner !== undefined && owner !== parentId) return false;
+  renderedIds.set(identifier, parentId);
+  return true;
+}
+
+function takeUnseenPosts(
+  posts: PostData[],
+  renderedIds: RenderedReplies,
+  parentId: string
+) {
   return posts.filter((post) => {
     const identifier = post.qortalMetadata.identifier;
-    if (!identifier || renderedIds.has(identifier)) return false;
-    renderedIds.add(identifier);
-    return true;
+    return Boolean(identifier) && claimReply(renderedIds, identifier, parentId);
   });
 }
 
@@ -415,10 +415,10 @@ function withCachedPreviews(
   posts: PostData[],
   parentId: string,
   retired: Set<string>,
-  renderedIds: Set<string>,
+  renderedIds: RenderedReplies,
   removedIds?: Set<string>
 ) {
-  const visible = takeUnseenPosts(posts, renderedIds);
+  const visible = takeUnseenPosts(posts, renderedIds, parentId);
   for (const preview of readReplyPreviews(parentId) || []) {
     if (
       !preview.identifier ||
@@ -442,8 +442,7 @@ function withCachedPreviews(
       }
       continue;
     }
-    if (renderedIds.has(preview.identifier)) continue;
-    renderedIds.add(preview.identifier);
+    if (!claimReply(renderedIds, preview.identifier, parentId)) continue;
     visible.push(seeded);
   }
   return visible;
@@ -659,13 +658,22 @@ function ReplyNode(props: ReplyNodeProps) {
     userHidReplies,
   ]);
 
+  // Replies the reader asked to see glide into view once they are on screen.
+  const revealOnOpenRef = useRef(false);
+  const stopRevealRef = useRef<() => void>(() => {});
+  useEffect(() => () => stopRevealRef.current(), []);
+  const showReplies = () => {
+    revealOnOpenRef.current = true;
+    void thread.expand(identifier);
+  };
+
   const toggleExpanded = () => {
     if (expandNestedReplies) {
-      if (!open) void thread.expand(identifier);
+      if (!open) showReplies();
       return;
     }
     if (open) thread.collapse(identifier);
-    else void thread.expand(identifier);
+    else showReplies();
   };
 
   const handleCardClick = () => {
@@ -690,6 +698,27 @@ function ReplyNode(props: ReplyNodeProps) {
     }
     handleCardClick();
   };
+
+  // The card is memoized. Fresh closures on every thread update would
+  // re-render every reply card whenever any branch loads.
+  const cardHandlersRef = useRef({ handlePostActivate, composingId });
+  cardHandlersRef.current = { handlePostActivate, composingId };
+  const handleCardActivate = useCallback(
+    (clickedId?: string, clickedName?: string, focusReplyId?: string) =>
+      cardHandlersRef.current.handlePostActivate(
+        clickedId,
+        clickedName,
+        focusReplyId
+      ),
+    []
+  );
+  const handleCardReply = useCallback(
+    () =>
+      setComposingId(
+        cardHandlersRef.current.composingId === identifier ? null : identifier
+      ),
+    [identifier, setComposingId]
+  );
 
   const handleInlineReply = async (content: PostContent) => {
     await onNewReply(identifier, author, content, groupId);
@@ -725,6 +754,36 @@ function ReplyNode(props: ReplyNodeProps) {
           previewCount > 0 ||
           recognized > 0 ||
           Boolean(branch?.loading))));
+  const firstShownId = shownChildren[0]?.qortalMetadata.identifier || '';
+  const lastShownId =
+    shownChildren[shownChildren.length - 1]?.qortalMetadata.identifier || '';
+  useEffect(() => {
+    if (!revealOnOpenRef.current || !open || !firstShownId) return;
+    revealOnOpenRef.current = false;
+    // The branch slides open, moving the replies as it goes. Measure once
+    // they stop moving (or after 600ms), then glide them into view.
+    let frame = 0;
+    let lastTop: number | null = null;
+    let still = 0;
+    const started = performance.now();
+    const settle = () => {
+      const first = document.getElementById(`reply-${firstShownId}`);
+      if (!first) return;
+      const top = first.getBoundingClientRect().top;
+      still = lastTop !== null && Math.abs(top - lastTop) < 1 ? still + 1 : 0;
+      lastTop = top;
+      if (still < 3 && performance.now() - started < 600) {
+        frame = window.requestAnimationFrame(settle);
+        return;
+      }
+      const last = document.getElementById(`reply-${lastShownId}`);
+      stopRevealRef.current();
+      stopRevealRef.current = glideRevealIntoView(first, last || first);
+    };
+    frame = window.requestAnimationFrame(settle);
+    return () => window.cancelAnimationFrame(frame);
+  }, [firstShownId, lastShownId, open]);
+
   const showReplyControl =
     hasReplies && (hasVisibleReply || awaitingReplies || !open);
   const keepMounted = Boolean(branch?.bodiesLoaded) || hasVisibleReply;
@@ -750,13 +809,11 @@ function ReplyNode(props: ReplyNodeProps) {
             ignoreHiddenUserFilter={showHiddenRepliesOnMyPost}
             onLike={props.onLike}
             onRetweet={props.onRetweet}
-            onReply={() =>
-              setComposingId(composingId === identifier ? null : identifier)
-            }
+            onReply={handleCardReply}
             onShare={props.onShare}
             onEdit={props.onEdit}
             onDelete={props.onDelete}
-            onClick={handlePostActivate}
+            onClick={handleCardActivate}
             onUserClick={props.onUserClick}
             onHashtagClick={props.onHashtagClick}
             onFollow={props.onFollow}
@@ -775,11 +832,7 @@ function ReplyNode(props: ReplyNodeProps) {
             $color={railColor}
             $loading={awaitingReplies}
             disabled={awaitingReplies}
-            onClick={() =>
-              open
-                ? thread.collapse(identifier)
-                : void thread.expand(identifier)
-            }
+            onClick={() => (open ? thread.collapse(identifier) : showReplies())}
             data-testid={
               awaitingReplies
                 ? `loading-replies-${identifier}`
@@ -945,11 +998,8 @@ export function ReplyThread(props: ReplyThreadProps) {
   const { rootId, thread, focusId } = props;
   const isPhone = usePhoneLayout();
   const replyCount = useReplyCountSnapshot(rootId);
-  useSyncExternalStore(
-    subscribeReplyPreviews,
-    replyPreviewVersionSnapshot,
-    () => 0
-  );
+  // Re-read the cached previews below when they change.
+  useReplyPreviewVersion();
   const optimisticReplies = useAtomValue(optimisticRepliesAtom);
   const theme = useTheme();
   const familyPalette = threadFamilyPalette(theme.palette.mode, theme.torq?.id);
@@ -962,7 +1012,7 @@ export function ReplyThread(props: ReplyThreadProps) {
     if (identifier && claimedNested.has(identifier)) return false;
     return isTopLevelConversationReply(post.data, rootId);
   });
-  const renderedIds = new Set<string>();
+  const renderedIds: RenderedReplies = new Map();
   const retired = retiredOptimisticIds(optimisticReplies);
   const rootPosts = withCachedPreviews(
     overlayRecognizedReplies(rootCandidates, rootId, optimisticReplies),
@@ -1070,7 +1120,12 @@ export function ReplyThread(props: ReplyThreadProps) {
   }
 
   return (
-    <ThreadRoot data-testid="reply-thread">
+    <ThreadRoot
+      data-testid="reply-thread"
+      data-long-thread={
+        thread.loadedCardCount > LONG_THREAD_CARDS ? '' : undefined
+      }
+    >
       {rootPosts.map((post, index) => (
         <RenderBoundary
           key={post.qortalMetadata?.identifier || index}

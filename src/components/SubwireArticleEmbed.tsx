@@ -80,7 +80,7 @@ function ArticleShell({
         mt: 1,
         overflow: 'hidden',
         position: 'relative',
-        width: 'min(730px, 100%)',
+        width: 'min(600px, 100%)',
       }}
     >
       {onDismiss ? <EmbedDismissButton onDismiss={onDismiss} /> : null}
@@ -112,9 +112,11 @@ function SubWireHeader() {
 function ArticleCard({
   article,
   onDismiss,
+  onUserClick,
 }: {
   article: SubwireArticleRef;
   onDismiss?: () => void;
+  onUserClick?: (userName: string) => void;
 }) {
   const [preview, setPreview] = useState<SubwireArticlePreview | null>(null);
   const [state, setState] = useState<'loading' | 'ready' | 'missing' | 'error'>(
@@ -403,6 +405,14 @@ function ArticleCard({
         article={article}
         open={reading}
         onClose={() => setReading(false)}
+        onUserClick={
+          onUserClick
+            ? (userName) => {
+                setReading(false);
+                onUserClick(userName);
+              }
+            : undefined
+        }
       />
     </ArticleShell>
   );
@@ -412,10 +422,12 @@ export function SubwireArticleEmbeds({
   source,
   plainLinks,
   onDismiss,
+  onUserClick,
 }: {
   source: string;
   plainLinks?: string[];
   onDismiss?: (url: string) => void;
+  onUserClick?: (userName: string) => void;
 }) {
   const articles = useMemo(
     () =>
@@ -432,6 +444,7 @@ export function SubwireArticleEmbeds({
           article={article}
           key={article.url}
           onDismiss={onDismiss ? () => onDismiss(article.url) : undefined}
+          onUserClick={onUserClick}
         />
       ))}
     </>

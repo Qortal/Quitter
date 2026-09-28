@@ -56,6 +56,7 @@ export function useIsFollowing(targetUserName: string): {
           identifier: followIdentifier,
           service: 'DOCUMENT',
           name: auth.name,
+          exactMatchNames: true,
           limit: 0,
         });
         lists.addList(`${followIdentifier}-${auth.name}`, res);

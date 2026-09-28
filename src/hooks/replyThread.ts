@@ -20,6 +20,12 @@ export function inlineReplyThreadEnabled(
 
 export const MAX_REPLY_THREAD_DEPTH = 4;
 export const MAX_REPLY_THREAD_NODES = 30;
+/**
+ * How long the comments popup waits for reply text before listing the reply
+ * as still loading. A reply the node has not downloaded can take a minute to
+ * fail, and the other comments should not wait for it.
+ */
+export const REPLY_PREVIEW_BODY_WAIT_MS = 2500;
 export const REPLY_FETCH_CONCURRENCY = 4;
 export const CONVERSATION_PAGE_SIZE = 20;
 export const CONVERSATION_AUTO_EXPAND_DEPTH = 40;
@@ -105,6 +111,8 @@ export interface ReplyPreview {
   mediaLabel?: string;
   mediaKinds?: CommentMediaKind[];
   isEncrypted: boolean;
+  /** Listed on QDN, but its text has not arrived: still loading, or the node could not download it. */
+  bodyState?: 'loading' | 'unavailable';
   replies: ReplyPreview[];
 }
 
@@ -190,6 +198,21 @@ export async function mapPool<T, R>(
   );
 
   return results;
+}
+
+/** Resolve when the work settles or the wait runs out, whichever comes first. */
+export function settleWithin(
+  work: Promise<unknown>,
+  ms: number
+): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    const done = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    work.then(done, done);
+  });
 }
 
 export function sortReplyMetas(
@@ -312,6 +335,32 @@ export interface DescendantCountBranch {
   posts?: Record<string, { data?: unknown }>;
 }
 
+export interface ArrivingBranch {
+  loading: boolean;
+  loadingMore: boolean;
+  expanded: boolean;
+  bodiesLoaded: boolean;
+  metas: ReplyResourceMeta[];
+  posts: Record<string, unknown>;
+}
+
+/** An open branch is still searching, paging, or waiting on a reply's text. */
+export function repliesStillArriving(
+  branches: Record<string, ArrivingBranch | undefined>
+): boolean {
+  return Object.values(branches).some((branch) => {
+    if (!branch) return false;
+    if (branch.loading || branch.loadingMore) return true;
+    if (branch.expanded && !branch.bodiesLoaded) return true;
+    if (!branch.expanded || !branch.bodiesLoaded) return false;
+    return branch.metas.some((meta) => {
+      const id = meta.identifier;
+      if (!id) return false;
+      return !branch.posts[id];
+    });
+  });
+}
+
 /**
  * Every reply under parentId: direct replies, replies to those replies, and
  * anything nested further. The parent itself is not included.
@@ -326,10 +375,14 @@ export function countDescendantReplies(
   const seen = new Set<string>();
   const queue = [parentId];
   let total = 0;
+  // A cached preview can still carry the temp id of a reply that has since
+  // published. Counting both ids showed 2 comments for 1 reply.
+  const retired = retiredOptimisticIds(optimistic);
 
   const push = (childId?: string) => {
     const id = childId?.trim();
     if (!id || id === parentId || seen.has(id) || removedIds?.has(id)) return;
+    if (retired.has(id)) return;
     seen.add(id);
     queue.push(id);
     total += 1;
@@ -569,6 +622,9 @@ export function toOptimisticConversationPost(item: {
   parentId: string;
   userName: string;
   text: string;
+  richText?: string;
+  richTextAfter?: string;
+  plainLinks?: string[];
   timestamp: number;
   publishedId?: string;
   parentName?: string;
@@ -588,6 +644,11 @@ export function toOptimisticConversationPost(item: {
       text: item.text,
       name: item.userName,
       timestamp: item.timestamp,
+      ...(item.richText?.trim() ? { richText: item.richText } : {}),
+      ...(item.richTextAfter?.trim()
+        ? { richTextAfter: item.richTextAfter }
+        : {}),
+      ...(item.plainLinks?.length ? { plainLinks: item.plainLinks } : {}),
       ...(item.poll ? { poll: item.poll } : {}),
       ...(images.length > 0 ? { images: images.map((src) => ({ src })) } : {}),
       location: {
@@ -674,6 +735,10 @@ function sameReplyPreviews(
       item.identifier === other.identifier &&
       item.text === other.text &&
       item.userName === other.userName &&
+      item.bodyState === other.bodyState &&
+      item.mediaLabel === other.mediaLabel &&
+      item.isEncrypted === other.isEncrypted &&
+      (item.mediaKinds || []).join() === (other.mediaKinds || []).join() &&
       sameReplyPreviews(item.replies, other.replies)
     );
   });
@@ -721,6 +786,8 @@ export function mergeReplyPreviewLists(
         : prior.mediaKinds
           ? { mediaKinds: prior.mediaKinds }
           : {}),
+      // Text that arrived from either side wins over a reply still loading.
+      bodyState: item.bodyState && prior.bodyState ? item.bodyState : undefined,
       replies: mergeReplyPreviewLists(prior.replies, item.replies),
     });
   }
@@ -823,6 +890,65 @@ export function stripRetiredReplyPreviews(retired: Set<string>) {
   if (!changed) return;
   replyPreviewVersion += 1;
   replyPreviewListeners.forEach((listener) => listener());
+}
+
+/**
+ * Fill in, or drop, a reply the comments popup listed under parentId before
+ * its text arrived. Every cached copy changes: the parent's own list and the
+ * trees above it.
+ */
+export function patchReplyPreview(
+  parentId: string,
+  replyId: string,
+  patch: Partial<
+    Pick<
+      ReplyPreview,
+      'text' | 'mediaLabel' | 'mediaKinds' | 'isEncrypted' | 'bodyState'
+    >
+  > | null
+) {
+  if (!parentId || !replyId) return;
+  const update = (nodes: ReplyPreview[], ownerId: string): ReplyPreview[] => {
+    let touched = false;
+    const next = nodes.flatMap((node) => {
+      if (ownerId === parentId && node.identifier === replyId) {
+        touched = true;
+        return patch ? [{ ...node, ...patch }] : [];
+      }
+      const replies = update(node.replies, node.identifier);
+      if (replies === node.replies) return [node];
+      touched = true;
+      return [{ ...node, replies }];
+    });
+    return touched ? next : nodes;
+  };
+  let changed = false;
+  for (const [id, previews] of replyPreviewCache) {
+    const next = update(previews, id);
+    if (next === previews) continue;
+    replyPreviewCache.set(id, next);
+    changed = true;
+  }
+  if (!changed) return;
+  replyPreviewVersion += 1;
+  replyPreviewListeners.forEach((listener) => listener());
+}
+
+/** Replies under rootId whose text the node could not download, with their parents. */
+export function unavailableReplyPreviews(
+  rootId: string
+): Array<{ parentId: string; reply: ReplyPreview }> {
+  const found: Array<{ parentId: string; reply: ReplyPreview }> = [];
+  const walk = (parentId: string, nodes: ReplyPreview[]) => {
+    for (const node of nodes) {
+      if (node.bodyState === 'unavailable') {
+        found.push({ parentId, reply: node });
+      }
+      walk(node.identifier, node.replies);
+    }
+  };
+  walk(rootId, readReplyPreviews(rootId) || []);
+  return found;
 }
 
 /** Keep a reply the viewer just published on the hover card without skipping the real fetch. */
@@ -969,6 +1095,9 @@ export function overlayRecognizedReplies<T extends OverlayPost>(
     parentId: string;
     userName: string;
     text: string;
+    richText?: string;
+    richTextAfter?: string;
+    plainLinks?: string[];
     timestamp: number;
     publishedId?: string;
     parentName?: string;
@@ -984,7 +1113,12 @@ export function overlayRecognizedReplies<T extends OverlayPost>(
     if (identifier) indexById.set(identifier, index);
   });
   let changed = false;
-  const place = (identifier: string, text: string, post: T) => {
+  const place = (
+    identifier: string,
+    text: string,
+    post: T,
+    replacesPreview = false
+  ) => {
     if (!identifier || !text.trim()) return;
     const existingIndex = indexById.get(identifier);
     if (existingIndex == null) {
@@ -993,7 +1127,11 @@ export function overlayRecognizedReplies<T extends OverlayPost>(
       changed = true;
       return;
     }
-    if (!replyHasVisibleContent(next[existingIndex].data)) {
+    const current = next[existingIndex].data;
+    if (
+      !replyHasVisibleContent(current) ||
+      (replacesPreview && isReplyPreviewBody(current))
+    ) {
       next[existingIndex] = post;
       changed = true;
     }
@@ -1015,12 +1153,16 @@ export function overlayRecognizedReplies<T extends OverlayPost>(
       seededReplyPost(preview, parentId) as T
     );
   }
+  // The reply just sent carries its images, formatting, and poll. A
+  // text-only stand-in from the hover list gives way to it; a fetched body
+  // does not.
   for (const item of optimistic) {
     if (item.parentId !== parentId) continue;
     place(
       item.publishedId || item.id,
       item.text || item.mediaLabel || (item.poll ? 'poll' : ''),
-      toOptimisticConversationPost(item) as T
+      toOptimisticConversationPost(item) as T,
+      true
     );
   }
   return changed ? next : posts;

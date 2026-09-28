@@ -8,6 +8,7 @@ import {
   Menu,
   MenuItem,
   FormControl,
+  Typography,
 } from '@mui/material';
 import { styled } from '@mui/system';
 import { accentWash } from '../styles/theme/theme';
@@ -23,19 +24,21 @@ import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import PublicIcon from '@mui/icons-material/Public';
 import LockIcon from '@mui/icons-material/Lock';
-import { useState, useRef, useEffect, useMemo, useCallback } from 'react';
-import { createPortal } from 'react-dom';
-import EmojiPicker, {
-  EmojiClickData,
-  EmojiStyle,
-  Theme,
-} from 'emoji-picker-react';
 import {
-  VideoMetadataDialog,
-  VideoMetadata as VideoMetadataType,
-} from './VideoMetadataDialog';
+  lazy,
+  Suspense,
+  useState,
+  useRef,
+  useEffect,
+  useMemo,
+  useCallback,
+} from 'react';
+import { createPortal } from 'react-dom';
+import type { EmojiClickData, EmojiStyle, Theme } from 'emoji-picker-react';
+import type { VideoMetadata as VideoMetadataType } from './VideoMetadataDialog';
 import { useVideoMetadata } from '../hooks/useVideoMetadata';
 import { fetchPost, MediaAttachment } from '../utils/postQdn';
+import { QTubeShareDialog, type QTubeShareDisplay } from './QTubeShareDialog';
 import { useMediaInfo } from '../hooks/useMediaInfo';
 import { showError, showSuccess } from 'qapp-core';
 import { useAtomValue } from 'jotai';
@@ -48,7 +51,8 @@ import {
   popReplyComposer,
   pushReplyComposer,
 } from '../utils/replyComposerFocus';
-import { fetchGroupInfo, groupAvatarUrl } from '../utils/groupMetadata';
+import { fetchGroupInfo } from '../utils/groupMetadata';
+import { GroupAvatarImage } from './GroupAvatar';
 import { suppressPostNavigation } from '../utils/textSelection';
 import { MAX_POST_GIFS, MAX_POST_IMAGES } from '../constants/media';
 import { GifImage } from './GifImage';
@@ -68,6 +72,7 @@ import {
 import {
   buildQTubeAppLink,
   findQTubeLinks,
+  parseQTubeLink,
   qTubeAttachmentKey,
   removeUrlFromText,
 } from '../utils/qtubeLinks';
@@ -86,6 +91,11 @@ import { QortalAvatar } from './QortalAvatar';
 import { GroupInviteEmbeds } from './GroupInviteEmbed';
 import { QortalAppEmbeds } from './QortalAppEmbed';
 import { SubwireArticleEmbeds } from './SubwireArticleEmbed';
+import { SubscreenEmbed } from './SubscreenEmbed';
+import {
+  findSubscreenLinks,
+  parseSubscreenLink,
+} from '../utils/subscreenLinks';
 import { PollComposer } from './PollComposer';
 import PollIcon from '@mui/icons-material/Poll';
 import { createAnonVoteKey } from '../utils/anonPoll';
@@ -144,8 +154,15 @@ import {
   filterPublishableFiles,
   findAttachmentRefsInText,
   formatFileSize,
+  isVideoFile,
   resolveAttachmentInput,
 } from '../utils/qdnAttachments';
+import {
+  HUB_VIDEO_ACCEPT,
+  hubPlaybackMime,
+  unsupportedHubVideoMessage,
+  videoPublishFile,
+} from '../utils/videoPlayback';
 import {
   hydrateWebBuilderThumbnail,
   isWebBuilderFolderLink,
@@ -201,6 +218,38 @@ import {
   insertPostRichHtmlAtCursor,
 } from '../utils/markdownToPostRichText';
 
+// The emoji picker is about 270 KB. It loads when the field is first focused
+// or the emoji button is reached, not with every composer.
+const loadEmojiPicker = () => import('./EmojiPickerModule');
+function preloadEmojiPicker() {
+  void loadEmojiPicker().catch(() => undefined);
+}
+function EmojiPickerUnavailable() {
+  return (
+    <Typography variant="body2" sx={{ p: 2 }}>
+      Emojis could not load. Try again later.
+    </Typography>
+  );
+}
+// The video details dialog carries the rich text editor (about 230 KB). It
+// loads once a video is chosen.
+const loadVideoMetadataDialog = () => import('./VideoMetadataDialog');
+const VideoMetadataDialog = lazy(() =>
+  loadVideoMetadataDialog().then((module) => ({
+    default: module.VideoMetadataDialog,
+  }))
+);
+
+const EmojiPicker = lazy(() =>
+  loadEmojiPicker().catch(
+    // A failed download must not take the composer down with it.
+    () =>
+      ({
+        default: EmojiPickerUnavailable,
+      }) as unknown as typeof import('./EmojiPickerModule')
+  )
+);
+
 const StyledAvatar = styled(QortalAvatar)(({ theme }) => ({
   transition: 'transform 0.2s ease',
   boxShadow:
@@ -237,11 +286,56 @@ const MobileHeader = styled('div')(({ theme }) => ({
 export interface PostContent {
   text: string;
   richText?: string;
+  /** Formatting for the copy written under a card embed. */
+  richTextAfter?: string;
   media: MediaAttachment[];
   groupId?: number; // Optional group ID for private posts
   poll?: PostPoll | null;
   quotedPost?: TorqPostLink | null;
   plainLinks?: string[];
+}
+
+const QTUBE_SHARE_KEY = 'torq-qtube-share-display';
+
+function rememberedQTubeDisplay(): QTubeShareDisplay {
+  try {
+    return localStorage.getItem(QTUBE_SHARE_KEY) === 'video' ? 'video' : 'card';
+  } catch {
+    return 'card';
+  }
+}
+
+function rememberQTubeDisplay(display: QTubeShareDisplay) {
+  try {
+    localStorage.setItem(QTUBE_SHARE_KEY, display);
+  } catch {
+    // Private mode or blocked storage: ask with the default next time.
+  }
+}
+
+/** A video linked from Q-Tube, not uploaded here and not a Subscreen title. */
+function isLinkedQTubeVideo(item: MediaAttachment): boolean {
+  return Boolean(
+    item.type === 'video' &&
+      item.existingVideo &&
+      item.existingVideo.source !== 'upload' &&
+      item.sourceUrl &&
+      !parseSubscreenLink(item.sourceUrl) &&
+      parseQTubeLink(item.sourceUrl)
+  );
+}
+
+function withQTubeDisplay(
+  item: MediaAttachment,
+  display: QTubeShareDisplay
+): MediaAttachment {
+  if (!item.existingVideo) return item;
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  const { display: _previous, ...video } = item.existingVideo;
+  return {
+    ...item,
+    existingVideo: display === 'card' ? { ...video, display: 'card' } : video,
+  };
 }
 
 const DiscardDraftButton = styled(IconButton)(({ theme }) => ({
@@ -551,14 +645,12 @@ function GroupAudienceIcon({
   groupName: string;
   ownerName?: string;
 }) {
-  const [failed, setFailed] = useState(false);
-  if (!ownerName || failed) return <LockIcon fontSize="small" />;
   return (
-    <Box
-      component="img"
+    <GroupAvatarImage
+      ownerName={ownerName}
+      groupId={groupId}
       alt={groupName || 'Encrypted group'}
-      src={groupAvatarUrl(ownerName, groupId)}
-      onError={() => setFailed(true)}
+      fallback={<LockIcon fontSize="small" />}
       sx={{
         borderRadius: '50%',
         display: 'block',
@@ -797,6 +889,7 @@ interface NewPostInputProps {
   isPublishing?: boolean;
   initialText?: string;
   initialRichText?: string;
+  initialRichTextAfter?: string;
   initialMedia?: MediaAttachment[];
   initialPoll?: PostPoll;
   initialPlainLinks?: string[];
@@ -808,14 +901,6 @@ interface NewPostInputProps {
   /** Phone create-post screen: show the image, GIF, and video actions immediately. */
   expanded?: boolean;
 }
-
-// Helper function to get file extension
-const getFileExtension = (file: File): string => {
-  const fileName = file.name;
-  const lastDot = fileName.lastIndexOf('.');
-  if (lastDot === -1) return '';
-  return fileName.substring(lastDot + 1).toLowerCase();
-};
 
 function fileChipCaption(item: MediaAttachment): string {
   const fileName = humanizeAttachmentFilename(
@@ -840,6 +925,7 @@ export function NewPostInput({
   isPublishing = false,
   initialText = '',
   initialRichText,
+  initialRichTextAfter,
   initialMedia = [],
   initialPoll,
   initialPlainLinks = [],
@@ -851,7 +937,7 @@ export function NewPostInput({
   expanded = false,
 }: NewPostInputProps) {
   const theme = useTheme();
-  const { isHEVC } = useMediaInfo();
+  const { getMediaInfo } = useMediaInfo();
   const attachedGroups = useAtomValue(attachedGroupsAtom);
   const ownedGroups = useAtomValue(ownedGroupsAtom);
   const followedUsers = useAtomValue(followedUsersAtom);
@@ -1009,6 +1095,9 @@ export function NewPostInput({
   const skipDomSyncRef = useRef(false);
   const skipAfterDomSyncRef = useRef(false);
   const afterEditorRef = useRef<HTMLDivElement>(null);
+  const seededAfterRichRef = useRef(false);
+  /** Clicking a toolbar button blurs the field, so remember which one it was. */
+  const lastFocusedFieldRef = useRef<'lead' | 'after'>('lead');
   const paragraphHandledRef = useRef(false);
   const attachingQTubeRef = useRef(false);
   const attachingQuotedRef = useRef(false);
@@ -1037,6 +1126,13 @@ export function NewPostInput({
   });
   const [selectedMentionIndex, setSelectedMentionIndex] = useState(0);
   const [mentionSearchQuery, setMentionSearchQuery] = useState('');
+
+  const [qtubeShare, setQtubeShare] = useState<{
+    initial: QTubeShareDisplay;
+    title?: string;
+    poster?: string;
+    resolve: (display: QTubeShareDisplay | null) => void;
+  } | null>(null);
 
   // Fetch metadata for existing videos
   const existingVideoRefs = media
@@ -1329,6 +1425,38 @@ export function NewPostInput({
       if (postingRef.current || isPublishing) return;
       postingRef.current = true;
       try {
+        // A linked Q-Tube video: ask whether to show the card or the player.
+        let publishMedia = media;
+        const qtubeIndex = media.findIndex(isLinkedQTubeVideo);
+        if (qtubeIndex >= 0) {
+          const linked = media[qtubeIndex].existingVideo!;
+          const details = videosWithMetadata.find(
+            (video) =>
+              video.metadataIdentifier === linked.identifier &&
+              video.metadataName === linked.name
+          )?.metadata;
+          const display = await new Promise<QTubeShareDisplay | null>(
+            (resolve) =>
+              setQtubeShare({
+                initial:
+                  linked.display === 'card'
+                    ? 'card'
+                    : isEditing
+                      ? 'video'
+                      : rememberedQTubeDisplay(),
+                title: details?.title,
+                poster: details?.videoImage,
+                resolve,
+              })
+          );
+          setQtubeShare(null);
+          if (!display) return;
+          rememberQTubeDisplay(display);
+          publishMedia = media.map((item, index) =>
+            index === qtubeIndex ? withQTubeDisplay(item, display) : item
+          );
+        }
+
         // Get groupId from visibility if it's not 'public'
         const selectedGroupId =
           subscriptionsEnabled && visibility !== 'public'
@@ -1354,7 +1482,8 @@ export function NewPostInput({
         await onPost({
           text: publishedText,
           richText: published.richText,
-          media,
+          richTextAfter: afterPublished.richText,
+          media: publishMedia,
           groupId: selectedGroupId,
           poll: poll || (isEditing ? null : undefined),
           quotedPost: quotedPost || undefined,
@@ -1461,38 +1590,35 @@ export function NewPostInput({
       return;
     }
 
-    // Only take the first video file
-    const file = Array.from(files).find((f) => f.type.startsWith('video/'));
+    // Only take the first video file. Some systems report .mov with an empty type.
+    const file = Array.from(files).find((item) => isVideoFile(item));
     if (!file) {
+      showError('Choose an MP4, M4V, MOV, WebM, or 3GP video');
       if (videoInputRef.current) {
         videoInputRef.current.value = '';
       }
       return;
     }
 
-    // Validate video file for unsupported formats
-    const notSupportedCodec = await isHEVC(file);
-    const isMKV = getFileExtension(file) === 'mkv';
-    const isUnsupportedFile = notSupportedCodec || isMKV;
-
-    if (isUnsupportedFile) {
-      if (notSupportedCodec) {
-        showError(`${file.name} uses the unsupported encoding: HEVC`);
-      }
-      if (isMKV) {
-        showError(`${file.name} uses the unsupported file container: MKV`);
-      }
-
-      // Reset the input
+    // Fetch the details dialog while the video is being checked.
+    void loadVideoMetadataDialog().catch(() => undefined);
+    const report = await getMediaInfo(file);
+    const blocked = unsupportedHubVideoMessage(file.name, report);
+    if (blocked) {
+      showError(blocked);
       if (videoInputRef.current) {
         videoInputRef.current.value = '';
       }
       return;
     }
 
-    // Create preview and open metadata dialog
-    const preview = URL.createObjectURL(file);
-    setPendingVideo({ file, preview });
+    // Label the file with the mime Hub's player can open.
+    const playable = videoPublishFile(
+      file,
+      hubPlaybackMime(file.name, file.type, report)
+    );
+    const preview = URL.createObjectURL(playable);
+    setPendingVideo({ file: playable, preview });
     setShowVideoMetadataDialog(true);
 
     // Reset the input
@@ -1566,7 +1692,31 @@ export function NewPostInput({
       (mediaItem.existingAttachment
         ? buildAttachmentEmbed(mediaItem.existingAttachment)
         : '');
-    if (sourceUrl) {
+    if (mediaItem.type === 'video' && mediaItem.sourceUrl) {
+      const url = mediaItem.sourceUrl;
+      const subscreenRef = parseSubscreenLink(url);
+      if (subscreenRef) {
+        dismissedVideoKeysRef.current.add(qTubeAttachmentKey(subscreenRef));
+      }
+      setDetachedEmbeds((current) => current.filter((item) => item !== url));
+      setPlainLinks((current) => rememberPlainQortalLink(current, url));
+      const restored = appendLinkIfMissing(text, url);
+      skipDomSyncRef.current = true;
+      setText(restored);
+      const editor = contentEditableRef.current;
+      if (editor) {
+        if (editorHasRichFormatting(editor)) {
+          const current = editor.innerText || editor.textContent || '';
+          if (!current.includes(url)) {
+            editor.append(
+              document.createTextNode(`${current.trim() ? '\n\n' : ''}${url}`)
+            );
+          }
+        } else {
+          editor.innerHTML = formatTextWithHashtags(restored);
+        }
+      }
+    } else if (sourceUrl) {
       setDetachedEmbeds((current) =>
         current.filter((url) => url !== sourceUrl)
       );
@@ -1924,9 +2074,19 @@ export function NewPostInput({
       return next.length === current.length ? current : next;
     });
     if (split.after) {
-      setAfterText((current) =>
-        current.trim() ? `${split.after}\n\n${current.trim()}` : split.after
-      );
+      const afterEditor = afterEditorRef.current;
+      if (afterEditor && editorHasRichFormatting(afterEditor)) {
+        // The sync effect leaves a formatted field alone, so write the new
+        // text straight into it. Otherwise it would sit in state only, and
+        // publish reads a formatted field from the DOM, dropping it.
+        skipAfterDomSyncRef.current = true;
+        afterEditor.prepend(document.createTextNode(`${split.after}\n\n`));
+        setAfterText(elementToPlainText(afterEditor));
+      } else {
+        setAfterText((current) =>
+          current.trim() ? `${split.after}\n\n${current.trim()}` : split.after
+        );
+      }
     }
     if (split.before === text) return;
 
@@ -2019,9 +2179,10 @@ export function NewPostInput({
   }, [plainLinks, text]);
 
   useEffect(() => {
-    const present = new Set(
-      findQTubeLinks(text).map((item) => qTubeAttachmentKey(item.ref))
-    );
+    const present = new Set([
+      ...findQTubeLinks(text).map((item) => qTubeAttachmentKey(item.ref)),
+      ...findSubscreenLinks(text).map((item) => qTubeAttachmentKey(item.ref)),
+    ]);
     for (const key of [...dismissedVideoKeysRef.current]) {
       if (!present.has(key)) dismissedVideoKeysRef.current.delete(key);
     }
@@ -2320,9 +2481,31 @@ export function NewPostInput({
     const element = afterEditorRef.current;
     if (!element) return;
     if (document.activeElement === element) return;
+    // Rewriting innerHTML from plain text would drop the author's formatting.
+    if (editorHasRichFormatting(element)) return;
     if (elementToPlainText(element) === afterText) return;
     element.innerHTML = formatTextWithHashtags(afterText);
   }, [afterText, detachedEmbeds.length]);
+
+  /**
+   * The continuation editor only mounts once a card embed is detached, which
+   * happens a tick after the edit text loads. Seed its HTML when it appears.
+   */
+  useEffect(() => {
+    if (!isEditing) {
+      seededAfterRichRef.current = false;
+      return;
+    }
+    if (seededAfterRichRef.current) return;
+    const element = afterEditorRef.current;
+    if (!element) return;
+    const rich = sanitizePostRichText(initialRichTextAfter || '');
+    if (!hasRichFormatting(rich)) return;
+    seededAfterRichRef.current = true;
+    skipAfterDomSyncRef.current = true;
+    element.innerHTML = rich;
+    setShowFormatToolbar(true);
+  }, [isEditing, initialRichTextAfter, detachedEmbeds.length]);
 
   useEffect(() => {
     if (isComposingRef.current) return;
@@ -2340,8 +2523,12 @@ export function NewPostInput({
     if (next === afterText) return;
     skipAfterDomSyncRef.current = true;
     setAfterText(next);
-    if (afterEditorRef.current) {
-      afterEditorRef.current.innerHTML = formatTextWithHashtags(next);
+    const afterEditor = afterEditorRef.current;
+    if (!afterEditor) return;
+    if (editorHasRichFormatting(afterEditor)) {
+      for (const url of split.urls) removeTextFromEditor(afterEditor, url);
+    } else {
+      afterEditor.innerHTML = formatTextWithHashtags(next);
     }
   }, [afterText, plainLinks]);
 
@@ -2432,7 +2619,13 @@ export function NewPostInput({
   };
 
   const refreshFormatState = useCallback(() => {
-    setFormatState(getEditorFormatState(contentEditableRef.current));
+    const after = afterEditorRef.current;
+    const active = document.activeElement;
+    const editor =
+      after && (active === after || lastFocusedFieldRef.current === 'after')
+        ? after
+        : contentEditableRef.current;
+    setFormatState(getEditorFormatState(editor));
   }, []);
 
   const insertParagraphGap = (softBreak = false) => {
@@ -2465,31 +2658,143 @@ export function NewPostInput({
     return true;
   };
 
+  /**
+   * The field the toolbar and shortcuts act on. Formatting used to be hard
+   * wired to the lead editor, so anything typed under a card embed could not
+   * be styled at all.
+   */
+  const activeEditor = (): HTMLDivElement | null => {
+    const after = afterEditorRef.current;
+    const lead = contentEditableRef.current;
+    const active = document.activeElement;
+    if (after && active === after) return after;
+    if (lead && active === lead) return lead;
+    if (after && lastFocusedFieldRef.current === 'after') return after;
+    return lead;
+  };
+
   const focusComposer = () => {
-    if (
-      contentEditableRef.current &&
-      document.activeElement !== contentEditableRef.current
-    ) {
-      contentEditableRef.current.focus();
+    const editor = activeEditor();
+    if (editor && document.activeElement !== editor) {
+      editor.focus();
+    }
+  };
+
+  /** Push the edited field's DOM back into state after a format command. */
+  const syncActiveEditor = (editor: HTMLDivElement | null) => {
+    if (editor && editor === afterEditorRef.current) {
+      skipAfterDomSyncRef.current = true;
+      setAfterText(elementToPlainText(editor));
+      return;
+    }
+    handleContentEditableInput();
+  };
+
+  /**
+   * Paste into either composer field. Both keep clipboard formatting and
+   * attach pasted images; they differ only in which field gets the text.
+   * The field under a card used to insert text/plain only, so anything
+   * pasted there lost its bold, italic and lists.
+   */
+  const handleComposerPaste = (
+    e: React.ClipboardEvent<HTMLDivElement>,
+    field: 'lead' | 'after'
+  ) => {
+    // Check if there are any image files in the clipboard
+    const clipboardItems = e.clipboardData.items;
+    let hasImageFile = false;
+
+    for (let i = 0; i < clipboardItems.length; i++) {
+      const item = clipboardItems[i];
+      if (item.type.startsWith('image/')) {
+        hasImageFile = true;
+        const file = item.getAsFile();
+
+        if (file) {
+          // Reject GIF files
+          if (file.type === 'image/gif') {
+            e.preventDefault();
+            alert(
+              'GIF images are not supported. Please use JPEG, PNG, or WebP format.'
+            );
+            return;
+          }
+
+          // Count current images
+          const currentImageCount = media.filter(
+            (m) => m.type === 'image'
+          ).length;
+          const remainingSlots = MAX_POST_IMAGES - currentImageCount;
+
+          if (remainingSlots <= 0) {
+            e.preventDefault();
+            alert(`Maximum ${MAX_POST_IMAGES} images allowed per post`);
+            return;
+          }
+
+          // Add the pasted image
+          const preview = URL.createObjectURL(file);
+          const newMedia: MediaAttachment = {
+            type: 'image',
+            file,
+            preview,
+          };
+          setMedia([...media, newMedia]);
+        }
+
+        // Prevent default paste behavior for images
+        e.preventDefault();
+        return;
+      }
+    }
+
+    // Handle text paste normally if no images
+    if (!hasImageFile) {
+      e.preventDefault();
+      const editor =
+        field === 'after' ? afterEditorRef.current : contentEditableRef.current;
+      const plainText = e.clipboardData.getData('text/plain');
+      const htmlText = e.clipboardData.getData('text/html');
+      const converted = clipboardToPostRichHtml(plainText, htmlText);
+      const selection = window.getSelection();
+      if (selection?.rangeCount) {
+        if (hasRichFormatting(converted)) {
+          if (editor) splitOutOfInlineFormats(editor);
+          insertPostRichHtmlAtCursor(converted);
+        } else {
+          const range = selection.getRangeAt(0);
+          range.deleteContents();
+          const textNode = document.createTextNode(plainText);
+          range.insertNode(textNode);
+          range.setStartAfter(textNode);
+          range.collapse(true);
+          selection.removeAllRanges();
+          selection.addRange(range);
+        }
+      }
+      syncActiveEditor(editor);
+      refreshFormatState();
     }
   };
 
   const handleFormat = (command: FormatCommand) => {
     setShowFormatToolbar(true);
     focusComposer();
+    const editor = activeEditor();
     try {
       document.execCommand(command, false);
     } catch {
       // execCommand is unavailable in some test environments.
     }
-    handleContentEditableInput();
+    syncActiveEditor(editor);
     refreshFormatState();
   };
 
   const handleList = (command: ListCommand) => {
     setShowFormatToolbar(true);
     focusComposer();
-    const current = getEditorFormatState(contentEditableRef.current);
+    const editor = activeEditor();
+    const current = getEditorFormatState(editor);
     try {
       if (command === 'ol') {
         document.execCommand('insertOrderedList', false);
@@ -2499,15 +2804,15 @@ export function NewPostInput({
       ) {
         document.execCommand('insertUnorderedList', false);
       } else if (current.disc || current.dash) {
-        markNearestList(contentEditableRef.current, command);
+        markNearestList(editor, command);
       } else {
         document.execCommand('insertUnorderedList', false);
-        markNearestList(contentEditableRef.current, command);
+        markNearestList(editor, command);
       }
     } catch {
       // execCommand is unavailable in some test environments.
     }
-    handleContentEditableInput();
+    syncActiveEditor(editor);
     refreshFormatState();
   };
 
@@ -2791,6 +3096,10 @@ export function NewPostInput({
               contentEditable
               data-testid="new-post-composer"
               data-placeholder={placeholder}
+              onFocus={() => {
+                lastFocusedFieldRef.current = 'lead';
+                preloadEmojiPicker();
+              }}
               onInput={handleContentEditableInput}
               onBeforeInput={handleBeforeInput}
               onCompositionStart={() => {
@@ -2815,89 +3124,7 @@ export function NewPostInput({
                 });
               }}
               onKeyDown={handleKeyDown}
-              onPaste={(e) => {
-                // Check if there are any image files in the clipboard
-                const clipboardItems = e.clipboardData.items;
-                let hasImageFile = false;
-
-                for (let i = 0; i < clipboardItems.length; i++) {
-                  const item = clipboardItems[i];
-                  if (item.type.startsWith('image/')) {
-                    hasImageFile = true;
-                    const file = item.getAsFile();
-
-                    if (file) {
-                      // Reject GIF files
-                      if (file.type === 'image/gif') {
-                        e.preventDefault();
-                        alert(
-                          'GIF images are not supported. Please use JPEG, PNG, or WebP format.'
-                        );
-                        return;
-                      }
-
-                      // Count current images
-                      const currentImageCount = media.filter(
-                        (m) => m.type === 'image'
-                      ).length;
-                      const remainingSlots =
-                        MAX_POST_IMAGES - currentImageCount;
-
-                      if (remainingSlots <= 0) {
-                        e.preventDefault();
-                        alert(
-                          `Maximum ${MAX_POST_IMAGES} images allowed per post`
-                        );
-                        return;
-                      }
-
-                      // Add the pasted image
-                      const preview = URL.createObjectURL(file);
-                      const newMedia: MediaAttachment = {
-                        type: 'image',
-                        file,
-                        preview,
-                      };
-                      setMedia([...media, newMedia]);
-                    }
-
-                    // Prevent default paste behavior for images
-                    e.preventDefault();
-                    return;
-                  }
-                }
-
-                // Handle text paste normally if no images
-                if (!hasImageFile) {
-                  e.preventDefault();
-                  const plainText = e.clipboardData.getData('text/plain');
-                  const htmlText = e.clipboardData.getData('text/html');
-                  const converted = clipboardToPostRichHtml(
-                    plainText,
-                    htmlText
-                  );
-                  const selection = window.getSelection();
-                  if (selection?.rangeCount) {
-                    if (hasRichFormatting(converted)) {
-                      if (contentEditableRef.current) {
-                        splitOutOfInlineFormats(contentEditableRef.current);
-                      }
-                      insertPostRichHtmlAtCursor(converted);
-                    } else {
-                      const range = selection.getRangeAt(0);
-                      range.deleteContents();
-                      const textNode = document.createTextNode(plainText);
-                      range.insertNode(textNode);
-                      range.setStartAfter(textNode);
-                      range.collapse(true);
-                      selection.removeAllRanges();
-                      selection.addRange(range);
-                    }
-                  }
-                  handleContentEditableInput();
-                  refreshFormatState();
-                }
-              }}
+              onPaste={(e) => handleComposerPaste(e, 'lead')}
               suppressContentEditableWarning
             />
           </TextFieldWrapper>
@@ -2984,30 +3211,19 @@ export function NewPostInput({
               data-continuation="true"
               data-testid="composer-text-after-embed"
               data-placeholder="Write under the card"
+              onFocus={() => {
+                lastFocusedFieldRef.current = 'after';
+                refreshFormatState();
+              }}
+              onKeyUp={refreshFormatState}
+              onMouseUp={refreshFormatState}
               onInput={() => {
                 const element = afterEditorRef.current;
                 if (!element) return;
                 skipAfterDomSyncRef.current = true;
                 setAfterText(elementToPlainText(element));
               }}
-              onPaste={(event) => {
-                event.preventDefault();
-                const plain = event.clipboardData.getData('text/plain');
-                const selection = window.getSelection();
-                if (!selection?.rangeCount) return;
-                const range = selection.getRangeAt(0);
-                range.deleteContents();
-                const node = document.createTextNode(plain);
-                range.insertNode(node);
-                range.setStartAfter(node);
-                range.collapse(true);
-                selection.removeAllRanges();
-                selection.addRange(range);
-                const element = afterEditorRef.current;
-                if (!element) return;
-                skipAfterDomSyncRef.current = true;
-                setAfterText(elementToPlainText(element));
-              }}
+              onPaste={(event) => handleComposerPaste(event, 'after')}
               suppressContentEditableWarning
             />
           ) : null}
@@ -3029,197 +3245,246 @@ export function NewPostInput({
 
           {media.length > 0 && (
             <>
-              <MediaPreviewContainer>
-                {media.map((item, index) => {
-                  // For existing videos, find the metadata
-                  const existingVideoMetadata =
-                    item.type === 'video' && item.existingVideo
-                      ? videosWithMetadata.find(
-                          (v) =>
-                            v.metadataIdentifier ===
-                            item.existingVideo!.identifier
-                        )
-                      : null;
+              {media.some(
+                (item) => !item.sourceUrl || !parseSubscreenLink(item.sourceUrl)
+              ) && (
+                <MediaPreviewContainer>
+                  {media.map((item, index) => {
+                    if (item.sourceUrl && parseSubscreenLink(item.sourceUrl)) {
+                      return null;
+                    }
+                    // For existing videos, find the metadata
+                    const existingVideoMetadata =
+                      item.type === 'video' && item.existingVideo
+                        ? videosWithMetadata.find(
+                            (v) =>
+                              v.metadataIdentifier ===
+                              item.existingVideo!.identifier
+                          )
+                        : null;
 
-                  return (
-                    <MediaPreviewItem
-                      key={`${item.preview}-${index}`}
-                      $dragging={dragIndex === index}
-                      draggable
-                      onDragStart={(event) =>
-                        handleMediaDragStart(event, index)
-                      }
-                      onDragOver={handleMediaDragOver}
-                      onDrop={(event) => handleMediaDrop(event, index)}
-                      onDragEnd={() => setDragIndex(null)}
-                    >
-                      {item.type === 'image' ? (
-                        <MediaPreview
-                          src={item.preview}
-                          alt={item.file.name || `Image ${index + 1}`}
-                        />
-                      ) : item.type === 'file' ? (
-                        <>
-                          <Box
-                            role="button"
-                            tabIndex={0}
-                            aria-label={`Edit attachment ${
-                              item.attachmentFilename ||
-                              item.existingAttachment?.filename ||
-                              item.file.name
-                            }`}
-                            onClick={() => setEditingFileIndex(index)}
-                            onKeyDown={(event) => {
-                              if (event.key === 'Enter' || event.key === ' ') {
-                                event.preventDefault();
-                                setEditingFileIndex(index);
-                              }
-                            }}
-                            sx={{
-                              width: '100%',
-                              height: '100%',
-                              cursor: 'pointer',
-                            }}
-                          >
-                            {item.preview ? (
-                              <MediaPreview
-                                src={item.preview}
-                                alt={item.attachmentTitle || item.file.name}
-                                onError={(event) => {
-                                  event.currentTarget.style.visibility =
-                                    'hidden';
-                                }}
-                              />
-                            ) : item.existingAttachment?.thumbnail ? (
-                              <Box
-                                sx={{
-                                  width: '100%',
-                                  height: '100%',
-                                  '& img': {
+                    return (
+                      <MediaPreviewItem
+                        key={`${item.preview}-${index}`}
+                        $dragging={dragIndex === index}
+                        draggable
+                        onDragStart={(event) =>
+                          handleMediaDragStart(event, index)
+                        }
+                        onDragOver={handleMediaDragOver}
+                        onDrop={(event) => handleMediaDrop(event, index)}
+                        onDragEnd={() => setDragIndex(null)}
+                      >
+                        {item.type === 'image' ? (
+                          <MediaPreview
+                            src={item.preview}
+                            alt={item.file.name || `Image ${index + 1}`}
+                          />
+                        ) : item.type === 'file' ? (
+                          <>
+                            <Box
+                              role="button"
+                              tabIndex={0}
+                              aria-label={`Edit attachment ${
+                                item.attachmentFilename ||
+                                item.existingAttachment?.filename ||
+                                item.file.name
+                              }`}
+                              onClick={() => setEditingFileIndex(index)}
+                              onKeyDown={(event) => {
+                                if (
+                                  event.key === 'Enter' ||
+                                  event.key === ' '
+                                ) {
+                                  event.preventDefault();
+                                  setEditingFileIndex(index);
+                                }
+                              }}
+                              sx={{
+                                width: '100%',
+                                height: '100%',
+                                cursor: 'pointer',
+                              }}
+                            >
+                              {item.preview ? (
+                                <MediaPreview
+                                  src={item.preview}
+                                  alt={item.attachmentTitle || item.file.name}
+                                  onError={(event) => {
+                                    event.currentTarget.style.visibility =
+                                      'hidden';
+                                  }}
+                                />
+                              ) : item.existingAttachment?.thumbnail ? (
+                                <Box
+                                  sx={{
                                     width: '100%',
                                     height: '100%',
-                                    objectFit: 'cover',
-                                  },
-                                }}
-                              >
-                                <AttachmentCover
-                                  thumbnail={item.existingAttachment.thumbnail}
-                                  fallback={<InsertDriveFileOutlinedIcon />}
-                                />
-                              </Box>
-                            ) : (
-                              <Box
-                                sx={{
-                                  width: '100%',
-                                  height: '100%',
-                                  display: 'flex',
-                                  alignItems: 'center',
-                                  justifyContent: 'center',
-                                  bgcolor: 'action.hover',
-                                }}
-                              >
-                                <InsertDriveFileOutlinedIcon />
-                              </Box>
-                            )}
-                          </Box>
-                          <VideoMetadataOverlay>
-                            {fileChipCaption(item)}
-                          </VideoMetadataOverlay>
-                        </>
-                      ) : item.type === 'gif' && item.libraryGif ? (
-                        <>
-                          <GifImage
-                            eager
-                            fill
-                            fit="cover"
-                            gif={item.libraryGif}
-                            spinnerSize={16}
-                          />
-                          <VideoMetadataOverlay>GIF</VideoMetadataOverlay>
-                        </>
-                      ) : item.existingVideo ? (
-                        existingVideoMetadata ? (
-                          <>
-                            <MediaPreview
-                              src={
-                                existingVideoMetadata.metadata.videoImage ||
-                                '/default-video-thumb.png'
-                              }
-                              alt={
-                                existingVideoMetadata.metadata.title ||
-                                'Q-Tube video'
-                              }
-                            />
+                                    '& img': {
+                                      width: '100%',
+                                      height: '100%',
+                                      objectFit: 'cover',
+                                    },
+                                  }}
+                                >
+                                  <AttachmentCover
+                                    thumbnail={
+                                      item.existingAttachment.thumbnail
+                                    }
+                                    fallback={<InsertDriveFileOutlinedIcon />}
+                                  />
+                                </Box>
+                              ) : (
+                                <Box
+                                  sx={{
+                                    width: '100%',
+                                    height: '100%',
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    bgcolor: 'action.hover',
+                                  }}
+                                >
+                                  <InsertDriveFileOutlinedIcon />
+                                </Box>
+                              )}
+                            </Box>
                             <VideoMetadataOverlay>
-                              {existingVideoMetadata.metadata.title}
+                              {fileChipCaption(item)}
                             </VideoMetadataOverlay>
                           </>
+                        ) : item.type === 'gif' && item.libraryGif ? (
+                          <>
+                            <GifImage
+                              eager
+                              fill
+                              fit="cover"
+                              gif={item.libraryGif}
+                              spinnerSize={16}
+                            />
+                            <VideoMetadataOverlay>GIF</VideoMetadataOverlay>
+                          </>
+                        ) : item.existingVideo ? (
+                          existingVideoMetadata ? (
+                            <>
+                              <MediaPreview
+                                src={
+                                  existingVideoMetadata.metadata.videoImage ||
+                                  '/default-video-thumb.png'
+                                }
+                                alt={
+                                  existingVideoMetadata.metadata.title ||
+                                  'Q-Tube video'
+                                }
+                              />
+                              <VideoMetadataOverlay>
+                                {existingVideoMetadata.metadata.title}
+                              </VideoMetadataOverlay>
+                            </>
+                          ) : (
+                            <Box
+                              sx={{
+                                width: '100%',
+                                height: '100%',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                bgcolor: 'action.hover',
+                              }}
+                            >
+                              <CircularProgress size={24} />
+                            </Box>
+                          )
                         ) : (
-                          <Box
-                            sx={{
-                              width: '100%',
-                              height: '100%',
-                              display: 'flex',
-                              alignItems: 'center',
-                              justifyContent: 'center',
-                              bgcolor: 'action.hover',
-                            }}
-                          >
-                            <CircularProgress size={24} />
-                          </Box>
-                        )
-                      ) : (
-                        // New video upload
-                        <>
-                          <VideoPreview src={item.preview} controls />
-                          {item.videoMetadata && (
-                            <VideoMetadataOverlay>
-                              {item.videoMetadata.title}
-                            </VideoMetadataOverlay>
-                          )}
-                        </>
-                      )}
-                      <RemoveMediaButton
-                        size="small"
-                        aria-label={`Remove ${item.type} ${index + 1}`}
-                        onMouseDown={(event) => event.stopPropagation()}
-                        onClick={() => handleRemoveMedia(index)}
-                      >
-                        <CloseIcon fontSize="small" />
-                      </RemoveMediaButton>
-                      {media.length > 1 && (
-                        <ReorderBar>
-                          <ReorderButton
-                            size="small"
-                            aria-label={`Move ${item.type} left`}
-                            disabled={index === 0}
-                            onMouseDown={(event) => event.stopPropagation()}
-                            onClick={() => handleMoveMedia(index, index - 1)}
-                          >
-                            <ChevronLeftIcon fontSize="small" />
-                          </ReorderButton>
-                          <ReorderButton
-                            size="small"
-                            aria-label={`Move ${item.type} right`}
-                            disabled={index === media.length - 1}
-                            onMouseDown={(event) => event.stopPropagation()}
-                            onClick={() => handleMoveMedia(index, index + 1)}
-                          >
-                            <ChevronRightIcon fontSize="small" />
-                          </ReorderButton>
-                        </ReorderBar>
-                      )}
-                    </MediaPreviewItem>
-                  );
-                })}
-              </MediaPreviewContainer>
+                          // New video upload
+                          <>
+                            <VideoPreview src={item.preview} controls />
+                            {item.videoMetadata && (
+                              <VideoMetadataOverlay>
+                                {item.videoMetadata.title}
+                              </VideoMetadataOverlay>
+                            )}
+                          </>
+                        )}
+                        <RemoveMediaButton
+                          size="small"
+                          aria-label={`Remove ${item.type} ${index + 1}`}
+                          onMouseDown={(event) => event.stopPropagation()}
+                          onClick={() => handleRemoveMedia(index)}
+                        >
+                          <CloseIcon fontSize="small" />
+                        </RemoveMediaButton>
+                        {media.length > 1 && (
+                          <ReorderBar>
+                            <ReorderButton
+                              size="small"
+                              aria-label={`Move ${item.type} left`}
+                              disabled={index === 0}
+                              onMouseDown={(event) => event.stopPropagation()}
+                              onClick={() => handleMoveMedia(index, index - 1)}
+                            >
+                              <ChevronLeftIcon fontSize="small" />
+                            </ReorderButton>
+                            <ReorderButton
+                              size="small"
+                              aria-label={`Move ${item.type} right`}
+                              disabled={index === media.length - 1}
+                              onMouseDown={(event) => event.stopPropagation()}
+                              onClick={() => handleMoveMedia(index, index + 1)}
+                            >
+                              <ChevronRightIcon fontSize="small" />
+                            </ReorderButton>
+                          </ReorderBar>
+                        )}
+                      </MediaPreviewItem>
+                    );
+                  })}
+                </MediaPreviewContainer>
+              )}
+              {media.map((item, index) => {
+                if (!item.sourceUrl || !parseSubscreenLink(item.sourceUrl)) {
+                  return null;
+                }
+                const existingVideoMetadata =
+                  item.type === 'video' && item.existingVideo
+                    ? videosWithMetadata.find(
+                        (video) =>
+                          video.metadataIdentifier ===
+                          item.existingVideo!.identifier
+                      )
+                    : null;
+                const metadata = existingVideoMetadata?.metadata;
+                return (
+                  <SubscreenEmbed
+                    key={`subscreen-${item.sourceUrl}-${index}`}
+                    url={item.sourceUrl}
+                    onDismiss={() => handleRemoveMedia(index)}
+                    playback={
+                      metadata
+                        ? {
+                            resource: metadata.videoReference,
+                            poster: metadata.videoImage,
+                            filename: metadata.filename,
+                            title: metadata.title,
+                            description: metadata.fullDescription,
+                            duration: metadata.duration,
+                            category: metadata.category,
+                            subcategory: metadata.subcategory,
+                          }
+                        : undefined
+                    }
+                  />
+                );
+              })}
               {media.some((item) => item.type === 'file') && (
                 <Box sx={{ fontSize: 12, color: 'text.secondary' }}>
                   Click a file to add a thumbnail
                   {media.length > 1 ? ', or drag to rearrange' : ''}
                 </Box>
               )}
-              {media.length > 1 &&
+              {media.filter(
+                (item) => !item.sourceUrl || !parseSubscreenLink(item.sourceUrl)
+              ).length > 1 &&
                 !media.some((item) => item.type === 'file') && (
                   <Box sx={{ fontSize: 12, color: 'text.secondary' }}>
                     Drag or use the arrows to rearrange
@@ -3261,7 +3526,7 @@ export function NewPostInput({
               <input
                 ref={videoInputRef}
                 type="file"
-                accept="video/*"
+                accept={HUB_VIDEO_ACCEPT}
                 style={{ display: 'none' }}
                 onChange={handleVideoSelect}
               />
@@ -3364,6 +3629,7 @@ export function NewPostInput({
               <IconButton
                 size="small"
                 color="primary"
+                onPointerEnter={preloadEmojiPicker}
                 onPointerDown={(event) => {
                   // Keep the caret. preventDefault stops this tap from blurring
                   // the field, which on a phone closes the keyboard and drops
@@ -3558,15 +3824,33 @@ export function NewPostInput({
               onClick={() => setShowEmojiPicker(false)}
             />
             <EmojiPickerContainer ref={emojiPickerRef}>
-              <EmojiPicker
-                onEmojiClick={handleEmojiClick}
-                autoFocusSearch={false}
-                emojiStyle={EmojiStyle.NATIVE}
-                theme={theme.palette.mode === 'dark' ? Theme.DARK : Theme.LIGHT}
-                height={Math.min(400, window.innerHeight - 48)}
-                width={Math.min(350, window.innerWidth - 24)}
-                lazyLoadEmojis={true}
-              />
+              <Suspense
+                fallback={
+                  <Box
+                    sx={{
+                      display: 'flex',
+                      justifyContent: 'center',
+                      alignItems: 'center',
+                      width: Math.min(350, window.innerWidth - 24),
+                      height: Math.min(400, window.innerHeight - 48),
+                    }}
+                  >
+                    <CircularProgress size={28} />
+                  </Box>
+                }
+              >
+                <EmojiPicker
+                  onEmojiClick={handleEmojiClick}
+                  autoFocusSearch={false}
+                  emojiStyle={'native' as EmojiStyle}
+                  theme={
+                    (theme.palette.mode === 'dark' ? 'dark' : 'light') as Theme
+                  }
+                  height={Math.min(400, window.innerHeight - 48)}
+                  width={Math.min(350, window.innerWidth - 24)}
+                  lazyLoadEmojis={true}
+                />
+              </Suspense>
             </EmojiPickerContainer>
           </>,
           document.body
@@ -3579,14 +3863,16 @@ export function NewPostInput({
       />
 
       {showVideoMetadataDialog && (
-        <VideoMetadataDialog
-          open={showVideoMetadataDialog}
-          videoFile={pendingVideo?.file || null}
-          videoPreview={pendingVideo?.preview || null}
-          onConfirm={handleVideoMetadataConfirm}
-          onCancel={handleVideoMetadataCancel}
-          isEncrypted={visibility !== 'public'}
-        />
+        <Suspense fallback={null}>
+          <VideoMetadataDialog
+            open={showVideoMetadataDialog}
+            videoFile={pendingVideo?.file || null}
+            videoPreview={pendingVideo?.preview || null}
+            onConfirm={handleVideoMetadataConfirm}
+            onCancel={handleVideoMetadataCancel}
+            isEncrypted={visibility !== 'public'}
+          />
+        </Suspense>
       )}
 
       <AttachmentDetailsDialog
@@ -3638,6 +3924,15 @@ export function NewPostInput({
         open={showPublishFiles}
         onCancel={() => setShowPublishFiles(false)}
         onFiles={attachLocalFiles}
+      />
+      <QTubeShareDialog
+        open={Boolean(qtubeShare)}
+        initial={qtubeShare?.initial ?? 'card'}
+        title={qtubeShare?.title}
+        poster={qtubeShare?.poster}
+        confirmLabel={isEditing ? 'Save' : isReplying ? 'Reply' : 'Post'}
+        onCancel={() => qtubeShare?.resolve(null)}
+        onChoose={(display) => qtubeShare?.resolve(display)}
       />
       <QdnAttachmentDialog
         open={showQdnAttach}

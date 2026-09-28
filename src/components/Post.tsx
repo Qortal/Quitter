@@ -99,6 +99,9 @@ import { PostAttachments } from './PostAttachments';
 import { QuotedPostMedia } from './QuotedPostMedia';
 import { AttachmentVideo } from './AttachmentVideo';
 import { InlinePostVideo } from './InlinePostVideo';
+import { SubscreenEmbed } from './SubscreenEmbed';
+import { subscreenCardForVideo } from '../utils/subscreenLinks';
+import { QTubeVideoCard } from './QTubeVideoCard';
 import { backgroundVideoPostContext } from '../utils/backgroundVideos';
 import { POST_AVATAR_GUTTER } from '../utils/videoFrame';
 import { PostPoll } from './PostPoll';
@@ -122,7 +125,8 @@ import {
   isVideoAttachment,
   type PostAttachment,
 } from '../utils/qdnAttachments';
-import { fetchGroupInfo, groupAvatarUrl } from '../utils/groupMetadata';
+import { fetchGroupInfo } from '../utils/groupMetadata';
+import { GroupAvatarImage } from './GroupAvatar';
 import { subscriberOnlyMessage } from '../utils/subscriberPostMessage';
 import {
   shouldIgnorePostNavigation,
@@ -911,6 +915,7 @@ export function Post({
   const [decryptedContent, setDecryptedContent] = useState<{
     text: string;
     richText?: string;
+    richTextAfter?: string;
     images?: any[];
     videos?: any[];
     gifs?: PostLibraryGif[];
@@ -1485,10 +1490,10 @@ export function Post({
             component="span"
             sx={{ display: 'inline-flex', lineHeight: 0, ml: 0.25 }}
           >
-            <Box
-              component="img"
+            <GroupAvatarImage
+              ownerName={encryptedGroupOwner}
+              groupId={post.data.groupId}
               alt={subscriptionGroupName}
-              src={groupAvatarUrl(encryptedGroupOwner, post.data.groupId)}
               sx={{
                 borderRadius: '50%',
                 display: 'block',
@@ -1846,7 +1851,18 @@ export function Post({
 
   const postRichText = activeDecrypted?.richText || post.data?.richText || '';
   const hasRichPostText = hasRichFormatting(postRichText);
-  const visibleBodyText = [embedParts.before, embedParts.after]
+  // Copy written under a card embed carries its own HTML, so it can keep
+  // bold/italic/lists without being pulled above the card.
+  const postRichTextAfter =
+    activeDecrypted?.richTextAfter || post.data?.richTextAfter || '';
+  const hasRichAfterText = hasRichFormatting(postRichTextAfter);
+  const visibleRichAfterText = hasRichAfterText
+    ? visibleRichPostText(postRichTextAfter, hideLinkOptions)
+    : '';
+  const visibleAfterText = hasRichAfterText
+    ? visibleRichAfterText
+    : embedParts.after;
+  const visibleBodyText = [embedParts.before, visibleAfterText]
     .filter(Boolean)
     .join('\n\n');
   const visibleRichText = hasRichPostText
@@ -1898,9 +1914,12 @@ export function Post({
           type: 'video' as const,
           url: video.videoUrl,
           metadata: video.metadata,
+          metadataName: video.metadataName,
+          metadataIdentifier: video.metadataIdentifier,
           key: video.key,
           iv: video.iv,
           mimeType: video.mimeType,
+          display: video.display,
         }))),
   ];
 
@@ -2517,15 +2536,21 @@ export function Post({
             <SubwireArticleEmbeds
               source={postBodyText}
               plainLinks={activeDecrypted?.plainLinks || post.data?.plainLinks}
+              onUserClick={onUserClick}
             />
             <QortalAppEmbeds
               source={postBodyText}
               plainLinks={activeDecrypted?.plainLinks || post.data?.plainLinks}
+              withQshareShares={displayAttachments.length === 0}
             />
-            {embedParts.after ? (
+            {visibleAfterText ? (
               <Box sx={{ mt: 1 }}>
                 <RichPostText
-                  html={continuationHtml(embedParts.after)}
+                  html={
+                    hasRichAfterText
+                      ? postRichTextAfter
+                      : continuationHtml(embedParts.after)
+                  }
                   onHashtagClick={handleHashtagClick}
                   onMentionClick={handleMentionClick}
                   onLinkClick={handleLinkClick}
@@ -2633,6 +2658,63 @@ export function Post({
                     media.metadata?.title ||
                     media.metadata?.filename ||
                     'Video';
+                  const encryption =
+                    media.key && media.iv
+                      ? {
+                          encryptionType: 'streamed-v1' as const,
+                          iv: media.iv,
+                          key: media.key,
+                          mimeType: media.mimeType || 'video/mp4',
+                        }
+                      : undefined;
+                  const playbackPost = backgroundVideoPostContext(
+                    post,
+                    activeDecrypted?.text || post.data?.text
+                  );
+                  const card = subscreenCardForVideo(
+                    postBodyText,
+                    {
+                      name: media.metadataName,
+                      identifier: media.metadataIdentifier,
+                    },
+                    {
+                      plainLinks:
+                        activeDecrypted?.plainLinks || post.data?.plainLinks,
+                      videoCount: videoMedia.length,
+                    }
+                  );
+                  if (card) {
+                    return (
+                      <SubscreenEmbed
+                        key={`subscreen-${card.url}`}
+                        url={card.url}
+                        playback={{
+                          resource: reference,
+                          poster: media.metadata?.videoImage,
+                          filename: media.metadata?.filename,
+                          title,
+                          description: media.metadata?.fullDescription,
+                          duration: media.metadata?.duration,
+                          category: media.metadata?.category,
+                          subcategory: media.metadata?.subcategory,
+                          encryption,
+                          post: playbackPost,
+                        }}
+                      />
+                    );
+                  }
+                  if (media.display === 'card' && media.metadata) {
+                    return (
+                      <QTubeVideoCard
+                        key={`qtube-${media.metadataName}-${media.metadataIdentifier}`}
+                        channel={media.metadataName}
+                        metadataIdentifier={media.metadataIdentifier}
+                        metadata={media.metadata}
+                        encryption={encryption}
+                        post={playbackPost}
+                      />
+                    );
+                  }
                   return (
                     <InlinePostVideo
                       key={`${reference.name}-${reference.identifier}`}
@@ -2640,20 +2722,8 @@ export function Post({
                       poster={media.metadata?.videoImage}
                       filename={media.metadata?.filename}
                       resource={reference}
-                      post={backgroundVideoPostContext(
-                        post,
-                        activeDecrypted?.text || post.data?.text
-                      )}
-                      encryption={
-                        media.key && media.iv
-                          ? {
-                              encryptionType: 'streamed-v1',
-                              iv: media.iv,
-                              key: media.key,
-                              mimeType: media.mimeType || 'video/mp4',
-                            }
-                          : undefined
-                      }
+                      post={playbackPost}
+                      encryption={encryption}
                     />
                   );
                 })}

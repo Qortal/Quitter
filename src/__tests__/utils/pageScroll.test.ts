@@ -4,6 +4,7 @@ import {
   composerKeyboardDelta,
   focusReplyOnPage,
   glideElementToViewportMiddle,
+  glideRevealIntoView,
   holdElementAboveKeyboard,
   placeElementAboveKeyboard,
   rememberFeedScroll,
@@ -432,5 +433,79 @@ describe('composer above the keyboard', () => {
     node.remove();
     scrollTo.mockRestore();
     vi.useRealTimers();
+  });
+});
+
+describe('glideRevealIntoView', () => {
+  const rect = (top: number, height: number) =>
+    ({
+      top,
+      bottom: top + height,
+      height,
+      left: 0,
+      right: 0,
+      width: 0,
+      x: 0,
+      y: top,
+      toJSON() {
+        return {};
+      },
+    }) as DOMRect;
+
+  beforeEach(() => {
+    Object.defineProperty(window, 'innerHeight', {
+      configurable: true,
+      value: 800,
+    });
+    Object.defineProperty(window, 'innerWidth', {
+      configurable: true,
+      value: 1400,
+    });
+  });
+
+  it('eases newly shown replies from the bottom edge to the middle', () => {
+    const first = document.createElement('div');
+    const last = document.createElement('div');
+    first.getBoundingClientRect = () => rect(700, 120);
+    last.getBoundingClientRect = () => rect(820, 120);
+    document.body.append(first, last);
+    const frames: FrameRequestCallback[] = [];
+    const raf = vi
+      .spyOn(window, 'requestAnimationFrame')
+      .mockImplementation((callback) => {
+        frames.push(callback);
+        return frames.length;
+      });
+    const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+
+    glideRevealIntoView(first, last);
+    const start = performance.now();
+    for (let step = 1; step <= 40 && frames.length; step += 1) {
+      frames.shift()!(start + step * 20);
+    }
+
+    // The 240px block ends up centred: its middle (820) moves to 400.
+    const targets = scrollTo.mock.calls.map((call) => call[1] as number);
+    expect(targets.length).toBeGreaterThan(3);
+    expect(targets[0]).toBeGreaterThan(0);
+    expect(targets[0]).toBeLessThan(targets[targets.length - 1]);
+    expect(targets[targets.length - 1]).toBeCloseTo(420, 0);
+    raf.mockRestore();
+    scrollTo.mockRestore();
+    first.remove();
+    last.remove();
+  });
+
+  it('leaves replies that are already comfortably on screen', () => {
+    const first = document.createElement('div');
+    first.getBoundingClientRect = () => rect(300, 120);
+    document.body.append(first);
+    const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+
+    glideRevealIntoView(first);
+
+    expect(scrollTo).not.toHaveBeenCalled();
+    scrollTo.mockRestore();
+    first.remove();
   });
 });

@@ -331,7 +331,9 @@ export function SearchPage({
     if (!newType || newType === searchType) return;
     closeNameMenu();
     setInputValue('');
-    navigate(`/search/${newType}`);
+    // Switching tabs replaces the entry: Back leaves Discover instead of
+    // stepping through every tab and search on the way out.
+    navigate(`/search/${newType}`, { replace: true });
   };
 
   const openNameSuggestions = (query: string) => {
@@ -377,13 +379,13 @@ export function SearchPage({
     if (!tag) return;
     closeNameMenu();
     setInputValue(tag);
-    setSearchParams({ q: tag });
+    setSearchParams({ q: tag }, { replace: true });
   };
 
   const executeSearch = () => {
     closeNameMenu();
     if (inputValue.trim()) {
-      setSearchParams({ q: inputValue.trim() });
+      setSearchParams({ q: inputValue.trim() }, { replace: true });
     }
   };
 

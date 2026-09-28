@@ -193,3 +193,62 @@ describe('Post rich text', () => {
     expect(writeText).toHaveBeenCalledWith('https://example.com/guide');
   });
 });
+
+describe('Post formatting under a card embed', () => {
+  const LINK = 'qortal://APP/Q-Tube/channel/Dane%20Wigington/videos';
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(useGlobal).mockReturnValue(
+      makeGlobalMock({ authName: 'alice' }) as unknown as ReturnType<
+        typeof useGlobal
+      >
+    );
+  });
+
+  function renderPost(data: Partial<PostData['data']>) {
+    const store = createTestStore();
+    store.set(bookmarksLoadedForAtom, 'alice');
+    const Wrapper = jotaiWrapper(store);
+    const post: PostData = {
+      data: {
+        text: `Above the card\n\n${LINK}\n\nUnder the card`,
+        timestamp: 1,
+        name: 'bob',
+        ...data,
+      },
+      qortalMetadata: {
+        identifier: 'POST_AFTER_1',
+        name: 'bob',
+        service: 'DOCUMENT',
+        created: 1,
+      } as PostData['qortalMetadata'],
+    };
+    return render(
+      <Wrapper>
+        <ThemeProvider theme={createTheme()}>
+          <Post post={post} />
+        </ThemeProvider>
+      </Wrapper>
+    );
+  }
+
+  it('renders stored formatting under the card', () => {
+    renderPost({ richTextAfter: 'Under the <i>card</i>' });
+
+    const card = screen.getByText('card');
+    expect(card.closest('i')).not.toBeNull();
+    // Still under the card, not merged into the lead block.
+    const lead = screen.getByText(/Above the card/);
+    expect(
+      lead.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+  });
+
+  it('keeps showing plain text under the card for posts without it', () => {
+    renderPost({});
+
+    expect(screen.getByText(/Under the card/)).toBeInTheDocument();
+    expect(document.querySelector('i')).toBeNull();
+  });
+});

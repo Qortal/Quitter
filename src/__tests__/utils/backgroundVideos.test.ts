@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   backgroundVideoPostContext,
   backgroundVideoStatusLabel,
+  parkAttachment,
   parkBackgroundVideo,
   type BackgroundVideo,
   type BackgroundVideoPost,
@@ -80,5 +81,29 @@ describe('background videos', () => {
     expect(backgroundVideoStatusLabel('SEARCHING', 0)).toBe('Fetching…');
     expect(backgroundVideoStatusLabel('DOWNLOADING', 42.2)).toBe('Fetching 42%');
     expect(backgroundVideoStatusLabel('READY', 100)).toBe('Ready to play');
+  });
+
+  it('parks a file and labels it by what opening it will do', () => {
+    const pdf = {
+      name: 'alice',
+      service: 'FILE',
+      identifier: 'report',
+      filename: 'report.pdf',
+      mimeType: 'application/pdf',
+    };
+    const parked = parkAttachment([], pdf, 'pdf', 'Report');
+    expect(parked[0]).toMatchObject({
+      id: 'FILE:alice:report',
+      kind: 'pdf',
+      attachment: pdf,
+      title: 'Report',
+      status: 'SEARCHING',
+    });
+    expect(backgroundVideoStatusLabel('READY', 100, 'pdf')).toBe('Ready to view');
+    expect(backgroundVideoStatusLabel('READY', 100, 'audio')).toBe('Ready to play');
+    expect(backgroundVideoStatusLabel('READY', 100, 'archive')).toBe('Ready to save');
+    expect(backgroundVideoStatusLabel('NOT_PUBLISHED', 0, 'other')).toBe(
+      'File was not published'
+    );
   });
 });

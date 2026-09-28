@@ -1,6 +1,11 @@
 import { atom } from 'jotai';
 import { summarizeReplyBody, type ReplyPreview } from '../hooks/replyThread';
-import { collectLibraryGifsFromMedia } from './libraryGifs';
+import {
+  collectLibraryGifsFromMedia,
+  type PostLibraryGif,
+} from './libraryGifs';
+import type { PostPoll } from './polls';
+import type { PostAttachment } from './qdnAttachments';
 
 export interface OptimisticEdit {
   data: Record<string, unknown>;
@@ -99,6 +104,7 @@ export function optimisticEditFromContent<T extends object>(
   content: {
     text: string;
     richText?: string;
+    richTextAfter?: string;
     media?: EditableMedia[];
     poll?: unknown;
     plainLinks?: string[];
@@ -140,6 +146,9 @@ export function optimisticEditFromContent<T extends object>(
   if (content.richText?.trim()) next.richText = content.richText;
   else delete next.richText;
 
+  if (content.richTextAfter?.trim()) next.richTextAfter = content.richTextAfter;
+  else delete next.richTextAfter;
+
   if (content.plainLinks && content.plainLinks.length > 0) {
     next.plainLinks = content.plainLinks;
   } else {
@@ -150,6 +159,56 @@ export function optimisticEditFromContent<T extends object>(
 }
 
 /** Hover rows keep the previous comment until this replaces their text. */
+/** What the composer needs to reopen a post for editing. */
+export interface EditableContent {
+  text: string;
+  richText?: string;
+  richTextAfter?: string;
+  images?: unknown[];
+  videos?: unknown[];
+  gifs?: PostLibraryGif[];
+  attachments?: PostAttachment[];
+  poll?: PostPoll;
+  plainLinks?: string[];
+}
+
+/**
+ * Read the body a card is showing back into composer content, for reopening
+ * a group post that still has an optimistic edit on it. This is the inverse
+ * of optimisticEditFromContent: a field one copies and the other skips is
+ * lost on the next save. Reopening used to skip richTextAfter, so saving
+ * deleted the formatting under the card from QDN.
+ */
+export function editableContentFromShown(
+  shown: Record<string, unknown>
+): EditableContent {
+  return {
+    text: typeof shown.text === 'string' ? shown.text : '',
+    ...(typeof shown.richText === 'string' ? { richText: shown.richText } : {}),
+    ...(typeof shown.richTextAfter === 'string'
+      ? { richTextAfter: shown.richTextAfter }
+      : {}),
+    ...(Array.isArray(shown.images) ? { images: shown.images } : {}),
+    ...(Array.isArray(shown.videos) ? { videos: shown.videos } : {}),
+    ...(Array.isArray(shown.gifs)
+      ? { gifs: shown.gifs as PostLibraryGif[] }
+      : {}),
+    ...(Array.isArray(shown.attachments)
+      ? { attachments: shown.attachments as PostAttachment[] }
+      : {}),
+    ...(shown.poll && typeof shown.poll === 'object'
+      ? { poll: shown.poll as PostPoll }
+      : {}),
+    ...(Array.isArray(shown.plainLinks)
+      ? {
+          plainLinks: shown.plainLinks.filter(
+            (link): link is string => typeof link === 'string'
+          ),
+        }
+      : {}),
+  };
+}
+
 export function applyEditToReplyPreviews(
   comments: ReplyPreview[],
   edits: Record<string, OptimisticEdit>

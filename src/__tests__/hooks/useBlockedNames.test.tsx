@@ -42,6 +42,18 @@ describe('useBlockedNames', () => {
     expect(result.current.blockedNames).toEqual(seeded);
   });
 
+  it('keeps refetch the same between renders', () => {
+    const store = createTestStore();
+    const { result, rerender } = renderHook(() => useBlockedNames(), {
+      wrapper: jotaiWrapper(store),
+    });
+    const first = result.current.refetch;
+
+    rerender();
+
+    expect(result.current.refetch).toBe(first);
+  });
+
   it('refetch populates blockedNames from qortalRequest response', async () => {
     qortalRequestMock.mockResolvedValueOnce(['spammer', 'bot']);
 

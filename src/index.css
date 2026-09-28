@@ -222,6 +222,46 @@ video {
   }
 }
 
+/*
+ * Feed cards off screen skip layout and paint. The feed is not virtualized,
+ * so otherwise each scroll-position read lays out every card loaded so far.
+ */
+[data-torq-post-card][data-feed-anchor] {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 480px;
+}
+
+/*
+ * An open post and its replies are read top to bottom as they arrive.
+ * Skipping their paint showed replies on screen as tall empty shells until
+ * the browser caught up. Very long threads keep the saving, with a size
+ * closer to a reply card.
+ */
+[data-post-hero] [data-torq-post-card][data-feed-anchor],
+[data-testid='reply-thread']:not([data-long-thread])
+  [data-torq-post-card][data-feed-anchor] {
+  content-visibility: visible;
+}
+
+[data-testid='reply-thread'][data-long-thread]
+  [data-torq-post-card][data-feed-anchor] {
+  contain-intrinsic-size: auto 200px;
+}
+
+/*
+ * Containment would clip the likes hover panel and hold the full-window
+ * portrait video inside the card, so a card in use renders normally.
+ * Separate rules: a browser without :has() drops only the second one.
+ */
+[data-torq-post-card][data-feed-anchor]:hover,
+[data-torq-post-card][data-feed-anchor]:focus-within {
+  content-visibility: visible;
+}
+
+[data-torq-post-card][data-feed-anchor]:has([data-portrait-stage='true']) {
+  content-visibility: visible;
+}
+
 /* Smooth scrolling on a mouse. WebView keyboard and route jumps stay instant. */
 @media (pointer: fine) {
   html {

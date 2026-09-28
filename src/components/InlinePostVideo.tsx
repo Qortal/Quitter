@@ -1,4 +1,10 @@
-import { useEffect, useRef, useState, type RefObject } from 'react';
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import PlayCircleIcon from '@mui/icons-material/PlayCircle';
 import { useSetAtom } from 'jotai';
 import { TorqVideoPlayer } from './TorqVideoPlayer';
@@ -65,6 +71,9 @@ export function InlinePostVideo({
   encryption,
   post,
   size = 'post',
+  hideCaption = false,
+  playRequest = 0,
+  badge,
 }: {
   title: string;
   poster?: string;
@@ -73,9 +82,18 @@ export function InlinePostVideo({
   encryption?: BackgroundVideoEncryption;
   post?: BackgroundVideoPost;
   size?: VideoFrameSize;
+  hideCaption?: boolean;
+  /** Bump this to start playback from outside the frame. */
+  playRequest?: number;
+  /** Shown over the poster, bottom right, until the video plays. */
+  badge?: ReactNode;
 }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [playing, setPlaying] = useState(false);
+
+  useEffect(() => {
+    if (playRequest > 0) setPlaying(true);
+  }, [playRequest]);
   const setBackgroundVideos = useSetAtom(backgroundVideosAtom);
   const { orientation, ratio } = useVideoShape(poster, playing, videoRef);
   const layout = videoFrameLayout(orientation, size, ratio);
@@ -112,7 +130,8 @@ export function InlinePostVideo({
             width: '100%',
             overflow: 'hidden',
             background: '#000',
-            borderRadius: size === 'quote' ? 12 : 16,
+            // An embed card clips its own corners around a full-width frame.
+            borderRadius: size === 'quote' ? 12 : size === 'embed' ? 0 : 16,
             ...layout.frame,
           }}
         >
@@ -120,6 +139,7 @@ export function InlinePostVideo({
             <div style={{ position: 'absolute', inset: 0 }}>
               <TorqVideoPlayer
                 playWhenReady
+                embed={size === 'embed'}
                 poster={poster}
                 filename={filename}
                 resource={resource}
@@ -147,17 +167,55 @@ export function InlinePostVideo({
                 cursor: 'pointer',
               }}
             >
+              {poster && size === 'embed' ? (
+                // A blurred copy fills the bars beside a portrait or 4:3 poster.
+                <img
+                  src={poster}
+                  alt=""
+                  aria-hidden
+                  style={{
+                    position: 'absolute',
+                    inset: 0,
+                    width: '100%',
+                    height: '100%',
+                    objectFit: 'cover',
+                    filter: 'blur(22px) brightness(0.6) saturate(1.2)',
+                    transform: 'scale(1.2)',
+                  }}
+                />
+              ) : null}
               {poster ? (
                 <img
                   src={poster}
                   alt=""
                   style={{
+                    position: 'relative',
                     width: '100%',
                     height: '100%',
-                    objectFit: 'cover',
+                    objectFit: size === 'embed' ? 'contain' : 'cover',
                     display: 'block',
                   }}
                 />
+              ) : null}
+              {badge ? (
+                <span
+                  style={{
+                    position: 'absolute',
+                    right: 10,
+                    bottom: 10,
+                    padding: '3px 7px',
+                    borderRadius: 6,
+                    background: 'rgba(0, 0, 0, 0.72)',
+                    color: '#fff',
+                    fontSize: 12,
+                    fontWeight: 700,
+                    lineHeight: 1.2,
+                    letterSpacing: '0.01em',
+                    pointerEvents: 'none',
+                  }}
+                >
+                  {badge}
+                </span>
               ) : null}
               <PlayCircleIcon
                 sx={{
@@ -165,7 +223,7 @@ export function InlinePostVideo({
                   top: '50%',
                   left: '50%',
                   transform: 'translate(-50%, -50%)',
-                  fontSize: size === 'quote' ? 40 : 64,
+                  fontSize: size === 'quote' ? 40 : size === 'embed' ? 52 : 64,
                   color: 'rgba(255, 255, 255, 0.92)',
                   pointerEvents: 'none',
                 }}
@@ -173,7 +231,7 @@ export function InlinePostVideo({
             </button>
           )}
         </div>
-        {title ? (
+        {title && !hideCaption ? (
           <div
             style={{
               marginTop: 6,

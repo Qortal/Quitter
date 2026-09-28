@@ -33,6 +33,8 @@ export interface VideoWithMetadata {
   key?: string;
   iv?: string;
   mimeType?: string;
+  /** The author asked for the Q-Tube card instead of the bare player. */
+  display?: 'card';
 }
 
 /**
@@ -50,6 +52,7 @@ export function useVideoMetadata(
         key?: string;
         iv?: string;
         mimeType?: string;
+        display?: string;
       }>
     | undefined,
   groupId?: number
@@ -66,7 +69,7 @@ export function useVideoMetadata(
       videos
         ?.map(
           (v) =>
-            `${v.name}-${v.identifier}-${v.service}-${v.key || ''}-${v.iv || ''}`
+            `${v.name}-${v.identifier}-${v.service}-${v.key || ''}-${v.iv || ''}-${v.display || ''}`
         )
         .join('|') || '',
     [videos]
@@ -153,6 +156,7 @@ export function useVideoMetadata(
                 ...(video.key && { key: video.key }),
                 ...(video.iv && { iv: video.iv }),
                 ...(video.mimeType && { mimeType: video.mimeType }),
+                ...(video.display === 'card' && { display: 'card' as const }),
               });
             } else {
               console.warn(

@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { useSearchRetry } from './useSearchRetry';
 import { useAtomValue } from 'jotai';
 import { useGlobal } from 'qapp-core';
 import { ENTITY_REPOST } from '../constants/qdn';
@@ -7,6 +8,7 @@ import {
   cachedSearchPrefix,
   searchQdnResources,
 } from '../utils/qdnResourceSearch';
+import { feedCountsReady } from '../utils/feedCounts';
 
 export interface RepostResourceRef {
   name: string;
@@ -38,6 +40,9 @@ export function useHasReposted(
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [hasFetched, setHasFetched] = useState<boolean>(false);
   const { auth, identifierOperations, lists } = useGlobal();
+  const { attempt, retryLater } = useSearchRetry(
+    `${postId}:${originalAuthor}:${auth?.name ?? ''}`
+  );
   const optimistic = useAtomValue(optimisticRepostsAtom)[postId];
 
   useEffect(() => {
@@ -81,6 +86,7 @@ export function useHasReposted(
           ENTITY_REPOST,
           postId
         );
+        await feedCountsReady();
         const response = await searchQdnResources(lists, {
           service: 'DOCUMENT',
           identifier: repostIdentifier,
@@ -116,10 +122,12 @@ export function useHasReposted(
       } catch (error) {
         console.error('Error checking if user has reposted:', error);
         if (isMounted) {
-          setHasReposted(false);
-          setRepostResource(null);
           setIsLoading(false);
-          setHasFetched(true);
+          if (!retryLater()) {
+            setHasReposted(false);
+            setRepostResource(null);
+            setHasFetched(true);
+          }
         }
       }
     };
@@ -137,6 +145,8 @@ export function useHasReposted(
     hasFetched,
     identifierOperations,
     lists,
+    attempt,
+    retryLater,
   ]);
 
   const override =

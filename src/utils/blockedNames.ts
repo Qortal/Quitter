@@ -8,6 +8,8 @@ const BLOCKED_FETCH_GUARD = Symbol.for('torq.blockedFetch');
 
 type QortalRequest = (params: Record<string, unknown>) => Promise<unknown>;
 
+declare const qortalRequest: QortalRequest | undefined;
+
 /**
  * Check if a user name is blocked
  * @param userName - The user name to check
@@ -100,11 +102,17 @@ export function installBlockedResourceGuard() {
   window.fetch = wrapped;
 }
 
+function windowQortalRequest(): QortalRequest | null {
+  const request = (window as unknown as { qortalRequest?: QortalRequest })
+    .qortalRequest;
+  return typeof request === 'function' ? request : null;
+}
+
 async function waitForQortalRequest(timeoutMs: number): Promise<QortalRequest | null> {
   const started = Date.now();
   while (Date.now() - started < timeoutMs) {
-    const request = (window as Window & { qortalRequest?: QortalRequest }).qortalRequest;
-    if (typeof request === 'function') return request;
+    const request = windowQortalRequest();
+    if (request) return request;
     await new Promise((resolve) => window.setTimeout(resolve, 40));
   }
   return null;
@@ -114,6 +122,10 @@ async function waitForQortalRequest(timeoutMs: number): Promise<QortalRequest | 
 export async function primeBlockedNames(): Promise<void> {
   if (typeof window === 'undefined') return;
   if (getDefaultStore().get(hasFetchedBlockedNamesAtom)) return;
+  // Hub declares qortalRequest with `const`: a global name that never shows
+  // up on window, so the wait below ran out on every launch and held the
+  // first paint. There SocialApp loads the list once the user is signed in.
+  if (typeof qortalRequest === 'function' && !windowQortalRequest()) return;
   const request = await waitForQortalRequest(800);
   if (!request) return;
   try {

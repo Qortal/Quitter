@@ -40,6 +40,7 @@ const likeSnapshots = new Map<string, Timed<LikeSnapshot>>();
 const pollSnapshots = new Map<string, Timed<PollVoteSnapshot[]>>();
 
 const WRAPPED = '__torqQdnFetchCache';
+const HOST_REQUEST = '__torqQdnHostRequest';
 
 export function isMobileGoClient(): boolean {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
@@ -159,10 +160,27 @@ export function peekCachedPublish<T = unknown>(ref: QdnResourceRef): T | null {
 }
 
 type QortalRequest = (params: Record<string, unknown>) => Promise<unknown>;
+type WrappedRequest = QortalRequest & {
+  [WRAPPED]?: boolean;
+  [HOST_REQUEST]?: QortalRequest;
+};
 
-function globalQortalRequest(): QortalRequest | null {
-  const request = (globalThis as { qortalRequest?: QortalRequest }).qortalRequest;
-  return typeof request === 'function' ? request : null;
+declare const qortalRequest: QortalRequest | undefined;
+
+/**
+ * The host's own qortalRequest. Hub declares it with `const` in a classic
+ * script, so it is a global name but not a property of window. Where Torq's
+ * wrapper is installed, this is the function underneath it: the wrapper hands
+ * a FETCH back to fetchQdnResource, which would then wait on itself.
+ */
+export function hostQortalRequest(): QortalRequest | null {
+  const request =
+    typeof qortalRequest === 'function'
+      ? qortalRequest
+      : (globalThis as unknown as { qortalRequest?: QortalRequest })
+          .qortalRequest;
+  if (typeof request !== 'function') return null;
+  return (request as WrappedRequest)[HOST_REQUEST] ?? request;
 }
 
 export async function fetchQdnResource(
@@ -181,7 +199,7 @@ export async function fetchQdnResource(
   const pending = fetchInflight.get(key);
   if (pending) return pending;
 
-  const requestFn = fetchImpl || globalQortalRequest();
+  const requestFn = fetchImpl || hostQortalRequest();
   if (!requestFn) {
     throw new Error('qortalRequest is not available');
   }
@@ -242,7 +260,7 @@ export async function cachedFetchPublish<T>(
 }
 
 function wrapQortalRequest(original: QortalRequest): QortalRequest {
-  if ((original as QortalRequest & { [WRAPPED]?: boolean })[WRAPPED]) {
+  if ((original as WrappedRequest)[WRAPPED]) {
     return original;
   }
 
@@ -265,7 +283,8 @@ function wrapQortalRequest(original: QortalRequest): QortalRequest {
     }
     return result;
   };
-  (wrapped as QortalRequest & { [WRAPPED]?: boolean })[WRAPPED] = true;
+  (wrapped as WrappedRequest)[WRAPPED] = true;
+  (wrapped as WrappedRequest)[HOST_REQUEST] = original;
   return wrapped;
 }
 

@@ -36,8 +36,9 @@ describe('qortalAppLinks', () => {
       parseQortalAppOrWebsiteLink(
         'qortal://APP/Subscreen/title/PLAYLIST/subscreen/subscreen_series_peakyblinders'
       )
-    ).toEqual({
-      url: 'qortal://APP/Subscreen/title/PLAYLIST/subscreen/subscreen_series_peakyblinders',
+    ).toBeNull();
+    expect(parseQortalAppOrWebsiteLink('qortal://APP/Subscreen')).toEqual({
+      url: 'qortal://APP/Subscreen',
       name: 'Subscreen',
       service: 'APP',
     });
@@ -74,19 +75,14 @@ describe('qortalAppLinks', () => {
       findQortalAppOrWebsiteLinks(
         'Watch qortal://APP/Subscreen/title/PLAYLIST/subscreen/subscreen_series_peakyblinders tonight'
       )
-    ).toEqual([
-      {
-        url: 'qortal://APP/Subscreen/title/PLAYLIST/subscreen/subscreen_series_peakyblinders',
-        name: 'Subscreen',
-        service: 'APP',
-      },
-    ]);
+    ).toEqual([]);
     expect(isQortalAppOrWebsiteLink('qortal://APP/Torq')).toBe(true);
+    expect(isQortalAppOrWebsiteLink('qortal://APP/Subscreen')).toBe(true);
     expect(
       isQortalAppOrWebsiteLink(
         'qortal://APP/Subscreen/title/PLAYLIST/subscreen/subscreen_series_peakyblinders'
       )
-    ).toBe(true);
+    ).toBe(false);
     expect(
       isQortalAppOrWebsiteLink(
         'qortal://APP/Q-Tube/video/Alice/qtube_vid_hello_abc_metadata'

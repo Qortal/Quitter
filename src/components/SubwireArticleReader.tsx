@@ -3,6 +3,7 @@ import {
   Suspense,
   useCallback,
   useEffect,
+  useRef,
   useState,
   type MouseEvent,
 } from 'react';
@@ -45,6 +46,11 @@ const ThemedAudioPlayer = lazy(() =>
     default: module.ThemedAudioPlayer,
   }))
 );
+import {
+  collectReactionUsers,
+  type ReactionUser,
+} from '../hooks/reactionUsers';
+import { LikedBy } from './LikedBy';
 import {
   publishSubwireLike,
   removeSubwireLike,
@@ -197,25 +203,66 @@ function ArticleMedia({
   );
 }
 
+type ArticleLikeRow = {
+  name?: string;
+  created?: number;
+  updated?: number;
+  qortalMetadata?: {
+    name?: string;
+    created?: number;
+    updated?: number;
+  };
+};
+
+function articleLikers(rows: unknown): ReactionUser[] {
+  const list = Array.isArray(rows) ? (rows as ArticleLikeRow[]) : [];
+  return collectReactionUsers(
+    list.map((row) => ({
+      name: row?.name || row?.qortalMetadata?.name || '',
+      created: row?.created || row?.qortalMetadata?.created,
+      updated: row?.updated || row?.qortalMetadata?.updated,
+    }))
+  );
+}
+
+function withLiker(likers: ReactionUser[], userName: string): ReactionUser[] {
+  if (likers.some((liker) => liker.userName === userName)) return likers;
+  return [{ userName, timestamp: Date.now() }, ...likers];
+}
+
+function withoutLiker(
+  likers: ReactionUser[],
+  userName: string
+): ReactionUser[] {
+  return likers.filter((liker) => liker.userName !== userName);
+}
+
 function ArticleLike({
   articleId,
   author,
+  onUserClick,
 }: {
   articleId: string;
   author: string;
+  onUserClick?: (userName: string) => void;
 }) {
   const { auth, identifierOperations, lists } = useGlobal();
   const hashString = identifierOperations?.hashString;
   const fetchLikes = lists?.fetchResourcesResultsOnly;
   const deleteResource = lists?.deleteResource;
   const [liked, setLiked] = useState(false);
-  const [count, setCount] = useState(0);
+  const [likers, setLikers] = useState<ReactionUser[]>([]);
   const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(false);
+  const edited = useRef(false);
   const own = Boolean(auth?.name && auth.name === author);
 
   useEffect(() => {
     let cancelled = false;
+    edited.current = false;
+    setLiked(false);
+    setLikers([]);
+    setReady(false);
     if (!hashString || !fetchLikes) {
       setReady(true);
       return;
@@ -231,19 +278,21 @@ function ArticleLike({
         return;
       }
       try {
-        const rows = (await fetchLikes({
+        const rows = await fetchLikes({
           identifier,
           service: 'DOCUMENT',
           limit: 0,
-        })) as Array<{ name?: string; qortalMetadata?: { name?: string } }>;
-        if (cancelled) return;
-        const names = (Array.isArray(rows) ? rows : []).map(
-          (row) => row?.name || row?.qortalMetadata?.name || ''
+        });
+        if (cancelled || edited.current) return;
+        const next = articleLikers(rows);
+        setLikers(next);
+        setLiked(
+          Boolean(
+            auth?.name && next.some((liker) => liker.userName === auth.name)
+          )
         );
-        setCount(names.filter(Boolean).length);
-        setLiked(Boolean(auth?.name && names.includes(auth.name)));
       } catch {
-        /* The heart still works; the count stays at zero until a retry. */
+        /* The heart still works; the list stays empty until a retry. */
       } finally {
         if (!cancelled) setReady(true);
       }
@@ -264,8 +313,12 @@ function ArticleLike({
     }
     if (!hashString || busy) return;
     const next = !liked;
+    const previous = likers;
+    edited.current = true;
     setLiked(next);
-    setCount((current) => Math.max(0, current + (next ? 1 : -1)));
+    setLikers(
+      next ? withLiker(previous, auth.name) : withoutLiker(previous, auth.name)
+    );
     setBusy(true);
     try {
       if (next) {
@@ -286,7 +339,7 @@ function ArticleLike({
       }
     } catch (error) {
       setLiked(!next);
-      setCount((current) => Math.max(0, current + (next ? -1 : 1)));
+      setLikers(previous);
       showError(
         error instanceof Error
           ? error.message
@@ -298,28 +351,36 @@ function ArticleLike({
   };
 
   return (
-    <Button
-      aria-label={liked ? 'Unlike article' : 'Like article'}
-      aria-pressed={liked}
-      disabled={own || !ready}
-      onClick={() => void toggle()}
-      startIcon={
-        liked ? (
+    <LikedBy
+      count={likers.length}
+      likers={likers}
+      isLoading={!ready}
+      accent={liked}
+      inModal
+      onUserClick={onUserClick}
+    >
+      <IconButton
+        aria-label={liked ? 'Unlike article' : 'Like article'}
+        aria-pressed={liked}
+        disabled={own || !ready || busy}
+        onClick={(event) => {
+          event.stopPropagation();
+          void toggle();
+        }}
+        sx={{
+          color: liked ? 'error.main' : 'text.secondary',
+          '[data-reaction-users]:hover &': {
+            backgroundColor: 'transparent',
+          },
+        }}
+      >
+        {liked ? (
           <FavoriteIcon sx={{ color: 'error.main' }} />
         ) : (
           <FavoriteBorderIcon />
-        )
-      }
-      sx={{
-        color: liked ? 'error.main' : 'text.secondary',
-        fontWeight: 700,
-        minHeight: 40,
-        px: 1.2,
-        textTransform: 'none',
-      }}
-    >
-      {ready ? count : '…'}
-    </Button>
+        )}
+      </IconButton>
+    </LikedBy>
   );
 }
 
@@ -327,10 +388,12 @@ export function SubwireArticleReader({
   open,
   article,
   onClose,
+  onUserClick,
 }: {
   open: boolean;
   article: SubwireArticleRef | null;
   onClose: () => void;
+  onUserClick?: (userName: string) => void;
 }) {
   const phone = usePhoneLayout();
   const [body, setBody] = useState<SubwireArticleBody | null>(null);
@@ -454,7 +517,11 @@ export function SubwireArticleReader({
               </Typography>
             ) : null}
             <Box sx={{ mt: 1 }}>
-              <ArticleLike articleId={body.identifier} author={body.author} />
+              <ArticleLike
+                articleId={body.identifier}
+                author={body.author}
+                onUserClick={onUserClick}
+              />
             </Box>
             {body.locked ? (
               <Box sx={{ mt: 2 }}>

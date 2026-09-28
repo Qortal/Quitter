@@ -2,7 +2,10 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import {
   fetchSubscreenPlayable,
   findSubscreenLinks,
+  formatSubscreenRuntime,
   parseSubscreenLink,
+  subscreenCardForVideo,
+  subscreenKindLabel,
 } from '../../utils/subscreenLinks';
 
 const qortalRequestMock = vi.fn();
@@ -130,5 +133,48 @@ describe('fetchSubscreenPlayable', () => {
       service: 'DOCUMENT',
       identifier: 'qtube_vid_ep2_metadata',
     });
+  });
+});
+
+describe('subscreen card matching', () => {
+  const url =
+    'qortal://APP/Subscreen/title/PLAYLIST/subscreen/subscreen_series_peakyblinders';
+
+  it('matches a playlist link when the post has one resolved video', () => {
+    expect(
+      subscreenCardForVideo(
+        `Watch ${url}`,
+        { name: 'Alice', identifier: 'qtube_vid_ep1_metadata' },
+        { videoCount: 1 }
+      )?.url
+    ).toBe(url);
+  });
+
+  it('leaves a playlist link alone when another video is in the post', () => {
+    expect(
+      subscreenCardForVideo(
+        `Watch ${url}`,
+        { name: 'Alice', identifier: 'qtube_vid_ep1_metadata' },
+        { videoCount: 2 }
+      )
+    ).toBeNull();
+  });
+
+  it('matches the title whose identifier is the video metadata', () => {
+    const direct =
+      'qortal://APP/Subscreen/title/DOCUMENT/Alice/qtube_vid_hello_abc_metadata';
+    expect(
+      subscreenCardForVideo(
+        direct,
+        { name: 'Alice', identifier: 'qtube_vid_hello_abc_metadata' },
+        { videoCount: 2 }
+      )?.url
+    ).toBe(direct);
+  });
+
+  it('labels a movie and formats runtime', () => {
+    expect(subscreenKindLabel(1, 102)).toBe('Movies · Comedy');
+    expect(formatSubscreenRuntime(7320)).toBe('2h 2m');
+    expect(formatSubscreenRuntime(7_320_000)).toBe('2h 2m');
   });
 });

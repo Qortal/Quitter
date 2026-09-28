@@ -318,3 +318,27 @@ export function bookmarksInFolder(
   if (folderId === 'all') return store.bookmarks;
   return store.bookmarks.filter((bookmark) => bookmark.folderId === folderId);
 }
+
+/** Folder colours, picked by folder id so a folder keeps its colour. */
+export const BOOKMARK_FOLDER_ACCENTS = [
+  '#5B8DEF',
+  '#8B5CF6',
+  '#14B8A6',
+  '#F59E0B',
+  '#EC4899',
+  '#22C55E',
+  '#EF6C4A',
+  '#0EA5E9',
+] as const;
+
+export const UNFILED_FOLDER_ACCENT = '#94A3B8';
+
+export function bookmarkFolderAccent(folderId: string): string {
+  let hash = 0;
+  for (let index = 0; index < folderId.length; index += 1) {
+    hash = (hash * 31 + folderId.charCodeAt(index)) | 0;
+  }
+  return BOOKMARK_FOLDER_ACCENTS[
+    Math.abs(hash) % BOOKMARK_FOLDER_ACCENTS.length
+  ];
+}

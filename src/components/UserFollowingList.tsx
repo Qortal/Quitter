@@ -84,6 +84,8 @@ export function UserFollowingList({
     return {
       service: 'DOCUMENT',
       name: userName,
+      // Otherwise Core also lists follows by names containing this one.
+      exactMatchNames: true,
       identifier: followHashIdentifier,
       limit: 20,
       reverse: true,

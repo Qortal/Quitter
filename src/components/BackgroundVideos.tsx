@@ -12,6 +12,12 @@ import { styled } from '@mui/system';
 import CloseIcon from '@mui/icons-material/Close';
 import { LikeHeart } from './LikeHeart';
 import PlayCircleOutlineIcon from '@mui/icons-material/PlayCircleOutline';
+import InsertDriveFileOutlinedIcon from '@mui/icons-material/InsertDriveFileOutlined';
+import PictureAsPdfIcon from '@mui/icons-material/PictureAsPdf';
+import AudioFileIcon from '@mui/icons-material/AudioFile';
+import FolderZipIcon from '@mui/icons-material/FolderZip';
+import ImageOutlinedIcon from '@mui/icons-material/ImageOutlined';
+import DescriptionOutlinedIcon from '@mui/icons-material/DescriptionOutlined';
 import RepeatIcon from '@mui/icons-material/Repeat';
 import { useAtom, useAtomValue, useSetAtom } from 'jotai';
 import {
@@ -26,6 +32,12 @@ import {
   type Service,
 } from 'qapp-core';
 import { TorqVideoPlayer } from './TorqVideoPlayer';
+import { PdfPreviewDialog } from './PdfPreviewDialog';
+import { TextPreviewDialog } from './TextPreviewDialog';
+import { ImageViewer } from './ImageViewer';
+import { ThemedAudioPlayer } from './ThemedAudioPlayer';
+import { saveQdnFile } from '../utils/saveQdnFile';
+import { qdnArbitraryUrl } from '../utils/qdnAttachments';
 import { visiblePostText } from '../utils/quitterCompat';
 import { QortalAvatar } from './QortalAvatar';
 import { QortalDisplayName } from './QortalDisplayName';
@@ -70,7 +82,27 @@ import {
   patchBackgroundVideo,
   type BackgroundVideo,
   type BackgroundVideoPost,
+  type ParkedKind,
 } from '../utils/backgroundVideos';
+
+function parkedKind(entry: BackgroundVideo): ParkedKind {
+  return entry.kind || 'video';
+}
+
+/** Archives and other files have no viewer; opening one saves it. */
+function savesOnOpen(kind: ParkedKind): boolean {
+  return kind === 'archive' || kind === 'other';
+}
+
+function ParkedKindIcon({ kind }: { kind: ParkedKind }) {
+  const sx = { fontSize: 40, color: 'rgba(255, 255, 255, 0.82)' };
+  if (kind === 'pdf') return <PictureAsPdfIcon sx={sx} />;
+  if (kind === 'audio') return <AudioFileIcon sx={sx} />;
+  if (kind === 'archive') return <FolderZipIcon sx={sx} />;
+  if (kind === 'image') return <ImageOutlinedIcon sx={sx} />;
+  if (kind === 'text') return <DescriptionOutlinedIcon sx={sx} />;
+  return <InsertDriveFileOutlinedIcon sx={sx} />;
+}
 
 const Stack = styled('div', {
   shouldForwardProp: (prop) => prop !== '$compact',
@@ -267,7 +299,9 @@ export function BackgroundVideoStack({
     >
       {compact ? null : (
         <Typography fontWeight={750} sx={{ fontSize: 15, px: 0.5 }}>
-          Videos
+          {videos.every((entry) => parkedKind(entry) === 'video')
+            ? 'Videos'
+            : 'Media'}
         </Typography>
       )}
       <Rail $compact={compact} data-testid="background-video-rail">
@@ -280,7 +314,27 @@ export function BackgroundVideoStack({
             video.status === 'FAILED_TO_DOWNLOAD' ||
             video.status === 'NOT_PUBLISHED';
           const fetching = !ready && !failed;
-          const label = backgroundVideoStatusLabel(video.status, percent);
+          const kind = parkedKind(video);
+          const label = backgroundVideoStatusLabel(video.status, percent, kind);
+          const open = () => {
+            if (!savesOnOpen(kind) || !video.attachment) {
+              setOpenId(video.id);
+              return;
+            }
+            const attachment = video.attachment;
+            void saveQdnFile(attachment)
+              .then(() => {
+                showSuccess('Saved');
+                setVideos((current) =>
+                  current.filter((entry) => entry.id !== video.id)
+                );
+              })
+              .catch((error) => {
+                showError(
+                  error instanceof Error ? error.message : 'Could not save file'
+                );
+              });
+          };
           return (
             <Card
               key={video.id}
@@ -309,10 +363,29 @@ export function BackgroundVideoStack({
               </IconButton>
               <OpenButton
                 type="button"
-                aria-label={ready ? `Play ${video.title}` : label}
-                onClick={() => setOpenId(video.id)}
+                aria-label={
+                  ready
+                    ? `${kind === 'video' || kind === 'audio' ? 'Play' : savesOnOpen(kind) ? 'Save' : 'Open'} ${video.title}`
+                    : label
+                }
+                onClick={open}
               >
                 <Poster>
+                  {!video.poster &&
+                  kind !== 'video' &&
+                  !(ready && kind === 'audio') ? (
+                    <Box
+                      sx={{
+                        position: 'absolute',
+                        inset: 0,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                      }}
+                    >
+                      <ParkedKindIcon kind={kind} />
+                    </Box>
+                  ) : null}
                   {video.poster ? (
                     <Box
                       component="img"
@@ -326,7 +399,7 @@ export function BackgroundVideoStack({
                       }}
                     />
                   ) : null}
-                  {ready ? (
+                  {ready && (kind === 'video' || kind === 'audio') ? (
                     <PlayCircleOutlineIcon
                       sx={{
                         position: 'absolute',
@@ -732,7 +805,9 @@ export function BackgroundVideoDialog() {
   const setVideos = useSetAtom(backgroundVideosAtom);
   const [openId, setOpenId] = useAtom(openBackgroundVideoIdAtom);
   const videoRef = useRef<HTMLVideoElement | null>(null);
-  const video = videos.find((entry) => entry.id === openId) || null;
+  const opened = videos.find((entry) => entry.id === openId) || null;
+  const file = opened && parkedKind(opened) !== 'video' ? opened : null;
+  const video = file ? null : opened;
   const post = video?.post;
   const caption = visiblePostText(post?.text || '', {
     hasEmbeddedVideo: true,
@@ -747,6 +822,8 @@ export function BackgroundVideoDialog() {
     if (!closingId) return;
     setVideos((current) => current.filter((entry) => entry.id !== closingId));
   };
+
+  if (file) return <ParkedFileViewer entry={file} onClose={closeVideo} />;
 
   return (
     <Dialog
@@ -851,6 +928,99 @@ export function BackgroundVideoDialog() {
       ) : null}
     </Dialog>
   );
+}
+
+/** Opens a parked file in the viewer it would have had in the post. */
+function ParkedFileViewer({
+  entry,
+  onClose,
+}: {
+  entry: BackgroundVideo;
+  onClose: () => void;
+}) {
+  const attachment = entry.attachment;
+  const kind = parkedKind(entry);
+  if (!attachment) return null;
+  if (kind === 'pdf') {
+    return (
+      <PdfPreviewDialog
+        open
+        parkable={false}
+        attachment={attachment}
+        onClose={onClose}
+      />
+    );
+  }
+  if (kind === 'text') {
+    return (
+      <TextPreviewDialog
+        open
+        parkable={false}
+        attachment={attachment}
+        onClose={onClose}
+      />
+    );
+  }
+  if (kind === 'image') {
+    return (
+      <ImageViewer
+        open
+        images={[
+          qdnArbitraryUrl(
+            attachment.name,
+            attachment.service,
+            attachment.identifier,
+            { key: attachment.key }
+          ),
+        ]}
+        index={0}
+        authorName={attachment.name}
+        onClose={onClose}
+        onIndexChange={() => undefined}
+      />
+    );
+  }
+  if (kind === 'audio') {
+    return (
+      <Dialog open onClose={onClose} fullWidth maxWidth="sm">
+        <Box
+          sx={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 1,
+            px: 2,
+            pt: 1.5,
+          }}
+        >
+          <Typography fontWeight={700} noWrap>
+            {entry.title}
+          </Typography>
+          <IconButton aria-label="Close audio" onClick={onClose} size="small">
+            <CloseIcon />
+          </IconButton>
+        </Box>
+        <Box sx={{ p: 2 }}>
+          <ThemedAudioPlayer
+            parkable={false}
+            tracks={[attachment]}
+            onSave={(track) => {
+              void saveQdnFile(track)
+                .then(() => showSuccess('Saved'))
+                .catch((error) => {
+                  showError(
+                    error instanceof Error
+                      ? error.message
+                      : 'Could not save file'
+                  );
+                });
+            }}
+          />
+        </Box>
+      </Dialog>
+    );
+  }
+  return null;
 }
 
 export function BackgroundVideoHost({

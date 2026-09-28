@@ -11,6 +11,7 @@ export const RIGHT_PANEL_NOTIFICATIONS_STORAGE_KEY =
 export const EXPAND_NESTED_REPLIES_STORAGE_KEY = 'torq-expand-nested-replies';
 export const SIDE_PANELS_HIDE_ON_SCROLL_STORAGE_KEY =
   'torq-side-panels-hide-on-scroll';
+export const NAME_SWITCHER_ON_HOME_STORAGE_KEY = 'torq-name-switcher-on-home';
 export const SUBSCRIPTIONS_ENABLED_STORAGE_KEY = 'torq-subscriptions-enabled';
 export const EDIT_HISTORY_ENABLED_STORAGE_KEY = 'torq-edit-history-enabled';
 export const HIDDEN_WORDS_STORAGE_KEY = 'torq-hidden-words';
@@ -78,6 +79,17 @@ export const editHistoryEnabledAtom = atomWithStorage<boolean>(
 export const sidePanelsHideOnScrollAtom = atomWithStorage<boolean>(
   SIDE_PANELS_HIDE_ON_SCROLL_STORAGE_KEY,
   true,
+  undefined,
+  { getOnInit: true }
+);
+
+/**
+ * Name switcher at the bottom of the left panel instead of the top of Settings.
+ * Off until the viewer turns it on. Phones keep it in Settings.
+ */
+export const nameSwitcherOnHomeAtom = atomWithStorage<boolean>(
+  NAME_SWITCHER_ON_HOME_STORAGE_KEY,
+  false,
   undefined,
   { getOnInit: true }
 );

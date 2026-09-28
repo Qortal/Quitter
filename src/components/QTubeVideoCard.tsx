@@ -1,0 +1,415 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Box, Button, CircularProgress, Skeleton } from '@mui/material';
+import { alpha, styled } from '@mui/material/styles';
+import ThumbUpRoundedIcon from '@mui/icons-material/ThumbUpRounded';
+import ThumbUpOutlinedIcon from '@mui/icons-material/ThumbUpOutlined';
+import AutoAwesomeRoundedIcon from '@mui/icons-material/AutoAwesomeRounded';
+import OpenInNewRoundedIcon from '@mui/icons-material/OpenInNewRounded';
+import { showError, showSuccess, useGlobal } from 'qapp-core';
+import qtubeLogo from '../assets/images/qtube.webp';
+import { categories } from '../constants/Categories';
+import { useIntersectionObserver } from '../hooks/useIntersectionObserver';
+import type { VideoMetadataDocument } from '../hooks/useVideoMetadata';
+import { openQortalAppOrWebsite } from '../utils/qortalAppMetadata';
+import { buildQTubeAppLink } from '../utils/qtubeLinks';
+import {
+  forgetQTubeVideoStats,
+  formatQort,
+  formatVideoDuration,
+  loadQTubeVideoStats,
+  publishQTubeLike,
+  qortalRequestErrorMessage,
+  sendQTubeSuperLike,
+  type QTubeVideoStats,
+} from '../utils/qtubeStats';
+import type {
+  BackgroundVideoEncryption,
+  BackgroundVideoPost,
+} from '../utils/backgroundVideos';
+import { InlinePostVideo } from './InlinePostVideo';
+import { MediaEmbedCard, MediaEmbedText } from './MediaEmbedCard';
+import { QortalAvatar } from './QortalAvatar';
+import { QortalDisplayName } from './QortalDisplayName';
+import { QTubeSuperLikeDialog } from './QTubeSuperLikeDialog';
+import {
+  QTubeLikersTooltip,
+  QTubeSuperLikersTooltip,
+} from './QTubeReactionsTooltip';
+
+const QTUBE_RED = '#e23d3d';
+const SUPER_LIKE_GOLD = '#E4B83F';
+
+const StatButton = styled('button')<{ $accent: string; $on?: boolean }>(
+  ({ theme, $accent, $on }) => ({
+    alignItems: 'center',
+    background: $on
+      ? alpha($accent, theme.palette.mode === 'dark' ? 0.2 : 0.14)
+      : theme.palette.action.hover,
+    border: `1px solid ${$on ? alpha($accent, 0.55) : 'transparent'}`,
+    borderRadius: 999,
+    color: theme.palette.text.primary,
+    cursor: 'pointer',
+    display: 'inline-flex',
+    font: 'inherit',
+    fontSize: 12.5,
+    fontWeight: 700,
+    gap: theme.spacing(0.6),
+    lineHeight: 1,
+    padding: theme.spacing(0.7, 1.1),
+    transition:
+      'background-color 140ms ease, border-color 140ms ease, transform 120ms ease',
+    whiteSpace: 'nowrap',
+    '&:hover:not(:disabled)': {
+      background: alpha($accent, theme.palette.mode === 'dark' ? 0.24 : 0.16),
+    },
+    '&:active:not(:disabled)': { transform: 'scale(0.96)' },
+    '&:disabled': { cursor: 'default', opacity: 0.75 },
+    '&:focus-visible': {
+      outline: `2px solid ${theme.palette.primary.main}`,
+      outlineOffset: 2,
+    },
+  })
+);
+
+/**
+ * A linked Q-Tube video shown as a card: the player, title, channel,
+ * description, Q-Tube likes and SuperLikes, and a button to watch it there.
+ */
+export function QTubeVideoCard({
+  channel,
+  metadataIdentifier,
+  metadata,
+  encryption,
+  post,
+  onDismiss,
+}: {
+  channel: string;
+  metadataIdentifier: string;
+  metadata: VideoMetadataDocument;
+  encryption?: BackgroundVideoEncryption;
+  post?: BackgroundVideoPost;
+  onDismiss?: () => void;
+}) {
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const visible = useIntersectionObserver(rootRef, {
+    rootMargin: '200px',
+    triggerOnce: true,
+  });
+  const { auth } = useGlobal();
+  const viewer = (auth as { name?: string } | null)?.name || '';
+  const [stats, setStats] = useState<QTubeVideoStats | null>(null);
+  const [liking, setLiking] = useState(false);
+  const [superLikeOpen, setSuperLikeOpen] = useState(false);
+
+  const reload = useCallback(
+    (fresh = false) => {
+      if (fresh) forgetQTubeVideoStats(channel, metadataIdentifier);
+      return loadQTubeVideoStats(channel, metadataIdentifier, viewer).then(
+        setStats,
+        () =>
+          setStats(
+            (current) =>
+              current ?? {
+                likes: 0,
+                likers: [],
+                likesCapped: false,
+                superLikes: 0,
+                superLikeQort: 0,
+                superLikers: [],
+                viewerLiked: false,
+                likeIdentifier: '',
+              }
+          )
+      );
+    },
+    [channel, metadataIdentifier, viewer]
+  );
+
+  useEffect(() => {
+    if (!visible || !channel || !metadataIdentifier) return;
+    void reload();
+  }, [channel, metadataIdentifier, reload, visible]);
+
+  const ownVideo = Boolean(viewer) && viewer === channel;
+  const likeBlocked = !viewer
+    ? 'Sign in with a Qortal name to like on Q-Tube'
+    : ownVideo
+      ? 'This is your video'
+      : !stats?.likeIdentifier
+        ? 'Likes are still loading'
+        : '';
+
+  const toggleLike = async (event: React.MouseEvent) => {
+    event.stopPropagation();
+    if (!stats || liking || likeBlocked) return;
+    const before = stats;
+    const liked = !before.viewerLiked;
+    setStats({
+      ...before,
+      viewerLiked: liked,
+      likes: Math.max(0, before.likes + (liked ? 1 : -1)),
+      likers: liked
+        ? [viewer, ...before.likers.filter((name) => name !== viewer)]
+        : before.likers.filter((name) => name !== viewer),
+    });
+    setLiking(true);
+    try {
+      await publishQTubeLike(viewer, before.likeIdentifier, liked);
+      forgetQTubeVideoStats(channel, metadataIdentifier);
+      showSuccess(liked ? 'Liked on Q-Tube' : 'Like removed');
+    } catch (error) {
+      setStats(before);
+      showError(qortalRequestErrorMessage(error, 'Could not save your like'));
+    } finally {
+      setLiking(false);
+    }
+  };
+
+  const openSuperLike = (event: React.MouseEvent) => {
+    event.stopPropagation();
+    if (!viewer) {
+      showError('Sign in with a Qortal name to SuperLike.');
+      return;
+    }
+    setSuperLikeOpen(true);
+  };
+
+  const sendSuperLike = async (amount: number, comment: string) => {
+    try {
+      await sendQTubeSuperLike({
+        viewer,
+        channel,
+        metadataIdentifier,
+        amount,
+        comment,
+      });
+      setSuperLikeOpen(false);
+      showSuccess(`SuperLike sent to ${channel}`);
+      // The payment needs a moment on chain before Q-Tube's check sees it.
+      setStats((current) =>
+        current
+          ? {
+              ...current,
+              superLikes: current.superLikes + 1,
+              superLikeQort: current.superLikeQort + amount,
+              superLikers: [
+                {
+                  name: viewer,
+                  identifier: '',
+                  amount,
+                  created: Date.now(),
+                  message: comment.trim(),
+                },
+                ...current.superLikers,
+              ],
+            }
+          : current
+      );
+      window.setTimeout(() => void reload(true), 20_000);
+    } catch (error) {
+      showError(qortalRequestErrorMessage(error, 'The SuperLike was not sent'));
+    }
+  };
+
+  const title = metadata.title || metadata.filename || 'Q-Tube video';
+  const category = categories.find((item) => item.id === metadata.category);
+  const duration = formatVideoDuration(metadata.duration);
+  const appLink = buildQTubeAppLink({
+    name: channel,
+    identifier: metadataIdentifier,
+    service: 'DOCUMENT',
+  });
+
+  const openQTube = (event: React.MouseEvent) => {
+    event.stopPropagation();
+    void openQortalAppOrWebsite(appLink).catch(() => {
+      showError('Could not open Q-Tube');
+    });
+  };
+
+  const likesLabel = stats
+    ? `${stats.likes}${stats.likesCapped ? '+' : ''} ${stats.likes === 1 && !stats.likesCapped ? 'like' : 'likes'}`
+    : '';
+  const superLikesLabel = stats
+    ? stats.superLikes > 0
+      ? `${stats.superLikes} ${stats.superLikes === 1 ? 'SuperLike' : 'SuperLikes'}${
+          stats.superLikeQort > 0
+            ? ` · ${formatQort(stats.superLikeQort)} QORT`
+            : ''
+        }`
+      : 'SuperLike'
+    : '';
+
+  return (
+    <Box ref={rootRef} sx={{ width: '100%' }}>
+      <MediaEmbedCard
+        testId="qtube-video-card"
+        brand="Q-Tube"
+        brandIcon={
+          <Box
+            component="img"
+            src={qtubeLogo}
+            alt=""
+            aria-hidden
+            sx={{ display: 'block', height: 20, width: 'auto' }}
+          />
+        }
+        accent={QTUBE_RED}
+        kicker={category?.name}
+        onDismiss={onDismiss}
+        media={
+          <InlinePostVideo
+            hideCaption
+            size="embed"
+            title={title}
+            poster={metadata.videoImage}
+            filename={metadata.filename}
+            resource={metadata.videoReference}
+            encryption={encryption}
+            post={post}
+            badge={duration || undefined}
+          />
+        }
+        footer={
+          <>
+            <Box
+              sx={{
+                alignItems: 'center',
+                display: 'flex',
+                flex: '1 1 200px',
+                flexWrap: 'wrap',
+                gap: 0.75,
+                minWidth: 0,
+              }}
+            >
+              {stats ? (
+                <>
+                  <QTubeLikersTooltip
+                    hint={
+                      likeBlocked ||
+                      (stats.viewerLiked
+                        ? 'Take back your Q-Tube like'
+                        : 'Like on Q-Tube')
+                    }
+                    likers={stats.likers}
+                    capped={stats.likesCapped}
+                  >
+                    <span>
+                      <StatButton
+                        type="button"
+                        $accent={QTUBE_RED}
+                        $on={stats.viewerLiked}
+                        aria-pressed={stats.viewerLiked}
+                        aria-label={`${stats.viewerLiked ? 'Unlike' : 'Like'} on Q-Tube, ${likesLabel}`}
+                        disabled={Boolean(likeBlocked) || liking}
+                        onClick={(event) => void toggleLike(event)}
+                      >
+                        {liking ? (
+                          <CircularProgress size={13} thickness={5} />
+                        ) : stats.viewerLiked ? (
+                          <ThumbUpRoundedIcon
+                            sx={{ color: QTUBE_RED, fontSize: 15 }}
+                          />
+                        ) : (
+                          <ThumbUpOutlinedIcon
+                            sx={{ color: QTUBE_RED, fontSize: 15 }}
+                          />
+                        )}
+                        {likesLabel}
+                      </StatButton>
+                    </span>
+                  </QTubeLikersTooltip>
+                  <QTubeSuperLikersTooltip
+                    hint={
+                      ownVideo
+                        ? 'SuperLikes are QORT tips other people send you'
+                        : 'Send the creator a QORT tip with a message'
+                    }
+                    superLikers={stats.superLikers}
+                  >
+                    <span>
+                      <StatButton
+                        type="button"
+                        $accent={SUPER_LIKE_GOLD}
+                        aria-label={`SuperLike on Q-Tube, ${superLikesLabel}`}
+                        disabled={ownVideo}
+                        onClick={openSuperLike}
+                      >
+                        <AutoAwesomeRoundedIcon
+                          sx={{ color: SUPER_LIKE_GOLD, fontSize: 15 }}
+                        />
+                        {superLikesLabel}
+                      </StatButton>
+                    </span>
+                  </QTubeSuperLikersTooltip>
+                </>
+              ) : (
+                <>
+                  <Skeleton
+                    variant="rounded"
+                    width={84}
+                    height={26}
+                    sx={{ borderRadius: 999 }}
+                  />
+                  <Skeleton
+                    variant="rounded"
+                    width={118}
+                    height={26}
+                    sx={{ borderRadius: 999 }}
+                  />
+                </>
+              )}
+            </Box>
+            <Button
+              aria-label="Watch on Q-Tube"
+              onClick={openQTube}
+              variant="contained"
+              endIcon={
+                <OpenInNewRoundedIcon sx={{ fontSize: '16px !important' }} />
+              }
+              sx={{
+                borderRadius: '10px',
+                flexShrink: 0,
+                fontSize: 13,
+                fontWeight: 700,
+                minHeight: 36,
+                ml: 'auto',
+                px: 1.75,
+                textTransform: 'none',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              Watch on Q-Tube
+            </Button>
+          </>
+        }
+      >
+        <MediaEmbedText
+          title={title}
+          byline={
+            <>
+              <QortalAvatar
+                name={channel}
+                sx={{ width: 18, height: 18, fontSize: 10 }}
+              />
+              <Box
+                component="span"
+                sx={{ color: 'text.primary', fontWeight: 600 }}
+              >
+                <QortalDisplayName name={channel} />
+              </Box>
+            </>
+          }
+          description={metadata.fullDescription?.trim()}
+        />
+      </MediaEmbedCard>
+      <QTubeSuperLikeDialog
+        open={superLikeOpen}
+        channel={channel}
+        title={title}
+        onClose={() => setSuperLikeOpen(false)}
+        onSend={sendSuperLike}
+      />
+    </Box>
+  );
+}

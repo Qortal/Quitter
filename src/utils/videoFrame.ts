@@ -1,6 +1,6 @@
 export type VideoOrientation = 'vertical' | 'horizontal';
 
-export type VideoFrameSize = 'post' | 'quote';
+export type VideoFrameSize = 'post' | 'quote' | 'embed';
 
 /** Desktop avatar (40px) plus the gap before the post text (12px). */
 export const POST_AVATAR_GUTTER = '52px';
@@ -27,6 +27,14 @@ export function videoFrameLayout(
   const portrait = orientation === 'vertical';
   const fraction =
     ratio && ratio.height > 0 ? ratio.width / ratio.height : 9 / 16;
+
+  if (size === 'embed') {
+    return {
+      root: { width: '100%' },
+      shell: { width: '100%' },
+      frame: { aspectRatio: '16 / 9' },
+    };
+  }
 
   if (size === 'quote') {
     return portrait

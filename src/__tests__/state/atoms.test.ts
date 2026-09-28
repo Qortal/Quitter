@@ -335,6 +335,33 @@ describe('pins atoms', () => {
 });
 
 describe('optimistic replies', () => {
+  it('keeps the formatting the author wrote while the publish confirms', () => {
+    // A reply published with italic showed as flat text until QDN caught up,
+    // because the placeholder card carried only the plain text.
+    const reply = createOptimisticReply({
+      parentId: 'post-1',
+      userName: 'alice',
+      text: "If it's real crypto",
+      richText: "If it's <i>real</i> crypto",
+      plainLinks: ['qortal://APP/Q-Tube/video/Alice/vid'],
+    });
+
+    expect(reply.richText).toBe("If it's <i>real</i> crypto");
+    expect(reply.plainLinks).toEqual(['qortal://APP/Q-Tube/video/Alice/vid']);
+  });
+
+  it('leaves richText off an unformatted reply', () => {
+    const reply = createOptimisticReply({
+      parentId: 'post-1',
+      userName: 'alice',
+      text: 'plain',
+      richText: '   ',
+    });
+
+    expect(reply.richText).toBeUndefined();
+    expect('plainLinks' in reply).toBe(false);
+  });
+
   it('creates a text preview and can confirm or roll back', () => {
     const store = createStore();
     const reply = createOptimisticReply({

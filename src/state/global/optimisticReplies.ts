@@ -13,6 +13,14 @@ export interface OptimisticReply {
   parentName?: string;
   userName: string;
   text: string;
+  /** Bold/italic/lists the author wrote. Without it the card that shows
+   *  while the publish confirms renders the reply as flat text. */
+  richText?: string;
+  /** Formatting for the copy written under a card embed. */
+  richTextAfter?: string;
+  /** Links the author kept as text. Without it the placeholder hides them
+   *  as embed URLs and they reappear once the publish lands. */
+  plainLinks?: string[];
   timestamp: number;
   mediaLabel?: string;
   mediaKinds?: CommentMediaKind[];
@@ -28,6 +36,9 @@ export function createOptimisticReply(input: {
   parentName?: string;
   userName: string;
   text: string;
+  richText?: string;
+  richTextAfter?: string;
+  plainLinks?: string[];
   media?: Array<{ type: string; preview?: string }>;
   poll?: PostPoll | null;
 }): OptimisticReply {
@@ -62,6 +73,11 @@ export function createOptimisticReply(input: {
       : {}),
     userName: input.userName,
     text: preview.text,
+    ...(input.richText?.trim() ? { richText: input.richText } : {}),
+    ...(input.richTextAfter?.trim()
+      ? { richTextAfter: input.richTextAfter }
+      : {}),
+    ...(input.plainLinks?.length ? { plainLinks: input.plainLinks } : {}),
     timestamp,
     mediaLabel: preview.text ? undefined : commentMediaLabelFor(mediaKinds),
     ...(mediaKinds.length > 0 ? { mediaKinds } : {}),

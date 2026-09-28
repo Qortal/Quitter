@@ -4,17 +4,20 @@ import { useGlobal } from 'qapp-core';
 import {
   MAX_REPLY_THREAD_DEPTH,
   MAX_REPLY_THREAD_NODES,
+  REPLY_PREVIEW_BODY_WAIT_MS,
   excludeNestedSiblingMetas,
   isCompleteReplyPreviewList,
   isDirectReplyTo,
   mapPool,
   mergeOptimisticComments,
+  patchReplyPreview,
   readReplyPreviews,
   rememberOptimisticReplies,
   rememberReplyPreviewTree,
-  replyPreviewVersionSnapshot,
+  settleWithin,
   subscribeReplyPreviews,
   summarizeReplyBody,
+  unavailableReplyPreviews,
   type ReplyPreview,
   type ReplyResourceMeta,
 } from './replyThread';
@@ -28,9 +31,15 @@ import {
   settledRemovedIdentifierSet,
 } from '../state/global/removedContent';
 import { useRemovedSnapshot } from './useRemovedSnapshot';
-import { listReplyChildren, replyEntityType } from '../utils/listReplyChildren';
+import {
+  listReplyChildren,
+  readCachedReplyChildren,
+  replyEntityType,
+} from '../utils/listReplyChildren';
 import { replyFetchConcurrency } from '../utils/qdnResourceSearch';
+import { invalidateQdnResource } from '../utils/qdnMemoryCache';
 import { useCachedFetchPublish } from './useCachedFetchPublish';
+import { feedCountsReady } from '../utils/feedCounts';
 
 export type { ReplyPreview } from './replyThread';
 
@@ -47,6 +56,87 @@ interface FetchPublishResult {
   } | null;
 }
 
+type FetchPublish = (ref: {
+  name: string;
+  service: string;
+  identifier: string;
+}) => Promise<unknown>;
+
+type ReplyBody = ReturnType<typeof summarizeReplyBody> & {
+  data: unknown;
+  /** Search lists the reply, but the node could not return its text. */
+  missing: boolean;
+};
+
+async function readReplyBody(
+  fetchPublish: FetchPublish,
+  name?: string,
+  identifier?: string
+): Promise<ReplyBody> {
+  if (!name || !identifier) {
+    return { ...summarizeReplyBody(null), data: null, missing: false };
+  }
+
+  try {
+    const published = (await fetchPublish({
+      name,
+      service: 'DOCUMENT',
+      identifier,
+    })) as FetchPublishResult;
+    const data = published?.resource?.data;
+    return {
+      ...summarizeReplyBody(data),
+      data,
+      // hasResource false is a deleted reply, which keeps its old label.
+      missing: data == null && published?.hasResource !== false,
+    };
+  } catch (error) {
+    console.error('Error fetching reply content:', error);
+    return { ...summarizeReplyBody(null), data: null, missing: true };
+  }
+}
+
+function bodyFields(body: ReplyBody) {
+  if (body.missing) return { bodyState: 'unavailable' as const };
+  return {
+    text: body.text,
+    mediaLabel: body.mediaLabel,
+    mediaKinds: body.mediaKinds,
+    isEncrypted: body.isEncrypted,
+    bodyState: undefined,
+  };
+}
+
+function replyNode(
+  meta: ReplyResourceMeta,
+  body: ReplyBody | undefined
+): ReplyPreview {
+  const listed = {
+    identifier: meta.identifier as string,
+    userName: meta.name as string,
+    timestamp: meta.updated || meta.created || 0,
+    replies: [],
+  };
+  if (!body) {
+    return { ...listed, text: '', isEncrypted: false, bodyState: 'loading' };
+  }
+  if (body.missing) {
+    return {
+      ...listed,
+      text: '',
+      isEncrypted: false,
+      bodyState: 'unavailable',
+    };
+  }
+  return {
+    ...listed,
+    text: body.text,
+    mediaLabel: body.mediaLabel,
+    ...(body.mediaKinds ? { mediaKinds: body.mediaKinds } : {}),
+    isEncrypted: body.isEncrypted,
+  };
+}
+
 export function useReplyThread(
   postId: string,
   groupId?: number,
@@ -54,12 +144,14 @@ export function useReplyThread(
 ): UseReplyThreadResult {
   const [comments, setComments] = useState<ReplyPreview[]>([]);
   const [hasFetched, setHasFetched] = useState(false);
-  const previewVersion = useSyncExternalStore(
+  // Only this post's cached list: an open thread stores previews for every
+  // reply it loads, and a global version would re-render every card on the
+  // page (the hidden feed too) for each one.
+  const cached = useSyncExternalStore(
     subscribeReplyPreviews,
-    replyPreviewVersionSnapshot,
-    () => 0
+    () => readReplyPreviews(postId),
+    () => undefined
   );
-  const cached = readReplyPreviews(postId);
   const { identifierOperations, lists } = useGlobal();
   const fetchPublish = useCachedFetchPublish();
   const optimisticReplies = useAtomValue(optimisticRepliesAtom);
@@ -77,11 +169,10 @@ export function useReplyThread(
 
   useEffect(() => {
     if (!enabled || !postId) return;
-    const loaded = readReplyPreviews(postId);
-    if (!isCompleteReplyPreviewList(loaded, postId)) return;
-    setComments(loaded || []);
+    if (!isCompleteReplyPreviewList(cached, postId)) return;
+    setComments(cached || []);
     setHasFetched(true);
-  }, [enabled, postId, previewVersion]);
+  }, [cached, enabled, postId]);
 
   useEffect(() => {
     if (!enabled || !postId || !identifierOperations) return;
@@ -93,10 +184,14 @@ export function useReplyThread(
     const entityType = replyEntityType(groupId);
 
     // Preview only. The open post still loads the full reply list.
+    // A list the reply count or the feed already loaded is the same answer.
     const listChildren = async (
       parentId: string
-    ): Promise<ReplyResourceMeta[]> =>
-      listReplyChildren({
+    ): Promise<ReplyResourceMeta[]> => {
+      await feedCountsReady();
+      const known = readCachedReplyChildren(entityType, parentId);
+      if (known) return known;
+      return listReplyChildren({
         identifierOperations,
         lists,
         parentId,
@@ -106,39 +201,53 @@ export function useReplyThread(
         reverse: true,
         priority: false,
       });
+    };
 
-    const readBody = async (meta: ReplyResourceMeta) => {
-      if (!meta.name || !meta.identifier) {
-        return { ...summarizeReplyBody(null), data: null as unknown };
-      }
+    // Each level joins this tree as soon as it is read, so a reply to a reply
+    // shows without waiting for the rest of the thread.
+    const thread: ReplyPreview[] = [];
+    let complete = false;
+    const publish = () => rememberReplyPreviewTree(postId, thread, complete);
 
-      try {
-        const published = (await fetchPublish({
-          name: meta.name,
-          service: 'DOCUMENT',
-          identifier: meta.identifier,
-        })) as FetchPublishResult;
-        const data = published?.resource?.data;
-        return { ...summarizeReplyBody(data), data };
-      } catch (error) {
-        console.error('Error fetching reply content:', error);
-        return { ...summarizeReplyBody(null), data: null as unknown };
+    const settleLate = (
+      siblings: ReplyPreview[],
+      parentId: string,
+      node: ReplyPreview,
+      body: ReplyBody
+    ) => {
+      if (!isDirectReplyTo(body.data, parentId)) {
+        const index = siblings.indexOf(node);
+        if (index >= 0) siblings.splice(index, 1);
+        patchReplyPreview(parentId, node.identifier, null);
+        return;
       }
+      const fields = bodyFields(body);
+      Object.assign(node, fields);
+      patchReplyPreview(parentId, node.identifier, fields);
     };
 
     const loadThread = async (
       parentId: string,
+      siblings: ReplyPreview[],
       depth: number,
       visited: Set<string>
-    ): Promise<ReplyPreview[]> => {
+    ): Promise<void> => {
       if (
         depth > MAX_REPLY_THREAD_DEPTH ||
         visited.size >= MAX_REPLY_THREAD_NODES
       ) {
-        return [];
+        return;
       }
 
-      const metas = (await listChildren(parentId)).filter((meta) => {
+      let listed: ReplyResourceMeta[];
+      try {
+        listed = await listChildren(parentId);
+      } catch (error) {
+        if (depth === 1) throw error;
+        console.error('Error fetching nested replies:', error);
+        return;
+      }
+      const metas = listed.filter((meta) => {
         const identifier = meta.identifier?.trim();
         const userName = meta.name?.trim();
         return Boolean(identifier && userName && !visited.has(identifier));
@@ -149,55 +258,54 @@ export function useReplyThread(
       // The list is oldest-first. Keep the newest comments when the preview is capped.
       const batch = direct.slice(Math.max(0, direct.length - remaining));
 
-      const nodes = (
-        await mapPool(
-          batch,
-          replyFetchConcurrency(),
-          async (meta): Promise<ReplyPreview | null> => {
-            const body = await readBody(meta);
-            if (!isDirectReplyTo(body.data, parentId)) {
-              return null;
-            }
-            if (meta.identifier) visited.add(meta.identifier);
-            return {
-              identifier: meta.identifier as string,
-              userName: meta.name as string,
-              timestamp: meta.updated || meta.created || 0,
-              text: body.text,
-              mediaLabel: body.mediaLabel,
-              ...(body.mediaKinds ? { mediaKinds: body.mediaKinds } : {}),
-              isEncrypted: body.isEncrypted,
-              replies: [],
-            };
-          }
-        )
-      ).filter((node): node is ReplyPreview => Boolean(node));
+      // Text the node is slow to return, or has not downloaded, does not hold
+      // the level back. That reply is listed as loading and filled in later.
+      const bodies = new Map<ReplyResourceMeta, ReplyBody>();
+      const waiting = new Map<ReplyResourceMeta, ReplyPreview>();
+      const reading = mapPool(batch, replyFetchConcurrency(), async (meta) => {
+        const body = await readReplyBody(
+          fetchPublish,
+          meta.name,
+          meta.identifier
+        );
+        bodies.set(meta, body);
+        const node = waiting.get(meta);
+        if (node) settleLate(siblings, parentId, node, body);
+      });
+      await settleWithin(reading, REPLY_PREVIEW_BODY_WAIT_MS);
 
-      if (nodes.length > 0) {
-        rememberReplyPreviewTree(parentId, nodes, false);
+      const nodes: ReplyPreview[] = [];
+      for (const meta of batch) {
+        const body = bodies.get(meta);
+        if (body && !isDirectReplyTo(body.data, parentId)) continue;
+        const node = replyNode(meta, body);
+        if (visited.has(node.identifier)) continue;
+        visited.add(node.identifier);
+        if (!body) waiting.set(meta, node);
+        nodes.push(node);
       }
 
-      await mapPool(nodes, 2, async (node) => {
-        node.replies = await loadThread(node.identifier, depth + 1, visited);
-      });
+      if (nodes.length > 0) {
+        siblings.push(...nodes);
+        publish();
+      }
 
-      return nodes;
+      await mapPool(nodes, 2, (node) =>
+        loadThread(node.identifier, node.replies, depth + 1, visited)
+      );
     };
 
     const fetchThread = async () => {
       try {
-        const thread = await loadThread(postId, 1, new Set());
-        rememberReplyPreviewTree(postId, thread, true);
-        if (isMounted) {
-          setComments(thread);
-          setHasFetched(true);
-        }
+        await loadThread(postId, thread, 1, new Set());
+        complete = true;
+        publish();
       } catch (error) {
         console.error('Error fetching reply thread:', error);
-        if (isMounted) {
-          setComments([]);
-          setHasFetched(true);
-        }
+      }
+      if (isMounted) {
+        setComments(readReplyPreviews(postId) || []);
+        setHasFetched(true);
       }
     };
 
@@ -215,6 +323,30 @@ export function useReplyThread(
     lists,
     postId,
   ]);
+
+  // Opening the popup again asks for replies the node could not download
+  // last time, so they fill in once the node has them.
+  useEffect(() => {
+    if (!enabled || !postId) return;
+    if (!isCompleteReplyPreviewList(readReplyPreviews(postId), postId)) return;
+    for (const { parentId, reply } of unavailableReplyPreviews(postId)) {
+      patchReplyPreview(parentId, reply.identifier, { bodyState: 'loading' });
+      // The failed read is cached like a body. Ask the node again.
+      invalidateQdnResource({
+        name: reply.userName,
+        service: 'DOCUMENT',
+        identifier: reply.identifier,
+      });
+      void readReplyBody(fetchPublish, reply.userName, reply.identifier).then(
+        (body) =>
+          patchReplyPreview(
+            parentId,
+            reply.identifier,
+            isDirectReplyTo(body.data, parentId) ? bodyFields(body) : null
+          )
+      );
+    }
+  }, [enabled, fetchPublish, postId]);
 
   const { removed, now } = useRemovedSnapshot();
   const removedIds = useMemo(

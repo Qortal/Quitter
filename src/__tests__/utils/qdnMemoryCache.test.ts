@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   cachedFetchPublish,
   fetchQdnResource,
+  hostQortalRequest,
   installQdnFetchCache,
   invalidateLikeSnapshot,
   invalidateQdnResource,
@@ -226,5 +227,26 @@ describe('qdnMemoryCache', () => {
       service: 'DOCUMENT',
     });
     expect(original).toHaveBeenCalledTimes(1);
+  });
+
+  it('fetches through the host bridge underneath its own wrapper', async () => {
+    const original = vi.fn(async () => ({ text: 'poll vote' }));
+    installQdnFetchCache();
+    (window as unknown as { qortalRequest?: typeof original }).qortalRequest =
+      original;
+
+    // Without a bridge argument, as poll votes and new-post bodies ask.
+    const settled = await Promise.race([
+      fetchQdnResource({
+        name: 'erin',
+        identifier: 'VOTE_1',
+        service: 'DOCUMENT',
+      }),
+      new Promise((resolve) => setTimeout(() => resolve('still waiting'), 500)),
+    ]);
+
+    expect(settled).toEqual({ text: 'poll vote' });
+    expect(original).toHaveBeenCalledTimes(1);
+    expect(hostQortalRequest()).toBe(original);
   });
 });

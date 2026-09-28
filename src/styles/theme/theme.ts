@@ -662,7 +662,12 @@ export function fadeEdge(theme: Theme) {
 }
 
 export function embedFill(theme: Theme) {
-  return theme.torq?.embedFill || quitterTokens(theme.palette.mode).embedFill;
+  const fill =
+    theme.torq?.embedFill || quitterTokens(theme.palette.mode).embedFill;
+  // Embeds paint this as background-image, where a plain colour is dropped.
+  return /gradient\(|^none$|^url\(/.test(fill)
+    ? fill
+    : `linear-gradient(${fill}, ${fill})`;
 }
 
 export function primarySoft(theme: Theme) {

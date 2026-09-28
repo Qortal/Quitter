@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { publishPost, updatePost } from '../../utils/postQdn';
+import { publishPost, publishReply, updatePost } from '../../utils/postQdn';
 
 vi.mock('qapp-core', () => ({
   objectToBase64: async (value: unknown) => btoa(JSON.stringify(value)),
@@ -362,5 +362,225 @@ describe('updatePost removed media', () => {
     expect(post.attachments).toBeUndefined();
     expect(post.text).not.toContain('file-1');
     expect(post.revisions).toBeUndefined();
+  });
+});
+
+describe('formatting under a card embed', () => {
+  const LINK = 'qortal://APP/Q-Tube/channel/Dane%20Wigington/videos';
+  const text = `Above the card\n\n${LINK}\n\nUnder the card`;
+
+  function storedPost(
+    publish: ReturnType<typeof vi.fn>,
+    identifier: string
+  ): Record<string, unknown> {
+    const resource = publish.mock.calls[0][0].find(
+      (item: { identifier?: string }) => item.identifier === identifier
+    );
+    return JSON.parse(atob(resource.base64 || resource.data64));
+  }
+
+  it('publishes the continuation formatting beside the lead', async () => {
+    const publishMultipleResources = vi.fn(async () => undefined);
+    await publishPost({
+      text,
+      richTextAfter: 'Under the <i>card</i>',
+      media: [],
+      identifierOperations: {
+        buildIdentifier: async () => 'POST_AFTER',
+        hashString: async () => 'hash',
+      },
+      addNewResources: vi.fn(),
+      userName: 'alice',
+      publishMultipleResources,
+      updateNewResources: vi.fn(),
+    });
+
+    const post = storedPost(publishMultipleResources, 'POST_AFTER');
+    expect(post.richTextAfter).toBe('Under the <i>card</i>');
+    // Quitter keeps reading the plain text, in order, with the link.
+    expect(post.text).toContain('Under the card');
+    expect(post.text).toContain(LINK);
+  });
+
+  it('does not store the field when nothing under the card is formatted', async () => {
+    const publishMultipleResources = vi.fn(async () => undefined);
+    await publishPost({
+      text,
+      richTextAfter: 'Under the card',
+      media: [],
+      identifierOperations: {
+        buildIdentifier: async () => 'POST_PLAIN',
+        hashString: async () => 'hash',
+      },
+      addNewResources: vi.fn(),
+      userName: 'alice',
+      publishMultipleResources,
+      updateNewResources: vi.fn(),
+    });
+
+    expect(
+      'richTextAfter' in storedPost(publishMultipleResources, 'POST_PLAIN')
+    ).toBe(false);
+  });
+
+  it('encrypts the continuation formatting with a group post and reply', async () => {
+    const encrypted: string[] = [];
+    (globalThis as unknown as { qortalRequest: unknown }).qortalRequest = vi.fn(
+      async (params: { action: string; base64?: string }) => {
+        if (params.action === 'ENCRYPT_QORTAL_GROUP_DATA') {
+          encrypted.push(params.base64 || '');
+          return 'cipher-text';
+        }
+        return true;
+      }
+    );
+    const identifierOperations = {
+      buildIdentifier: async () => 'GROUP_POST',
+      hashString: async () => 'hash',
+    };
+
+    await publishPost({
+      text,
+      richTextAfter: 'Under the <i>card</i>',
+      media: [],
+      identifierOperations,
+      addNewResources: vi.fn(),
+      userName: 'alice',
+      publishMultipleResources: vi.fn(async () => undefined),
+      updateNewResources: vi.fn(),
+      groupId: 7,
+    });
+    await publishReply({
+      text,
+      richTextAfter: 'Under the <b>card</b>',
+      media: [],
+      identifierOperations,
+      addNewResources: vi.fn(),
+      userName: 'alice',
+      replyToPostIdentifier: 'GROUP_POST',
+      replyToPostName: 'bob',
+      publishMultipleResources: vi.fn(async () => undefined),
+      groupId: 7,
+    });
+
+    // Group members decrypt this; it is the only copy of the formatting.
+    const [post, reply] = encrypted.map((b64) => JSON.parse(atob(b64)));
+    expect(post.richTextAfter).toBe('Under the <i>card</i>');
+    expect(reply.richTextAfter).toBe('Under the <b>card</b>');
+  });
+
+  it('re-encrypts the continuation formatting when a group post is edited', async () => {
+    const encrypted: string[] = [];
+    (globalThis as unknown as { qortalRequest: unknown }).qortalRequest = vi.fn(
+      async (params: { action: string; base64?: string }) => {
+        if (params.action === 'ENCRYPT_QORTAL_GROUP_DATA') {
+          encrypted.push(params.base64 || '');
+          return 'cipher-text';
+        }
+        return true;
+      }
+    );
+    const existing = {
+      qortalMetadata: {
+        name: 'alice',
+        identifier: 'GROUP_EDIT',
+        service: 'DOCUMENT',
+      },
+      data: {
+        text: '',
+        timestamp: 1,
+        name: 'alice',
+        groupId: 7,
+        encryptedContent: 'old-cipher',
+      },
+    };
+    const decrypted = { text, richTextAfter: 'Under the <i>card</i>' };
+    const edit = async (after?: string) => {
+      const publish = vi.fn(async () => undefined);
+      const result = await updatePost(
+        'alice',
+        'GROUP_EDIT',
+        text,
+        { hashString: async () => 'hash' },
+        vi.fn(),
+        existing as never,
+        publish,
+        [],
+        decrypted,
+        undefined,
+        undefined,
+        undefined,
+        after
+      );
+      return { ...result, publish };
+    };
+
+    const { published, display, publish } = await edit('Under the <b>card</b>');
+
+    expect(JSON.parse(atob(encrypted[0])).richTextAfter).toBe(
+      'Under the <b>card</b>'
+    );
+    // Group formatting must never sit outside the encryption.
+    expect(published.richTextAfter).toBeUndefined();
+    expect(storedPost(publish, 'GROUP_EDIT').richTextAfter).toBeUndefined();
+    // The card the author sees straight after saving shows it.
+    expect(display.richTextAfter).toBe('Under the <b>card</b>');
+
+    // Removing the formatting removes it, rather than falling back to the
+    // copy that was decrypted when the editor opened.
+    encrypted.length = 0;
+    const cleared = await edit();
+    expect('richTextAfter' in JSON.parse(atob(encrypted[0]))).toBe(false);
+    expect(cleared.display.richTextAfter).toBeUndefined();
+  });
+
+  it('keeps it through an edit and drops it once the formatting is removed', async () => {
+    const existing = {
+      qortalMetadata: {
+        name: 'alice',
+        identifier: 'POST_EDIT',
+        service: 'DOCUMENT',
+      },
+      data: {
+        text,
+        timestamp: 1,
+        name: 'alice',
+        richTextAfter: 'Under the <i>card</i>',
+      },
+    };
+
+    const kept = vi.fn(async () => undefined);
+    await updatePost(
+      'alice',
+      'POST_EDIT',
+      text,
+      { hashString: async () => 'hash' },
+      vi.fn(),
+      existing as never,
+      kept,
+      [],
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      'Under the <b>card</b>'
+    );
+    expect(storedPost(kept, 'POST_EDIT').richTextAfter).toBe(
+      'Under the <b>card</b>'
+    );
+
+    const dropped = vi.fn(async () => undefined);
+    await updatePost(
+      'alice',
+      'POST_EDIT',
+      text,
+      { hashString: async () => 'hash' },
+      vi.fn(),
+      existing as never,
+      dropped,
+      []
+    );
+    // A stale field would keep rendering the old formatting under the card.
+    expect('richTextAfter' in storedPost(dropped, 'POST_EDIT')).toBe(false);
   });
 });

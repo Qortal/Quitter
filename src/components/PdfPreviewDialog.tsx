@@ -23,16 +23,21 @@ import { prefetchPdfJsWorker } from '../utils/pdfJsHub';
 import { saveQdnFile } from '../utils/saveQdnFile';
 import { showError, showSuccess } from 'qapp-core';
 import { PdfJsCanvasViewer } from './PdfJsCanvasViewer';
+import { ParkButton, useParkAttachment } from './ParkButton';
 
 export function PdfPreviewDialog({
   open,
   attachment,
   onClose,
+  parkable = true,
 }: {
   open: boolean;
   attachment: PostAttachment | null;
   onClose: () => void;
+  /** Offer the side panel while fetching. Off inside the side panel itself. */
+  parkable?: boolean;
 }) {
+  const park = useParkAttachment();
   const [data, setData] = useState<ArrayBuffer | null>(null);
   const [loading, setLoading] = useState(false);
   const [percent, setPercent] = useState(0);
@@ -157,6 +162,15 @@ export function PdfPreviewDialog({
         ) : null}
       </DialogContent>
       <DialogActions>
+        {parkable && loading && attachment ? (
+          <ParkButton
+            variant="text"
+            onClick={() => {
+              park(attachment);
+              onClose();
+            }}
+          />
+        ) : null}
         <Button
           onClick={async () => {
             if (!attachment) return;

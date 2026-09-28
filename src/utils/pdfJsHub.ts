@@ -5,12 +5,11 @@
  * `pdf.worker-*.js` fetch, and Hub/WebView can break the worker channel so
  * `getDocument` hangs until timeout.
  *
- * The worker module is imported with the app. When
- * `globalThis.pdfjsWorker.WorkerMessageHandler` is set, PDF.js uses a
- * main-thread fake worker and does not call `new Worker(...)`.
+ * The worker module is imported with PDF.js itself (pdfJsEngine.ts), which
+ * loads with the first PDF. When `globalThis.pdfjsWorker.WorkerMessageHandler`
+ * is set, PDF.js uses a main-thread fake worker and does not call
+ * `new Worker(...)`.
  */
-import { WorkerMessageHandler } from 'pdfjs-dist/build/pdf.worker.mjs';
-import * as pdfjsLib from 'pdfjs-dist';
 
 export type PdfJsLib = {
   GlobalWorkerOptions: { workerPort: Worker | null };
@@ -45,8 +44,20 @@ export type PdfJsPage = {
 
 let primeMainThreadHandlerPromise: Promise<void> | null = null;
 let pdfjsMod: PdfJsLib | null = null;
+let engine: Promise<typeof import('./pdfJsEngine')> | null = null;
 
-function installMainThreadHandler(): PdfJsLib {
+function loadEngine(): Promise<typeof import('./pdfJsEngine')> {
+  if (!engine) {
+    engine = import('./pdfJsEngine').catch((error) => {
+      engine = null;
+      throw error;
+    });
+  }
+  return engine;
+}
+
+async function installMainThreadHandler(): Promise<PdfJsLib> {
+  const { WorkerMessageHandler, pdfjsLib } = await loadEngine();
   const g = globalThis as unknown as {
     pdfjsWorker?: { WorkerMessageHandler?: unknown };
   };
@@ -76,8 +87,8 @@ export async function ensurePdfjsMainThreadHandler(): Promise<void> {
       primeMainThreadHandlerPromise = null;
     }
   }
-  primeMainThreadHandlerPromise = Promise.resolve().then(() => {
-    installMainThreadHandler();
+  primeMainThreadHandlerPromise = Promise.resolve().then(async () => {
+    await installMainThreadHandler();
   });
   try {
     await primeMainThreadHandlerPromise;

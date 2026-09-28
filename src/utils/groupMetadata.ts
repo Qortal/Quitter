@@ -1,3 +1,5 @@
+import { waitForQdnResource } from './qdnAttachments';
+
 export interface GroupInfo {
   groupId: number;
   groupName: string;
@@ -52,8 +54,85 @@ async function fetchPrimaryName(address: string): Promise<string> {
   }
 }
 
-export function groupAvatarUrl(ownerName: string, groupId: number): string {
-  return `/arbitrary/THUMBNAIL/${encodeURIComponent(ownerName)}/qortal_group_avatar_${groupId}?async=true`;
+function groupAvatarIdentifier(groupId: number): string {
+  return `qortal_group_avatar_${groupId}`;
+}
+
+export function groupAvatarUrl(
+  ownerName: string,
+  groupId: number,
+  options: { async?: boolean } = {}
+): string {
+  const query = options.async === false ? '' : '?async=true';
+  return `/arbitrary/THUMBNAIL/${encodeURIComponent(ownerName)}/${groupAvatarIdentifier(groupId)}${query}`;
+}
+
+const GROUP_AVATAR_WAIT_MS = 60_000;
+/** Core will not serve the avatar in these states, so waiting does not help. */
+const GROUP_AVATAR_GIVE_UP = [
+  'NOT_PUBLISHED',
+  'BLOCKED',
+  'UNSUPPORTED',
+  'BUILD_FAILED',
+];
+const avatarWaits = new Map<string, Promise<boolean>>();
+const loadedAvatars = new Map<string, string>();
+const avatarListeners = new Set<() => void>();
+
+function avatarKey(ownerName: string, groupId: number) {
+  return `${ownerName}/${groupId}`;
+}
+
+/**
+ * Resolve true once the node has downloaded a group's avatar, and false when
+ * the group has none. Cards that show the same group share one wait.
+ */
+export function waitForGroupAvatar(
+  ownerName: string,
+  groupId: number
+): Promise<boolean> {
+  const key = avatarKey(ownerName, groupId);
+  const pending = avatarWaits.get(key);
+  if (pending) return pending;
+  const wait = waitForQdnResource(
+    ownerName,
+    'THUMBNAIL',
+    groupAvatarIdentifier(groupId),
+    { timeoutMs: GROUP_AVATAR_WAIT_MS, giveUpOn: GROUP_AVATAR_GIVE_UP }
+  )
+    .catch(() => false)
+    .finally(() => {
+      if (avatarWaits.get(key) === wait) avatarWaits.delete(key);
+    });
+  avatarWaits.set(key, wait);
+  return wait;
+}
+
+/** The URL that showed a group's avatar, so the next card can use it at once. */
+export function rememberLoadedGroupAvatar(
+  ownerName: string,
+  groupId: number,
+  src: string
+) {
+  const key = avatarKey(ownerName, groupId);
+  if (loadedAvatars.get(key) === src) return;
+  loadedAvatars.set(key, src);
+  avatarListeners.forEach((listener) => listener());
+}
+
+export function loadedGroupAvatarSrc(
+  ownerName?: string,
+  groupId?: number
+): string | undefined {
+  if (!ownerName || !groupId) return undefined;
+  return loadedAvatars.get(avatarKey(ownerName, groupId));
+}
+
+export function subscribeLoadedGroupAvatars(listener: () => void) {
+  avatarListeners.add(listener);
+  return () => {
+    avatarListeners.delete(listener);
+  };
 }
 
 export async function fetchGroupInfo(
@@ -190,6 +269,11 @@ export function resetGroupMetadataCache() {
   groupInflight.clear();
   memberCache.clear();
   memberInflight.clear();
+  avatarWaits.clear();
+  if (loadedAvatars.size > 0) {
+    loadedAvatars.clear();
+    avatarListeners.forEach((listener) => listener());
+  }
 }
 
 export function rememberJoinedGroup(address: string | undefined, groupId: number) {

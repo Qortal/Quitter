@@ -1,11 +1,4 @@
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAtomValue } from 'jotai';
 import { useGlobal } from 'qapp-core';
 import type { PostData } from '../components/Post';
@@ -26,6 +19,7 @@ import {
   pinnedPostsForParent,
 } from '../utils/replyAncestry';
 import { useCachedFetchPublish } from './useCachedFetchPublish';
+import { useReplyPreviewVersion } from './useReplyPreviewVersion';
 import {
   CONVERSATION_AUTO_EXPAND_LIMIT,
   CONVERSATION_PAGE_SIZE,
@@ -46,13 +40,11 @@ import {
   refineChildMetas,
   rememberReplyPreviews,
   replyHasVisibleContent,
-  replyPreviewVersionSnapshot,
   retiredOptimisticIds,
   stripRetiredReplyPreviews,
   seededReplyPost,
   replyPreviewsFromBranches,
   seedBranchesFromReplyPreviews,
-  subscribeReplyPreviews,
   shouldAutoExpandConversation,
   toOptimisticConversationPost,
   type ReplyResourceMeta,
@@ -309,11 +301,7 @@ export function useConversationThread(
     });
   }, [optimisticReplies]);
 
-  const previewVersion = useSyncExternalStore(
-    subscribeReplyPreviews,
-    replyPreviewVersionSnapshot,
-    () => 0
-  );
+  const previewVersion = useReplyPreviewVersion();
 
   const cachedReplyBody = useCallback(
     (preview: { userName: string; identifier: string }) => {

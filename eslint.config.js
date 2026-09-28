@@ -9,11 +9,10 @@ import prettierConfig from 'eslint-config-prettier';
 export default tseslint.config(
   { ignores: ['dist'] },
   {
-    extends: [
-      js.configs.recommended,
-      ...tseslint.configs.recommended,
-      'plugin:prettier/recommended',
-    ],
+    // Flat config `extends` takes config objects, not legacy eslintrc strings.
+    // The prettier plugin, its rule, and eslint-config-prettier are wired up
+    // explicitly below instead.
+    extends: [js.configs.recommended, ...tseslint.configs.recommended],
     files: ['**/*.{ts,tsx}'],
     languageOptions: {
       ecmaVersion: 2020,

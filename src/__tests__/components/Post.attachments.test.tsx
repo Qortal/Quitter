@@ -2,6 +2,7 @@ import type { MouseEvent } from 'react';
 import { beforeEach, describe, it, expect, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ThemeProvider, createTheme } from '@mui/material/styles';
+import { backgroundVideosAtom } from '../../state/global/backgroundVideos';
 
 vi.mock('qapp-core', () => ({
   useGlobal: vi.fn(),
@@ -62,6 +63,21 @@ vi.mock('../../utils/pdfJsHub', () => ({
   copyPdfBytes: (buffer: ArrayBuffer) => new Uint8Array(buffer),
 }));
 
+vi.mock('../../utils/qtubeStats', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../utils/qtubeStats')>()),
+  loadQTubeVideoStats: vi.fn(async () => ({
+    likes: 12,
+    likers: [],
+    likesCapped: false,
+    superLikes: 2,
+    superLikeQort: 25,
+    superLikers: [],
+    viewerLiked: false,
+    likeIdentifier: 'LIKEHASHxxxxxxxxxxxx',
+  })),
+  publishQTubeLike: vi.fn(async () => undefined),
+}));
+
 vi.mock('../../hooks/useBlockedNames', () => ({
   useBlockedNames: () => ({
     blockedNames: new Set(),
@@ -75,6 +91,7 @@ vi.mock('../../hooks/useBlockedNames', () => ({
 import { useGlobal } from 'qapp-core';
 import { useParentPost } from '../../hooks/useParentPost';
 import { useVideoMetadata } from '../../hooks/useVideoMetadata';
+import { publishQTubeLike } from '../../utils/qtubeStats';
 import { makeGlobalMock } from '../../test/qappCoreMock';
 import { createTestStore, jotaiWrapper } from '../../test/jotaiTestHelpers';
 import { bookmarksLoadedForAtom } from '../../state/global/bookmarks';
@@ -98,13 +115,16 @@ function renderPost(data: PostData['data'], onClick = vi.fn()) {
       created: 1,
     } as any,
   };
-  return render(
-    <Wrapper>
-      <ThemeProvider theme={createTheme()}>
-        <Post post={post} onClick={onClick} />
-      </ThemeProvider>
-    </Wrapper>
-  );
+  return {
+    store,
+    ...render(
+      <Wrapper>
+        <ThemeProvider theme={createTheme()}>
+          <Post post={post} onClick={onClick} />
+        </ThemeProvider>
+      </Wrapper>
+    ),
+  };
 }
 
 describe('Post attachments', () => {
@@ -248,6 +268,28 @@ describe('Post attachments', () => {
     expect(screen.getByTestId('post-attachments')).toHaveStyle({
       alignItems: 'center',
     });
+  });
+
+  it('parks a file on the side panel so it fetches there', () => {
+    const { store } = renderPost({
+      attachments: [
+        {
+          name: 'PixelMage',
+          service: 'FILE',
+          identifier: 'big-book',
+          filename: 'book.pdf',
+          mimeType: 'application/pdf',
+          title: 'Pyramids',
+        },
+      ],
+    });
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Keep fetching in the side panel' })
+    );
+    expect(store.get(backgroundVideosAtom)).toMatchObject([
+      { id: 'FILE:PixelMage:big-book', kind: 'pdf', title: 'Pyramids' },
+    ]);
   });
 
   it('expands a long feed post from Show more instead of opening it', () => {
@@ -447,6 +489,117 @@ describe('Post attachments', () => {
     });
     expect(screen.getByText('Replying to a post')).toBeInTheDocument();
     expect(screen.queryByText('@')).not.toBeInTheDocument();
+  });
+
+  it('shows a linked Q-Tube video as a card when the author chose it', async () => {
+    vi.mocked(useVideoMetadata).mockImplementation((videos) => ({
+      videosWithMetadata: (videos || []).map((video) => ({
+        videoUrl: '/video',
+        metadataIdentifier: video.identifier,
+        metadataName: video.name,
+        display: video.display === 'card' ? ('card' as const) : undefined,
+        metadata: {
+          title: 'Lake Skating',
+          version: 1,
+          fullDescription: 'First freeze of the fall.',
+          htmlDescription: '',
+          videoImage: 'data:image/png;base64,abc',
+          videoReference: {
+            name: video.name,
+            identifier: 'qtube_vid_lake-skating_AoZr3UQL',
+            service: 'VIDEO',
+          },
+          category: 5,
+          videoType: 'mp4',
+          filename: 'lake.mp4',
+          fileSize: 10,
+          duration: 75,
+        },
+      })),
+      isLoading: false,
+    }));
+    renderPost({
+      text: 'Winter is coming',
+      timestamp: 1,
+      name: 'bob',
+      videos: [
+        {
+          name: 'Tribal',
+          identifier: 'qtube_vid_lake-skating_AoZr3UQL_metadata',
+          service: 'DOCUMENT',
+          display: 'card',
+        },
+      ],
+    });
+
+    const card = screen.getByTestId('qtube-video-card');
+    expect(card).toHaveTextContent('Lake Skating');
+    expect(card).toHaveTextContent('First freeze of the fall.');
+    expect(card).toHaveTextContent('Lifestyle');
+    expect(card).toHaveTextContent('1:15');
+    expect(
+      screen.getByRole('button', { name: 'Watch on Q-Tube' })
+    ).toBeInTheDocument();
+    await waitFor(() => {
+      expect(card).toHaveTextContent('12 likes');
+    });
+    expect(card).toHaveTextContent('2 SuperLikes · 25 QORT');
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Like on Q-Tube, 12 likes' })
+    );
+    await waitFor(() => {
+      expect(publishQTubeLike).toHaveBeenCalledWith(
+        'alice',
+        'LIKEHASHxxxxxxxxxxxx',
+        true
+      );
+    });
+    expect(
+      screen.getByRole('button', { name: 'Unlike on Q-Tube, 13 likes' })
+    ).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('shows only the player for a linked Q-Tube video without the card choice', () => {
+    vi.mocked(useVideoMetadata).mockImplementation((videos) => ({
+      videosWithMetadata: (videos || []).map((video) => ({
+        videoUrl: '/video',
+        metadataIdentifier: video.identifier,
+        metadataName: video.name,
+        metadata: {
+          title: 'Lake Skating',
+          version: 1,
+          fullDescription: 'First freeze of the fall.',
+          htmlDescription: '',
+          videoReference: {
+            name: video.name,
+            identifier: 'qtube_vid_lake-skating_AoZr3UQL',
+            service: 'VIDEO',
+          },
+          category: 5,
+          videoType: 'mp4',
+          filename: 'lake.mp4',
+          fileSize: 10,
+          duration: 75,
+        },
+      })),
+      isLoading: false,
+    }));
+    renderPost({
+      text: 'Winter is coming',
+      timestamp: 1,
+      name: 'bob',
+      videos: [
+        {
+          name: 'Tribal',
+          identifier: 'qtube_vid_lake-skating_AoZr3UQL_metadata',
+          service: 'DOCUMENT',
+        },
+      ],
+    });
+
+    expect(screen.queryByTestId('qtube-video-card')).toBeNull();
+    expect(screen.getByTestId('inline-video')).toBeInTheDocument();
   });
 
   it('shows parent images, gifs, and videos in a smaller quote', () => {

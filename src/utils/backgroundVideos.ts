@@ -1,3 +1,5 @@
+import type { AttachmentKind, PostAttachment } from './qdnAttachments';
+
 export type BackgroundVideoEncryption = {
   encryptionType: 'streamed-v1';
   iv: string;
@@ -27,8 +29,14 @@ export type BackgroundVideoPost = {
   videos?: unknown;
 };
 
+/** What a side-panel entry holds. A missing kind is a video. */
+export type ParkedKind = 'video' | AttachmentKind;
+
 export type BackgroundVideo = {
   id: string;
+  kind?: ParkedKind;
+  /** The file itself, for anything that is not a video. */
+  attachment?: PostAttachment;
   name: string;
   service: string;
   identifier: string;
@@ -65,6 +73,26 @@ export function parkBackgroundVideo(
     post: video.post ?? existing?.post,
   };
   return [next, ...current.filter((entry) => entry.id !== id)];
+}
+
+/** Park a post attachment so it fetches on the side panel. */
+export function parkAttachment(
+  current: BackgroundVideo[],
+  attachment: PostAttachment,
+  kind: AttachmentKind,
+  title: string,
+  poster?: string
+): BackgroundVideo[] {
+  return parkBackgroundVideo(current, {
+    kind,
+    attachment,
+    name: attachment.name,
+    service: attachment.service,
+    identifier: attachment.identifier,
+    title,
+    filename: attachment.filename,
+    ...(poster ? { poster } : {}),
+  });
 }
 
 export function patchBackgroundVideo(
@@ -131,14 +159,29 @@ export function backgroundVideoPostContext(
   };
 }
 
+function readyLabel(kind: ParkedKind): string {
+  if (kind === 'video' || kind === 'audio') return 'Ready to play';
+  if (kind === 'pdf' || kind === 'image' || kind === 'text') {
+    return 'Ready to view';
+  }
+  return 'Ready to save';
+}
+
 export function backgroundVideoStatusLabel(
   status: string,
-  percent: number
+  percent: number,
+  kind: ParkedKind = 'video'
 ): string {
-  if (status === 'READY') return 'Ready to play';
+  if (status === 'READY') return readyLabel(kind);
   if (status === 'FAILED_TO_DOWNLOAD') return 'Could not fetch';
-  if (status === 'NOT_PUBLISHED') return 'Video was not published';
-  if (status === 'DOWNLOADED') return 'Building video…';
+  if (status === 'NOT_PUBLISHED') {
+    return kind === 'video'
+      ? 'Video was not published'
+      : 'File was not published';
+  }
+  if (status === 'DOWNLOADED') {
+    return kind === 'video' ? 'Building video…' : 'Building file…';
+  }
   if (status === 'REFETCHING') return 'Reconnecting…';
   const share = Math.max(0, Math.min(100, Math.round(percent)));
   if (status === 'DOWNLOADING' || status === 'MISSING_DATA' || share > 0) {

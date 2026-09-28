@@ -2,11 +2,15 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import { ThemeProvider, createTheme } from '@mui/material/styles';
 import { GroupInviteEmbeds } from '../../components/GroupInviteEmbed';
-import { resetGroupMetadataCache } from '../../utils/groupMetadata';
+import {
+  groupAvatarUrl,
+  resetGroupMetadataCache,
+} from '../../utils/groupMetadata';
 import { createTestStore, jotaiWrapper } from '../../test/jotaiTestHelpers';
+import { stubImageLoading } from '../../test/fakeImage';
 import { resolveTorqTheme, UI_THEME_HUB } from '../../styles/theme/theme';
 
-const { authState, memberIds } = vi.hoisted(() => ({
+const { authState, memberIds, avatarStatus } = vi.hoisted(() => ({
   authState: {
     current: { name: 'bob', address: 'Qbob' } as {
       name?: string;
@@ -14,7 +18,11 @@ const { authState, memberIds } = vi.hoisted(() => ({
     },
   },
   memberIds: { current: [] as number[] },
+  avatarStatus: { current: 'NOT_PUBLISHED', calls: 0 },
 }));
+
+const QUICK_AVATAR = groupAvatarUrl('Alice', 1143);
+const DIRECT_AVATAR = groupAvatarUrl('Alice', 1143, { async: false });
 
 vi.mock('qapp-core', () => ({
   useGlobal: () => ({ auth: authState.current }),
@@ -38,11 +46,21 @@ describe('GroupInviteEmbeds', () => {
     resetGroupMetadataCache();
     authState.current = { name: 'bob', address: 'Qbob' };
     memberIds.current = [];
+    avatarStatus.current = 'NOT_PUBLISHED';
+    avatarStatus.calls = 0;
     vi.unstubAllGlobals();
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo) => {
         const url = String(input);
+        if (url.includes('/arbitrary/resource/status/')) {
+          avatarStatus.calls += 1;
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({ status: avatarStatus.current }),
+          };
+        }
         if (url === '/groups/1143') {
           return {
             ok: true,
@@ -114,6 +132,51 @@ describe('GroupInviteEmbeds', () => {
   it('renders nothing when the post has no group invite', () => {
     const { container } = renderEmbeds('Just a regular post');
     expect(container).toBeEmptyDOMElement();
+  });
+
+  it('shows the group avatar once the node has downloaded it', async () => {
+    // The quick request fails until the node has the file. So does the
+    // first direct request here, while the download is still running.
+    stubImageLoading((src, attempt) =>
+      src === DIRECT_AVATAR && attempt > 1 ? 'load' : 'error'
+    );
+    avatarStatus.current = 'READY';
+
+    renderEmbeds('Join us qortal://use-group/action-join/groupid-1143');
+
+    const avatar = await screen.findByRole('img', { name: 'Qortal Friends' });
+    expect(avatar).toHaveAttribute('src', DIRECT_AVATAR);
+    expect(screen.queryByText('Q')).not.toBeInTheDocument();
+  });
+
+  it('keeps the group letter when the group has no avatar', async () => {
+    stubImageLoading(() => 'error');
+
+    renderEmbeds('Join us qortal://use-group/action-join/groupid-1143');
+
+    await waitFor(() => expect(avatarStatus.calls).toBe(1));
+    expect(screen.getByText('Q')).toBeInTheDocument();
+    expect(
+      screen.queryByRole('img', { name: 'Qortal Friends' })
+    ).not.toBeInTheDocument();
+  });
+
+  it('reuses a group avatar that already loaded in the feed', async () => {
+    const attempts = stubImageLoading(() => 'load');
+    const feed = renderEmbeds(
+      'Join us qortal://use-group/action-join/groupid-1143'
+    );
+    await screen.findByRole('img', { name: 'Qortal Friends' });
+    feed.unmount();
+    const requested = attempts.get(QUICK_AVATAR);
+
+    renderEmbeds('Join us qortal://use-group/action-join/groupid-1143');
+
+    const avatar = await screen.findByRole('img', { name: 'Qortal Friends' });
+    expect(avatar).toHaveAttribute('src', QUICK_AVATAR);
+    expect(screen.queryByText('Q')).not.toBeInTheDocument();
+    // Only the avatar itself asks again, not another round of preloading.
+    expect(attempts.get(QUICK_AVATAR)).toBe((requested ?? 0) + 1);
   });
 });
 

@@ -21,6 +21,7 @@ import { createTestStore, jotaiWrapper } from '../../test/jotaiTestHelpers';
 import { qortalAvatarUrl } from '../../utils/mentionSearch';
 import { subscriptionsEnabledAtom } from '../../state/global/settings';
 import { ownedGroupsAtom, profileDataAtom } from '../../state/global/profile';
+import { stubImageLoading } from '../../test/fakeImage';
 
 describe('NewPostInput composer avatar', () => {
   it('fetches the logged-in user avatar next to the composer', () => {
@@ -55,6 +56,7 @@ describe('NewPostInput composer avatar', () => {
         return false;
       },
     })) as typeof window.matchMedia;
+    stubImageLoading();
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string) => {

@@ -54,7 +54,13 @@ export function useBookmarksList() {
 
     const load = async () => {
       if (!auth?.name) {
-        setStore(emptyBookmarkStore());
+        // Every post card runs this. A fresh empty object each time would
+        // re-render every card for each card that mounts.
+        setStore((current) =>
+          current.bookmarks.length === 0 && current.folders.length === 0
+            ? current
+            : emptyBookmarkStore()
+        );
         setLoadedFor(null);
         setQdnFingerprint(null);
         setQdnStore(null);

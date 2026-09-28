@@ -49,7 +49,17 @@ import {
   chunkFollowedNames,
 } from '../utils/homeFeedSources';
 import { followedPostNotificationSearch } from '../utils/notificationQueries';
-import { feedPrefetchTiming, shouldPrefetchFeed } from '../utils/feedPrefetch';
+import {
+  createFeedLoadAhead,
+  feedLoadAheadTiming,
+  type FeedLoadAhead,
+} from '../utils/feedPrefetch';
+import { pageScrollTop } from '../utils/pageScroll';
+import {
+  primeFeedCounts,
+  searchResourcesOverHttp,
+  type FeedCountItem,
+} from '../utils/feedCounts';
 import {
   scrollFeedToTop,
   shouldRefreshFeedAfterIdle,
@@ -73,6 +83,9 @@ import {
 } from '../state/global/settings';
 import { isHiddenUser } from '../utils/contentFilters';
 import { newPostPreviewNames } from '../utils/hiddenFeed';
+
+/** Feed cards rendered right away; later ones render a few at a time. */
+const FIRST_SCREEN_POSTS = 4;
 
 const FEED_FILTER_DUPLICATES = { enabled: true };
 
@@ -279,6 +292,9 @@ export function Feed({
   const subscriptionsEnabled = useAtomValue(subscriptionsEnabledAtom);
   const hiddenUsers = useAtomValue(hiddenUsersAtom);
   const [newPostsReveal, setNewPostsReveal] = useState(0);
+  const [pageVisible, setPageVisible] = useState(
+    () => typeof document === 'undefined' || !document.hidden
+  );
   const showingNewPosts = useRef(false);
   const headerHidden = useHideOnScroll(48, 6, newPostsReveal);
 
@@ -364,112 +380,117 @@ export function Feed({
   }, []);
 
   useEffect(() => {
-    let idleTimer = 0;
-    let gapTimer = 0;
-    let pagesLeft = 0;
-    let misses = 0;
-    let stopped = false;
-    let hiddenAt = 0;
-
-    const phoneNow = () => window.matchMedia('(max-width: 1000px)').matches;
-
-    const bufferBelow = () => {
-      const cards = document.querySelectorAll('[data-feed-anchor]');
-      const last = cards[cards.length - 1];
-      if (!(last instanceof HTMLElement)) return null;
-      const viewport =
-        window.innerHeight || document.documentElement.clientHeight || 0;
-      return {
-        buffer: last.getBoundingClientRect().bottom - viewport,
-        viewport,
-      };
-    };
-
-    const stopPages = () => {
-      pagesLeft = 0;
-      window.clearTimeout(gapTimer);
-    };
-
-    const pump = () => {
-      if (stopped || document.hidden || pagesLeft <= 0) return;
-      const measured = bufferBelow();
-      const phone = phoneNow();
-      if (!measured) {
-        misses += 1;
-        if (misses < 8) gapTimer = window.setTimeout(pump, 1000);
-        else stopPages();
-        return;
-      }
-      misses = 0;
-      if (!shouldPrefetchFeed(measured.buffer, measured.viewport, phone)) {
-        stopPages();
-        return;
-      }
-      const loadMore = helperListMethodsRef.current?.loadMore;
-      if (typeof loadMore !== 'function') {
-        gapTimer = window.setTimeout(pump, 1000);
-        return;
-      }
-      pagesLeft -= 1;
-      void Promise.resolve(loadMore()).finally(() => {
-        if (stopped || pagesLeft <= 0 || document.hidden) return;
-        gapTimer = window.setTimeout(
-          pump,
-          feedPrefetchTiming(phoneNow()).gapMs
-        );
-      });
-    };
-
-    const startPrefetch = () => {
-      if (stopped || document.hidden) return;
-      pagesLeft = feedPrefetchTiming(phoneNow()).maxPages;
-      window.clearTimeout(gapTimer);
-      pump();
-    };
-
-    const arm = () => {
-      window.clearTimeout(idleTimer);
-      stopPages();
-      if (document.hidden) return;
-      idleTimer = window.setTimeout(
-        startPrefetch,
-        feedPrefetchTiming(phoneNow()).idleMs
-      );
-    };
-
-    const onActivity = () => arm();
-    const onVisibility = () => {
-      if (document.hidden) {
-        hiddenAt = Date.now();
-        window.clearTimeout(idleTimer);
-        stopPages();
-        return;
-      }
-      const away = hiddenAt ? Date.now() - hiddenAt : 0;
-      hiddenAt = 0;
-      if (shouldRefreshFeedAfterIdle(away)) {
-        arm();
-        return;
-      }
-      startPrefetch();
-    };
-
-    if (!active) return;
-    arm();
-    document.addEventListener('scroll', onActivity, true);
-    window.addEventListener('pointerdown', onActivity, { passive: true });
-    window.addEventListener('keydown', onActivity);
+    const onVisibility = () => setPageVisible(!document.hidden);
     document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, []);
+  // Look for new posts only while the feed is on screen. A covered or hidden
+  // feed was still searching every 20 s (40 s on GO) and fetching the bodies.
+  const pollNewPosts = active && pageVisible;
+
+  const postsRef = useRef<HTMLDivElement | null>(null);
+  const loadAheadRef = useRef<FeedLoadAhead | null>(null);
+  const listStateRef = useRef({ items: 0, loading: true });
+
+  // Keep a few screens of posts loaded below the reader while they scroll,
+  // so reaching the end of the loaded feed does not mean waiting for a page.
+  useEffect(() => {
+    if (!active) return;
+    const phoneNow = () => window.matchMedia('(max-width: 1000px)').matches;
+    const loadAhead = createFeedLoadAhead({
+      measure: () => {
+        const list = postsRef.current;
+        const { items, loading } = listStateRef.current;
+        if (!list || items === 0 || loading) return null;
+        const viewport =
+          window.innerHeight || document.documentElement.clientHeight || 0;
+        const bottom = list.getBoundingClientRect().bottom;
+        return {
+          below: bottom - viewport,
+          viewport,
+          end: bottom + pageScrollTop(),
+        };
+      },
+      loadMore: () => {
+        const loadMore = helperListMethodsRef.current?.loadMore;
+        return typeof loadMore === 'function'
+          ? Promise.resolve(loadMore())
+          : null;
+      },
+      phone: phoneNow,
+    });
+    loadAheadRef.current = loadAhead;
+
+    let timer = 0;
+    const onScroll = () => {
+      if (timer) return;
+      timer = window.setTimeout(() => {
+        timer = 0;
+        loadAhead.check();
+      }, feedLoadAheadTiming(phoneNow()).checkMs);
+    };
+    const onVisibility = () => {
+      if (!document.hidden) onScroll();
+    };
+    document.addEventListener('scroll', onScroll, {
+      capture: true,
+      passive: true,
+    });
+    window.addEventListener('resize', onScroll, { passive: true });
+    document.addEventListener('visibilitychange', onVisibility);
+    onScroll();
     return () => {
-      stopped = true;
-      window.clearTimeout(idleTimer);
-      window.clearTimeout(gapTimer);
-      document.removeEventListener('scroll', onActivity, true);
-      window.removeEventListener('pointerdown', onActivity);
-      window.removeEventListener('keydown', onActivity);
+      loadAhead.stop();
+      if (loadAheadRef.current === loadAhead) loadAheadRef.current = null;
+      window.clearTimeout(timer);
+      document.removeEventListener('scroll', onScroll, { capture: true });
+      window.removeEventListener('resize', onScroll);
       document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [active]);
+
+  // Likes, reposts and replies for all loaded posts in three searches.
+  // Started before the cards look for their own counts, which then wait for it.
+  const primeCountsRef = useRef<(items: FeedCountItem[]) => void>(() => {});
+  primeCountsRef.current = (items) => {
+    if (
+      !identifierOperations ||
+      !searchPrefix ||
+      !replySearchPrefix ||
+      !repostSearchPrefix
+    ) {
+      return;
+    }
+    void primeFeedCounts(items, {
+      postPrefix: searchPrefix,
+      replyPrefix: replySearchPrefix,
+      repostPrefix: repostSearchPrefix,
+      hash: (value) =>
+        cachedHashString(
+          identifierOperations as unknown as Parameters<
+            typeof cachedHashString
+          >[0],
+          value,
+          EnumCollisionStrength.HIGH
+        ),
+      search: searchResourcesOverHttp,
+    });
+  };
+
+  const onListResults = useCallback(
+    (results: { resourceItems?: unknown[]; isLoadingList?: boolean }) => {
+      listStateRef.current = {
+        items: results.resourceItems?.length || 0,
+        loading: Boolean(results.isLoadingList),
+      };
+      if (results.resourceItems?.length) {
+        primeCountsRef.current(results.resourceItems as FeedCountItem[]);
+      }
+      // A finished page or refresh can leave the screen short of posts.
+      window.setTimeout(() => loadAheadRef.current?.check(), 0);
+    },
+    []
+  );
 
   useEffect(() => {
     return subscribeHomeFeedRefresh(() => {
@@ -750,10 +771,11 @@ export function Feed({
   }, [searchPrefix, followingNames]);
 
   const listItem = useCallback(
-    (item: { qortalMetadata: QortalMetadata; data: any }, _index: number) => {
+    (item: { qortalMetadata: QortalMetadata; data: any }, index: number) => {
       return (
         <PostWrapper
           post={item}
+          renderLater={index >= FIRST_SCREEN_POSTS}
           onLike={onLike}
           onRetweet={onRetweet}
           onReply={onReply}
@@ -880,7 +902,7 @@ export function Feed({
           </StyledToggleButton>
         </StyledToggleButtonGroup>
       </FilterContainer>
-      <PostsContainer>
+      <PostsContainer ref={postsRef}>
         {feedFilter === 'following' ? (
           <>
             <ResourceListDisplay
@@ -907,7 +929,7 @@ export function Feed({
               filterDuplicateIdentifiers={FEED_FILTER_DUPLICATES}
               secondaryDataSources={secondaryDataSources}
               searchNewData={
-                followingIntervalSearch
+                pollNewPosts && followingIntervalSearch
                   ? {
                       interval: isMobileGoClient() ? 40000 : 20000,
                       intervalSearch: followingIntervalSearch,
@@ -915,6 +937,7 @@ export function Feed({
                   : undefined
               }
               onNewData={onNewData}
+              onResults={onListResults}
               ref={helperListMethodsRef}
             />
           </>
@@ -941,7 +964,7 @@ export function Feed({
             filterDuplicateIdentifiers={FEED_FILTER_DUPLICATES}
             secondaryDataSources={secondaryDataSources}
             searchNewData={
-              intervalSearch
+              pollNewPosts && intervalSearch
                 ? {
                     interval: isMobileGoClient() ? 40000 : 20000,
                     intervalSearch,
@@ -949,6 +972,7 @@ export function Feed({
                 : undefined
             }
             onNewData={onNewData}
+            onResults={onListResults}
             ref={helperListMethodsRef}
           />
         )}

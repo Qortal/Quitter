@@ -123,6 +123,7 @@ interface NewPostModalProps {
   isPublishing?: boolean;
   initialText?: string;
   initialRichText?: string;
+  initialRichTextAfter?: string;
   initialMedia?: MediaAttachment[];
   initialPoll?: PostPoll;
   initialPlainLinks?: string[];
@@ -142,6 +143,7 @@ export function NewPostModal({
   isPublishing = false,
   initialText = '',
   initialRichText,
+  initialRichTextAfter,
   initialMedia = [],
   initialPoll,
   initialPlainLinks,
@@ -211,6 +213,7 @@ export function NewPostModal({
           isPublishing={isPublishing}
           initialText={initialText}
           initialRichText={initialRichText}
+          initialRichTextAfter={initialRichTextAfter}
           initialMedia={initialMedia}
           initialPoll={initialPoll}
           initialPlainLinks={initialPlainLinks}

@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { useSearchRetry } from './useSearchRetry';
 import { useAtomValue } from 'jotai';
 import { useGlobal, EnumCollisionStrength, useListReturn } from 'qapp-core';
 import { optimisticLikesAtom } from '../state/global/likes';
@@ -7,6 +8,7 @@ import {
   searchQdnResources,
 } from '../utils/qdnResourceSearch';
 import { peekLikeSnapshot, writeLikeSnapshot } from '../utils/qdnMemoryCache';
+import { feedCountsReady } from '../utils/feedCounts';
 
 // Declare qortalRequest as a global function
 
@@ -29,6 +31,7 @@ export function useHasLiked(postIdentifier: string, shouldFetch: boolean = true)
   const [isLoading, setIsLoading] = useState<boolean>(!cachedLikes);
   const [hasFetched, setHasFetched] = useState<boolean>(false);
   const listReturn = useListReturn(likeIdentifier || null);
+  const { attempt, retryLater } = useSearchRetry(postIdentifier);
 
   useEffect(() => {
     const cached = peekLikeSnapshot(postIdentifier);
@@ -80,6 +83,7 @@ export function useHasLiked(postIdentifier: string, shouldFetch: boolean = true)
         const likeIdentifier = likeHash + postHash;
         setLikeIdentifier(likeIdentifier);
 
+        await feedCountsReady();
         const res = await searchQdnResources(lists, {
           identifier: likeIdentifier,
           service: 'DOCUMENT',
@@ -95,12 +99,21 @@ export function useHasLiked(postIdentifier: string, shouldFetch: boolean = true)
         setHasFetched(true);
       } catch (error) {
         setIsLoading(false);
-        setHasFetched(true);
+        if (!retryLater()) setHasFetched(true);
       }
     };
 
     checkIfLiked();
-  }, [postIdentifier, identifierOperations, auth?.name, shouldFetch, hasFetched, lists]);
+  }, [
+    postIdentifier,
+    identifierOperations,
+    auth?.name,
+    shouldFetch,
+    hasFetched,
+    lists,
+    attempt,
+    retryLater,
+  ]);
 
   const remoteLiked = Boolean(
     auth?.name &&

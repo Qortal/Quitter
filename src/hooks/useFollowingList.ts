@@ -54,6 +54,7 @@ export function useFollowingList(userName: string): {
         service: 'DOCUMENT',
         limit: 0,
         name: userName,
+        exactMatchNames: true,
       });
 
       // The count is the total number of resources

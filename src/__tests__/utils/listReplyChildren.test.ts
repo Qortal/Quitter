@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   listReplyChildren,
   loadCachedReplyChildren,
+  repliesUnderPrefix,
 } from '../../utils/listReplyChildren';
 import { resetQdnResourceCaches } from '../../utils/qdnResourceSearch';
 
@@ -18,8 +19,8 @@ describe('listReplyChildren', () => {
     };
     const lists = {
       fetchResourcesResultsOnly: vi.fn(async () => [
-        { name: 'bob', identifier: 'reply-b', created: 20 },
-        { name: 'alice', identifier: 'reply-a', created: 5 },
+        { name: 'bob', identifier: 'REPLY_POST_1_b', created: 20 },
+        { name: 'alice', identifier: 'REPLY_POST_1_a', created: 5 },
       ]),
     };
 
@@ -42,9 +43,25 @@ describe('listReplyChildren', () => {
       })
     );
     expect(metas.map((item) => item.identifier)).toEqual([
-      'reply-a',
-      'reply-b',
+      'REPLY_POST_1_a',
+      'REPLY_POST_1_b',
     ]);
+  });
+
+  it('drops a reply to a reply that a fresh post search also returned', () => {
+    const prefix = 'MhNiRYdzkaP9dz-Tj2WBN-D~5Sn6bDPJbUaW-';
+    const direct = `${prefix}cLi6opeZ82HD9EV-v1`;
+    const nested = 'MhNiRYdzkaP9dz-Tj2WBN-s9gLQFFBh0X7m0-Lqp5e1daQ8uMKt7-v1';
+
+    expect(
+      repliesUnderPrefix(
+        [
+          { name: 'Simon James', identifier: direct, created: 1 },
+          { name: 'Simon James', identifier: nested, created: 2 },
+        ],
+        prefix
+      ).map((item) => item.identifier)
+    ).toEqual([direct]);
   });
 
   it('passes offset when loading a later page', async () => {
@@ -73,7 +90,7 @@ describe('listReplyChildren', () => {
     };
     const lists = {
       fetchResourcesResultsOnly: vi.fn(async () => [
-        { name: 'alice', identifier: 'reply-a', created: 5 },
+        { name: 'alice', identifier: 'REPLY_POST_1_a', created: 5 },
       ]),
     };
     const params = { identifierOperations, lists, parentId: 'POST_1' };
@@ -101,7 +118,7 @@ describe('listReplyChildren', () => {
           const size = params.limit || 20;
           return Array.from({ length: 25 }, (_, index) => ({
             name: 'alice',
-            identifier: `reply-${index}`,
+            identifier: `REPLY_POST_1_${index}`,
             created: 1000 - index,
           })).slice(start, start + size);
         }
@@ -115,10 +132,10 @@ describe('listReplyChildren', () => {
     });
 
     expect(lists.fetchResourcesResultsOnly).toHaveBeenCalledTimes(2);
-    expect(metas.map((item) => item.identifier)).toContain('reply-0');
-    expect(metas.map((item) => item.identifier)).toContain('reply-24');
-    expect(metas[0]?.identifier).toBe('reply-24');
-    expect(metas[metas.length - 1]?.identifier).toBe('reply-0');
+    expect(metas.map((item) => item.identifier)).toContain('REPLY_POST_1_0');
+    expect(metas.map((item) => item.identifier)).toContain('REPLY_POST_1_24');
+    expect(metas[0]?.identifier).toBe('REPLY_POST_1_24');
+    expect(metas[metas.length - 1]?.identifier).toBe('REPLY_POST_1_0');
   });
 
   it('keeps every reply and the newest publish of one that was edited', async () => {
@@ -127,9 +144,19 @@ describe('listReplyChildren', () => {
     };
     const lists = {
       fetchResourcesResultsOnly: vi.fn(async () => [
-        { name: 'alice', identifier: 'reply-a', created: 5, updated: 8 },
-        { name: 'alice', identifier: 'reply-a', created: 5, updated: 40 },
-        { name: 'alice', identifier: 'reply-b', created: 12 },
+        {
+          name: 'alice',
+          identifier: 'REPLY_POST_1_a',
+          created: 5,
+          updated: 8,
+        },
+        {
+          name: 'alice',
+          identifier: 'REPLY_POST_1_a',
+          created: 5,
+          updated: 40,
+        },
+        { name: 'alice', identifier: 'REPLY_POST_1_b', created: 12 },
       ]),
     };
 
@@ -140,8 +167,8 @@ describe('listReplyChildren', () => {
     });
 
     expect(metas.map((item) => item.identifier)).toEqual([
-      'reply-a',
-      'reply-b',
+      'REPLY_POST_1_a',
+      'REPLY_POST_1_b',
     ]);
     expect(metas[0]?.updated).toBe(40);
   });

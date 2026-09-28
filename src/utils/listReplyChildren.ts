@@ -83,12 +83,55 @@ export async function listReplyChildren(params: {
   );
 
   return sortReplyMetas(
-    keepLatestReplyVersions(Array.isArray(response) ? response : [])
+    keepLatestReplyVersions(
+      repliesUnderPrefix(Array.isArray(response) ? response : [], prefix)
+    )
   );
 }
 
 function replyVersionTime(meta: ReplyResourceMeta): number {
   return meta.updated || meta.created || 0;
+}
+
+function replyResourceIdentifier(resource: ReplyResourceMeta): string {
+  const direct = resource.identifier?.trim();
+  if (direct) return direct;
+  const nested = (resource as { qortalMetadata?: { identifier?: string } })
+    .qortalMetadata?.identifier;
+  return typeof nested === 'string' ? nested.trim() : '';
+}
+
+/** Built reply identifiers end with the identifier-builder version, such as -v1. */
+function isBuiltReplyIdentifier(identifier: string): boolean {
+  return /-v\d+$/.test(identifier);
+}
+
+/**
+ * A built reply identifier starts with the search prefix of its immediate parent.
+ * Right after a reply to a reply is published, QDN search can still return that
+ * nested reply with the post's results. It does not belong on the post, and a
+ * few minutes later the same search no longer includes it.
+ */
+export function repliesUnderPrefix(
+  resources: ReplyResourceMeta[],
+  prefix: string
+): ReplyResourceMeta[] {
+  if (!prefix) return resources;
+  return resources.flatMap((resource) => {
+    const identifier = replyResourceIdentifier(resource);
+    const normalized =
+      identifier && resource.identifier !== identifier
+        ? [{ ...resource, identifier }]
+        : [resource];
+    if (
+      identifier &&
+      isBuiltReplyIdentifier(identifier) &&
+      !identifier.startsWith(prefix)
+    ) {
+      return [];
+    }
+    return normalized;
+  });
 }
 
 /** mode ALL can return older publishes of the same reply. Keep the newest. */
@@ -114,12 +157,47 @@ export function keepLatestReplyVersions(
 type ReplyListEntry = {
   promise: Promise<ReplyResourceMeta[]>;
   value?: ReplyResourceMeta[];
+  /** Lists seeded from a feed-wide search expire. A parent's own search stays. */
+  expires?: number;
 };
 
 const fullReplyLists = new Map<string, ReplyListEntry>();
 
 function replyListKey(entityType: string, parentId: string) {
   return `${entityType}:${parentId}`;
+}
+
+function liveReplyList(key: string): ReplyListEntry | undefined {
+  const entry = fullReplyLists.get(key);
+  if (entry?.expires !== undefined && entry.expires <= Date.now()) {
+    fullReplyLists.delete(key);
+    return undefined;
+  }
+  return entry;
+}
+
+/**
+ * Seed one parent's reply list from a search known to hold all of its
+ * replies, such as every reply made since the parent was posted. An empty
+ * list is kept too, so a reply with no replies costs no search. A list the
+ * parent's own search loaded, or is loading, wins.
+ */
+export function primeReplyChildren(
+  entityType: string,
+  parentId: string,
+  metas: ReplyResourceMeta[],
+  expires: number
+) {
+  if (!parentId) return;
+  const key = replyListKey(entityType, parentId);
+  const existing = liveReplyList(key);
+  if (existing && existing.expires === undefined) return;
+  const sorted = sortReplyMetas(metas);
+  const value =
+    sorted.length > CONVERSATION_AUTO_EXPAND_LIMIT
+      ? sorted.slice(sorted.length - CONVERSATION_AUTO_EXPAND_LIMIT)
+      : sorted;
+  fullReplyLists.set(key, { promise: Promise.resolve(value), value, expires });
 }
 
 onQdnCacheReset(() => {
@@ -152,10 +230,11 @@ export function loadCachedReplyChildren(params: {
 }): Promise<ReplyResourceMeta[]> {
   const entityType = params.entityType || replyEntityType(params.groupId);
   const cacheKey = replyListKey(entityType, params.parentId);
-  const existing = fullReplyLists.get(cacheKey);
+  const existing = liveReplyList(cacheKey);
   if (existing) return existing.promise;
 
-  const entry: ReplyListEntry = {
+  const entry = {} as ReplyListEntry;
+  Object.assign(entry, {
     promise: (async () => {
       const seen = new Set<string>();
       const collected: ReplyResourceMeta[] = [];
@@ -194,15 +273,17 @@ export function loadCachedReplyChildren(params: {
       // or a prefix that was not ready yet would hide replies hover already
       // found, and every later open would trust that empty list.
       if (metas.length === 0) {
-        fullReplyLists.delete(cacheKey);
+        if (fullReplyLists.get(cacheKey) === entry) {
+          fullReplyLists.delete(cacheKey);
+        }
       } else {
         entry.value = metas;
       }
       return metas;
     })(),
-  };
+  });
   entry.promise = entry.promise.catch((error) => {
-    fullReplyLists.delete(cacheKey);
+    if (fullReplyLists.get(cacheKey) === entry) fullReplyLists.delete(cacheKey);
     throw error;
   });
   fullReplyLists.set(cacheKey, entry);
@@ -213,7 +294,7 @@ export function readCachedReplyChildren(
   entityType: string,
   parentId: string
 ): ReplyResourceMeta[] | undefined {
-  return fullReplyLists.get(replyListKey(entityType, parentId))?.value;
+  return liveReplyList(replyListKey(entityType, parentId))?.value;
 }
 
 export function pendingCachedReplyChildren(

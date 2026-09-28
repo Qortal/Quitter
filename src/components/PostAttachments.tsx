@@ -1,14 +1,5 @@
 import { useEffect, useState } from 'react';
-import {
-  Box,
-  Button,
-  Dialog,
-  DialogActions,
-  DialogContent,
-  DialogTitle,
-  IconButton,
-  Typography,
-} from '@mui/material';
+import { Box, Button, IconButton, Typography } from '@mui/material';
 import { styled } from '@mui/system';
 import InsertDriveFileOutlinedIcon from '@mui/icons-material/InsertDriveFileOutlined';
 import PictureAsPdfIcon from '@mui/icons-material/PictureAsPdf';
@@ -22,7 +13,6 @@ import {
   attachmentKind,
   defaultAttachmentTitle,
   humanizeAttachmentFilename,
-  fetchQdnText,
   formatFileSize,
   qdnArbitraryUrl,
   attachmentQshareLink,
@@ -35,6 +25,8 @@ import { AttachmentCover } from './AttachmentCover';
 import { ThemedAudioPlayer } from './ThemedAudioPlayer';
 import { PdfPreviewDialog } from './PdfPreviewDialog';
 import { ImageViewer } from './ImageViewer';
+import { TextPreviewDialog } from './TextPreviewDialog';
+import { ParkButton, useParkAttachment } from './ParkButton';
 
 const Card = styled('div', {
   shouldForwardProp: (prop) => prop !== '$compact' && prop !== '$bare',
@@ -144,9 +136,8 @@ export function PostAttachments({
 }) {
   const [pdf, setPdf] = useState<PostAttachment | null>(null);
   const [image, setImage] = useState<PostAttachment | null>(null);
-  const [text, setText] = useState<{ attachment: PostAttachment; body: string } | null>(
-    null
-  );
+  const [text, setText] = useState<PostAttachment | null>(null);
+  const park = useParkAttachment();
 
   useEffect(() => {
     if (attachments.some((item) => attachmentKind(item) === 'pdf')) {
@@ -154,28 +145,11 @@ export function PostAttachments({
     }
   }, [attachments]);
 
-  const previewText = async (attachment: PostAttachment) => {
-    try {
-      const body = await fetchQdnText(
-        attachment.name,
-        attachment.service,
-        attachment.identifier,
-        20_000,
-        attachment
-      );
-      setText({ attachment, body });
-    } catch (error) {
-      showError(
-        error instanceof Error ? error.message : 'Could not preview file'
-      );
-    }
-  };
-
   const openAttachment = (attachment: PostAttachment) => {
     const kind = attachmentKind(attachment);
     if (kind === 'pdf') setPdf(attachment);
     else if (kind === 'image') setImage(attachment);
-    else if (kind === 'text') void previewText(attachment);
+    else if (kind === 'text') setText(attachment);
   };
 
   if (!attachments.length) return null;
@@ -273,13 +247,14 @@ export function PostAttachments({
                     Preview
                   </Button>
                 ) : kind === 'text' ? (
-                  <Button size="small" onClick={() => void previewText(attachment)}>
+                  <Button size="small" onClick={() => setText(attachment)}>
                     Preview
                   </Button>
                 ) : null}
                 <Button size="small" onClick={() => void saveAttachment(attachment)}>
                   Save
                 </Button>
+                <ParkButton onClick={() => park(attachment)} />
                 {canOpenQshareShare(attachment) ? (
                   <IconButton
                     size="small"
@@ -319,38 +294,11 @@ export function PostAttachments({
         onClose={() => setImage(null)}
         onIndexChange={() => undefined}
       />
-      <Dialog
+      <TextPreviewDialog
         open={Boolean(text)}
+        attachment={text}
         onClose={() => setText(null)}
-        fullWidth
-        maxWidth="sm"
-      >
-        <DialogTitle>
-          {text
-            ? defaultAttachmentTitle(
-                text.attachment.title || text.attachment.filename
-              )
-            : ''}
-        </DialogTitle>
-        <DialogContent>
-          <Typography
-            component="pre"
-            sx={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', m: 0 }}
-          >
-            {text?.body}
-          </Typography>
-        </DialogContent>
-        <DialogActions>
-          <Button
-            onClick={() => text && void saveAttachment(text.attachment)}
-          >
-            Save
-          </Button>
-          <Button variant="contained" onClick={() => setText(null)}>
-            Close
-          </Button>
-        </DialogActions>
-      </Dialog>
+      />
     </Box>
   );
 }

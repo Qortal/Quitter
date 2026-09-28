@@ -34,6 +34,26 @@ export function previewNotifications(
   return sortNotificationsNewestFirst(notifications).slice(0, limit);
 }
 
+/** True when a refresh brought back exactly the list already shown. */
+export function sameNotifications(
+  previous: Notification[],
+  next: Notification[]
+): boolean {
+  if (previous === next) return true;
+  if (previous.length !== next.length) return false;
+  return previous.every((item, index) => {
+    const other = next[index];
+    return (
+      item.id === other.id &&
+      item.timestamp === other.timestamp &&
+      item.unread === other.unread &&
+      item.userName === other.userName &&
+      item.message === other.message &&
+      (item.actorNames || []).join('\n') === (other.actorNames || []).join('\n')
+    );
+  });
+}
+
 export function markNotificationRead(
   notifications: Notification[],
   id: string

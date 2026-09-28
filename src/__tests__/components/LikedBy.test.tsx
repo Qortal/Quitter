@@ -1,5 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import {
+  render,
+  screen,
+  fireEvent,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ThemeProvider, createTheme } from '@mui/material/styles';
 
@@ -459,6 +465,64 @@ describe('LikedBy', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /@bob/i }));
     expect(onUserClick).toHaveBeenCalledWith('bob');
+  });
+
+  it('lists a reply whose text has not downloaded yet', () => {
+    const comments: ReplyPreview[] = [
+      {
+        identifier: 'reply-a',
+        userName: 'alice',
+        timestamp: 10,
+        text: 'Top comment',
+        isEncrypted: false,
+        replies: [
+          {
+            identifier: 'reply-b',
+            userName: 'bob',
+            timestamp: 20,
+            text: '',
+            isEncrypted: false,
+            bodyState: 'loading',
+            replies: [],
+          },
+          {
+            identifier: 'reply-c',
+            userName: 'carol',
+            timestamp: 30,
+            text: '',
+            isEncrypted: false,
+            bodyState: 'unavailable',
+            replies: [],
+          },
+        ],
+      },
+    ];
+
+    useMediaQuery.mockReturnValue(true);
+    render(
+      <ThemeProvider theme={createTheme()}>
+        <ReactionUsers
+          kind="reply"
+          count={3}
+          users={[{ userName: 'alice', timestamp: 1 }]}
+          comments={comments}
+        />
+      </ThemeProvider>
+    );
+
+    fireEvent.mouseEnter(screen.getByTestId('reply-accounts-hover'));
+    expect(screen.getByText('3 comments')).toBeInTheDocument();
+    expect(
+      within(screen.getByTestId('reply-comment-reply-b')).getByText(
+        'Loading comment…'
+      )
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByTestId('reply-comment-reply-c')).getByText(
+        'Couldn’t load this comment yet'
+      )
+    ).toBeInTheDocument();
+    expect(screen.queryByText('Commented')).not.toBeInTheDocument();
   });
 
   it('shows the poll answer a reply author chose', () => {

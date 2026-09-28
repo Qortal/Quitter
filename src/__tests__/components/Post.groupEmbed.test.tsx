@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import { ThemeProvider, createTheme } from '@mui/material/styles';
 
@@ -55,6 +55,7 @@ import { makeGlobalMock } from '../../test/qappCoreMock';
 import { createTestStore, jotaiWrapper } from '../../test/jotaiTestHelpers';
 import { bookmarksLoadedForAtom } from '../../state/global/bookmarks';
 import { resetGroupMetadataCache } from '../../utils/groupMetadata';
+import { stubImageLoading } from '../../test/fakeImage';
 import { Post, PostData } from '../../components/Post';
 
 const samplePost: PostData = {
@@ -72,6 +73,10 @@ const samplePost: PostData = {
 };
 
 describe('Post Q-Chat group embed', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
   beforeEach(() => {
     resetGroupMetadataCache();
     vi.clearAllMocks();
@@ -106,6 +111,7 @@ describe('Post Q-Chat group embed', () => {
   });
 
   it('shows the subscription group avatar beside Encrypted', async () => {
+    stubImageLoading();
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo) => {

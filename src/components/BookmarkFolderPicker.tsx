@@ -8,8 +8,12 @@ import {
 } from '@mui/material';
 import DriveFileMoveIcon from '@mui/icons-material/DriveFileMove';
 import CheckIcon from '@mui/icons-material/Check';
-import type { BookmarkFolder } from '../utils/bookmarkHelpers';
 import { BookmarkFolderMark } from './BookmarkFolderMark';
+import {
+  UNFILED_FOLDER_ACCENT,
+  bookmarkFolderAccent,
+  type BookmarkFolder,
+} from '../utils/bookmarkHelpers';
 
 interface BookmarkFolderPickerButtonProps {
   folders: BookmarkFolder[];
@@ -66,7 +70,11 @@ export function BookmarkFolderPickerButton({
             {currentFolderId === null ? (
               <CheckIcon fontSize="small" />
             ) : (
-              <BookmarkFolderMark size={20} />
+              <BookmarkFolderMark
+                size={20}
+                accent={UNFILED_FOLDER_ACCENT}
+                variant="unfiled"
+              />
             )}
           </ListItemIcon>
           <ListItemText>Unfiled</ListItemText>
@@ -84,7 +92,10 @@ export function BookmarkFolderPickerButton({
               {currentFolderId === folder.id ? (
                 <CheckIcon fontSize="small" />
               ) : (
-                <BookmarkFolderMark size={20} />
+                <BookmarkFolderMark
+                  size={20}
+                  accent={bookmarkFolderAccent(folder.id)}
+                />
               )}
             </ListItemIcon>
             <ListItemText>{folder.name}</ListItemText>

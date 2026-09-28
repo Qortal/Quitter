@@ -18,12 +18,13 @@ vi.mock('../../components/WhatsHappening', () => ({
 }));
 
 vi.mock('../../components/NameSwitcher', () => ({
-  NameSwitcher: () => null,
+  NameSwitcher: () => <div data-testid="name-switcher" />,
 }));
 
 import { RightSidebar, Sidebar } from '../../components/Sidebar';
 import { createTestStore, jotaiWrapper } from '../../test/jotaiTestHelpers';
 import {
+  nameSwitcherOnHomeAtom,
   rightPanelNotificationsEnabledAtom,
   trendingEnabledAtom,
 } from '../../state/global/settings';
@@ -37,11 +38,13 @@ function wrap(
   {
     trending = true,
     rightPanelNotifications = true,
+    nameSwitcherOnHome = false,
     notifications = [],
     videos = [],
   }: {
     trending?: boolean;
     rightPanelNotifications?: boolean;
+    nameSwitcherOnHome?: boolean;
     notifications?: Array<Record<string, unknown>>;
     videos?: BackgroundVideo[];
   } = {}
@@ -49,6 +52,7 @@ function wrap(
   const store = createTestStore([
     [trendingEnabledAtom, trending],
     [rightPanelNotificationsEnabledAtom, rightPanelNotifications],
+    [nameSwitcherOnHomeAtom, nameSwitcherOnHome],
     [notificationsAtom, notifications],
     [backgroundVideosAtom, videos],
   ]);
@@ -60,6 +64,25 @@ function wrap(
         <ThemeProvider theme={createTheme()}>{ui}</ThemeProvider>
       </Wrapper>
     ),
+  };
+}
+
+function phoneMedia(phone: boolean) {
+  const original = window.matchMedia;
+  window.matchMedia = ((query: string) => ({
+    matches: phone && query.includes('max-width: 1000px'),
+    media: query,
+    onchange: null,
+    addListener() {},
+    removeListener() {},
+    addEventListener() {},
+    removeEventListener() {},
+    dispatchEvent() {
+      return false;
+    },
+  })) as typeof window.matchMedia;
+  return () => {
+    window.matchMedia = original;
   };
 }
 
@@ -84,6 +107,34 @@ describe('home layout', () => {
       'src',
       expect.stringContaining(qortalAvatarUrl('alice'))
     );
+  });
+
+  it('leaves the name switcher off the left panel by default', () => {
+    wrap(<Sidebar />);
+
+    expect(screen.queryByTestId('name-switcher')).not.toBeInTheDocument();
+  });
+
+  it('puts the name switcher at the bottom of the left panel when it is on Home', () => {
+    wrap(<Sidebar />, { nameSwitcherOnHome: true });
+
+    const search = screen.getByRole('button', { name: 'Discover' });
+    const switcher = screen.getByTestId('name-switcher');
+    expect(search.compareDocumentPosition(switcher)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING
+    );
+    expect(switcher.parentElement?.lastElementChild).toBe(switcher);
+  });
+
+  it('leaves the name switcher out of the hidden left panel on a phone', () => {
+    const restore = phoneMedia(true);
+    try {
+      wrap(<Sidebar />, { nameSwitcherOnHome: true });
+
+      expect(screen.queryByTestId('name-switcher')).not.toBeInTheDocument();
+    } finally {
+      restore();
+    }
   });
 
   it('puts Notifications above What\'s happening on the right', () => {

@@ -5,9 +5,6 @@ import { styled } from '@mui/system';
 import {
   Typography,
   IconButton,
-  Dialog,
-  DialogContent,
-  DialogTitle,
   Switch,
   TextField,
   Button,
@@ -15,7 +12,6 @@ import {
   Box,
 } from '@mui/material';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
-import CloseIcon from '@mui/icons-material/Close';
 import ArrowForwardIosIcon from '@mui/icons-material/ArrowForwardIos';
 import BlockIcon from '@mui/icons-material/Block';
 import WhatshotIcon from '@mui/icons-material/Whatshot';
@@ -29,6 +25,7 @@ import NotificationsIcon from '@mui/icons-material/Notifications';
 import VolumeUpIcon from '@mui/icons-material/VolumeUp';
 import PaletteOutlinedIcon from '@mui/icons-material/PaletteOutlined';
 import ViewSidebarOutlinedIcon from '@mui/icons-material/ViewSidebarOutlined';
+import ManageAccountsOutlinedIcon from '@mui/icons-material/ManageAccountsOutlined';
 import CloudUploadIcon from '@mui/icons-material/CloudUpload';
 import CloudDownloadIcon from '@mui/icons-material/CloudDownload';
 import CloudSyncIcon from '@mui/icons-material/CloudSync';
@@ -44,6 +41,7 @@ import {
   expandNestedRepliesAtom,
   subscriptionsEnabledAtom,
   editHistoryEnabledAtom,
+  nameSwitcherOnHomeAtom,
   rightPanelNotificationsEnabledAtom,
   sidePanelsHideOnScrollAtom,
   trendingEnabledAtom,
@@ -76,7 +74,8 @@ import { followedUsersAtom } from '../state/global/follows';
 import { useMentionSearch } from '../hooks/useMentionSearch';
 import { MentionAutocomplete } from './MentionAutocomplete';
 import { NameSwitcher } from './NameSwitcher';
-import { TORQ_CHANGELOG, TORQ_VERSION } from '../constants/changelog';
+import { TORQ_VERSION } from '../constants/changelog';
+import { ChangelogDialog } from './ChangelogDialog';
 
 const PageContainer = styled('div')(({ theme }) => ({
   width: '100%',
@@ -192,30 +191,6 @@ const DesktopOnlyRow = styled(SettingRow)({
   },
 });
 
-const Release = styled('article')(({ theme }) => ({
-  '& + &': {
-    marginTop: theme.spacing(3),
-  },
-}));
-
-const ReleaseMeta = styled('div')(({ theme }) => ({
-  alignItems: 'baseline',
-  display: 'flex',
-  flexWrap: 'wrap',
-  gap: theme.spacing(1),
-}));
-
-const NoteList = styled('ul')(({ theme }) => ({
-  color: theme.palette.text.secondary,
-  fontSize: 15,
-  lineHeight: 1.5,
-  margin: theme.spacing(1.25, 0, 0),
-  paddingLeft: theme.spacing(2.25),
-  '& li + li': {
-    marginTop: theme.spacing(0.85),
-  },
-}));
-
 const FilterBlock = styled(SettingRow)({
   alignItems: 'flex-start',
   flexDirection: 'column',
@@ -308,6 +283,9 @@ export function SettingsPage({
   );
   const [sidePanelsHideOnScroll, setSidePanelsHideOnScroll] = useAtom(
     sidePanelsHideOnScrollAtom
+  );
+  const [nameSwitcherOnHome, setNameSwitcherOnHome] = useAtom(
+    nameSwitcherOnHomeAtom
   );
   const [rightPanelNotificationsEnabled, setRightPanelNotificationsEnabled] =
     useAtom(rightPanelNotificationsEnabledAtom);
@@ -419,6 +397,7 @@ export function SettingsPage({
           subscriptionsEnabled,
           editHistoryEnabled,
           sidePanelsHideOnScroll,
+          nameSwitcherOnHome,
           rightPanelNotificationsEnabled,
           notificationAlerts: snackbarEnabled,
           notificationSound: soundEnabled,
@@ -451,6 +430,7 @@ export function SettingsPage({
       setSubscriptionsEnabled(remote.subscriptionsEnabled);
       setEditHistoryEnabled(remote.editHistoryEnabled === true);
       setSidePanelsHideOnScroll(remote.sidePanelsHideOnScroll);
+      setNameSwitcherOnHome(remote.nameSwitcherOnHome === true);
       setRightPanelNotificationsEnabled(remote.rightPanelNotificationsEnabled);
       setSnackbarEnabled(remote.notificationAlerts);
       setSoundEnabled(remote.notificationSound);
@@ -508,9 +488,12 @@ export function SettingsPage({
         </PageHeader>
       )}
 
-      <NameSwitchSection>
-        <NameSwitcher variant="settings" />
-      </NameSwitchSection>
+      {/* Phones have no left panel, so they always keep the switcher here. */}
+      {phone || !nameSwitcherOnHome ? (
+        <NameSwitchSection>
+          <NameSwitcher variant="settings" />
+        </NameSwitchSection>
+      ) : null}
 
       <Section>
         <SectionTitle>Account</SectionTitle>
@@ -734,6 +717,27 @@ export function SettingsPage({
               setSidePanelsHideOnScroll(event.target.checked)
             }
             inputProps={{ 'aria-label': 'Toggle hide side panels on scroll' }}
+            color="primary"
+          />
+        </SettingRow>
+        <SettingRow>
+          <SettingCopy>
+            <Typography
+              fontWeight={700}
+              sx={{ display: 'flex', alignItems: 'center', gap: 1 }}
+            >
+              <ManageAccountsOutlinedIcon fontSize="small" color="primary" />
+              Name switcher on Home
+            </Typography>
+            <Typography variant="body2" color="text.secondary">
+              Show the name switcher at the bottom of the left panel. When off,
+              it stays at the top of Settings.
+            </Typography>
+          </SettingCopy>
+          <Switch
+            checked={nameSwitcherOnHome}
+            onChange={(event) => setNameSwitcherOnHome(event.target.checked)}
+            inputProps={{ 'aria-label': 'Toggle name switcher on Home' }}
             color="primary"
           />
         </SettingRow>
@@ -1046,84 +1050,10 @@ export function SettingsPage({
           <ArrowForwardIosIcon sx={{ fontSize: 16, opacity: 0.6 }} />
         </LinkRow>
       </Section>
-      <Dialog
+      <ChangelogDialog
         open={changelogOpen}
         onClose={() => setChangelogOpen(false)}
-        fullWidth
-        maxWidth="sm"
-        scroll="paper"
-        aria-labelledby="torq-changelog-title"
-        slotProps={{
-          paper: {
-            sx: {
-              display: 'flex',
-              flexDirection: 'column',
-              maxHeight: 'calc(100% - 32px)',
-              overflow: 'hidden',
-            },
-          },
-        }}
-      >
-        <DialogTitle
-          id="torq-changelog-title"
-          sx={{
-            alignItems: 'center',
-            display: 'flex',
-            flexShrink: 0,
-            justifyContent: 'space-between',
-            pr: 1,
-          }}
-        >
-          <Box>
-            <Typography sx={{ fontSize: 20, fontWeight: 800 }}>
-              Torq {TORQ_VERSION}
-            </Typography>
-            <Typography variant="body2" color="text.secondary">
-              What changed
-            </Typography>
-          </Box>
-          <IconButton
-            aria-label="Close changelog"
-            onClick={() => setChangelogOpen(false)}
-          >
-            <CloseIcon />
-          </IconButton>
-        </DialogTitle>
-        <DialogContent
-          sx={{
-            flex: '1 1 auto',
-            minHeight: 0,
-            overflowY: 'auto',
-            pb: 3,
-          }}
-        >
-          {TORQ_CHANGELOG.map((release) => (
-            <Release key={release.version}>
-              <ReleaseMeta>
-                <Typography fontWeight={800}>{release.version}</Typography>
-                <Typography variant="body2" color="text.secondary">
-                  {release.date}
-                </Typography>
-              </ReleaseMeta>
-              <Typography sx={{ fontWeight: 750, mt: 0.5 }}>
-                {release.title}
-              </Typography>
-              <Typography
-                variant="body2"
-                color="text.secondary"
-                sx={{ lineHeight: 1.5, mt: 0.75 }}
-              >
-                {release.summary}
-              </Typography>
-              <NoteList>
-                {release.notes.map((note) => (
-                  <li key={note}>{note}</li>
-                ))}
-              </NoteList>
-            </Release>
-          ))}
-        </DialogContent>
-      </Dialog>
+      />
     </PageContainer>
   );
 }

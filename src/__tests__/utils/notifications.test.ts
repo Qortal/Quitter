@@ -7,6 +7,7 @@ import {
   notificationTextParts,
   previewNotifications,
   resolveNotificationTarget,
+  sameNotifications,
   sortNotificationsNewestFirst,
   withPreservedReadState,
 } from '../../utils/notifications';
@@ -23,6 +24,30 @@ function note(
     ...overrides,
   };
 }
+
+describe('sameNotifications', () => {
+  it('sees an unchanged refresh as the same list', () => {
+    const shown = [note({ id: 'a' }), note({ id: 'b', timestamp: 900 })];
+    const refreshed = shown.map((item) => ({ ...item }));
+    expect(sameNotifications(shown, refreshed)).toBe(true);
+  });
+
+  it('notices a new, reread, or renamed notification', () => {
+    const shown = [note({ id: 'a' })];
+    expect(
+      sameNotifications(shown, [note({ id: 'a' }), note({ id: 'b' })])
+    ).toBe(false);
+    expect(sameNotifications(shown, [note({ id: 'a', unread: false })])).toBe(
+      false
+    );
+    expect(
+      sameNotifications(
+        [note({ id: 'like-1', type: 'like', actorNames: ['bob'] })],
+        [note({ id: 'like-1', type: 'like', actorNames: ['carol', 'bob'] })]
+      )
+    ).toBe(false);
+  });
+});
 
 describe('notification helpers', () => {
   it('sorts newest first and keeps the preview short', () => {

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { styled } from '@mui/system';
 import { headerFill } from '../styles/theme/theme';
+import { alpha } from '@mui/material/styles';
 import {
   Typography,
   IconButton,
@@ -15,10 +16,10 @@ import {
   ListItemIcon,
   ListItemText,
   Tooltip,
+  useTheme,
 } from '@mui/material';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
-import BookmarkBorderIcon from '@mui/icons-material/BookmarkBorder';
-import CreateNewFolderIcon from '@mui/icons-material/CreateNewFolder';
+import AddRoundedIcon from '@mui/icons-material/AddRounded';
 import CloudUploadIcon from '@mui/icons-material/CloudUpload';
 import CloudDownloadIcon from '@mui/icons-material/CloudDownload';
 import MoreHorizIcon from '@mui/icons-material/MoreHoriz';
@@ -36,6 +37,8 @@ import { pageScrollTop, subscribePageScroll } from '../utils/pageScroll';
 import { useCachedFetchPublish } from '../hooks/useCachedFetchPublish';
 import { rememberAncestryNode } from '../utils/replyAncestry';
 import {
+  UNFILED_FOLDER_ACCENT,
+  bookmarkFolderAccent,
   bookmarksInFolder,
   type Bookmark,
   type BookmarkFolder,
@@ -83,6 +86,12 @@ const HeaderActions = styled('div')(({ theme }) => ({
   flexWrap: 'wrap',
   alignItems: 'flex-start',
   gap: theme.spacing(1),
+  '& .MuiButton-root': {
+    borderRadius: 999,
+    textTransform: 'none',
+    fontWeight: 650,
+    paddingInline: theme.spacing(1.5),
+  },
   '@media (max-width: 600px)': {
     width: '100%',
     '& .MuiButton-root': {
@@ -100,38 +109,97 @@ const SaveAction = styled('div')({
   minWidth: 0,
 });
 
+/** Folders scroll sideways; a long list never pushes the posts down. */
 const FolderGrid = styled('div')(({ theme }) => ({
-  display: 'grid',
-  gridTemplateColumns: 'repeat(6, minmax(0, 1fr))',
-  gap: theme.spacing(0.75),
-  '@media (max-width: 520px)': {
-    gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
-  },
+  display: 'flex',
+  gap: theme.spacing(1.25),
+  overflowX: 'auto',
+  overflowY: 'hidden',
+  padding: theme.spacing(0.5, 0.25, 0.75),
+  margin: theme.spacing(0, -0.25),
+  scrollSnapType: 'x proximity',
+  scrollbarWidth: 'none',
+  '&::-webkit-scrollbar': { display: 'none' },
 }));
 
 const FolderCard = styled('div')({
   position: 'relative',
-  minWidth: 0,
+  flex: '0 0 auto',
+  scrollSnapAlign: 'start',
+  '& .folder-more': {
+    opacity: 0,
+    transition: 'opacity 0.15s ease',
+  },
+  '&:hover .folder-more, &:focus-within .folder-more': {
+    opacity: 1,
+  },
+  '@media (hover: none)': {
+    '& .folder-more': { opacity: 1 },
+  },
 });
 
 const FolderBody = styled('button', {
-  shouldForwardProp: (prop) => prop !== '$active',
-})<{ $active?: boolean }>(({ theme, $active }) => ({
+  shouldForwardProp: (prop) => prop !== '$active' && prop !== '$accent',
+})<{ $active?: boolean; $accent: string }>(({ theme, $active, $accent }) => ({
   appearance: 'none',
-  border: 0,
-  background: 'transparent',
-  padding: 0,
-  width: '100%',
+  font: 'inherit',
+  width: 96,
+  padding: theme.spacing(1.25, 1, 1),
   cursor: 'pointer',
   position: 'relative',
   display: 'flex',
   flexDirection: 'column',
   alignItems: 'center',
-  color: $active ? theme.palette.primary.main : theme.palette.text.secondary,
-  transition: 'transform 0.15s ease, color 0.15s ease',
+  gap: theme.spacing(0.75),
+  borderRadius: 16,
+  border: `1px solid ${$active ? alpha($accent, 0.55) : theme.palette.divider}`,
+  background: $active
+    ? alpha($accent, theme.palette.mode === 'dark' ? 0.18 : 0.12)
+    : alpha(theme.palette.background.paper, 0.6),
+  boxShadow: $active ? `0 0 0 3px ${alpha($accent, 0.16)}` : 'none',
+  color: theme.palette.text.primary,
+  transition:
+    'transform 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease',
   '&:hover': {
-    transform: 'translateY(-1px)',
+    transform: 'translateY(-2px)',
+    borderColor: alpha($accent, 0.45),
+    background: alpha($accent, theme.palette.mode === 'dark' ? 0.14 : 0.08),
+  },
+  '&:active': { transform: 'translateY(0) scale(0.98)' },
+  '&:focus-visible': {
+    outline: `2px solid ${theme.palette.primary.main}`,
+    outlineOffset: 2,
+  },
+}));
+
+const NewFolderTile = styled('button')(({ theme }) => ({
+  appearance: 'none',
+  font: 'inherit',
+  flex: '0 0 auto',
+  width: 96,
+  minHeight: 104,
+  cursor: 'pointer',
+  display: 'flex',
+  flexDirection: 'column',
+  alignItems: 'center',
+  justifyContent: 'center',
+  gap: theme.spacing(0.5),
+  borderRadius: 16,
+  border: `1.5px dashed ${alpha(theme.palette.text.secondary, 0.4)}`,
+  background: 'transparent',
+  color: theme.palette.text.secondary,
+  fontSize: 12.5,
+  fontWeight: 700,
+  scrollSnapAlign: 'start',
+  transition: 'color 0.15s ease, border-color 0.15s ease, background 0.15s',
+  '&:hover': {
     color: theme.palette.primary.main,
+    borderColor: theme.palette.primary.main,
+    background: alpha(theme.palette.primary.main, 0.06),
+  },
+  '&:focus-visible': {
+    outline: `2px solid ${theme.palette.primary.main}`,
+    outlineOffset: 2,
   },
 }));
 
@@ -141,11 +209,19 @@ const FolderCopy = styled('div')({
   alignItems: 'center',
   gap: 1,
   width: '100%',
-  marginTop: 4,
   minWidth: 0,
   pointerEvents: 'none',
   textAlign: 'center',
 });
+
+const EmptyGlow = styled('div')<{ $accent: string }>(({ $accent }) => ({
+  display: 'grid',
+  placeItems: 'center',
+  width: 128,
+  height: 128,
+  borderRadius: '50%',
+  background: `radial-gradient(circle, ${alpha($accent, 0.22)} 0%, ${alpha($accent, 0)} 70%)`,
+}));
 
 const PostsContainer = styled('div')(({ theme }) => ({
   display: 'flex',
@@ -216,6 +292,7 @@ export function BookmarksPage({
   onFollow,
   onUnfollow,
 }: BookmarksPageProps) {
+  const theme = useTheme();
   const fetchPublish = useCachedFetchPublish();
   const {
     store,
@@ -382,6 +459,13 @@ export function BookmarksPage({
     }
   };
 
+  const folderAccent = (id: FolderFilter) =>
+    id === 'all'
+      ? theme.palette.primary.main
+      : id === 'unfiled'
+        ? UNFILED_FOLDER_ACCENT
+        : bookmarkFolderAccent(id);
+
   const renderFolderCard = (
     id: FolderFilter,
     label: string,
@@ -389,39 +473,44 @@ export function BookmarksPage({
     canManage = false
   ) => {
     const active = folderFilter === id;
+    const accent = folderAccent(id);
     return (
       <FolderCard key={id}>
         <FolderBody
           type="button"
           data-testid={`bookmark-folder-${id}`}
+          aria-pressed={active}
           $active={active}
+          $accent={accent}
           onClick={() => setFolderFilter(id)}
         >
-          <BookmarkFolderMark fullWidth />
+          <BookmarkFolderMark
+            size={52}
+            accent={accent}
+            variant={
+              id === 'all' ? 'all' : id === 'unfiled' ? 'unfiled' : 'folder'
+            }
+          />
           <FolderCopy>
             <Typography
-              variant="caption"
-              fontWeight={800}
               sx={{
                 width: '100%',
                 overflow: 'hidden',
                 textOverflow: 'ellipsis',
                 whiteSpace: 'nowrap',
-                fontSize: 10,
-                lineHeight: 1.15,
-                color: 'inherit',
+                fontSize: 12.5,
+                fontWeight: 750,
+                lineHeight: 1.2,
               }}
             >
               {label}
             </Typography>
             <Typography
-              variant="caption"
               sx={{
-                fontWeight: 700,
-                fontSize: 9,
-                lineHeight: 1.1,
-                opacity: 0.75,
-                color: 'inherit',
+                color: 'text.secondary',
+                fontSize: 11,
+                fontWeight: 600,
+                lineHeight: 1.2,
               }}
             >
               {count} {count === 1 ? 'post' : 'posts'}
@@ -430,6 +519,7 @@ export function BookmarksPage({
         </FolderBody>
         {canManage ? (
           <IconButton
+            className="folder-more"
             size="small"
             aria-label={`Folder options for ${label}`}
             onClick={(event) => {
@@ -441,18 +531,23 @@ export function BookmarksPage({
             }}
             sx={{
               position: 'absolute',
-              right: -2,
-              top: -2,
-              color: 'inherit',
-              padding: '1px',
+              right: 4,
+              top: 4,
+              width: 24,
+              height: 24,
+              bgcolor: 'background.paper',
+              boxShadow: 1,
+              '&:hover': { bgcolor: 'background.paper' },
             }}
           >
-            <MoreHorizIcon sx={{ fontSize: 12 }} />
+            <MoreHorizIcon sx={{ fontSize: 16 }} />
           </IconButton>
         ) : null}
       </FolderCard>
     );
   };
+
+  const emptyAccent = folderAccent(folderFilter);
 
   return (
     <PageContainer>
@@ -479,6 +574,7 @@ export function BookmarksPage({
                 <span>
                   <Button
                     size="small"
+                    variant={hasUnsaved ? 'contained' : 'outlined'}
                     startIcon={<CloudUploadIcon />}
                     onClick={() => void handleSaveToQdn()}
                     disabled={isSavingToQdn || isFetchingFromQdn}
@@ -507,6 +603,7 @@ export function BookmarksPage({
               <span>
                 <Button
                   size="small"
+                  variant="outlined"
                   startIcon={<CloudDownloadIcon />}
                   onClick={() => void handleFetchFromQdn()}
                   disabled={isSavingToQdn || isFetchingFromQdn}
@@ -515,13 +612,6 @@ export function BookmarksPage({
                 </Button>
               </span>
             </Tooltip>
-            <Button
-              size="small"
-              startIcon={<CreateNewFolderIcon />}
-              onClick={() => setFolderDialog({ mode: 'create', name: '' })}
-            >
-              New folder
-            </Button>
           </HeaderActions>
         </HeaderTop>
         <FolderGrid>
@@ -539,6 +629,13 @@ export function BookmarksPage({
               true
             )
           )}
+          <NewFolderTile
+            type="button"
+            onClick={() => setFolderDialog({ mode: 'create', name: '' })}
+          >
+            <AddRoundedIcon sx={{ fontSize: 26 }} />
+            New folder
+          </NewFolderTile>
         </FolderGrid>
       </PageHeader>
 
@@ -547,8 +644,20 @@ export function BookmarksPage({
           <LoaderItem />
         ) : visibleBookmarks.length === 0 ? (
           <EmptyState>
-            <BookmarkBorderIcon sx={{ fontSize: 48, opacity: 0.4 }} />
-            <Typography variant="h6">
+            <EmptyGlow $accent={emptyAccent}>
+              <BookmarkFolderMark
+                size={84}
+                accent={emptyAccent}
+                variant={
+                  folderFilter === 'all'
+                    ? 'all'
+                    : folderFilter === 'unfiled'
+                      ? 'unfiled'
+                      : 'folder'
+                }
+              />
+            </EmptyGlow>
+            <Typography variant="h6" fontWeight={750} color="text.primary">
               {folderFilter === 'all'
                 ? 'No bookmarks yet'
                 : 'This folder is empty'}
@@ -593,8 +702,10 @@ export function BookmarksPage({
         fullWidth
         maxWidth="xs"
       >
-        <DialogTitle>
-          {folderDialog?.mode === 'rename' ? 'Rename folder' : 'New folder'}
+        <DialogTitle sx={{ fontWeight: 800 }}>
+          {folderDialog?.mode === 'rename'
+            ? 'Rename folder'
+            : 'Create a folder'}
         </DialogTitle>
         <DialogContent>
           <TextField

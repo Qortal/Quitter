@@ -24,6 +24,22 @@ export function getShownNotificationsKey(userName: string): string {
   return `${STORAGE_KEY_PREFIX}${userName}`;
 }
 
+async function readShownEntries(
+  userName: string
+): Promise<ShownNotification[]> {
+  const data = await notificationDB.getItem<ShownNotification[]>(
+    getShownNotificationsKey(userName)
+  );
+  return Array.isArray(data) ? data : [];
+}
+
+function freshEntries(
+  entries: ShownNotification[],
+  now = Date.now()
+): ShownNotification[] {
+  return entries.filter((item) => now - item.timestamp < STALE_THRESHOLD);
+}
+
 /**
  * Loads the shown notifications list for a user from IndexedDB
  * Automatically cleans up entries older than 48 hours
@@ -34,22 +50,18 @@ export async function loadShownNotifications(
   userName: string
 ): Promise<string[]> {
   try {
-    const key = getShownNotificationsKey(userName);
-    const data = await notificationDB.getItem<ShownNotification[]>(key);
-    
-    if (!data || data.length === 0) {
+    const data = await readShownEntries(userName);
+    if (data.length === 0) {
       return [];
     }
 
-    // Clean up stale entries (older than 48 hours)
-    const now = Date.now();
-    const validNotifications = data.filter(
-      (item) => now - item.timestamp < STALE_THRESHOLD
-    );
-
-    // If we cleaned up any entries, save the cleaned list
+    const validNotifications = freshEntries(data);
+    // Keep each entry's own time, or nothing would ever reach 48 hours.
     if (validNotifications.length !== data.length) {
-      await saveShownNotifications(userName, validNotifications.map(n => n.id));
+      await notificationDB.setItem(
+        getShownNotificationsKey(userName),
+        validNotifications
+      );
     }
 
     return validNotifications.map((item) => item.id);
@@ -60,7 +72,8 @@ export async function loadShownNotifications(
 }
 
 /**
- * Saves the shown notifications list for a user to IndexedDB
+ * Saves the shown notifications list for a user to IndexedDB.
+ * An ID that was already stored keeps the time it was first shown.
  * @param userName - The authenticated user's name
  * @param notificationIds - Array of notification IDs to save
  */
@@ -69,16 +82,18 @@ export async function saveShownNotifications(
   notificationIds: string[]
 ): Promise<void> {
   try {
-    const key = getShownNotificationsKey(userName);
+    const shownAt = new Map(
+      (await readShownEntries(userName)).map((item) => [item.id, item.timestamp])
+    );
     const now = Date.now();
-    
-    // Convert IDs to ShownNotification objects with timestamps
-    const shownNotifications: ShownNotification[] = notificationIds.map((id) => ({
-      id,
-      timestamp: now,
-    }));
+    const shownNotifications: ShownNotification[] = notificationIds.map(
+      (id) => ({ id, timestamp: shownAt.get(id) ?? now })
+    );
 
-    await notificationDB.setItem(key, shownNotifications);
+    await notificationDB.setItem(
+      getShownNotificationsKey(userName),
+      shownNotifications
+    );
   } catch (error) {
     console.error('Error saving shown notifications to IndexedDB:', error);
     throw error;
@@ -95,14 +110,22 @@ export async function addShownNotifications(
   notificationIds: string[]
 ): Promise<void> {
   try {
-    const currentIds = await loadShownNotifications(userName);
-    
-    // Filter out IDs that already exist
-    const newIds = notificationIds.filter((id) => !currentIds.includes(id));
-    
-    if (newIds.length > 0) {
-      const allIds = [...currentIds, ...newIds];
-      await saveShownNotifications(userName, allIds);
+    const stored = await readShownEntries(userName);
+    const now = Date.now();
+    const current = freshEntries(stored, now);
+    const known = new Set(current.map((item) => item.id));
+    const added: ShownNotification[] = [];
+    for (const id of notificationIds) {
+      if (known.has(id)) continue;
+      known.add(id);
+      added.push({ id, timestamp: now });
+    }
+
+    if (added.length > 0 || current.length !== stored.length) {
+      await notificationDB.setItem(
+        getShownNotificationsKey(userName),
+        current.concat(added)
+      );
     }
   } catch (error) {
     console.error('Error adding shown notifications:', error);

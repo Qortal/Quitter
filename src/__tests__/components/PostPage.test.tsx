@@ -51,16 +51,21 @@ vi.mock('../../hooks/useConversationRoot', () => ({
   },
 }));
 
+const threadState = vi.hoisted(() => ({
+  branches: {} as Record<string, unknown>,
+  isLoadingRoot: false,
+}));
+
 vi.mock('../../hooks/useConversationThread', () => ({
   useConversationThread: () => ({
-    branches: {},
+    branches: threadState.branches,
     displayPosts: () => [],
     expand: vi.fn(),
     collapse: vi.fn(),
     loadMore: vi.fn(),
     prefetch: vi.fn(),
     focus: vi.fn(),
-    isLoadingRoot: false,
+    isLoadingRoot: threadState.isLoadingRoot,
     loadedCardCount: 0,
   }),
 }));
@@ -143,6 +148,8 @@ import { PostPage } from '../../components/PostPage';
 describe('PostPage conversation', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    threadState.branches = {};
+    threadState.isLoadingRoot = false;
   });
 
   it('renders the opened reply and lists replies to that reply', () => {
@@ -219,6 +226,96 @@ describe('PostPage conversation', () => {
 
     await user.click(screen.getByRole('button', { name: 'Open parent post' }));
     expect(onPostClick).toHaveBeenCalledWith('PARENT_1', 'simon', undefined);
+  });
+
+  it('dims the post while the first replies load, then clears it', () => {
+    threadState.isLoadingRoot = true;
+    threadState.branches = {
+      POST_1: {
+        loading: true,
+        loadingMore: false,
+        expanded: true,
+        bodiesLoaded: false,
+        metas: [],
+        posts: {},
+      },
+    };
+    const store = createStore();
+    const view = () => (
+      <Provider store={store}>
+        <ThemeProvider theme={createTheme()}>
+          <PostPage postId="POST_1" postName="alice" />
+        </ThemeProvider>
+      </Provider>
+    );
+    const { rerender, container } = render(view());
+
+    expect(screen.getByTestId('replies-loading-pill')).toHaveTextContent(
+      'Loading replies'
+    );
+    expect(screen.getByTestId('replies-loading-progress')).toBeInTheDocument();
+    expect(
+      container.querySelector('[data-replies-loading]')
+    ).toBeInTheDocument();
+
+    threadState.isLoadingRoot = false;
+    threadState.branches = {
+      POST_1: {
+        loading: false,
+        loadingMore: false,
+        expanded: true,
+        bodiesLoaded: true,
+        metas: [],
+        posts: {},
+      },
+    };
+    rerender(view());
+
+    expect(
+      screen.queryByTestId('replies-loading-pill')
+    ).not.toBeInTheDocument();
+    expect(container.querySelector('[data-replies-loading]')).toBeNull();
+  });
+
+  it('does not dim again when more replies load after the first load', () => {
+    threadState.branches = {
+      POST_1: {
+        loading: false,
+        loadingMore: false,
+        expanded: true,
+        bodiesLoaded: true,
+        metas: [],
+        posts: {},
+      },
+    };
+    const store = createStore();
+    const view = () => (
+      <Provider store={store}>
+        <ThemeProvider theme={createTheme()}>
+          <PostPage postId="POST_1" postName="alice" />
+        </ThemeProvider>
+      </Provider>
+    );
+    const { rerender } = render(view());
+    expect(
+      screen.queryByTestId('replies-loading-pill')
+    ).not.toBeInTheDocument();
+
+    threadState.branches = {
+      POST_1: {
+        loading: false,
+        loadingMore: true,
+        expanded: true,
+        bodiesLoaded: true,
+        metas: [],
+        posts: {},
+      },
+    };
+    rerender(view());
+
+    expect(
+      screen.queryByTestId('replies-loading-pill')
+    ).not.toBeInTheDocument();
   });
 
   it('keeps the desktop post title and leaves the phone back button off the top bar', () => {

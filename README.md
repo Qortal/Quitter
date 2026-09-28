@@ -4,7 +4,7 @@ Torq is a Quitter-compatible social Q-App for [Qortal](https://qortal.org). It r
 
 Quitter was missing daily essentials: a reliable mobile composer, real paragraph breaks, playable embeds, polls, GIFs, bookmarks, and a feed that felt at home in Hub 3.0. Torq keeps the same QDN identity as Quitter so existing posts and follows still appear, then adds those pieces on top.
 
-Open it as `qortal://APP/Torq` after you publish the zip from this repo. Source lives on Gitea: [gitea.qortal.link/simon/Torq](https://gitea.qortal.link/simon/Torq). The version in Settings is **1.1.1**.
+Open it as `qortal://APP/Torq` after you publish the zip from this repo. Source lives on Gitea: [gitea.qortal.link/simon/Torq](https://gitea.qortal.link/simon/Torq). The version in Settings is **1.2.0**.
 
 ---
 
@@ -83,7 +83,7 @@ Save posts to QDN-backed bookmarks, organize them into folders, and open them fr
 ### Profiles, bios, and names
 
 - Profile button uses the **current account avatar**, not a generic person icon
-- Name switcher in the corner, with transparent avatars for the chosen name
+- Name switcher at the top of Settings. On desktop, turn on **Name switcher on Home** to show it in the corner of the left panel instead, with transparent avatars for the chosen name
 - Longer names ellipsis in the picker; the menu arrow points up
 - Click a profile avatar to view it fullscreen
 - Bios keep paragraph breaks

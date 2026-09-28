@@ -66,6 +66,19 @@ function rememberSearch(
   }
 }
 
+/**
+ * Store rows a wider search already returned under the key this exact search
+ * would use, so the caller gets them without a request. A fresher entry, or
+ * the same search in flight, is left alone.
+ */
+export function primeQdnSearch(params: QdnSearchParams, rows: unknown[]) {
+  const key = qdnSearchKey(normalizeQdnSearchParams(params));
+  if (inflight.has(key)) return;
+  const hit = cache.get(key);
+  if (hit && hit.expires > Date.now()) return;
+  rememberSearch(key, { data: rows, expires: Date.now() + qdnSearchTtlMs() });
+}
+
 export function qdnSearchKey(params: QdnSearchParams): string {
   return JSON.stringify({
     s: params.service,
@@ -117,18 +130,35 @@ export function qdnSearchConcurrency(): number {
 const PRIORITY_SEARCH_CAP = 8;
 let activePrioritySearches = 0;
 
+const prioritySearchWaiters: Array<() => void> = [];
+
+/**
+ * Every search shares qapp-core's queue of 6. While the open thread is still
+ * listing replies, count searches for the cards around it go one at a time,
+ * or the nested reply lists wait behind a screen of like and repost counts.
+ */
+function backgroundSearchLimit(): number {
+  const priorityPending =
+    activePrioritySearches > 0 || prioritySearchWaiters.length > 0;
+  return priorityPending ? 1 : qdnSearchConcurrency();
+}
+
 function takeSearchSlot(priority = false): boolean {
   if (priority) {
     if (activePrioritySearches >= PRIORITY_SEARCH_CAP) return false;
     activePrioritySearches += 1;
     return true;
   }
-  if (activeSearches >= qdnSearchConcurrency()) return false;
+  if (activeSearches >= backgroundSearchLimit()) return false;
   activeSearches += 1;
   return true;
 }
 
-const prioritySearchWaiters: Array<() => void> = [];
+function wakeBackgroundSearches() {
+  while (searchWaiters.length > 0 && activeSearches < backgroundSearchLimit()) {
+    searchWaiters.shift()?.();
+  }
+}
 
 function waitForSearchSlot(priority = false): Promise<void> {
   return new Promise((resolve) => {
@@ -147,11 +177,11 @@ function releaseSearchSlot(priority = false) {
     activePrioritySearches = Math.max(0, activePrioritySearches - 1);
     const next = prioritySearchWaiters.shift();
     if (next) next();
+    else wakeBackgroundSearches();
     return;
   }
   activeSearches = Math.max(0, activeSearches - 1);
-  const next = searchWaiters.shift();
-  if (next) next();
+  wakeBackgroundSearches();
 }
 
 export function invalidateQdnSearchesForIdentifier(identifier: string) {
@@ -242,9 +272,12 @@ export async function searchQdnResources(
   })();
 
   inflight.set(key, request);
-  void request.finally(() => {
+  // The caller handles a failure. This cleanup must not leave a second,
+  // unhandled rejection behind.
+  const forget = () => {
     if (inflight.get(key) === request) inflight.delete(key);
-  });
+  };
+  request.then(forget, forget);
   return request;
 }
 

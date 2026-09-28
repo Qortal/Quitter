@@ -97,6 +97,7 @@ export function useFollowedNamesSync(): void {
           identifier: followHash,
           service: 'DOCUMENT',
           name: userName,
+          exactMatchNames: true,
           limit: 0,
         });
 

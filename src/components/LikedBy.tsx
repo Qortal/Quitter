@@ -1,4 +1,11 @@
-import { useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
+import {
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type MouseEvent,
+  type ReactNode,
+} from 'react';
 import {
   stopPostCardNavigation,
   suppressPostNavigation,
@@ -15,6 +22,7 @@ import {
   CircularProgress,
   Drawer,
   IconButton,
+  Popper,
   Tooltip,
   Typography,
   useMediaQuery,
@@ -79,7 +87,11 @@ const REACTION_COPY: Record<
     empty: 'Write a quick reply',
     loading: 'Loading comments',
     title: (count) =>
-      count === 0 ? 'Comments' : count === 1 ? '1 comment' : `${count} comments`,
+      count === 0
+        ? 'Comments'
+        : count === 1
+          ? '1 comment'
+          : `${count} comments`,
   },
 };
 
@@ -94,72 +106,76 @@ const CountText = styled(Typography, {
   $accentColor?: string;
   $underline?: boolean;
   $joined?: boolean;
-}>(({
-  theme,
-  $interactive,
-  $accentColor,
-  $underline = true,
-  $joined = false,
-}) => ({
-  appearance: 'none',
-  border: 0,
-  background: 'transparent',
-  color: $accentColor || theme.palette.text.secondary,
-  cursor: $interactive ? 'pointer' : 'default',
-  font: 'inherit',
-  lineHeight: 'inherit',
-  userSelect: 'none',
-  WebkitTapHighlightColor: 'transparent',
-  touchAction: 'manipulation',
-  borderRadius: 6,
-  padding: '2px 4px',
-  marginLeft: -4,
-  transition: 'background-color 0.15s ease, text-decoration-color 0.15s ease',
-  '@media (pointer: coarse)': {
-    minWidth: 32,
-    minHeight: 32,
-    display: 'inline-flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: '6px 8px',
-  },
-  ...($interactive
-    ? {
-        '&:hover': {
-          textDecoration: $underline ? 'underline' : 'none',
-          ...($underline ? { textUnderlineOffset: '3px' } : {}),
-          ...($joined
-            ? {}
-            : {
-                backgroundColor: $accentColor
-                  ? `${$accentColor}1f`
-                  : theme.palette.mode === 'dark'
-                    ? 'rgba(255, 255, 255, 0.08)'
-                    : 'rgba(0, 0, 0, 0.06)',
-              }),
-        },
-      }
-    : {}),
-}));
+}>(
+  ({
+    theme,
+    $interactive,
+    $accentColor,
+    $underline = true,
+    $joined = false,
+  }) => ({
+    appearance: 'none',
+    border: 0,
+    background: 'transparent',
+    color: $accentColor || theme.palette.text.secondary,
+    cursor: $interactive ? 'pointer' : 'default',
+    font: 'inherit',
+    lineHeight: 'inherit',
+    userSelect: 'none',
+    WebkitTapHighlightColor: 'transparent',
+    touchAction: 'manipulation',
+    borderRadius: 6,
+    padding: '2px 4px',
+    marginLeft: -4,
+    transition: 'background-color 0.15s ease, text-decoration-color 0.15s ease',
+    '@media (pointer: coarse)': {
+      minWidth: 32,
+      minHeight: 32,
+      display: 'inline-flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      padding: '6px 8px',
+    },
+    ...($interactive
+      ? {
+          '&:hover': {
+            textDecoration: $underline ? 'underline' : 'none',
+            ...($underline ? { textUnderlineOffset: '3px' } : {}),
+            ...($joined
+              ? {}
+              : {
+                  backgroundColor: $accentColor
+                    ? `${$accentColor}1f`
+                    : theme.palette.mode === 'dark'
+                      ? 'rgba(255, 255, 255, 0.08)'
+                      : 'rgba(0, 0, 0, 0.06)',
+                }),
+          },
+        }
+      : {}),
+  })
+);
 
 const HoverRoot = styled(Box, {
   shouldForwardProp: (prop) => prop !== '$accent' && prop !== '$interactive',
-})<{ $accent: string; $interactive?: boolean }>(({ $accent, $interactive }) => ({
-  position: 'relative',
-  display: 'inline-flex',
-  alignItems: 'center',
-  gap: 0,
-  borderRadius: 999,
-  paddingRight: 8,
-  transition: 'background-color 0.15s ease',
-  ...($interactive
-    ? {
-        '&:hover': {
-          backgroundColor: `color-mix(in srgb, ${$accent} 16%, transparent)`,
-        },
-      }
-    : {}),
-}));
+})<{ $accent: string; $interactive?: boolean }>(
+  ({ $accent, $interactive }) => ({
+    position: 'relative',
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: 0,
+    borderRadius: 999,
+    paddingRight: 8,
+    transition: 'background-color 0.15s ease',
+    ...($interactive
+      ? {
+          '&:hover': {
+            backgroundColor: `color-mix(in srgb, ${$accent} 16%, transparent)`,
+          },
+        }
+      : {}),
+  })
+);
 
 const HoverPanel = styled(Box)({
   position: 'absolute',
@@ -331,10 +347,7 @@ function truncateComment(text: string) {
   return `${text.slice(0, COMMENT_PREVIEW_LIMIT).trimEnd()}…`;
 }
 
-const COMMENT_MEDIA_ICON: Record<
-  CommentMediaKind,
-  typeof ImageOutlinedIcon
-> = {
+const COMMENT_MEDIA_ICON: Record<CommentMediaKind, typeof ImageOutlinedIcon> = {
   image: ImageOutlinedIcon,
   video: VideocamOutlinedIcon,
   gif: GifBoxOutlinedIcon,
@@ -369,6 +382,10 @@ function commentPreviewText(comment: ReplyPreview): string {
     kindsFromMediaLabel(comment.mediaLabel).length > 0
   ) {
     return '';
+  }
+  if (comment.bodyState === 'loading') return 'Loading comment…';
+  if (comment.bodyState === 'unavailable') {
+    return 'Couldn’t load this comment yet';
   }
   return comment.mediaLabel || 'Commented';
 }
@@ -446,7 +463,8 @@ function QuickReplyPrompt({
         transition: 'background-color 0.15s ease',
         '&:hover:not(:disabled), &:focus-visible:not(:disabled)': {
           outline: 'none',
-          backgroundColor: 'color-mix(in srgb, var(--torq-accent) 18%, transparent)',
+          backgroundColor:
+            'color-mix(in srgb, var(--torq-accent) 18%, transparent)',
         },
       }}
     >
@@ -458,7 +476,8 @@ function QuickReplyPrompt({
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
-          backgroundColor: 'color-mix(in srgb, var(--torq-accent) 8%, transparent)',
+          backgroundColor:
+            'color-mix(in srgb, var(--torq-accent) 8%, transparent)',
           color: REPLY_ACCENT,
         }}
       >
@@ -493,7 +512,8 @@ function QuickReplyIconButton({
           sx={{
             color: REPLY_ACCENT,
             '&:hover': {
-              backgroundColor: 'color-mix(in srgb, var(--torq-accent) 10%, transparent)',
+              backgroundColor:
+                'color-mix(in srgb, var(--torq-accent) 10%, transparent)',
             },
           }}
         >
@@ -541,7 +561,8 @@ function CommentsLoader() {
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            backgroundColor: 'color-mix(in srgb, var(--torq-accent) 8%, transparent)',
+            backgroundColor:
+              'color-mix(in srgb, var(--torq-accent) 8%, transparent)',
           }}
         >
           <ChatBubbleOutlineIcon sx={{ fontSize: 18, color: REPLY_ACCENT }} />
@@ -593,147 +614,155 @@ function CommentNode({
   return (
     <Box data-testid={`reply-comment-${comment.identifier}`}>
       <Vanishing active={removal === 'vanishing'}>
-      <Box
-        data-testid={canOpen ? `open-reply-${comment.identifier}` : undefined}
-        role={canOpen ? 'button' : undefined}
-        tabIndex={canOpen ? 0 : undefined}
-        aria-label={canOpen ? `Open reply by ${comment.userName}` : undefined}
-        onClick={canOpen ? openReply : undefined}
-        onKeyDown={
-          canOpen
-            ? (event: KeyboardEvent) => {
-                if (event.key !== 'Enter' && event.key !== ' ') return;
-                event.preventDefault();
-                openReply(event);
-              }
-            : undefined
-        }
-        sx={{
-          borderRadius: 1.5,
-          border: '1px solid',
-          borderColor: 'divider',
-          backgroundColor: (theme) =>
-            theme.palette.mode === 'dark'
-              ? 'rgba(255, 255, 255, 0.04)'
-              : 'rgba(0, 0, 0, 0.03)',
-          px: 1,
-          py: 0.75,
-          cursor: canOpen ? 'pointer' : 'default',
-          '&:hover, &:focus-visible': canOpen
-            ? {
-                backgroundColor: (theme) =>
-                  theme.palette.mode === 'dark'
-                    ? 'rgba(255, 255, 255, 0.07)'
-                    : 'rgba(0, 0, 0, 0.05)',
-                outline: 'none',
-              }
-            : undefined,
-        }}
-      >
-      <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 0.5 }}>
-        <Avatar
-          src={`/arbitrary/THUMBNAIL/${comment.userName}/qortal_avatar?async=true`}
-          alt=""
+        <Box
+          data-testid={canOpen ? `open-reply-${comment.identifier}` : undefined}
+          role={canOpen ? 'button' : undefined}
+          tabIndex={canOpen ? 0 : undefined}
+          aria-label={canOpen ? `Open reply by ${comment.userName}` : undefined}
+          onClick={canOpen ? openReply : undefined}
+          onKeyDown={
+            canOpen
+              ? (event: KeyboardEvent) => {
+                  if (event.key !== 'Enter' && event.key !== ' ') return;
+                  event.preventDefault();
+                  openReply(event);
+                }
+              : undefined
+          }
           sx={{
-            width: compact ? 28 : 34,
-            height: compact ? 28 : 34,
+            borderRadius: 1.5,
             border: '1px solid',
             borderColor: 'divider',
-            flexShrink: 0,
+            backgroundColor: (theme) =>
+              theme.palette.mode === 'dark'
+                ? 'rgba(255, 255, 255, 0.04)'
+                : 'rgba(0, 0, 0, 0.03)',
+            px: 1,
+            py: 0.75,
+            cursor: canOpen ? 'pointer' : 'default',
+            '&:hover, &:focus-visible': canOpen
+              ? {
+                  backgroundColor: (theme) =>
+                    theme.palette.mode === 'dark'
+                      ? 'rgba(255, 255, 255, 0.07)'
+                      : 'rgba(0, 0, 0, 0.05)',
+                  outline: 'none',
+                }
+              : undefined,
           }}
         >
-          {comment.userName[0]?.toUpperCase()}
-        </Avatar>
-        <CommentAccountButton
-          type="button"
-          aria-label={`Open @${comment.userName}`}
-          onClick={(event) => {
-            event.stopPropagation();
-            onSelect?.(comment.userName);
-          }}
-        >
-          <Typography
-            className="comment-name"
-            variant="body2"
-            fontWeight={700}
-            noWrap
-            sx={{ lineHeight: 1.25, maxWidth: '100%' }}
-          >
-            {comment.userName}
-          </Typography>
-          <Typography
-            variant="caption"
-            color="text.secondary"
-            noWrap
-            sx={{ maxWidth: '100%' }}
-          >
-            @{comment.userName}
-          </Typography>
-        </CommentAccountButton>
-        {pollChoice ? <PollChoiceMark text={pollChoice} /> : null}
-        <Box sx={{ flex: 1 }} />
-        <ReactionBadges
-          liked={likedNames ? reactionSetHas(likedNames, comment.userName) : false}
-          reposted={
-            repostedNames
-              ? reactionSetHas(repostedNames, comment.userName)
-              : false
-          }
-        />
-        {canReply ? (
-          <Tooltip title={`Reply to @${comment.userName}`} placement="top">
-            <span>
-              <IconButton
-                size="small"
-                data-testid={`reply-to-${comment.identifier}`}
-                aria-label={`Reply to @${comment.userName}`}
-                disabled={replyDisabled}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  if (replyDisabled) return;
-                  onReply?.(comment);
-                }}
-                sx={{
-                  mt: compact ? '-2px' : 0,
-                  color: REPLY_ACCENT,
-                  '&:hover': {
-                    backgroundColor: 'color-mix(in srgb, var(--torq-accent) 10%, transparent)',
-                  },
-                }}
+          <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 0.5 }}>
+            <Avatar
+              src={`/arbitrary/THUMBNAIL/${comment.userName}/qortal_avatar?async=true`}
+              alt=""
+              sx={{
+                width: compact ? 28 : 34,
+                height: compact ? 28 : 34,
+                border: '1px solid',
+                borderColor: 'divider',
+                flexShrink: 0,
+              }}
+            >
+              {comment.userName[0]?.toUpperCase()}
+            </Avatar>
+            <CommentAccountButton
+              type="button"
+              aria-label={`Open @${comment.userName}`}
+              onClick={(event) => {
+                event.stopPropagation();
+                onSelect?.(comment.userName);
+              }}
+            >
+              <Typography
+                className="comment-name"
+                variant="body2"
+                fontWeight={700}
+                noWrap
+                sx={{ lineHeight: 1.25, maxWidth: '100%' }}
               >
-                <ReplyOutlinedIcon sx={{ fontSize: compact ? 16 : 18 }} />
-              </IconButton>
-            </span>
-          </Tooltip>
-        ) : null}
-      </Box>
-      {preview ? (
-        <Typography
-          variant="body2"
-          color={
-            comment.isEncrypted || !comment.text ? 'text.secondary' : 'text.primary'
-          }
-          sx={{
-            mt: 0.5,
-            lineHeight: 1.4,
-            fontStyle: comment.isEncrypted || !comment.text ? 'italic' : 'normal',
-            display: '-webkit-box',
-            WebkitLineClamp: 4,
-            WebkitBoxOrient: 'vertical',
-            overflow: 'hidden',
-            overflowWrap: 'anywhere',
-            minWidth: 0,
-          }}
-        >
-          {preview}
-        </Typography>
-      ) : null}
-      {mediaKinds.length > 0 ? (
-        <Box sx={{ mt: preview ? 0.5 : 0 }}>
-          <CommentMediaMarks kinds={mediaKinds} />
+                {comment.userName}
+              </Typography>
+              <Typography
+                variant="caption"
+                color="text.secondary"
+                noWrap
+                sx={{ maxWidth: '100%' }}
+              >
+                @{comment.userName}
+              </Typography>
+            </CommentAccountButton>
+            {pollChoice ? <PollChoiceMark text={pollChoice} /> : null}
+            <Box sx={{ flex: 1 }} />
+            <ReactionBadges
+              liked={
+                likedNames
+                  ? reactionSetHas(likedNames, comment.userName)
+                  : false
+              }
+              reposted={
+                repostedNames
+                  ? reactionSetHas(repostedNames, comment.userName)
+                  : false
+              }
+            />
+            {canReply ? (
+              <Tooltip title={`Reply to @${comment.userName}`} placement="top">
+                <span>
+                  <IconButton
+                    size="small"
+                    data-testid={`reply-to-${comment.identifier}`}
+                    aria-label={`Reply to @${comment.userName}`}
+                    disabled={replyDisabled}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      if (replyDisabled) return;
+                      onReply?.(comment);
+                    }}
+                    sx={{
+                      mt: compact ? '-2px' : 0,
+                      color: REPLY_ACCENT,
+                      '&:hover': {
+                        backgroundColor:
+                          'color-mix(in srgb, var(--torq-accent) 10%, transparent)',
+                      },
+                    }}
+                  >
+                    <ReplyOutlinedIcon sx={{ fontSize: compact ? 16 : 18 }} />
+                  </IconButton>
+                </span>
+              </Tooltip>
+            ) : null}
+          </Box>
+          {preview ? (
+            <Typography
+              variant="body2"
+              color={
+                comment.isEncrypted || !comment.text
+                  ? 'text.secondary'
+                  : 'text.primary'
+              }
+              sx={{
+                mt: 0.5,
+                lineHeight: 1.4,
+                fontStyle:
+                  comment.isEncrypted || !comment.text ? 'italic' : 'normal',
+                display: '-webkit-box',
+                WebkitLineClamp: 4,
+                WebkitBoxOrient: 'vertical',
+                overflow: 'hidden',
+                overflowWrap: 'anywhere',
+                minWidth: 0,
+              }}
+            >
+              {preview}
+            </Typography>
+          ) : null}
+          {mediaKinds.length > 0 ? (
+            <Box sx={{ mt: preview ? 0.5 : 0 }}>
+              <CommentMediaMarks kinds={mediaKinds} />
+            </Box>
+          ) : null}
         </Box>
-      ) : null}
-      </Box>
       </Vanishing>
       {comment.replies.length > 0 ? (
         <Box
@@ -794,7 +823,9 @@ function CommentThread({
       data-testid="reply-comments-thread"
       data-sheet-scroll
       sx={{
-        maxHeight: compact ? 380 : 'min(calc(var(--torq-app-height) * 0.7), 520px)',
+        maxHeight: compact
+          ? 380
+          : 'min(calc(var(--torq-app-height) * 0.7), 520px)',
         overflowY: 'auto',
         overscrollBehavior: 'contain',
         px: 2,
@@ -847,6 +878,8 @@ interface ReactionUsersProps {
   showPreview?: boolean;
   /** Own-post preview: the icon and the count both open who reacted. */
   openOnPress?: boolean;
+  /** Render the desktop list in a layer above a dialog so the dialog cannot clip it. */
+  inModal?: boolean;
   children?: ReactNode;
 }
 
@@ -906,7 +939,9 @@ function AccountList({
       sx={{
         width: compact ? 'auto' : '100%',
         maxWidth: '100%',
-        maxHeight: compact ? 280 : 'min(calc(var(--torq-app-height) * 0.6), 420px)',
+        maxHeight: compact
+          ? 280
+          : 'min(calc(var(--torq-app-height) * 0.6), 420px)',
         overflowY: 'auto',
         overscrollBehavior: 'contain',
         py: 0.5,
@@ -915,70 +950,64 @@ function AccountList({
     >
       {rows.map(({ item: user, vanishing }) => (
         <Vanishing key={user.userName} active={vanishing}>
-        <AccountRow
-          type="button"
-          $fill={!compact}
-          onClick={(event) => {
-            event.stopPropagation();
-            onSelect?.(user.userName);
-          }}
-        >
-          <Avatar
-            src={`/arbitrary/THUMBNAIL/${user.userName}/qortal_avatar?async=true`}
-            alt={`${user.userName} avatar`}
-            sx={{
-              width: compact ? 32 : 40,
-              height: compact ? 32 : 40,
-              border: '1px solid',
-              borderColor: 'divider',
+          <AccountRow
+            type="button"
+            $fill={!compact}
+            onClick={(event) => {
+              event.stopPropagation();
+              onSelect?.(user.userName);
             }}
           >
-            {user.userName[0]?.toUpperCase()}
-          </Avatar>
-          <Box sx={{ minWidth: 0 }}>
-            <Typography
-              variant="body2"
-              fontWeight={700}
-              noWrap
-              sx={{ lineHeight: 1.25 }}
+            <Avatar
+              src={`/arbitrary/THUMBNAIL/${user.userName}/qortal_avatar?async=true`}
+              alt={`${user.userName} avatar`}
+              sx={{
+                width: compact ? 32 : 40,
+                height: compact ? 32 : 40,
+                border: '1px solid',
+                borderColor: 'divider',
+              }}
             >
-              {user.userName}
-            </Typography>
-            <Typography variant="caption" color="text.secondary" noWrap>
-              @{user.userName}
-            </Typography>
-          </Box>
-          <ReactionBadges
-            liked={
-              omit !== 'like' && likedNames
-                ? reactionSetHas(likedNames, user.userName)
-                : false
-            }
-            reposted={
-              omit !== 'repost' && repostedNames
-                ? reactionSetHas(repostedNames, user.userName)
-                : false
-            }
-            commented={
-              omit !== 'reply' && commentedNames
-                ? reactionSetHas(commentedNames, user.userName)
-                : false
-            }
-          />
-        </AccountRow>
+              {user.userName[0]?.toUpperCase()}
+            </Avatar>
+            <Box sx={{ minWidth: 0 }}>
+              <Typography
+                variant="body2"
+                fontWeight={700}
+                noWrap
+                sx={{ lineHeight: 1.25 }}
+              >
+                {user.userName}
+              </Typography>
+              <Typography variant="caption" color="text.secondary" noWrap>
+                @{user.userName}
+              </Typography>
+            </Box>
+            <ReactionBadges
+              liked={
+                omit !== 'like' && likedNames
+                  ? reactionSetHas(likedNames, user.userName)
+                  : false
+              }
+              reposted={
+                omit !== 'repost' && repostedNames
+                  ? reactionSetHas(repostedNames, user.userName)
+                  : false
+              }
+              commented={
+                omit !== 'reply' && commentedNames
+                  ? reactionSetHas(commentedNames, user.userName)
+                  : false
+              }
+            />
+          </AccountRow>
         </Vanishing>
       ))}
     </Box>
   );
 }
 
-function ReactionIcon({
-  kind,
-  color,
-}: {
-  kind: ReactionKind;
-  color: string;
-}) {
+function ReactionIcon({ kind, color }: { kind: ReactionKind; color: string }) {
   const sx = { fontSize: 16, color };
   if (kind === 'repost') return <RepeatIcon sx={sx} />;
   if (kind === 'reply') return <ChatBubbleOutlineIcon sx={sx} />;
@@ -1006,6 +1035,7 @@ export function ReactionUsers({
   pollChoices,
   showPreview = true,
   openOnPress = false,
+  inModal = false,
   children,
 }: ReactionUsersProps) {
   const likedNames = reactionUserNameSet(alsoLiked);
@@ -1013,13 +1043,44 @@ export function ReactionUsers({
   const commentedNames = reactionUserNameSet(alsoCommented);
   const canHover = useMediaQuery('(hover: hover) and (pointer: fine)');
   const [open, setOpen] = useState(false);
+  const anchorRef = useRef<HTMLSpanElement>(null);
+  const closeTimer = useRef<number | null>(null);
+  useEffect(
+    () => () => {
+      if (closeTimer.current != null) window.clearTimeout(closeTimer.current);
+    },
+    []
+  );
   const closePanel = () => {
+    if (closeTimer.current != null) {
+      window.clearTimeout(closeTimer.current);
+      closeTimer.current = null;
+    }
     setOpen(false);
     onOpenChange?.(false);
   };
+  const cancelClose = () => {
+    if (closeTimer.current != null) {
+      window.clearTimeout(closeTimer.current);
+      closeTimer.current = null;
+    }
+  };
+  const scheduleClose = () => {
+    if (!inModal) {
+      closePanel();
+      return;
+    }
+    cancelClose();
+    closeTimer.current = window.setTimeout(() => {
+      closeTimer.current = null;
+      setOpen(false);
+      onOpenChange?.(false);
+    }, 160);
+  };
   const sheetDrag = useBottomSheetDrag(closePanel);
   const copy = REACTION_COPY[kind];
-  const interactive = kind === 'reply' || count > 0 || isLoading || commentsLoading;
+  const interactive =
+    kind === 'reply' || count > 0 || isLoading || commentsLoading;
   const title = isLoading ? copy.loading : copy.title(count);
   const knownEmptyComments = kind === 'reply' && count === 0 && !isLoading;
   const showCommentLoader =
@@ -1029,7 +1090,8 @@ export function ReactionUsers({
       (count > 0 && (commentsLoading || comments == null)));
   const showCommentThread =
     kind === 'reply' && !showCommentLoader && (comments?.length || 0) > 0;
-  const showQuickReplyIcon = kind === 'reply' && !knownEmptyComments && count > 0;
+  const showQuickReplyIcon =
+    kind === 'reply' && !knownEmptyComments && count > 0;
 
   const openPanel = () => {
     if (!interactive || !showPreview) return;
@@ -1039,12 +1101,13 @@ export function ReactionUsers({
 
   const handleHoverEnter = () => {
     if (!canHover || !showPreview) return;
+    cancelClose();
     openPanel();
   };
 
   const handleHoverLeave = () => {
     if (!canHover) return;
-    closePanel();
+    scheduleClose();
   };
 
   const handleCountClick = (event: MouseEvent) => {
@@ -1158,6 +1221,7 @@ export function ReactionUsers({
   return (
     <>
       <HoverRoot
+        ref={anchorRef}
         component="span"
         $accent={copy.accent}
         $interactive={interactive}
@@ -1237,7 +1301,7 @@ export function ReactionUsers({
           {isLoading ? null : count}
         </CountText>
 
-        {canHover && open && interactive ? (
+        {canHover && open && interactive && !inModal ? (
           <HoverPanel
             data-testid={`${kind}-accounts-panel`}
             onClick={(event) => event.stopPropagation()}
@@ -1250,12 +1314,37 @@ export function ReactionUsers({
         ) : null}
       </HoverRoot>
 
+      {canHover && inModal ? (
+        <Popper
+          open={open && interactive}
+          anchorEl={anchorRef.current}
+          placement="bottom-start"
+          modifiers={[{ name: 'offset', options: { offset: [0, 8] } }]}
+          sx={{ zIndex: (theme) => theme.zIndex.modal + 1 }}
+        >
+          <Box
+            data-testid={`${kind}-accounts-panel`}
+            onMouseEnter={cancelClose}
+            onMouseLeave={scheduleClose}
+            onClick={(event) => event.stopPropagation()}
+          >
+            <Panel>
+              {header}
+              {body}
+            </Panel>
+          </Box>
+        </Popper>
+      ) : null}
+
       {canHover ? null : (
         <Drawer
           anchor="bottom"
           open={open && interactive}
           onClose={closePanel}
           disableScrollLock
+          sx={
+            inModal ? { zIndex: (theme) => theme.zIndex.modal + 1 } : undefined
+          }
           slotProps={{
             backdrop: {
               onPointerDown: (event) => {
@@ -1297,6 +1386,7 @@ interface LikedByProps {
   onUserClick?: (userName: string) => void;
   alsoReposted?: ReactionUser[];
   alsoCommented?: ReactionUser[];
+  inModal?: boolean;
   children?: ReactNode;
 }
 

@@ -112,23 +112,20 @@ export default defineConfig({
           // MUI icons (large dependency)
           'mui-icons': ['@mui/icons-material'],
           
-          // Rich text editor (large dependency)
-          'editor': ['react-quill-new', 'quill-image-resize-module-react'],
-          
-          // Emoji picker (large dependency)
-          'emoji-picker': ['emoji-picker-react'],
-          
           // State management
           'state': ['jotai'],
           
           // Utilities and other libraries
-          'utils': ['short-unique-id', 'compressorjs', 'mediainfo.js'],
+          // mediainfo.js is left out: it loads with the first attached video.
+          'utils': ['short-unique-id', 'compressorjs'],
           
           // i18n
           'i18n': ['i18next', 'react-i18next'],
 
-          // PDF.js plus its worker. A separate lazy worker file 503s on Hub.
-          pdfjs: ['pdfjs-dist', 'pdfjs-dist/build/pdf.worker.mjs'],
+          // The emoji picker, the rich text editor (video details), and PDF.js
+          // (with its worker code, see pdfJsHub.ts) are left out: each gets
+          // its own chunk, loaded when first needed. Naming them here would
+          // pull them back into the first load.
         },
         
         // Optimize chunk file names

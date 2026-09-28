@@ -98,6 +98,64 @@ function tapPlayback(): boolean {
  * Starts the QDN fetch, then pauses as soon as the file is ready.
  * Playback begins after a pointer press, or immediately when playWhenReady is set.
  */
+const EMBED_FETCH_CSS = `
+[data-embed-player='true'] .MuiBox-root:has(> .MuiBox-root > .MuiBox-root > .MuiCircularProgress-root) {
+  padding: 6px 8px !important;
+  gap: 0 !important;
+}
+[data-embed-player='true'] .MuiBox-root:has(> .MuiBox-root > .MuiCircularProgress-root) {
+  gap: 4px !important;
+  max-width: 100% !important;
+}
+[data-embed-player='true'] .MuiCircularProgress-root {
+  width: 28px !important;
+  height: 28px !important;
+}
+[data-embed-player='true'] .MuiCircularProgress-root svg {
+  width: 28px !important;
+  height: 28px !important;
+}
+[data-embed-player='true'] .MuiBox-root:has(> .MuiCircularProgress-root) .MuiTypography-root {
+  font-size: 10px !important;
+  line-height: 1 !important;
+}
+[data-embed-player='true'] .MuiBox-root:has(> .MuiBox-root > .MuiCircularProgress-root) > .MuiTypography-root {
+  font-size: 12px !important;
+  line-height: 1.2 !important;
+}
+[data-embed-player='true'] .MuiLinearProgress-root {
+  height: 4px !important;
+}
+[data-embed-player='true'] .MuiBox-root:has(> .MuiLinearProgress-root) > .MuiBox-root {
+  margin-top: 2px !important;
+  flex-wrap: nowrap !important;
+  gap: 4px !important;
+  min-width: 0 !important;
+}
+[data-embed-player='true'] .MuiBox-root:has(> .MuiLinearProgress-root) .MuiTypography-root {
+  font-size: 11px !important;
+  white-space: nowrap !important;
+}
+[data-embed-player='true'] .MuiBox-root:has(> .MuiLinearProgress-root) .MuiSvgIcon-root {
+  font-size: 13px !important;
+}
+[data-embed-player='true'] .MuiChip-root {
+  height: 18px !important;
+  max-width: 100%;
+  font-size: 10px !important;
+}
+[data-embed-player='true'] .MuiChip-label {
+  padding: 0 5px !important;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+[data-embed-player='true'] .MuiChip-icon {
+  font-size: 12px !important;
+  margin-left: 3px !important;
+  margin-right: -2px !important;
+}
+`;
+
 export function TorqVideoPlayer({
   resource,
   poster,
@@ -106,6 +164,7 @@ export function TorqVideoPlayer({
   videoRef,
   playWhenReady = false,
   onMinimize,
+  embed = false,
 }: {
   resource: { name: string; service: string; identifier: string };
   poster?: string;
@@ -116,6 +175,8 @@ export function TorqVideoPlayer({
   playWhenReady?: boolean;
   /** Park the clip on the side panel. Omitted in the side-panel dialog. */
   onMinimize?: () => void;
+  /** The Subscreen card frame. The fetch status has to fit inside it. */
+  embed?: boolean;
 }) {
   const gestureAt = useRef(0);
   const retries = useRef(0);
@@ -454,6 +515,8 @@ export function TorqVideoPlayer({
     touchPlayback &&
     wideVideo &&
     (portraitStage || !mediaPlaying || touchControlsOpen);
+  // Stay up while the file is still fetching, so the clip can be parked on the
+  // side panel instead of waited on.
   const showCornerActions = mobileFullscreen
     ? false
     : touchPlayback
@@ -518,6 +581,7 @@ export function TorqVideoPlayer({
   const player = (
     <div
       ref={setPlayerNode}
+      data-embed-player={embed ? 'true' : 'false'}
       data-play-when-ready={playWhenReady ? 'true' : 'false'}
       data-player-key={playerKey}
       data-portrait-stage={portraitStage ? 'true' : 'false'}
@@ -552,6 +616,7 @@ export function TorqVideoPlayer({
         }
       }}
     >
+      {embed ? <style>{EMBED_FETCH_CSS}</style> : null}
       {retrying ? (
         <div
           role="status"

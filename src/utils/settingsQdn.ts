@@ -19,6 +19,7 @@ export type TorqSettingsSnapshot = {
   trendingEnabled: boolean;
   expandNestedReplies: boolean;
   sidePanelsHideOnScroll: boolean;
+  nameSwitcherOnHome: boolean;
   rightPanelNotificationsEnabled: boolean;
   notificationAlerts: boolean;
   notificationSound: boolean;
@@ -89,6 +90,7 @@ function looksLikeSettings(record: Record<string, unknown>): boolean {
     typeof record.trendingEnabled === 'boolean' ||
     typeof record.expandNestedReplies === 'boolean' ||
     typeof record.sidePanelsHideOnScroll === 'boolean' ||
+    typeof record.nameSwitcherOnHome === 'boolean' ||
     typeof record.rightPanelNotificationsEnabled === 'boolean' ||
     typeof record.notificationAlerts === 'boolean' ||
     typeof record.notificationSound === 'boolean' ||
@@ -131,6 +133,7 @@ export function defaultSettingsValues(): SettingsValues {
     trendingEnabled: false,
     expandNestedReplies: true,
     sidePanelsHideOnScroll: true,
+    nameSwitcherOnHome: false,
     rightPanelNotificationsEnabled: true,
     notificationAlerts: true,
     notificationSound: true,
@@ -157,6 +160,10 @@ export function collectSettingsSnapshot(
     sidePanelsHideOnScroll: readBoolean(
       values.sidePanelsHideOnScroll,
       defaults.sidePanelsHideOnScroll
+    ),
+    nameSwitcherOnHome: readBoolean(
+      values.nameSwitcherOnHome,
+      defaults.nameSwitcherOnHome
     ),
     rightPanelNotificationsEnabled: readBoolean(
       values.rightPanelNotificationsEnabled,
@@ -221,6 +228,7 @@ export function normalizeSettingsSnapshot(
       trendingEnabled: readBoolean(payload.trendingEnabled, false),
       expandNestedReplies: readBoolean(payload.expandNestedReplies, true),
       sidePanelsHideOnScroll: readBoolean(payload.sidePanelsHideOnScroll, true),
+      nameSwitcherOnHome: readBoolean(payload.nameSwitcherOnHome, false),
       rightPanelNotificationsEnabled: readBoolean(
         payload.rightPanelNotificationsEnabled,
         true
@@ -281,6 +289,7 @@ export async function publishSettingsToQdn(
     trendingEnabled: snapshot.trendingEnabled,
     expandNestedReplies: snapshot.expandNestedReplies,
     sidePanelsHideOnScroll: snapshot.sidePanelsHideOnScroll,
+    nameSwitcherOnHome: snapshot.nameSwitcherOnHome,
     rightPanelNotificationsEnabled: snapshot.rightPanelNotificationsEnabled,
     notificationAlerts: snapshot.notificationAlerts,
     notificationSound: snapshot.notificationSound,

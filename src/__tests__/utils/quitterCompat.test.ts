@@ -92,6 +92,22 @@ describe('quitterCompat', () => {
     ).toBe('<b>Short note</b>');
   });
 
+  it('keeps Q-App and group links in the editor so their cards come back', () => {
+    const text =
+      'A link to a Q-App,\n\nqortal://APP/Torq\n\nqortal://use-group/action-join/groupid-42';
+    expect(
+      stripQuitterCompatLinks(text, { name: 'Carol', identifier: 'POST_8' })
+    ).toBe(text);
+    expect(
+      stripQuitterCompatRichText('<b>A link</b><p>qortal://APP/Torq</p>', {
+        name: 'Carol',
+        identifier: 'POST_8',
+      })
+    ).toBe('<b>A link</b><p>qortal://APP/Torq</p>');
+    // The feed still shows those links as cards, not as text.
+    expect(visiblePostText(text)).toBe('A link to a Q-App,');
+  });
+
   it('recovers a pasted video URL from published text', () => {
     expect(
       findVideoSourceUrl(

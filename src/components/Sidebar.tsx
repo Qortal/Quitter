@@ -10,10 +10,12 @@ import GroupsIcon from '@mui/icons-material/Groups';
 import NotificationsActiveIcon from '@mui/icons-material/NotificationsActive';
 import { Badge, Typography } from '@mui/material';
 import KeyboardArrowDownIcon from '@mui/icons-material/KeyboardArrowDown';
+import { NameSwitcher } from './NameSwitcher';
 import { WhatsHappening } from './WhatsHappening';
 import { NotificationsPreview } from './NotificationsPreview';
 import { useAtom, useAtomValue, useSetAtom } from 'jotai';
 import {
+  nameSwitcherOnHomeAtom,
   rightPanelNotificationsEnabledAtom,
   subscriptionsEnabledAtom,
   trendingEnabledAtom,
@@ -27,6 +29,7 @@ import {
 } from '../state/global/notifications';
 import { useGlobal } from 'qapp-core';
 import { useEffect, useRef, useState } from 'react';
+import { usePhoneLayout } from '../hooks/usePhoneLayout';
 import {
   getLastViewedTimestamp,
   setLastViewedNotificationsTimestamp,
@@ -358,7 +361,9 @@ export function Sidebar({
   activePage = 'home',
 }: SidebarProps) {
   const { auth } = useGlobal();
+  const phone = usePhoneLayout();
   const subscriptionsEnabled = useAtomValue(subscriptionsEnabledAtom);
+  const nameSwitcherOnHome = useAtomValue(nameSwitcherOnHomeAtom);
   const notifications = useAtomValue(notificationsAtom);
   const [hasUnread, setHasUnread] = useAtom(hasUnreadNotificationsAtom);
   const rightPanelNotificationsEnabled = useAtomValue(
@@ -594,6 +599,9 @@ export function Sidebar({
       )}
 
       <Spacer />
+
+      {/* The left panel is hidden on phones, which keep the switcher in Settings. */}
+      {nameSwitcherOnHome && !phone ? <NameSwitcher /> : null}
     </SidebarContainer>
   );
 }

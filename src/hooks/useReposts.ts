@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useSearchRetry } from './useSearchRetry';
 import { useAtomValue } from 'jotai';
 import { useGlobal } from 'qapp-core';
 import { ENTITY_REPOST } from '../constants/qdn';
@@ -11,6 +12,7 @@ import {
   cachedSearchPrefix,
   searchQdnResources,
 } from '../utils/qdnResourceSearch';
+import { feedCountsReady } from '../utils/feedCounts';
 
 export interface UseRepostsResult {
   count: number;
@@ -27,6 +29,8 @@ export function useReposts(
   const [hasFetched, setHasFetched] = useState(false);
   const { identifierOperations, lists } = useGlobal();
   const optimistic = useAtomValue(optimisticRepostsAtom)[postId];
+
+  const { attempt, retryLater } = useSearchRetry(`${postId}:${originalAuthor}`);
 
   useEffect(() => {
     setHasFetched(false);
@@ -48,6 +52,8 @@ export function useReposts(
           postId
         );
 
+        // The feed may be fetching every visible post's reposts in one search.
+        await feedCountsReady();
         const response = await searchQdnResources(lists, {
           service: 'DOCUMENT',
           identifier: repostIdentifier,
@@ -64,7 +70,7 @@ export function useReposts(
         }
       } catch (error) {
         console.error('Error fetching reposts:', error);
-        if (isMounted) {
+        if (isMounted && !retryLater()) {
           setUsers([]);
           setHasFetched(true);
         }
@@ -83,6 +89,8 @@ export function useReposts(
     hasFetched,
     identifierOperations,
     lists,
+    attempt,
+    retryLater,
   ]);
 
   const shown = applyOptimisticRepost(users, optimistic);

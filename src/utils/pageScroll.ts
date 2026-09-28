@@ -675,3 +675,122 @@ export function subscribePageScroll(listener: () => void): () => void {
     window.removeEventListener('scroll', listener);
   };
 }
+
+function readingFrame(): { top: number; bottom: number } {
+  const frame = visibleFrame();
+  const header = document.querySelector('[data-post-page-header]');
+  if (header instanceof HTMLElement) {
+    const rect = header.getBoundingClientRect();
+    if (rect.height > 0 && rect.bottom > frame.top) {
+      frame.top = Math.min(frame.bottom, rect.bottom);
+    }
+  }
+  return frame;
+}
+
+/** A page-level scroller, or an element the reader can scroll themselves. */
+function userScrollable(node: HTMLElement): boolean {
+  if (
+    node === document.scrollingElement ||
+    node === document.documentElement ||
+    node === document.body ||
+    node.id === 'root'
+  ) {
+    return true;
+  }
+  return /(auto|scroll|overlay)/.test(getComputedStyle(node).overflowY);
+}
+
+/**
+ * The container that actually moves `node` when its scrollTop changes. An
+ * opening Collapse clips with overflow hidden and would also move the node,
+ * so only containers the reader can scroll count.
+ */
+function movingScroller(node: HTMLElement): HTMLElement | null {
+  return withInstantScroll(() => {
+    for (const candidate of scrollerCandidates(node)) {
+      if (candidate.scrollHeight <= candidate.clientHeight + 1) continue;
+      if (!userScrollable(candidate)) continue;
+      const before = candidate.scrollTop;
+      const beforeTop = node.getBoundingClientRect().top;
+      candidate.scrollTop = before + 1;
+      const moved =
+        Math.abs(node.getBoundingClientRect().top - beforeTop) > 0.5;
+      candidate.scrollTop = before;
+      if (moved) return candidate;
+    }
+    return null;
+  });
+}
+
+const easeOutCubic = (t: number) => 1 - Math.pow(1 - t, 3);
+
+/**
+ * Glide the page so content that just opened below the reader sits in the
+ * middle of the screen: a block that fits is centred, a taller one starts a
+ * third of the way down. Content already comfortably on screen does not move,
+ * and the page never scrolls up. The reader scrolling cancels the glide.
+ * Returns a function that stops it.
+ */
+export function glideRevealIntoView(
+  first: HTMLElement,
+  last: HTMLElement = first
+): () => void {
+  if (typeof window === 'undefined') return () => {};
+  const frame = readingFrame();
+  const height = frame.bottom - frame.top;
+  const top = first.getBoundingClientRect().top;
+  const bottom = last.getBoundingClientRect().bottom;
+  if (height <= 0 || bottom <= top) return () => {};
+  const margin = height * 0.12;
+  if (top >= frame.top + margin && bottom <= frame.bottom - margin) {
+    return () => {};
+  }
+  const block = bottom - top;
+  const delta =
+    block <= height * 0.7
+      ? top + block / 2 - (frame.top + height / 2)
+      : top - (frame.top + height / 3);
+  if (delta <= 4) return () => {};
+
+  const scroller = movingScroller(first);
+  const read = () => (scroller ? scroller.scrollTop : window.scrollY || 0);
+  const write = (value: number) =>
+    withInstantScroll(() => {
+      if (scroller) scroller.scrollTop = value;
+      else window.scrollTo(0, value);
+    });
+  const start = read();
+  const reduce = window.matchMedia?.(
+    '(prefers-reduced-motion: reduce)'
+  )?.matches;
+  if (reduce) {
+    write(start + delta);
+    return () => {};
+  }
+
+  const duration = Math.min(560, Math.max(300, 260 + delta * 0.35));
+  let frameId = 0;
+  let stopped = false;
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    window.cancelAnimationFrame(frameId);
+    window.removeEventListener('wheel', stop);
+    window.removeEventListener('touchstart', stop);
+    window.removeEventListener('keydown', stop);
+  };
+  window.addEventListener('wheel', stop, { passive: true });
+  window.addEventListener('touchstart', stop, { passive: true });
+  window.addEventListener('keydown', stop);
+  const began = performance.now();
+  const step = (now: number) => {
+    if (stopped) return;
+    const t = Math.min(1, (now - began) / duration);
+    write(start + delta * easeOutCubic(t));
+    if (t < 1) frameId = window.requestAnimationFrame(step);
+    else stop();
+  };
+  frameId = window.requestAnimationFrame(step);
+  return stop;
+}

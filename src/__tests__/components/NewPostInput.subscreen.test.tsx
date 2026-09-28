@@ -7,6 +7,14 @@ const showSuccess = vi.fn();
 vi.mock('qapp-core', () => ({
   showError: vi.fn(),
   showSuccess: (...args: unknown[]) => showSuccess(...args),
+  objectToBase64: async (value: unknown) => JSON.stringify(value),
+  useGlobal: () => ({
+    auth: { name: 'bob' },
+    lists: { fetchResourcesResultsOnly: async () => [] },
+  }),
+  usePublish: () => ({
+    publishMultipleResources: async () => undefined,
+  }),
 }));
 
 vi.mock('../../hooks/useMediaInfo', () => ({
@@ -78,8 +86,14 @@ describe('NewPostInput Subscreen paste', () => {
     });
 
     await waitFor(() => {
-      expect(screen.getByAltText('Hello from Subscreen')).toBeInTheDocument();
+      expect(screen.getByTestId('subscreen-embed')).toBeInTheDocument();
+      expect(screen.getByText('Hello from Subscreen')).toBeInTheDocument();
     });
+    expect(screen.queryByRole('button', { name: 'Watch now' })).toBeNull();
+    expect(screen.getAllByTestId('subscreen-avatar').length).toBeGreaterThan(0);
+    expect(
+      screen.getByRole('button', { name: 'Watch in Subscreen' })
+    ).toBeInTheDocument();
     expect(showSuccess).toHaveBeenCalledWith('Subscreen video attached');
     expect(editor.textContent).not.toContain('qortal://APP/Subscreen');
   });

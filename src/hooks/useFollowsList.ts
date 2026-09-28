@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { useGlobal, EnumCollisionStrength } from 'qapp-core';
 import { useAtom } from 'jotai';
 import {
@@ -56,6 +56,8 @@ export function useFollowsList(): {
         identifier: followHash, // This will match resources starting with followHash
         service: 'DOCUMENT',
         name: auth.name,
+        // Without it Core matches any name containing this one.
+        exactMatchNames: true,
         limit: 0, // Adjust limit as needed
       });
 
@@ -91,10 +93,16 @@ export function useFollowsList(): {
     fetchFollows();
   }, [auth?.name, identifierOperations]);
 
+  // One refetch for the life of the component. A new function on every
+  // render changed the follow handlers, and with them every feed card.
+  const fetchFollowsRef = useRef(fetchFollows);
+  fetchFollowsRef.current = fetchFollows;
+  const refetch = useCallback(() => fetchFollowsRef.current(), []);
+
   return {
     followedUsers,
     isLoading,
     error,
-    refetch: fetchFollows,
+    refetch,
   };
 }

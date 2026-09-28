@@ -3,17 +3,91 @@
  * Add a new release at the top when the app changes in a way people will notice.
  * Keep `version` in package.json the same as TORQ_VERSION.
  */
-export const TORQ_VERSION = '1.1.1';
+export const TORQ_VERSION = '1.2.0';
+
+export interface TorqReleaseSection {
+  /** A short heading, such as "Video and files". */
+  title: string;
+  notes: string[];
+}
 
 export interface TorqRelease {
   version: string;
   date: string;
   title: string;
   summary: string;
-  notes: string[];
+  /** Notes in one list. A large release can group them in `sections` instead. */
+  notes?: string[];
+  sections?: TorqReleaseSection[];
+}
+
+/** A release's notes as sections; a flat list becomes one untitled section. */
+export function releaseSections(release: TorqRelease): TorqReleaseSection[] {
+  if (release.sections?.length) return release.sections;
+  return release.notes?.length ? [{ title: '', notes: release.notes }] : [];
 }
 
 export const TORQ_CHANGELOG: TorqRelease[] = [
+  {
+    version: '1.2.0',
+    date: '28 September 2026',
+    title: 'Cards, side panel, and replies',
+    summary:
+      'Videos and files keep downloading in the side panel while you read, links to other Q-Apps get their own cards, and reply threads load faster and more reliably.',
+    sections: [
+      {
+        title: 'Side panel',
+        notes: [
+          'Every video that is still fetching has a button that moves it to the side panel, so you can keep scrolling. This includes videos in Subscreen and Q-Tube cards.',
+          'PDFs, images, text, audio, and other files can keep fetching in the side panel too. When one is ready, the side panel says so, and you open it from there.',
+          'A text file preview opens right away and shows how far along it is.',
+        ],
+      },
+      {
+        title: 'Q-Tube, Subscreen, and Q-App cards',
+        notes: [
+          'A Q-Tube video can show as a card with its title, channel, description, and length. Like it, send a SuperLike in QORT with an optional message, or watch it on Q-Tube.',
+          'Hover the like or SuperLike button on a Q-Tube card to see who liked the video and who sent a SuperLike, with the amount and their message.',
+          'When you post a Q-Tube link, Torq asks whether to show the video card or just the video, and remembers your choice.',
+          'Subscreen links show a card with the poster, genres, and average rating. You can rate the title from 1 to 10 without leaving Torq.',
+          'Links to Q-Share, Q-Blog, Q-Mail, Q-Fund, Q-Assets, Q-Podcasts, Q-Music, and Q-Shop show their own cards, each with a button that opens that app.',
+          'Subwire articles show who liked them.',
+        ],
+      },
+      {
+        title: 'Replies and the feed',
+        notes: [
+          'Reply threads show each level as soon as it loads. A reply that is slow to arrive is marked as loading and tried again. A reply is no longer counted twice.',
+          'The feed loads more posts before you reach the bottom, and like, repost, and reply counts appear sooner. A count that fails to load is tried again instead of showing 0.',
+          'The new posts notice works on Following, and notifications refresh without redrawing the page.',
+        ],
+      },
+      {
+        title: 'Posting',
+        notes: [
+          'Text you write under a link card keeps its bold, italics, and lists, and editing a post no longer removes its link cards.',
+          'When you add a video Hub cannot play, such as MKV, AVI, or HEVC, Torq tells you why and suggests saving it as MP4 or WebM.',
+          'Deleting a post also deletes the videos and files you uploaded with it.',
+        ],
+      },
+      {
+        title: 'Bookmarks, groups, and settings',
+        notes: [
+          'Bookmark folders each have their own colour, and the folder row scrolls sideways so a long list does not push your posts down.',
+          'Group pictures show in posts, group cards, and the composer once they have downloaded.',
+          'New setting on desktop: Name switcher on Home shows the name switcher at the bottom of the left panel. On a phone it stays in Settings.',
+        ],
+      },
+      {
+        title: 'Faster and fixed',
+        notes: [
+          'Torq opens faster: the PDF viewer, emoji picker, and video checker load the first time you need them.',
+          "Back leaves Discover in one step, and a profile's Following list no longer includes names that only look similar.",
+          'This changelog now looks like a Torq post, with the newest release first.',
+        ],
+      },
+    ],
+  },
   {
     version: '1.1.1',
     date: '27 September 2026',

@@ -23,9 +23,33 @@ vi.mock('../../hooks/useReplies', () => ({
   }),
 }));
 
-vi.mock('../../hooks/useIntersectionObserver', () => ({
-  useIntersectionObserver: () => true,
-}));
+// Every card counts as on screen. Tests can flip it to re-render only the
+// reply nodes, the way the viewport observer does while scrolling.
+const viewport = vi.hoisted(() => {
+  let visible = true;
+  const listeners = new Set<() => void>();
+  return {
+    get: () => visible,
+    set(next: boolean) {
+      visible = next;
+      listeners.forEach((listener) => listener());
+    },
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+});
+
+vi.mock('../../hooks/useIntersectionObserver', async () => {
+  const { useSyncExternalStore } = await import('react');
+  return {
+    useIntersectionObserver: () =>
+      useSyncExternalStore(viewport.subscribe, viewport.get),
+  };
+});
 
 vi.mock('../../components/PostWrapper', () => ({
   PostWrapper: ({
@@ -93,9 +117,15 @@ vi.mock('../../components/NewPostInput', () => ({
   ),
 }));
 
+vi.mock('../../utils/pageScroll', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../utils/pageScroll')>()),
+  glideRevealIntoView: vi.fn(() => () => {}),
+}));
+
 import { ReplyThread } from '../../components/ReplyThread';
 import type { UseConversationThreadResult } from '../../hooks/useConversationThread';
 import type { PostData } from '../../components/Post';
+import { glideRevealIntoView } from '../../utils/pageScroll';
 import { expandNestedRepliesAtom } from '../../state/global/settings';
 import {
   confirmOptimisticReply,
@@ -764,6 +794,99 @@ describe('ReplyThread', () => {
     expect(screen.getAllByTestId('reply-node-reply-b')).toHaveLength(1);
     expect(screen.getByTestId('thread-children-reply-a')).toBeInTheDocument();
     expect(screen.getByTestId('hide-replies-reply-a')).toBeInTheDocument();
+  });
+
+  it('keeps nested replies when only their parent card re-renders', () => {
+    const nested: PostData = {
+      ...replyB,
+      data: {
+        ...replyB.data,
+        location: { identifier: 'reply-a', name: 'bob', service: 'DOCUMENT' },
+      },
+    };
+    const thread = threadStub({
+      displayPosts: (parentId: string) => {
+        if (parentId === 'POST_1') return [replyA];
+        if (parentId === 'reply-a') return [nested];
+        return [];
+      },
+    });
+    thread.branches['reply-a'].expanded = true;
+    renderThread(thread);
+    expect(screen.getByTestId('reply-node-reply-b')).toBeInTheDocument();
+
+    // Scrolling re-renders the reply cards, not the thread around them.
+    act(() => viewport.set(false));
+    act(() => viewport.set(true));
+
+    expect(screen.getByTestId('reply-node-reply-b')).toBeInTheDocument();
+    expect(screen.getByText('Nested reply')).toBeInTheDocument();
+  });
+
+  it('glides replies into view after the reader asks to show them', async () => {
+    vi.mocked(glideRevealIntoView).mockClear();
+    const closed = threadStub();
+    const store = createStore();
+    store.set(expandNestedRepliesAtom, false);
+    const user = userEvent.setup();
+    const view = (thread: UseConversationThreadResult) => (
+      <Provider store={store}>
+        <ThemeProvider theme={createTheme()}>
+          <ReplyThread rootId="POST_1" thread={thread} onNewReply={vi.fn()} />
+        </ThemeProvider>
+      </Provider>
+    );
+    const { rerender } = render(view(closed));
+
+    await user.click(screen.getByTestId('show-replies-reply-a'));
+    expect(closed.expand).toHaveBeenCalledWith('reply-a');
+
+    const opened = threadStub();
+    opened.branches['reply-a'].expanded = true;
+    rerender(view(opened));
+
+    await vi.waitFor(() => {
+      expect(glideRevealIntoView).toHaveBeenCalledTimes(1);
+    });
+    const [first] = vi.mocked(glideRevealIntoView).mock.calls[0];
+    expect(first.id).toBe('reply-reply-b');
+  });
+
+  it('glides shown replies into view with expand reply threads on', async () => {
+    vi.mocked(glideRevealIntoView).mockClear();
+    const store = createStore();
+    store.set(expandNestedRepliesAtom, true);
+    const user = userEvent.setup();
+    const view = (thread: UseConversationThreadResult) => (
+      <Provider store={store}>
+        <ThemeProvider theme={createTheme()}>
+          <ReplyThread rootId="POST_1" thread={thread} onNewReply={vi.fn()} />
+        </ThemeProvider>
+      </Provider>
+    );
+    const hidden = threadStub({ hiddenReplyIds: new Set(['reply-a']) });
+    hidden.branches['reply-a'].expanded = false;
+    const { rerender } = render(view(hidden));
+
+    await user.click(screen.getByTestId('show-replies-reply-a'));
+    expect(hidden.expand).toHaveBeenCalledWith('reply-a');
+
+    const shown = threadStub({ hiddenReplyIds: new Set() });
+    shown.branches['reply-a'].expanded = true;
+    rerender(view(shown));
+
+    await vi.waitFor(() => {
+      expect(glideRevealIntoView).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('does not move the page when a thread opens by itself', async () => {
+    vi.mocked(glideRevealIntoView).mockClear();
+    const thread = threadStub();
+    thread.branches['reply-a'].expanded = true;
+    renderThread(thread);
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(glideRevealIntoView).not.toHaveBeenCalled();
   });
 
   it('does not collapse a reply card while expand reply threads is on', async () => {

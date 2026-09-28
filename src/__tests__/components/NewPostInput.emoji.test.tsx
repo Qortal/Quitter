@@ -55,19 +55,24 @@ function placeCaret(editor: HTMLElement, offset: number) {
   document.dispatchEvent(new Event('selectionchange'));
 }
 
+/** The picker is loaded lazily; a busy test run needs longer than 1 s. */
+function findSmile() {
+  return screen.findByRole('button', { name: 'Pick smile' }, { timeout: 5000 });
+}
+
 describe('NewPostInput emoji', () => {
-  it('opens the picker on the first press and leaves the field focused', () => {
+  it('opens the picker on the first press and leaves the field focused', async () => {
     renderComposer();
     const editor = screen.getByTestId('new-post-composer');
     editor.focus();
     const emoji = screen.getByTitle('Add emoji');
     fireEvent.touchStart(emoji);
     fireEvent.pointerDown(emoji);
-    expect(screen.getByRole('button', { name: 'Pick smile' })).toBeInTheDocument();
+    expect(await findSmile()).toBeInTheDocument();
     expect(document.activeElement).toBe(editor);
   });
 
-  it('inserts an emoji at the caret in a new post', () => {
+  it('inserts an emoji at the caret in a new post', async () => {
     renderComposer();
     const editor = screen.getByTestId('new-post-composer');
     editor.focus();
@@ -85,12 +90,12 @@ describe('NewPostInput emoji', () => {
     selection?.addRange(start);
 
     fireEvent.click(screen.getByTitle('Add emoji'));
-    fireEvent.click(screen.getByRole('button', { name: 'Pick smile' }));
+    fireEvent.click(await findSmile());
 
     expect(editor.textContent).toBe('Hello😀 world');
   });
 
-  it('inserts an emoji at the caret in a reply', () => {
+  it('inserts an emoji at the caret in a reply', async () => {
     renderComposer(true);
     const editor = screen.getByTestId('new-post-composer');
     editor.focus();
@@ -103,7 +108,7 @@ describe('NewPostInput emoji', () => {
     window.getSelection()?.removeAllRanges();
 
     fireEvent.click(screen.getByTitle('Add emoji'));
-    fireEvent.click(screen.getByRole('button', { name: 'Pick smile' }));
+    fireEvent.click(await findSmile());
 
     expect(editor.textContent).toBe('Reply 😀here');
   });

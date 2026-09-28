@@ -14,7 +14,7 @@ vi.mock('../../utils/settingsQdn', () => ({
 }));
 
 vi.mock('../../components/NameSwitcher', () => ({
-  NameSwitcher: () => null,
+  NameSwitcher: () => <div data-testid="name-switcher" />,
 }));
 
 import { showError, showSuccess, useGlobal } from 'qapp-core';
@@ -25,6 +25,7 @@ import {
   expandNestedRepliesAtom,
   hiddenUsersAtom,
   hiddenWordsAtom,
+  nameSwitcherOnHomeAtom,
   rightPanelNotificationsEnabledAtom,
   sidePanelsHideOnScrollAtom,
   subscriptionsEnabledAtom,
@@ -62,6 +63,7 @@ function renderSettings(
     [expandNestedRepliesAtom, true],
     [rightPanelNotificationsEnabledAtom, true],
     [sidePanelsHideOnScrollAtom, true],
+    [nameSwitcherOnHomeAtom, false],
     [subscriptionsEnabledAtom, false],
     [hiddenWordsAtom, []],
     [hiddenUsersAtom, []],
@@ -85,6 +87,25 @@ function renderSettings(
   return { store, onBlockedUsers };
 }
 
+function phoneMedia(phone: boolean) {
+  const original = window.matchMedia;
+  window.matchMedia = ((query: string) => ({
+    matches: phone && query.includes('max-width: 1000px'),
+    media: query,
+    onchange: null,
+    addListener() {},
+    removeListener() {},
+    addEventListener() {},
+    removeEventListener() {},
+    dispatchEvent() {
+      return false;
+    },
+  })) as typeof window.matchMedia;
+  return () => {
+    window.matchMedia = original;
+  };
+}
+
 describe('SettingsPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -100,18 +121,41 @@ describe('SettingsPage', () => {
     vi.useRealTimers();
     localStorage.removeItem('torq-subscriptions-enabled');
     localStorage.removeItem('torq-edit-history-enabled');
+    localStorage.removeItem('torq-name-switcher-on-home');
   });
 
   it('opens the changelog from the version button', () => {
     renderSettings();
 
     expect(screen.queryByText('First Torq')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Torq 1.1.1' }));
-    expect(screen.getByRole('dialog', { name: /Torq 1.1.1/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Torq 1.2.0' }));
+    const dialog = screen.getByRole('dialog', { name: /What's new in Torq/ });
+    expect(dialog).toHaveTextContent('You are on Torq 1.2.0');
+    expect(screen.getAllByTestId('changelog-release')).toHaveLength(4);
+    expect(
+      screen.getByText('Cards, side panel, and replies')
+    ).toBeInTheDocument();
+    expect(screen.getByText('Latest · 1.2.0')).toBeInTheDocument();
+    // The newest release is open, grouped under headings.
+    expect(screen.getByText('Side panel')).toBeInTheDocument();
     expect(screen.getByText('Edits, photos, and replies')).toBeInTheDocument();
-    expect(screen.getByText('Threads, Discover, and reading')).toBeInTheDocument();
     expect(screen.getByText('First Torq')).toBeInTheDocument();
-    expect(screen.getByText('20 September 2026')).toBeInTheDocument();
+    expect(screen.getByText(/20 September 2026/)).toBeInTheDocument();
+  });
+
+  it('keeps older releases short until you open them', () => {
+    renderSettings();
+    fireEvent.click(screen.getByRole('button', { name: 'Torq 1.2.0' }));
+
+    const note = /Photos that showed in Quitter now load in Torq/;
+    expect(screen.queryByText(note)).not.toBeInTheDocument();
+    const [older] = screen.getAllByRole('button', {
+      name: 'Show all 3 changes',
+    });
+    fireEvent.click(older);
+    expect(screen.getByText(note)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Show less' }));
+    expect(screen.queryByText(note)).not.toBeInTheDocument();
   });
 
   it('can turn notification alerts and sound off', () => {
@@ -182,6 +226,39 @@ describe('SettingsPage', () => {
     expect(
       screen.getByText('Right panel notifications').closest('[data-desktop-only]')
     ).toHaveAttribute('data-desktop-only', 'true');
+    expect(
+      screen.getByText('Name switcher on Home').closest('[data-desktop-only]')
+    ).toHaveAttribute('data-desktop-only', 'true');
+  });
+
+  it('keeps the name switcher in Settings until it is moved to Home', () => {
+    const { store } = renderSettings();
+    const toggle = screen.getByLabelText('Toggle name switcher on Home');
+
+    expect(toggle).not.toBeChecked();
+    expect(screen.getByTestId('name-switcher')).toBeInTheDocument();
+
+    fireEvent.click(toggle);
+
+    expect(store.get(nameSwitcherOnHomeAtom)).toBe(true);
+    expect(toggle).toBeChecked();
+    expect(screen.queryByTestId('name-switcher')).not.toBeInTheDocument();
+
+    fireEvent.click(toggle);
+
+    expect(store.get(nameSwitcherOnHomeAtom)).toBe(false);
+    expect(screen.getByTestId('name-switcher')).toBeInTheDocument();
+  });
+
+  it('keeps the name switcher in Settings on a phone, which has no left panel', () => {
+    const restore = phoneMedia(true);
+    try {
+      renderSettings(undefined, [[nameSwitcherOnHomeAtom, true]]);
+
+      expect(screen.getByTestId('name-switcher')).toBeInTheDocument();
+    } finally {
+      restore();
+    }
   });
 
   it('can keep the side panels on screen while scrolling', () => {
@@ -292,6 +369,7 @@ describe('SettingsPage', () => {
           trendingEnabled: false,
           hiddenWords: ['spam'],
           hiddenUsers: ['bob'],
+          nameSwitcherOnHome: false,
           notificationAlerts: true,
           notificationSound: true,
         }),
@@ -309,6 +387,7 @@ describe('SettingsPage', () => {
       trendingEnabled: false,
       expandNestedReplies: false,
       sidePanelsHideOnScroll: false,
+      nameSwitcherOnHome: true,
       rightPanelNotificationsEnabled: false,
       notificationAlerts: false,
       notificationSound: false,
@@ -337,6 +416,7 @@ describe('SettingsPage', () => {
     expect(store.get(expandNestedRepliesAtom)).toBe(false);
     expect(store.get(subscriptionsEnabledAtom)).toBe(true);
     expect(store.get(sidePanelsHideOnScrollAtom)).toBe(false);
+    expect(store.get(nameSwitcherOnHomeAtom)).toBe(true);
     expect(store.get(rightPanelNotificationsEnabledAtom)).toBe(false);
     expect(store.get(notificationSnackbarEnabledAtom)).toBe(false);
     expect(store.get(notificationSoundEnabledAtom)).toBe(false);

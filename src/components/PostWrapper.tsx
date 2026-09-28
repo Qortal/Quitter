@@ -4,7 +4,7 @@ import { useOriginalPostData } from '../hooks/useOriginalPostData';
 import { LoaderItem } from './LoaderState';
 import { HiddenPostRow } from './HiddenPostRow';
 import { useAtomValue } from 'jotai';
-import { useMemo } from 'react';
+import { memo, useMemo } from 'react';
 import {
   applyOptimisticEdit,
   optimisticEditsAtom,
@@ -13,6 +13,7 @@ import { useGlobal } from 'qapp-core';
 import { hiddenUsersAtom, hiddenWordsAtom } from '../state/global/settings';
 import { Vanishing } from './Vanish';
 import { useRemovalPhase } from '../hooks/useRemovedSnapshot';
+import { useStaggeredMount } from '../hooks/useStaggeredMount';
 import { blockedNamesAtom } from '../state/global/blockedNames';
 import {
   isReplyUnderUser,
@@ -59,13 +60,21 @@ interface PostWrapperProps {
   threadTint?: string;
   replyCountOverride?: number;
   wide?: boolean;
+  /**
+   * Show a skeleton first and render the card a few at a time. For feed
+   * posts below the first screen: a whole page of cards rendered at once
+   * stalls scrolling.
+   */
+  renderLater?: boolean;
 }
 
 /**
  * Wrapper component that handles fetching original post data for reposts
- * and passes it to the Post component
+ * and passes it to the Post component.
+ * Memoized: a list re-render (a page arriving, the shell updating) skips the
+ * cards whose post and handlers did not change.
  */
-export function PostWrapper(props: PostWrapperProps) {
+export const PostWrapper = memo(function PostWrapper(props: PostWrapperProps) {
   return (
     <RenderBoundary
       label="This post couldn’t be shown."
@@ -74,15 +83,17 @@ export function PostWrapper(props: PostWrapperProps) {
       <PostCard {...props} />
     </RenderBoundary>
   );
-}
+});
 
 function PostCard(props: PostWrapperProps) {
   const {
     post,
     ignoreContentFilter = false,
     ignoreHiddenUserFilter = false,
+    renderLater = false,
     ...otherProps
   } = props;
+  const ready = useStaggeredMount(renderLater);
   const hiddenWords = useAtomValue(hiddenWordsAtom);
   const hiddenUsers = useAtomValue(hiddenUsersAtom);
   const removal = useRemovalPhase(
@@ -172,6 +183,8 @@ function PostCard(props: PostWrapperProps) {
   ) {
     return <HiddenPostRow />;
   }
+
+  if (!ready) return <LoaderItem />;
 
   const card = (
     <Post

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useSearchRetry } from './useSearchRetry';
 import { peekReplyCount, publishReplyCount } from './replyCountStore';
 import { useAtomValue } from 'jotai';
 import { useGlobal } from 'qapp-core';
@@ -18,6 +19,7 @@ import {
   readCachedReplyChildren,
   replyEntityType,
 } from '../utils/listReplyChildren';
+import { feedCountsReady } from '../utils/feedCounts';
 const REPLY_COUNT_MAX_DEPTH = 8;
 const REPLY_COUNT_MAX_NODES = 200;
 
@@ -47,6 +49,8 @@ export async function listDirectReplyMetas(params: {
   onProgress?: (metas: ReplyResourceMeta[]) => void;
 }): Promise<ReplyResourceMeta[]> {
   const entityType = replyEntityType(params.groupId);
+  // The feed may be fetching every visible post's replies in one search.
+  await feedCountsReady();
   const cached = readCachedReplyChildren(entityType, params.parentId);
   const page = cached
     ? cached
@@ -250,6 +254,7 @@ export function useReplies(
     () => settledRemovedIdentifierSet(removed, now),
     [now, removed]
   );
+  const { attempt, retryLater } = useSearchRetry(`${postId}:${groupId ?? ''}`);
 
   useEffect(() => {
     setHasFetched(false);
@@ -290,7 +295,7 @@ export function useReplies(
         }
       } catch (error) {
         console.error('Error fetching replies:', error);
-        if (isMounted) {
+        if (isMounted && !retryLater()) {
           setResources([]);
           setDirectResources([]);
           setHasFetched(true);
@@ -312,7 +317,16 @@ export function useReplies(
       if (idleId) window.cancelIdleCallback(idleId);
       if (timer) window.clearTimeout(timer);
     };
-  }, [postId, groupId, identifierOperations, shouldFetch, hasFetched, lists]);
+  }, [
+    postId,
+    groupId,
+    identifierOperations,
+    shouldFetch,
+    hasFetched,
+    lists,
+    attempt,
+    retryLater,
+  ]);
 
   const merged = useMemo(
     () =>

@@ -31,6 +31,7 @@ import {
   resolveCompatPublishedRichText,
 } from './quitterCompat';
 import { packHashtagKeywords } from './hashtagSearch';
+import { playableVideoMimeType, videoPublishFile } from './videoPlayback';
 import {
   invalidateLikeSnapshot,
   invalidateQdnResource,
@@ -175,6 +176,13 @@ export interface PostVideo {
   key?: string; // Base64 encoded encryption key (for private group posts)
   iv?: string; // Base64 encoded initialization vector (for private group posts)
   mimeType?: string; // MIME type of the video (e.g., 'video/mp4')
+  /** Uploaded with this post, so deleting the post deletes the video. */
+  source?: 'upload';
+  /**
+   * A linked Q-Tube video the author chose to show as a card: title, channel,
+   * description, likes and SuperLikes. Without it the post shows the player.
+   */
+  display?: 'card';
 }
 
 export interface Post {
@@ -198,6 +206,13 @@ export interface Post {
   gifs?: PostLibraryGif[];
   attachments?: PostAttachment[];
   richText?: string;
+  /**
+   * Formatting for the copy written *under* a card embed. The lead block and
+   * the continuation are separate editors, so they need separate HTML — one
+   * combined string would render the continuation above the card.
+   * Additive: older clients fall back to the plain text in `text`.
+   */
+  richTextAfter?: string;
   /** Qortal links the author kept as text instead of an embed card. */
   plainLinks?: string[];
 }
@@ -219,6 +234,7 @@ export interface PublishPostParams {
   groupId?: number; // Optional group ID for private posts
   poll?: PostPoll;
   richText?: string;
+  richTextAfter?: string;
   plainLinks?: string[];
 }
 
@@ -234,6 +250,7 @@ export interface PublishReplyParams {
   groupId?: number; // Optional group ID for encrypted replies
   poll?: PostPoll;
   richText?: string;
+  richTextAfter?: string;
   plainLinks?: string[];
 }
 
@@ -550,6 +567,7 @@ export async function publishPost({
   groupId,
   poll,
   richText,
+  richTextAfter,
   plainLinks,
 }: PublishPostParams): Promise<string> {
   try {
@@ -688,7 +706,10 @@ export async function publishPost({
         },
         commentsId,
         code: videoCode,
-        videoType: attachment.file.type,
+        videoType: playableVideoMimeType(
+          attachment.file.type,
+          attachment.file.name
+        ),
         filename: attachment.file.name,
         fileSize: attachment.file.size,
         duration: attachment.videoMetadata.duration || 0,
@@ -757,7 +778,7 @@ export async function publishPost({
       const videoResource: any = {
         identifier: videoIdentifier,
         service: 'VIDEO',
-        file: attachment.file,
+        file: videoPublishFile(attachment.file),
         name: userName,
         title: attachment.videoMetadata.title.slice(0, 50),
         description: metadescription,
@@ -811,14 +832,22 @@ export async function publishPost({
           name: userName,
           key: encryptionKey,
           iv: encryptionIv,
-          mimeType: attachment.file.type,
+          mimeType: playableVideoMimeType(
+            attachment.file.type,
+            attachment.file.name
+          ),
+          source: 'upload',
         });
       } else {
         videos.push({
           identifier: metadataIdentifier,
           service: 'DOCUMENT',
           name: userName,
-          mimeType: attachment.file.type,
+          mimeType: playableVideoMimeType(
+            attachment.file.type,
+            attachment.file.name
+          ),
+          source: 'upload',
         });
       }
     }
@@ -839,6 +868,19 @@ export async function publishPost({
       hasEmbeddedAttachment: attachments.length > 0,
       plainLinks,
     });
+    // The continuation keeps its own HTML so it can render under the card.
+    const publishedRichTextAfter = resolveCompatPublishedRichText(
+      richTextAfter,
+      {
+        postName: userName,
+        postIdentifier,
+        hasPoll: Boolean(poll),
+        hasEmbeddedVideo: videos.length > 0,
+        hasEmbeddedGif: gifs.length > 0,
+        hasEmbeddedAttachment: attachments.length > 0,
+        plainLinks,
+      }
+    );
     const keptPlainLinks = publishedPlainLinks(plainLinks, publishedText);
 
     // Create post metadata
@@ -862,6 +904,9 @@ export async function publishPost({
         ...(attachments.length > 0 && { attachments }),
         ...(poll && { poll }),
         ...(publishedRichText && { richText: publishedRichText }),
+        ...(publishedRichTextAfter && {
+          richTextAfter: publishedRichTextAfter,
+        }),
         ...(keptPlainLinks && { plainLinks: keptPlainLinks }),
       };
 
@@ -914,6 +959,9 @@ export async function publishPost({
         ...(attachments.length > 0 && { attachments }),
         ...(poll && { poll }),
         ...(publishedRichText && { richText: publishedRichText }),
+        ...(publishedRichTextAfter && {
+          richTextAfter: publishedRichTextAfter,
+        }),
         ...(keptPlainLinks && { plainLinks: keptPlainLinks }),
       };
     }
@@ -1028,6 +1076,7 @@ export async function publishReply({
   groupId,
   poll,
   richText,
+  richTextAfter,
   plainLinks,
 }: PublishReplyParams): Promise<string> {
   try {
@@ -1168,7 +1217,10 @@ export async function publishReply({
         },
         commentsId,
         code: videoCode,
-        videoType: attachment.file.type,
+        videoType: playableVideoMimeType(
+          attachment.file.type,
+          attachment.file.name
+        ),
         filename: attachment.file.name,
         fileSize: attachment.file.size,
         duration: attachment.videoMetadata.duration || 0,
@@ -1201,7 +1253,7 @@ export async function publishReply({
       resources.push({
         identifier: videoIdentifier,
         service: 'VIDEO',
-        file: attachment.file,
+        file: videoPublishFile(attachment.file),
         name: userName,
         title: attachment.videoMetadata.title.slice(0, 50),
         description: metadescription,
@@ -1227,6 +1279,7 @@ export async function publishReply({
         identifier: metadataIdentifier,
         service: 'DOCUMENT',
         name: userName,
+        source: 'upload',
       });
     }
 
@@ -1246,6 +1299,19 @@ export async function publishReply({
       hasEmbeddedAttachment: attachments.length > 0,
       plainLinks,
     });
+    // The continuation keeps its own HTML so it can render under the card.
+    const publishedRichTextAfter = resolveCompatPublishedRichText(
+      richTextAfter,
+      {
+        postName: userName,
+        postIdentifier: replyIdentifier,
+        hasPoll: Boolean(poll),
+        hasEmbeddedVideo: videos.length > 0,
+        hasEmbeddedGif: gifs.length > 0,
+        hasEmbeddedAttachment: attachments.length > 0,
+        plainLinks,
+      }
+    );
     const keptPlainLinks = publishedPlainLinks(plainLinks, publishedText);
 
     // Create reply metadata (same structure as Post but with location)
@@ -1296,6 +1362,9 @@ export async function publishReply({
 
       if (publishedRichText) {
         contentToEncrypt.richText = publishedRichText;
+      }
+      if (publishedRichTextAfter) {
+        contentToEncrypt.richTextAfter = publishedRichTextAfter;
       }
 
       if (keptPlainLinks) {
@@ -1358,6 +1427,9 @@ export async function publishReply({
         ...(attachments.length > 0 && { attachments }),
         ...(poll && { poll }),
         ...(publishedRichText && { richText: publishedRichText }),
+        ...(publishedRichTextAfter && {
+          richTextAfter: publishedRichTextAfter,
+        }),
         ...(keptPlainLinks && { plainLinks: keptPlainLinks }),
         // Add location reference to the original post being replied to
         location: {
@@ -1668,12 +1740,126 @@ export async function listUserPosts(userName: string): Promise<PostMetadata[]> {
   }
 }
 
+type OwnedResource = { name: string; service: string; identifier: string };
+
 /**
- * Delete a post and all its associated media from the Qortal blockchain
- *
- * This function deletes the post using the QortalMetadata objects directly.
- * The deleteResource function from useResources will handle the actual deletion.
- * Note: Images are stored as base64 in the post, so only videos need separate deletion.
+ * A video uploaded with its post goes out in the same publish, before the
+ * post. A post that only links to an older video must not delete it.
+ */
+const VIDEO_WITH_POST_MS = 15 * 60_000;
+
+/** Core's listing of one resource, or null. Dates a video from before the upload marker. */
+async function findPublishedResource(
+  ref: OwnedResource
+): Promise<{ created?: number } | null> {
+  try {
+    const params = new URLSearchParams({
+      service: ref.service,
+      name: ref.name,
+      exactmatchnames: 'true',
+      identifier: ref.identifier,
+      mode: 'LATEST',
+      limit: '5',
+    });
+    const response = await fetch(`/arbitrary/resources/search?${params}`);
+    if (!response.ok) return null;
+    const rows = (await response.json()) as Array<{
+      identifier?: string;
+      created?: number;
+      size?: number;
+    }>;
+    return (
+      rows.find(
+        (row) => row.identifier === ref.identifier && row.size !== 32
+      ) || null
+    );
+  } catch {
+    return null;
+  }
+}
+
+/** A public video's post reference is its Q-Tube `_metadata` document. */
+function videoFileIdentifier(video: PostVideo): string {
+  return video.identifier.endsWith('_metadata')
+    ? video.identifier.slice(0, -'_metadata'.length)
+    : video.identifier;
+}
+
+/**
+ * Everything a post published alongside itself: uploaded videos with their
+ * Q-Tube metadata, and uploaded files with their thumbnails and Q-Share page.
+ * A video or file the post only links to stays, and so does anything
+ * published under another name.
+ */
+export async function postAuxiliaryResources(
+  content: { videos?: PostVideo[]; attachments?: PostAttachment[] },
+  author: string,
+  postTimes: number[],
+  lookup: (
+    ref: OwnedResource
+  ) => Promise<{ created?: number } | null> = findPublishedResource
+): Promise<OwnedResource[]> {
+  const found = new Map<string, OwnedResource>();
+  const add = (service: string, identifier: string) => {
+    found.set(`${service}\n${identifier}`, {
+      name: author,
+      service,
+      identifier,
+    });
+  };
+
+  for (const video of content.videos || []) {
+    if (!video?.identifier || video.name !== author) continue;
+    const fileId = videoFileIdentifier(video);
+    let uploaded = video.source === 'upload';
+    if (!uploaded) {
+      const published = await lookup({
+        name: author,
+        service: 'VIDEO',
+        identifier: fileId,
+      });
+      const created = published?.created || 0;
+      uploaded =
+        created > 0 &&
+        postTimes.some(
+          (time) =>
+            time > 0 &&
+            created <= time + 60_000 &&
+            time - created <= VIDEO_WITH_POST_MS
+        );
+    }
+    if (!uploaded) continue;
+    add('DOCUMENT', video.identifier);
+    add('VIDEO', fileId);
+  }
+
+  for (const attachment of content.attachments || []) {
+    if (
+      attachment?.source !== 'upload' ||
+      attachment.name !== author ||
+      !attachment.identifier
+    ) {
+      continue;
+    }
+    add(attachment.service || 'FILE', attachment.identifier);
+    const thumbnail = attachment.thumbnail;
+    if (thumbnail?.identifier && thumbnail.name === author) {
+      add(thumbnail.service || 'IMAGE', thumbnail.identifier);
+    }
+    if (
+      attachment.shareIdentifier &&
+      (attachment.shareName || author) === author
+    ) {
+      add('DOCUMENT', attachment.shareIdentifier);
+    }
+  }
+
+  return [...found.values()];
+}
+
+/**
+ * Delete a post together with the videos and files uploaded with it, in one
+ * publish. Images are stored inside the post, so they go with it.
  *
  * @param postMetadata - The QortalMetadata of the post to delete
  * @param post - The post data containing media identifiers
@@ -1683,57 +1869,60 @@ export async function listUserPosts(userName: string): Promise<PostMetadata[]> {
 export async function deletePost(
   postMetadata: QortalMetadata,
   post: Post,
-  deleteResourceFn: (resourcesToDelete: QortalMetadata[]) => Promise<boolean>
+  deleteResourceFn: (resourcesToDelete: QortalMetadata[]) => Promise<boolean>,
+  lookup?: (ref: OwnedResource) => Promise<{ created?: number } | null>
 ): Promise<void> {
   try {
-    const resourcesToDelete: QortalMetadata[] = [postMetadata];
+    const author = postMetadata.name;
+    const postTimes = [postMetadata.created || 0, postMetadata.updated || 0];
+    const contents: Array<{
+      videos?: PostVideo[];
+      attachments?: PostAttachment[];
+    }> = [post];
 
-    // For encrypted posts with videos, we need to delete the video resources too
+    // An encrypted group post keeps its media references in the ciphertext.
     if (post.groupId && post.encryptedContent) {
       try {
-        // Decrypt the content to get the video references
         const decrypted = await qortalRequest({
           action: 'DECRYPT_QORTAL_GROUP_DATA',
           groupId: post.groupId,
           base64: post.encryptedContent,
         });
-
-        // Parse the decrypted content
         const jsonString = decodeURIComponent(escape(atob(decrypted)));
-        const parsedContent = JSON.parse(jsonString);
-
-        // If there are videos, add them to the deletion list
-        if (parsedContent.videos && Array.isArray(parsedContent.videos)) {
-          for (const video of parsedContent.videos) {
-            // Add the metadata document to deletion list
-            resourcesToDelete.push({
-              name: video.name,
-              service: 'DOCUMENT' as any,
-              identifier: video.identifier,
-              created: 0,
-              size: 0,
-            });
-
-            // Add the video file to deletion list
-            // For encrypted videos, the identifier is the same for both DOCUMENT and VIDEO
-            resourcesToDelete.push({
-              name: video.name,
-              service: 'VIDEO' as any,
-              identifier: video.identifier,
-              created: 0,
-              size: 0,
-            });
-          }
-        }
+        contents.push(JSON.parse(jsonString));
       } catch (error) {
-        // If decryption fails, just log it and continue with post deletion
-        // This might happen if user no longer has access to the group
-        console.error('Failed to decrypt post for video deletion:', error);
+        // No access to the group any more: delete the post alone.
+        console.error('Failed to decrypt post for media deletion:', error);
       }
     }
 
-    // Delete the post and any associated video resources
+    const resourcesToDelete: QortalMetadata[] = [postMetadata];
+    const seen = new Set([
+      `${postMetadata.service}\n${postMetadata.identifier}`,
+    ]);
+    for (const content of contents) {
+      const extras = await postAuxiliaryResources(
+        content,
+        author,
+        postTimes,
+        lookup
+      );
+      for (const ref of extras) {
+        const key = `${ref.service}\n${ref.identifier}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        resourcesToDelete.push({
+          ...ref,
+          created: 0,
+          size: 0,
+        } as unknown as QortalMetadata);
+      }
+    }
+
     await deleteResourceFn(resourcesToDelete);
+    for (const resource of resourcesToDelete.slice(1)) {
+      invalidateQdnResource(resource);
+    }
   } catch (error) {
     console.error('Error deleting post:', error);
     throw error;
@@ -1772,11 +1961,13 @@ export async function updatePost(
     attachments?: PostAttachment[];
     poll?: PostPoll;
     richText?: string;
+    richTextAfter?: string;
     plainLinks?: string[];
   },
   poll?: PostPoll | null,
   richText?: string,
-  plainLinks?: string[]
+  plainLinks?: string[],
+  richTextAfter?: string
 ): Promise<{ published: Post; display: Post }> {
   try {
     if (!userName) {
@@ -1948,7 +2139,10 @@ export async function updatePost(
           },
           commentsId,
           code: videoCode,
-          videoType: attachment.file.type,
+          videoType: playableVideoMimeType(
+            attachment.file.type,
+            attachment.file.name
+          ),
           filename: attachment.file.name,
           fileSize: attachment.file.size,
           duration: attachment.videoMetadata.duration || 0,
@@ -2011,7 +2205,7 @@ export async function updatePost(
         const videoResource: any = {
           identifier: videoIdentifier,
           service: 'VIDEO',
-          file: attachment.file,
+          file: videoPublishFile(attachment.file),
           name: userName,
           title: attachment.videoMetadata.title.slice(0, 50),
           description: metadescription,
@@ -2065,14 +2259,22 @@ export async function updatePost(
             name: userName,
             key: encryptionKey,
             iv: encryptionIv,
-            mimeType: attachment.file.type,
+            mimeType: playableVideoMimeType(
+              attachment.file.type,
+              attachment.file.name
+            ),
+            source: 'upload',
           });
         } else {
           videos.push({
             identifier: metadataIdentifier,
             service: 'DOCUMENT',
             name: userName,
-            mimeType: attachment.file.type,
+            mimeType: playableVideoMimeType(
+              attachment.file.type,
+              attachment.file.name
+            ),
+            source: 'upload',
           });
         }
       }
@@ -2142,6 +2344,21 @@ export async function updatePost(
         plainLinks,
       }
     );
+    // The continuation keeps its own HTML so it can render under the card.
+    const publishedRichTextAfter = resolveCompatPublishedRichText(
+      richTextAfter
+        ? stripRemovedPostEmbeds(richTextAfter, removedEmbeds)
+        : richTextAfter,
+      {
+        postName: userName,
+        postIdentifier: identifier,
+        hasPoll: Boolean(nextPoll),
+        hasEmbeddedVideo: Boolean(videos?.length),
+        hasEmbeddedGif: resolvedGifs.length > 0,
+        hasEmbeddedAttachment: resolvedAttachments.length > 0,
+        plainLinks,
+      }
+    );
     const keptPlainLinks = publishedPlainLinks(
       plainLinks ?? decryptedContent?.plainLinks ?? post.data.plainLinks,
       publishedText
@@ -2181,6 +2398,9 @@ export async function updatePost(
 
       if (publishedRichText) {
         contentToEncrypt.richText = publishedRichText;
+      }
+      if (publishedRichTextAfter) {
+        contentToEncrypt.richTextAfter = publishedRichTextAfter;
       }
 
       if (keptPlainLinks) {
@@ -2245,6 +2465,9 @@ export async function updatePost(
           : {}),
         ...(nextPoll ? { poll: nextPoll } : {}),
         ...(publishedRichText ? { richText: publishedRichText } : {}),
+        ...(publishedRichTextAfter
+          ? { richTextAfter: publishedRichTextAfter }
+          : {}),
         ...(keptPlainLinks ? { plainLinks: keptPlainLinks } : {}),
       };
 
@@ -2272,6 +2495,10 @@ export async function updatePost(
 
       if (!publishedRichText) {
         delete updatedPost.richText;
+      }
+
+      if (!publishedRichTextAfter) {
+        delete updatedPost.richTextAfter;
       }
 
       if (!keptPlainLinks) {
@@ -2379,6 +2606,9 @@ export async function updatePost(
             : {}),
           ...(nextPoll ? { poll: nextPoll } : {}),
           ...(publishedRichText ? { richText: publishedRichText } : {}),
+          ...(publishedRichTextAfter
+            ? { richTextAfter: publishedRichTextAfter }
+            : {}),
           ...(keptPlainLinks ? { plainLinks: keptPlainLinks } : {}),
         }
       : updatedPost;

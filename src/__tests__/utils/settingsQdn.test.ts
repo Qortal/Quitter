@@ -28,6 +28,7 @@ const sampleValues = {
   trendingEnabled: false,
   expandNestedReplies: false,
   sidePanelsHideOnScroll: false,
+  nameSwitcherOnHome: true,
   rightPanelNotificationsEnabled: false,
   notificationAlerts: false,
   notificationSound: true,
@@ -69,6 +70,7 @@ describe('settingsQdn', () => {
       subscriptionsEnabled: false,
       editHistoryEnabled: false,
       sidePanelsHideOnScroll: true,
+      nameSwitcherOnHome: false,
       hiddenWords: ['spam', 'buy now'],
       hiddenUsers: ['Bob'],
       updatedAt: 42,
@@ -119,6 +121,9 @@ describe('settingsQdn', () => {
     expect(qortalRequestMock.mock.calls[0][0].data64).toContain(
       '"editHistoryEnabled":false'
     );
+    expect(qortalRequestMock.mock.calls[0][0].data64).toContain(
+      '"nameSwitcherOnHome":true'
+    );
   });
 
   it('reads the most recently saved settings from QDN', async () => {
@@ -130,6 +135,7 @@ describe('settingsQdn', () => {
       uiTheme: UI_THEME_QUITTER,
       trendingEnabled: false,
       expandNestedReplies: false,
+      nameSwitcherOnHome: true,
       hiddenWords: ['spam', 'buy now'],
       hiddenUsers: ['bob'],
       updatedAt: 99,

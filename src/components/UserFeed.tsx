@@ -658,6 +658,7 @@ export function UserFeed({
     return {
       service: 'DOCUMENT',
       name: userName,
+      exactMatchNames: true,
       identifier: replyIdentifierPrefix,
       prefix: true,
       limit: 20,
@@ -670,6 +671,7 @@ export function UserFeed({
     return {
       service: 'DOCUMENT',
       name: userName,
+      exactMatchNames: true,
       identifier: groupPostsIdentifierPrefix,
       prefix: true,
       limit: 20,
@@ -1011,7 +1013,7 @@ export function UserFeed({
           active={activeTab === 'posts'}
           data-active={activeTab === 'posts' ? 'true' : undefined}
           data-testid="profile-tab-posts"
-          onClick={() => navigate(`/user/${userName}`)}
+          onClick={() => navigate(`/user/${userName}`, { replace: true })}
         >
           Posts
         </Tab>
@@ -1021,7 +1023,9 @@ export function UserFeed({
             active={activeTab === 'group-posts'}
             data-active={activeTab === 'group-posts' ? 'true' : undefined}
             data-testid="profile-tab-sub-posts"
-            onClick={() => navigate(`/user/${userName}/group-posts`)}
+            onClick={() =>
+              navigate(`/user/${userName}/group-posts`, { replace: true })
+            }
           >
             Sub Posts
           </Tab>
@@ -1031,7 +1035,9 @@ export function UserFeed({
           active={activeTab === 'replies'}
           data-active={activeTab === 'replies' ? 'true' : undefined}
           data-testid="profile-tab-replies"
-          onClick={() => navigate(`/user/${userName}/replies`)}
+          onClick={() =>
+            navigate(`/user/${userName}/replies`, { replace: true })
+          }
         >
           Replies
         </Tab>
@@ -1040,7 +1046,7 @@ export function UserFeed({
           active={activeTab === 'likes'}
           data-active={activeTab === 'likes' ? 'true' : undefined}
           data-testid="profile-tab-likes"
-          onClick={() => navigate(`/user/${userName}/likes`)}
+          onClick={() => navigate(`/user/${userName}/likes`, { replace: true })}
         >
           Likes
         </Tab>
@@ -1049,7 +1055,9 @@ export function UserFeed({
           active={activeTab === 'followers'}
           data-active={activeTab === 'followers' ? 'true' : undefined}
           data-testid="profile-tab-followers"
-          onClick={() => navigate(`/user/${userName}/followers`)}
+          onClick={() =>
+            navigate(`/user/${userName}/followers`, { replace: true })
+          }
         >
           Followers
         </Tab>
@@ -1058,7 +1066,9 @@ export function UserFeed({
           active={activeTab === 'following'}
           data-active={activeTab === 'following' ? 'true' : undefined}
           data-testid="profile-tab-following"
-          onClick={() => navigate(`/user/${userName}/following`)}
+          onClick={() =>
+            navigate(`/user/${userName}/following`, { replace: true })
+          }
         >
           Following
         </Tab>

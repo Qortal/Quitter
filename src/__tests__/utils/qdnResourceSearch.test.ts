@@ -125,6 +125,52 @@ describe('qdnResourceSearch', () => {
     expect(maxInFlight).toBe(replyFetchConcurrency());
   });
 
+  it('runs background searches one at a time while a thread search waits', async () => {
+    const pending: Array<{ identifier: string; finish: () => void }> = [];
+    const fetchResourcesResultsOnly = vi.fn(
+      (params: Record<string, unknown>) =>
+        new Promise<unknown[]>((resolve) => {
+          pending.push({
+            identifier: String(params.identifier),
+            finish: () => resolve([]),
+          });
+        })
+    );
+    const lists = { fetchResourcesResultsOnly };
+    const thread = searchQdnResources(
+      lists,
+      { service: 'DOCUMENT', identifier: 'thread-root' },
+      { priority: true }
+    );
+    const counts = [0, 1, 2, 3].map((index) =>
+      searchQdnResources(lists, {
+        service: 'DOCUMENT',
+        identifier: `count-${index}`,
+      })
+    );
+    await Promise.resolve();
+
+    // The thread search plus a single count search.
+    expect(pending.map((item) => item.identifier)).toEqual([
+      'thread-root',
+      'count-0',
+    ]);
+
+    pending[0].finish();
+    await thread;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    // With the thread done, the other counts start together.
+    expect(pending.map((item) => item.identifier)).toEqual([
+      'thread-root',
+      'count-0',
+      'count-1',
+      'count-2',
+      'count-3',
+    ]);
+    pending.slice(1).forEach((item) => item.finish());
+    await Promise.all(counts);
+  });
+
   it('caches identifier hashes used on every visible post', async () => {
     const hashString = vi.fn(async (value: string) => `${value}-hash`);
     await expect(

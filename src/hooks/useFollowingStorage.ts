@@ -55,6 +55,7 @@ export function useFollowingStorage(): void {
           identifier: followHash,
           service: 'DOCUMENT',
           name: userName,
+          exactMatchNames: true,
           limit: 0,
         });
 

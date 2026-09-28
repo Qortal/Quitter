@@ -82,7 +82,7 @@ const OFFICE_EXT = [
   'pages',
 ];
 const ARCHIVE_EXT = ['zip', 'apk', 'rar', '7z', 'gz', 'tar', 'tgz'];
-const VIDEO_EXT = ['mp4', 'webm', 'mov', 'mkv', 'avi'];
+const VIDEO_EXT = ['mp4', 'm4v', 'mov', 'qt', 'webm', '3gp'];
 
 export const PUBLISH_FILES_ACCEPT = [
   'application/pdf',
@@ -203,10 +203,7 @@ export function guessMimeFromFilename(filename: string): string {
   }
   if (AUDIO_EXT.includes(ext)) return ext === 'mp3' ? 'audio/mpeg' : `audio/${ext}`;
   if (VIDEO_EXT.includes(ext)) {
-    if (ext === 'mov') return 'video/quicktime';
-    if (ext === 'mkv') return 'video/x-matroska';
-    if (ext === 'avi') return 'video/x-msvideo';
-    return `video/${ext}`;
+    return ext === 'webm' ? 'video/webm' : 'video/mp4';
   }
   if (IMAGE_EXT.includes(ext)) return ext === 'jpg' ? 'image/jpeg' : `image/${ext}`;
   if (TEXT_EXT.includes(ext)) return `text/${ext === 'txt' ? 'plain' : ext}`;
@@ -1355,6 +1352,8 @@ export async function waitForQdnResource(
   options: {
     timeoutMs?: number;
     onProgress?: (progress: QdnResourceProgress) => void;
+    /** Statuses that mean the resource will not arrive, such as NOT_PUBLISHED. */
+    giveUpOn?: readonly string[];
   } = {}
 ): Promise<boolean> {
   const timeoutMs = options.timeoutMs ?? 90_000;
@@ -1396,6 +1395,7 @@ export async function waitForQdnResource(
           status,
         });
         if (ready) return true;
+        if (options.giveUpOn?.includes(status)) return false;
       }
     } catch {
       /* retry */

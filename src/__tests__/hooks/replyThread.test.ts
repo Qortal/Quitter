@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   assignRepliesByLocation,
   countDescendantReplies,
@@ -13,6 +13,7 @@ import {
   mergeOptimisticResources,
   overlayRecognizedReplies,
   mergeReplyMetas,
+  patchReplyPreview,
   refineChildMetas,
   inlineReplyThreadEnabled,
   shouldAutoExpandConversation,
@@ -30,7 +31,10 @@ import {
   stripRetiredReplyPreviews,
   seedBranchesFromReplyPreviews,
   seededReplyPost,
+  settleWithin,
   toOptimisticConversationPost,
+  unavailableReplyPreviews,
+  type ReplyPreview,
 } from '../../hooks/replyThread';
 
 afterEach(() => {
@@ -218,6 +222,23 @@ describe('reply thread helpers', () => {
       identifier: 'reply-a',
       service: 'DOCUMENT',
     });
+  });
+
+  it('carries the author formatting onto the optimistic card', () => {
+    const post = toOptimisticConversationPost({
+      id: 'opt-italic',
+      parentId: 'POST_1',
+      userName: 'bob',
+      text: "If it's real crypto",
+      richText: "If it's <i>real</i> crypto",
+      plainLinks: ['qortal://APP/Q-Tube/video/Alice/vid'],
+      timestamp: 20,
+    });
+
+    expect(post.data.richText).toBe("If it's <i>real</i> crypto");
+    expect(post.data.plainLinks).toEqual([
+      'qortal://APP/Q-Tube/video/Alice/vid',
+    ]);
   });
 
   it('keeps a reply photo and does not invent a blank reply target', () => {
@@ -408,6 +429,65 @@ describe('published reply is shown once', () => {
       'reply-real',
     ]);
   });
+
+  it('shows the image of a reply just sent, not the text-only hover copy', () => {
+    rememberReplyPreviews('post-2', [
+      {
+        identifier: 'reply-photo',
+        userName: 'carol',
+        timestamp: 60,
+        text: 'With a photo',
+        isEncrypted: false,
+        replies: [],
+      },
+    ]);
+    const listed: Array<{
+      qortalMetadata: { identifier: string };
+      data: unknown;
+    }> = [];
+    const posts = overlayRecognizedReplies(listed, 'post-2', [
+      {
+        id: 'opt-photo',
+        publishedId: 'reply-photo',
+        parentId: 'post-2',
+        userName: 'carol',
+        text: 'With a photo',
+        timestamp: 60,
+        images: ['blob:photo'],
+      },
+    ]);
+
+    expect(posts).toHaveLength(1);
+    expect(
+      (posts[0].data as { images?: Array<{ src: string }> }).images
+    ).toEqual([{ src: 'blob:photo' }]);
+  });
+
+  it('keeps a fetched reply body over the copy made while sending', () => {
+    const posts = overlayRecognizedReplies(
+      [
+        {
+          qortalMetadata: { identifier: 'reply-fetched' },
+          data: { text: 'Fetched', images: [{ src: 'UklGR' }] },
+        },
+      ],
+      'post-3',
+      [
+        {
+          id: 'opt-3',
+          publishedId: 'reply-fetched',
+          parentId: 'post-3',
+          userName: 'carol',
+          text: 'Fetched',
+          timestamp: 70,
+        },
+      ]
+    );
+
+    expect((posts[0].data as { images?: unknown[] }).images).toEqual([
+      { src: 'UklGR' },
+    ]);
+  });
 });
 
 describe('expandParentsForPreview', () => {
@@ -454,6 +534,126 @@ describe('rememberReplyPreviews', () => {
     expect(
       readReplyPreviews('reply-a')?.map((comment) => comment.text)
     ).toEqual(['Look at what I have on SubWire']);
+  });
+
+  it('keeps a loaded photo reply when a later list still has it loading', () => {
+    const photoReply = {
+      identifier: 'reply-b',
+      userName: 'bob',
+      timestamp: 20,
+      text: '',
+      mediaKinds: ['image' as const],
+      isEncrypted: false,
+      replies: [],
+    };
+    rememberReplyPreviews('reply-a', [{ ...photoReply, bodyState: 'loading' }]);
+    rememberReplyPreviews('reply-a', [photoReply]);
+
+    expect(readReplyPreviews('reply-a')?.[0]).toMatchObject({
+      mediaKinds: ['image'],
+    });
+    expect(readReplyPreviews('reply-a')?.[0]?.bodyState).toBeUndefined();
+
+    rememberReplyPreviews('reply-a', [
+      { ...photoReply, mediaKinds: undefined, bodyState: 'loading' },
+    ]);
+    expect(readReplyPreviews('reply-a')?.[0]?.bodyState).toBeUndefined();
+  });
+});
+
+describe('patchReplyPreview', () => {
+  const listedTree = (
+    bodyState: ReplyPreview['bodyState'] = 'loading'
+  ): ReplyPreview[] => [
+    {
+      identifier: 'reply-a',
+      userName: 'alice',
+      timestamp: 10,
+      text: 'Top comment',
+      isEncrypted: false,
+      replies: [
+        {
+          identifier: 'reply-b',
+          userName: 'bob',
+          timestamp: 20,
+          text: '',
+          isEncrypted: false,
+          bodyState,
+          replies: [],
+        },
+      ],
+    },
+  ];
+
+  it('fills in a reply in its parent list and in the post tree above it', () => {
+    rememberReplyPreviewTree('post-1', listedTree(), true);
+
+    patchReplyPreview('reply-a', 'reply-b', {
+      text: 'Nested reply',
+      bodyState: undefined,
+    });
+
+    for (const nested of [
+      readReplyPreviews('reply-a')?.[0],
+      readReplyPreviews('post-1')?.[0]?.replies[0],
+    ]) {
+      expect(nested?.text).toBe('Nested reply');
+      expect(nested?.bodyState).toBeUndefined();
+    }
+  });
+
+  it('drops a reply only from under the parent it was listed with', () => {
+    rememberReplyPreviewTree('post-1', listedTree(), true);
+    rememberReplyPreviews('reply-z', [
+      {
+        identifier: 'reply-b',
+        userName: 'bob',
+        timestamp: 20,
+        text: 'Its real parent',
+        isEncrypted: false,
+        replies: [],
+      },
+    ]);
+
+    patchReplyPreview('reply-a', 'reply-b', null);
+
+    expect(readReplyPreviews('reply-a')).toEqual([]);
+    expect(readReplyPreviews('post-1')?.[0]?.replies).toEqual([]);
+    expect(readReplyPreviews('reply-z')?.[0]?.text).toBe('Its real parent');
+  });
+
+  it('finds replies the node could not download, with their parents', () => {
+    rememberReplyPreviewTree('post-1', listedTree('unavailable'), true);
+
+    expect(
+      unavailableReplyPreviews('post-1').map(({ parentId, reply }) => [
+        parentId,
+        reply.identifier,
+      ])
+    ).toEqual([['reply-a', 'reply-b']]);
+  });
+});
+
+describe('settleWithin', () => {
+  it('stops waiting when the time runs out and when the work finishes', async () => {
+    vi.useFakeTimers();
+    try {
+      let finished = false;
+      const slow = new Promise<void>(() => {});
+      void settleWithin(slow, 1000).then(() => {
+        finished = true;
+      });
+      await vi.advanceTimersByTimeAsync(999);
+      expect(finished).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(finished).toBe(true);
+
+      await expect(
+        settleWithin(Promise.reject(new Error('gone')), 1000)
+      ).resolves.toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -741,6 +941,33 @@ describe('countDescendantReplies', () => {
   it('drops a removed reply and the replies under it', () => {
     expect(
       countDescendantReplies(branches, 'POST_1', new Set(['reply-a']))
+    ).toBe(1);
+  });
+
+  it('counts a just-published reply once when a preview kept its temp id', () => {
+    // Cached while publishing, before the reply had its real identifier.
+    rememberReplyPreviews('POST_9', [
+      {
+        identifier: 'optimistic-POST_9-1',
+        userName: 'alice',
+        timestamp: 1,
+        text: 'hello',
+        isEncrypted: false,
+        replies: [],
+      },
+    ]);
+    const published = {
+      POST_9: { metas: [{ identifier: 'reply-real' }] },
+    };
+
+    expect(
+      countDescendantReplies(published, 'POST_9', undefined, [
+        {
+          id: 'optimistic-POST_9-1',
+          parentId: 'POST_9',
+          publishedId: 'reply-real',
+        },
+      ])
     ).toBe(1);
   });
 });

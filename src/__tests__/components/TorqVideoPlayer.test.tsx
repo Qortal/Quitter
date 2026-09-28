@@ -124,6 +124,23 @@ describe('TorqVideoPlayer', () => {
     else delete (document as { fullscreenElement?: Element }).fullscreenElement;
   });
 
+  it('keeps minimize on a Subscreen or Q-Tube card while the video is still fetching', () => {
+    const videoRef = createRef<HTMLVideoElement>();
+    const onMinimize = vi.fn();
+    render(
+      <TorqVideoPlayer
+        embed
+        playWhenReady
+        onMinimize={onMinimize}
+        videoRef={videoRef}
+        resource={{ name: 'alice', service: 'VIDEO', identifier: 'sunset' }}
+      />
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Minimize video' }));
+    expect(onMinimize).toHaveBeenCalledTimes(1);
+  });
+
   it('shows save and minimize over a playing video, then hides them when the pointer leaves', () => {
     const videoRef = createRef<HTMLVideoElement>();
     const onMinimize = vi.fn();

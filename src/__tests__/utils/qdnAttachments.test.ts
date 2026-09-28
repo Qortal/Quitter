@@ -375,4 +375,22 @@ describe('waitForQdnResource', () => {
       status: 'READY',
     });
   });
+
+  it('stops at a status the caller says will not change', async () => {
+    const statusUrls: string[] = [];
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+      if (String(input).includes('/resource/status/')) {
+        statusUrls.push(String(input));
+        return { ok: true, json: async () => ({ status: 'NOT_PUBLISHED' }) };
+      }
+      return { ok: false };
+    });
+
+    await expect(
+      waitForQdnResource('alice', 'THUMBNAIL', 'qortal_group_avatar_7', {
+        giveUpOn: ['NOT_PUBLISHED'],
+      })
+    ).resolves.toBe(false);
+    expect(statusUrls).toHaveLength(1);
+  });
 });
