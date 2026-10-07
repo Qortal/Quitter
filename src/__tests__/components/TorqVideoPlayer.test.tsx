@@ -22,6 +22,8 @@ vi.mock('../../utils/saveQdnFile', () => ({
 }));
 
 import { TorqVideoPlayer } from '../../components/TorqVideoPlayer';
+import { fullScreenRequests, phoneInGo } from '../../test/goFullScreen';
+import { goEndsFullScreen } from '../../test/goBack';
 
 describe('TorqVideoPlayer', () => {
   it('pauses when the file becomes ready, and plays after a pointer press', () => {
@@ -336,6 +338,76 @@ describe('TorqVideoPlayer', () => {
       expect(requestFullscreen).toHaveBeenCalledOnce();
     } finally {
       window.matchMedia = original;
+    }
+  });
+
+  it('fills the phone’s screen in Qortal GO while the video stands upright', async () => {
+    const restore = phoneInGo(['max-width: 1000px']);
+    const qortalRequest = vi.fn(async () => true);
+    vi.stubGlobal('qortalRequest', qortalRequest);
+    try {
+      const video = document.createElement('video');
+      const videoRef = createRef<HTMLVideoElement>();
+      videoRef.current = video;
+      render(
+        <TorqVideoPlayer
+          playWhenReady
+          videoRef={videoRef}
+          resource={{ name: 'alice', service: 'VIDEO', identifier: 'sunset' }}
+        />
+      );
+      const player = document.querySelector('[data-player-key]') as HTMLElement;
+      const cluster = document.createElement('div');
+      cluster.dataset.torqControlCluster = 'fullscreen';
+      const button = document.createElement('button');
+      button.type = 'button';
+      cluster.append(button);
+      player.append(cluster);
+      expect(fullScreenRequests(qortalRequest)).toEqual([]);
+
+      fireEvent.click(button);
+      expect(player).toHaveAttribute('data-portrait-stage', 'true');
+      expect(fullScreenRequests(qortalRequest)).toEqual([true]);
+
+      fireEvent.click(button);
+      expect(player).toHaveAttribute('data-portrait-stage', 'false');
+      await waitFor(() =>
+        expect(fullScreenRequests(qortalRequest)).toEqual([true, false])
+      );
+    } finally {
+      vi.unstubAllGlobals();
+      restore();
+    }
+  });
+
+  it('steps out of the upright video stage on Android Back in Qortal GO', () => {
+    const restore = phoneInGo(['max-width: 1000px']);
+    const qortalRequest = vi.fn(async () => true);
+    vi.stubGlobal('qortalRequest', qortalRequest);
+    try {
+      const videoRef = createRef<HTMLVideoElement>();
+      render(
+        <TorqVideoPlayer
+          videoRef={videoRef}
+          resource={{ name: 'alice', service: 'VIDEO', identifier: 'sunset' }}
+        />
+      );
+      const player = document.querySelector('[data-player-key]') as HTMLElement;
+      const cluster = document.createElement('div');
+      cluster.dataset.torqControlCluster = 'fullscreen';
+      const button = document.createElement('button');
+      button.type = 'button';
+      cluster.append(button);
+      player.append(cluster);
+
+      fireEvent.click(button);
+      expect(player).toHaveAttribute('data-portrait-stage', 'true');
+      goEndsFullScreen();
+      expect(player).toHaveAttribute('data-portrait-stage', 'false');
+      expect(fullScreenRequests(qortalRequest)).toEqual([true]);
+    } finally {
+      vi.unstubAllGlobals();
+      restore();
     }
   });
 

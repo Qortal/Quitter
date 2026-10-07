@@ -1,5 +1,6 @@
 import { styled } from '@mui/system';
-import { headerFill } from '../styles/theme/theme';
+import { headerFill, pinnedHeaderFill } from '../styles/theme/theme';
+import { scrollAwayHeader } from '../styles/scrollAway';
 import { PostData } from './Post';
 import { PostWrapper } from './PostWrapper';
 import { NewPostInput, PostContent } from './NewPostInput';
@@ -22,15 +23,18 @@ import {
   LIST_POSTS_FEED_FOLLOWING_SUB,
 } from '../constants/qdn';
 import {
+  memo,
   useCallback,
   useMemo,
   useState,
   useEffect,
-  useLayoutEffect,
   useRef,
+  type ReactNode,
 } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   Box,
+  Button,
   CircularProgress,
   ToggleButtonGroup,
   ToggleButton,
@@ -61,14 +65,22 @@ import {
   type FeedCountItem,
 } from '../utils/feedCounts';
 import {
+  releaseStalledFeedFetches,
   scrollFeedToTop,
   shouldRefreshFeedAfterIdle,
   subscribeHomeFeedRefresh,
 } from '../utils/homeFeedRefresh';
 import { fetchReadyNewPosts } from '../utils/readyNewPosts';
 import { TorqBrandMark } from './TorqBrandMark';
+import { RevTray } from './revs/RevTray';
+import { NewRevNotice } from './revs/NewRevNotice';
 import { NewPostsNotice } from './NewPostsNotice';
-import { useHideOnScroll } from '../hooks/useHideOnScroll';
+import {
+  revealScrollChrome,
+  useScrollChromeHidden,
+} from '../utils/scrollChrome';
+import { usePhoneLayout } from '../hooks/usePhoneLayout';
+import { PullToRefresh } from './PullToRefresh';
 import { useAtom, useAtomValue } from 'jotai';
 import {
   groupOwnerPrimaryNamesAtom,
@@ -79,8 +91,10 @@ import {
 import {
   hiddenUsersAtom,
   subscriptionsEnabledAtom,
+  revsHiddenAtom,
   trendingEnabledAtom,
 } from '../state/global/settings';
+import { followedUsersAtom } from '../state/global/follows';
 import { isHiddenUser } from '../utils/contentFilters';
 import { newPostPreviewNames } from '../utils/hiddenFeed';
 
@@ -109,12 +123,10 @@ const FeedContainer = styled('div')(({ theme }) => ({
   },
 }));
 
-const FeedHeader = styled('div', {
-  shouldForwardProp: (prop) => prop !== '$hidden',
-})<{ $hidden?: boolean }>(({ theme, $hidden }) => ({
+const FeedHeader = styled('div')(({ theme }) => ({
   position: 'sticky',
   top: 0,
-  background: headerFill(theme),
+  ...pinnedHeaderFill(theme),
   backdropFilter: 'blur(20px) saturate(180%)',
   WebkitBackdropFilter: 'blur(20px) saturate(180%)',
   borderBottom: `1px solid ${theme.palette.divider}`,
@@ -124,15 +136,16 @@ const FeedHeader = styled('div', {
       ? '0 1px 0 rgba(255, 255, 255, 0.05), 0 2px 8px rgba(0, 0, 0, 0.3)'
       : '0 1px 0 rgba(0, 0, 0, 0.05), 0 2px 8px rgba(0, 0, 0, 0.08)',
   minHeight: '70px',
-  transform: $hidden ? 'translateY(-110%)' : 'translateY(0)',
-  transition: 'transform 0.22s ease',
-  pointerEvents: $hidden ? 'none' : 'auto',
+  // Same motion as the floating buttons, which flip at the same moment.
+  ...scrollAwayHeader(),
   // Mobile adjustments
   [theme.breakpoints.down('sm')]: {
     minHeight: '56px',
   },
 }));
 
+// NewPostsNotice's phone pill sits 12px under these heights, so change both
+// together.
 const FeedHeaderTitle = styled('div')(({ theme }) => ({
   padding: theme.spacing(2.5),
   fontWeight: 700,
@@ -149,6 +162,9 @@ const FeedHeaderTitle = styled('div')(({ theme }) => ({
     fontSize: '20px',
     gap: theme.spacing(0.75),
     height: '56px',
+    // The Rev row's larger avatars get a taller bar on a phone, with a
+    // little more room above them than below.
+    '&[data-revs]': { height: '74px', paddingTop: theme.spacing(2.5) },
   },
 }));
 
@@ -165,9 +181,10 @@ const FilterContainer = styled(Box)(({ theme }) => ({
   padding: theme.spacing(1.5, 2.5),
   borderBottom: `1px solid ${theme.palette.divider}`,
   background: headerFill(theme, 'chromeSoft'),
-  // Mobile adjustments
+  // Mobile adjustments. Less padding pays for the taller buttons, so the
+  // bar keeps its height.
   [theme.breakpoints.down('sm')]: {
-    padding: theme.spacing(1.25, 1.5),
+    padding: theme.spacing(0.75, 1.5),
   },
 }));
 
@@ -183,30 +200,36 @@ const StyledToggleButtonGroup = styled(ToggleButtonGroup)(({ theme }) => ({
     borderRadius: '9999px !important',
     margin: theme.spacing(0.4),
     padding: theme.spacing(0.75, 2),
-    transition: 'all 0.2s ease-in-out',
+    transition: 'background-color 0.2s ease-in-out, color 0.2s ease-in-out',
     textTransform: 'none',
     fontWeight: 600,
     fontSize: '13px',
     color: theme.palette.text.secondary,
-    '&:hover': {
-      backgroundColor:
-        theme.palette.mode === 'dark'
-          ? 'rgba(255, 255, 255, 0.08)'
-          : 'rgba(0, 0, 0, 0.05)',
-    },
-    '&.Mui-selected': {
+    // Listing :hover keeps a tapped tab dark on a touch screen, where
+    // MUI's own reset would otherwise wash it out.
+    '&.Mui-selected, &.Mui-selected:hover': {
       backgroundColor: theme.palette.mode === 'dark' ? '#ffffff' : '#1a1a1a',
       color: theme.palette.mode === 'dark' ? '#000000' : '#ffffff',
       fontWeight: 700,
+    },
+    // Hover only where there is a pointer, so a tap does not leave it lit.
+    '@media (hover: hover)': {
       '&:hover': {
+        backgroundColor:
+          theme.palette.mode === 'dark'
+            ? 'rgba(255, 255, 255, 0.08)'
+            : 'rgba(0, 0, 0, 0.05)',
+      },
+      '&.Mui-selected:hover': {
         backgroundColor: theme.palette.mode === 'dark' ? '#f0f0f0' : '#2a2a2a',
       },
     },
-    // Mobile adjustments
+    // A comfortable thumb target on a phone, without a taller bar.
     [theme.breakpoints.down('sm')]: {
       margin: theme.spacing(0.3),
-      padding: theme.spacing(0.5, 1.25),
-      fontSize: '11.5px',
+      minHeight: 36,
+      padding: theme.spacing(0.75, 1.5),
+      fontSize: '12.5px',
     },
   },
 }));
@@ -237,6 +260,59 @@ const PostsContainer = styled('div')(({ theme }) => ({
   padding: theme.spacing(2, 0),
   overflowAnchor: 'auto', // CSS scroll anchoring to prevent jumps during content loading
 }));
+
+const NO_NAMES: string[] = [];
+
+interface FeedTopBarProps {
+  /** False while another page covers the feed. */
+  active: boolean;
+  /** The Rev row leads the bar, which makes it taller on a phone. */
+  revs: boolean;
+  /** The "new posts" pill, once the feed has loaded. */
+  newPosts?: { names: string[]; onClick: () => void };
+  children: ReactNode;
+}
+
+/**
+ * The home header, which slips away while you scroll down. It follows the
+ * shared scroll state by itself, so a flip re-renders the bar and its pills
+ * and not every post. While another page covers the feed it stays put.
+ */
+function FeedTopBar(props: FeedTopBarProps) {
+  const hidden = useScrollChromeHidden();
+  return <FeedTopBarView {...props} hidden={props.active && hidden} />;
+}
+
+const FeedTopBarView = memo(function FeedTopBarView({
+  active,
+  revs,
+  newPosts,
+  hidden,
+  children,
+}: FeedTopBarProps & { hidden: boolean }) {
+  const postNames = newPosts?.names ?? NO_NAMES;
+  return (
+    <>
+      <FeedHeader data-testid="feed-top-panel" data-hidden={hidden}>
+        <FeedHeaderTitle data-revs={revs ? '' : undefined}>
+          {children}
+          {newPosts ? (
+            <NewPostsNotice
+              names={postNames}
+              active={active}
+              headerHidden={hidden}
+              revs={revs}
+              onClick={newPosts.onClick}
+            />
+          ) : null}
+        </FeedHeaderTitle>
+      </FeedHeader>
+      {revs ? (
+        <NewRevNotice active={hidden} belowPosts={postNames.length > 0} />
+      ) : null}
+    </>
+  );
+});
 
 interface FeedProps {
   posts?: PostData[];
@@ -289,14 +365,21 @@ export function Feed({
   );
   const { identifierOperations, auth, lists } = useGlobal();
   const trendingEnabled = useAtomValue(trendingEnabledAtom);
+  const revsHidden = useAtomValue(revsHiddenAtom);
+  // Revs take the logo's and slogan's place unless hidden in Settings.
+  // They need a name.
+  const brandLead =
+    !revsHidden && auth?.name ? <RevTray name={auth.name} /> : undefined;
   const subscriptionsEnabled = useAtomValue(subscriptionsEnabledAtom);
   const hiddenUsers = useAtomValue(hiddenUsersAtom);
-  const [newPostsReveal, setNewPostsReveal] = useState(0);
   const [pageVisible, setPageVisible] = useState(
     () => typeof document === 'undefined' || !document.hidden
   );
   const showingNewPosts = useRef(false);
-  const headerHidden = useHideOnScroll(48, 6, newPostsReveal);
+  const activeRef = useRef(active);
+  activeRef.current = active;
+  const phone = usePhoneLayout();
+  const navigate = useNavigate();
 
   // Check if user is authenticated
   const isAuthenticated = !!auth?.name;
@@ -492,17 +575,26 @@ export function Feed({
     []
   );
 
+  /** Refetch without clearing rows. Resolves once the latest page is in. */
+  const reloadFeedList = useCallback((): Promise<unknown> => {
+    showingNewPosts.current = false;
+    preparedNewPostIds.current.clear();
+    prepareToken.current += 1;
+    setHasNewDataItem(false);
+    setNamesOfNewData([]);
+    return Promise.resolve(helperListMethodsRef.current?.resetSearch());
+  }, []);
+
   useEffect(() => {
     return subscribeHomeFeedRefresh(() => {
-      // Refetch without clearing rows. The list keeps posts already fetched.
-      helperListMethodsRef.current?.resetSearch();
-      showingNewPosts.current = false;
-      preparedNewPostIds.current.clear();
-      prepareToken.current += 1;
-      setHasNewDataItem(false);
-      setNamesOfNewData([]);
+      void reloadFeedList();
     });
-  }, []);
+  }, [reloadFeedList]);
+
+  const pullRefreshFeed = useCallback(() => {
+    releaseStalledFeedFetches();
+    return reloadFeedList();
+  }, [reloadFeedList]);
   const fetchFollowedNames = useFollowedNamesDB();
   const [groupSearchPrefix, setGroupSearchPrefix] = useState<string | null>(
     null
@@ -612,20 +704,68 @@ export function Feed({
     subscriptionsEnabled,
   ]);
 
+  // The feed stays mounted under other pages, so a follow or unfollow made
+  // there must reach the Following sources and the "not following" prompt.
+  // Following saves to IndexedDB before it refreshes this atom.
+  const followedUsers = useAtomValue(followedUsersAtom);
+  useEffect(() => {
+    let cancelled = false;
+    void fetchFollowedNames().then((names) => {
+      if (cancelled) return;
+      // Leave the first read to buildPrefix, and keep the same array when
+      // nothing changed so the list does not fetch again.
+      setFollowingNames((prev) =>
+        prev === null ||
+        (prev.length === names.length &&
+          prev.every((name, i) => name === names[i]))
+          ? prev
+          : names
+      );
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [fetchFollowedNames, followedUsers]);
+
   const loaderItem = useCallback((status?: string) => {
     return <LoaderItem status={status} />;
   }, []);
 
-  const loaderList = useCallback((status: LoaderListStatus) => {
-    return (
-      <LoaderState
-        status={status}
-        emptyIcon="📭"
-        emptyTitle="No posts yet"
-        emptyMessage="Check back later for new content."
-      />
-    );
-  }, []);
+  // An empty Following tab with no follows says why, and offers a way on.
+  const followsNobody =
+    feedFilter === 'following' && followingNames?.length === 0;
+  const loaderList = useCallback(
+    (status: LoaderListStatus) => {
+      if (followsNobody) {
+        return (
+          <LoaderState
+            status={status}
+            emptyIcon="👥"
+            emptyTitle="You're not following anyone yet"
+            emptyMessage="Posts from people you follow will show up here."
+            action={
+              <Button
+                variant="contained"
+                disableElevation
+                onClick={() => navigate('/search/creators')}
+              >
+                Find people to follow
+              </Button>
+            }
+          />
+        );
+      }
+      return (
+        <LoaderState
+          status={status}
+          emptyIcon="📭"
+          emptyTitle="No posts yet"
+          emptyMessage="Check back later for new content."
+        />
+      );
+    },
+    [followsNobody, navigate]
+  );
 
   const onNewData = useCallback(
     (hasNewData: boolean, newResources: QortalMetadata[]) => {
@@ -672,7 +812,9 @@ export function Feed({
         if (!readyNames.length) return;
         if (!showingNewPosts.current) {
           showingNewPosts.current = true;
-          setNewPostsReveal((current) => current + 1);
+          // Bring the header back so the pill under it is seen. Not from a
+          // covered feed, where it would pop the buttons up on another page.
+          if (activeRef.current) revealScrollChrome();
         }
         setNamesOfNewData(readyNames);
         setHasNewDataItem(true);
@@ -683,31 +825,6 @@ export function Feed({
   const newPostNames = namesOfNewData.filter(
     (name) => !isHiddenUser(name, hiddenUsers)
   );
-  const [noticeTop, setNoticeTop] = useState(12);
-  useLayoutEffect(() => {
-    if (!hasNewDataItem) return;
-    const place = () => {
-      if (headerHidden) {
-        setNoticeTop(12);
-        return;
-      }
-      const filter = document.querySelector('[data-testid="feed-filter"]');
-      const header = document.querySelector('[data-testid="feed-top-panel"]');
-      const anchor = filter || header;
-      const bottom = anchor ? anchor.getBoundingClientRect().bottom : 56;
-      setNoticeTop((current) => {
-        const next = Math.max(12, Math.round(bottom + 10));
-        return current === next ? current : next;
-      });
-    };
-    place();
-    const observer = new ResizeObserver(place);
-    const filter = document.querySelector('[data-testid="feed-filter"]');
-    const header = document.querySelector('[data-testid="feed-top-panel"]');
-    if (filter) observer.observe(filter);
-    if (header) observer.observe(header);
-    return () => observer.disconnect();
-  }, [hasNewDataItem, headerHidden]);
   const search = useMemo((): QortalSearchParams => {
     return {
       service: 'DOCUMENT',
@@ -821,15 +938,9 @@ export function Feed({
   ) {
     return (
       <FeedContainer>
-        <FeedHeader
-          $hidden={headerHidden}
-          data-testid="feed-top-panel"
-          data-hidden={headerHidden}
-        >
-          <FeedHeaderTitle>
-            <TorqBrandMark />
-          </FeedHeaderTitle>
-        </FeedHeader>
+        <FeedTopBar active={active} revs={Boolean(brandLead)}>
+          <TorqBrandMark lead={brandLead} />
+        </FeedTopBar>
         <Box
           sx={{
             display: 'flex',
@@ -846,93 +957,130 @@ export function Feed({
 
   return (
     <FeedContainer>
-      <FeedHeader
-        $hidden={headerHidden}
-        data-testid="feed-top-panel"
-        data-hidden={headerHidden}
-      >
-        <FeedHeaderTitle>
-          <BrandSlot>
-            <TorqBrandMark />
-          </BrandSlot>
-          {hasNewDataItem && newPostNames.length > 0 ? (
-            <NewPostsNotice
-              names={newPostNames}
-              top={noticeTop}
-              onClick={() => {
+      <PullToRefresh
+        enabled={phone && active}
+        onRefresh={pullRefreshFeed}
+        header={
+          <FeedTopBar
+            active={active}
+            revs={Boolean(brandLead)}
+            newPosts={{
+              names: hasNewDataItem ? newPostNames : NO_NAMES,
+              onClick: () => {
                 showingNewPosts.current = false;
                 setHasNewDataItem(false);
                 setNamesOfNewData([]);
                 scrollFeedToTop();
-              }}
-            />
-          ) : null}
-        </FeedHeaderTitle>
-      </FeedHeader>
-      {trendingEnabled ? <TrendingBar onTrendClick={onHashtagClick} /> : null}
-      {auth?.name && (
-        <NewPostInput
-          onPost={onNewPost}
-          userAvatar={userAvatar}
-          userName={userName}
-          isPublishing={isPublishing}
-          onFocusChange={onInputFocusChange}
-        />
-      )}
-      <FilterContainer data-testid="feed-filter">
-        <StyledToggleButtonGroup
-          value={feedFilter}
-          exclusive
-          onChange={(_, newFilter) => {
-            if (newFilter !== null) setFeedFilter(newFilter);
-          }}
-          aria-label="feed filter"
-        >
-          <StyledToggleButton value="all" aria-label="all posts">
-            <PublicIcon />
-            Everything
-          </StyledToggleButton>
-          <StyledToggleButton
-            value="following"
-            aria-label="following and subscriptions"
-            disabled={!isAuthenticated}
+              },
+            }}
           >
-            <PeopleIcon />
-            {subscriptionsEnabled ? 'Following & Subs' : 'Following'}
-          </StyledToggleButton>
-        </StyledToggleButtonGroup>
-      </FilterContainer>
-      <PostsContainer ref={postsRef}>
-        {feedFilter === 'following' ? (
-          <>
+            <BrandSlot>
+              <TorqBrandMark lead={brandLead} />
+            </BrandSlot>
+          </FeedTopBar>
+        }
+      >
+        {trendingEnabled ? <TrendingBar onTrendClick={onHashtagClick} /> : null}
+        {auth?.name && (
+          <NewPostInput
+            onPost={onNewPost}
+            userAvatar={userAvatar}
+            userName={userName}
+            // The Rev row above already shows your avatar, with its +.
+            hideAvatar={Boolean(brandLead)}
+            isPublishing={isPublishing}
+            onFocusChange={onInputFocusChange}
+          />
+        )}
+        <FilterContainer data-testid="feed-filter">
+          <StyledToggleButtonGroup
+            value={feedFilter}
+            exclusive
+            onChange={(_, newFilter) => {
+              if (newFilter !== null) setFeedFilter(newFilter);
+            }}
+            aria-label="feed filter"
+          >
+            <StyledToggleButton value="all" aria-label="all posts">
+              <PublicIcon />
+              Everything
+            </StyledToggleButton>
+            <StyledToggleButton
+              value="following"
+              aria-label="following and subscriptions"
+              disabled={!isAuthenticated}
+            >
+              <PeopleIcon />
+              {subscriptionsEnabled ? 'Following & Subs' : 'Following'}
+            </StyledToggleButton>
+          </StyledToggleButtonGroup>
+        </FilterContainer>
+        <PostsContainer ref={postsRef}>
+          {feedFilter === 'following' ? (
+            <>
+              <ResourceListDisplay
+                styles={{
+                  gap: 20,
+                }}
+                retryAttempts={3}
+                listName={LIST_POSTS_FEED_FOLLOWING_SUB}
+                direction="VERTICAL"
+                disableVirtualization
+                disablePagination
+                disableScrollTracker
+                returnType="JSON"
+                loaderList={loaderList}
+                entityParams={undefined}
+                search={{
+                  service: 'DOCUMENT',
+                  limit: 20,
+                  reverse: true,
+                  identifier: 'placeholder-quitter',
+                }}
+                listItem={listItem}
+                loaderItem={loaderItem}
+                filterDuplicateIdentifiers={FEED_FILTER_DUPLICATES}
+                secondaryDataSources={secondaryDataSources}
+                searchNewData={
+                  pollNewPosts && followingIntervalSearch
+                    ? {
+                        interval: isMobileGoClient() ? 40000 : 20000,
+                        intervalSearch: followingIntervalSearch,
+                      }
+                    : undefined
+                }
+                onNewData={onNewData}
+                onResults={onListResults}
+                ref={helperListMethodsRef}
+              />
+            </>
+          ) : (
             <ResourceListDisplay
               styles={{
                 gap: 20,
               }}
               retryAttempts={3}
-              listName={LIST_POSTS_FEED_FOLLOWING_SUB}
+              listName={LIST_POSTS_FEED}
               direction="VERTICAL"
               disableVirtualization
               disablePagination
               disableScrollTracker
               returnType="JSON"
               loaderList={loaderList}
-              entityParams={undefined}
-              search={{
-                service: 'DOCUMENT',
-                limit: 20,
-                reverse: true,
-                identifier: 'placeholder-quitter',
+              entityParams={{
+                entityType: ENTITY_POST,
+                parentId: ENTITY_ROOT,
               }}
+              search={search}
               listItem={listItem}
               loaderItem={loaderItem}
               filterDuplicateIdentifiers={FEED_FILTER_DUPLICATES}
               secondaryDataSources={secondaryDataSources}
               searchNewData={
-                pollNewPosts && followingIntervalSearch
+                pollNewPosts && intervalSearch
                   ? {
                       interval: isMobileGoClient() ? 40000 : 20000,
-                      intervalSearch: followingIntervalSearch,
+                      intervalSearch,
                     }
                   : undefined
               }
@@ -940,43 +1088,9 @@ export function Feed({
               onResults={onListResults}
               ref={helperListMethodsRef}
             />
-          </>
-        ) : (
-          <ResourceListDisplay
-            styles={{
-              gap: 20,
-            }}
-            retryAttempts={3}
-            listName={LIST_POSTS_FEED}
-            direction="VERTICAL"
-            disableVirtualization
-            disablePagination
-            disableScrollTracker
-            returnType="JSON"
-            loaderList={loaderList}
-            entityParams={{
-              entityType: ENTITY_POST,
-              parentId: ENTITY_ROOT,
-            }}
-            search={search}
-            listItem={listItem}
-            loaderItem={loaderItem}
-            filterDuplicateIdentifiers={FEED_FILTER_DUPLICATES}
-            secondaryDataSources={secondaryDataSources}
-            searchNewData={
-              pollNewPosts && intervalSearch
-                ? {
-                    interval: isMobileGoClient() ? 40000 : 20000,
-                    intervalSearch,
-                  }
-                : undefined
-            }
-            onNewData={onNewData}
-            onResults={onListResults}
-            ref={helperListMethodsRef}
-          />
-        )}
-      </PostsContainer>
+          )}
+        </PostsContainer>
+      </PullToRefresh>
     </FeedContainer>
   );
 }

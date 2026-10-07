@@ -97,10 +97,7 @@ function kindFromAttachment(attachment: {
   return 'file';
 }
 
-function kindForUrl(
-  url: string,
-  self?: { name?: string; identifier?: string }
-): CommentMediaKind | null {
+function kindForUrl(url: string): CommentMediaKind | null {
   const attachment = parseAttachmentEmbed(url);
   if (attachment) return kindFromAttachment(attachment);
   if (isLibraryGifEmbedUrl(url)) return 'gif';
@@ -112,13 +109,6 @@ function kindForUrl(
     return 'video';
   }
   if (/^qortal:\/\/use-embed\/AUDIO\?/i.test(url)) return 'audio';
-  if (
-    self?.name &&
-    self.identifier &&
-    isTorqPostLinkFor(url, self.name, self.identifier)
-  ) {
-    return 'poll';
-  }
   return null;
 }
 
@@ -137,7 +127,16 @@ export function commentPreviewMedia(
 ): { text: string; kinds: CommentMediaKind[] } {
   const kinds = new Set<CommentMediaKind>();
   const next = String(text || '').replace(URL_RE, (raw) => {
-    const kind = kindForUrl(raw, self);
+    // The comment's own Torq link is only there for Quitter readers. Its
+    // poll, GIF, or files come from the stored body, not from this link.
+    if (
+      self?.name &&
+      self.identifier &&
+      isTorqPostLinkFor(raw, self.name, self.identifier)
+    ) {
+      return '';
+    }
+    const kind = kindForUrl(raw);
     if (!kind) return raw;
     kinds.add(kind);
     return '';

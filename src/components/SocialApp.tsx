@@ -1,21 +1,24 @@
 import { styled } from '@mui/system';
 import { appGlow, appSurface, headerFill } from '../styles/theme/theme';
-import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
+import {
+  useState,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+} from 'react';
 import { flushSync } from 'react-dom';
 import { useSidePanelContentShift } from '../hooks/useSidePanelsOnScroll';
 import { requestHomeRefresh, scrollFeedToTop } from '../utils/homeFeedRefresh';
 import { installHiddenPublisherListFilter } from '../utils/hiddenFeed';
-import {
-  pageScrollTop,
-  rememberFeedScroll,
-  scrollPageToTop,
-  subscribePageScroll,
-} from '../utils/pageScroll';
+import { rememberFeedScroll, scrollPageToTop } from '../utils/pageScroll';
+import { revealScrollChrome, useScrolledPast } from '../utils/scrollChrome';
+import { isStaleChunkError } from '../utils/staleChunks';
+import { useGlideToTop } from '../hooks/useGlideToTop';
 import { ensureQortalRequestWrapped } from '../utils/qdnMemoryCache';
-import {
-  isPhoneWidth,
-  phoneNotificationBellAction,
-} from '../utils/notificationBell';
+import { profileBasePath } from '../utils/profileTabs';
+import { isPhoneWidth } from '../utils/notificationBell';
 import {
   useNavigate,
   useParams,
@@ -24,8 +27,8 @@ import {
   type NavigateOptions,
   type To,
 } from 'react-router-dom';
-import { alpha } from '@mui/material/styles';
 import { Fab, Zoom } from '@mui/material';
+import { HOVER_MEDIA } from '../styles/pressable';
 import KeyboardArrowUpIcon from '@mui/icons-material/KeyboardArrowUp';
 import { Feed } from './Feed';
 import { RenderBoundary } from './RenderBoundary';
@@ -42,6 +45,7 @@ import { GroupsPage } from './GroupsPage';
 import { Sidebar, RightSidebar } from './Sidebar';
 import { BackgroundVideoHost, BackgroundVideoStack } from './BackgroundVideos';
 import { MobileNavigation } from './MobileNavigation';
+import { RevLayers } from './RevLayers';
 import { PostContent } from './NewPostInput';
 import {
   useGlobal,
@@ -70,9 +74,15 @@ import {
 import { PostData } from './Post';
 import {
   createLibraryGifAttachment,
+  gifsFromPostSources,
   type PostLibraryGif,
 } from '../utils/libraryGifs';
 import {
+  createQdnImageAttachment,
+  findQdnImageEmbeds,
+} from '../utils/qdnImageEmbeds';
+import {
+  attachmentsFromPostSources,
   createLinkedAttachmentMedia,
   type PostAttachment,
 } from '../utils/qdnAttachments';
@@ -89,9 +99,11 @@ import { buildSharedPostLink } from '../utils/hubLocation';
 import { isManageOwnedSubscriptionsSearch } from '../utils/manageOwnedSubscriptions';
 import { useFollowsList } from '../hooks/useFollowsList';
 import { useNotifications } from '../hooks/useNotifications';
+import { useUnreadNotificationDot } from '../hooks/useUnreadNotificationDot';
 import { useBlockedNames } from '../hooks/useBlockedNames';
 import { useGroupOwnerNames } from '../hooks/useGroupOwnerNames';
 import { useAtom, useAtomValue, useSetAtom } from 'jotai';
+import { useComposeSeed } from '../hooks/useComposeSeed';
 import { followedUsersAtom } from '../state/global/follows';
 import { backgroundVideosAtom } from '../state/global/backgroundVideos';
 import {
@@ -136,6 +148,10 @@ import {
   saveOptimisticEdit,
 } from '../utils/optimisticEdit';
 import { ConfirmDialog } from './ConfirmDialog';
+import { revViewerAtom } from '../state/global/revs';
+import { useRevComposeLink } from '../hooks/useRevComposeLink';
+import { fetchRevReply } from '../utils/revReplies';
+import { parseRevLinkPath } from '../utils/revQdn';
 import {
   handleFollowUser,
   handleUnfollowUser,
@@ -222,6 +238,15 @@ function postVideoToMediaAttachment(
   };
 }
 
+// Clips sideways overflow without turning the box into a scroller, as
+// hidden does, so sticky headers inside stick to the page on phones too.
+const clipX = {
+  overflowX: 'clip',
+  '@supports not (overflow: clip)': {
+    overflowX: 'hidden',
+  },
+} as const;
+
 const AppContainer = styled('div')(({ theme }) => ({
   display: 'flex',
   justifyContent: 'center',
@@ -248,7 +273,7 @@ const AppContainer = styled('div')(({ theme }) => ({
   // Only prevent horizontal scroll on mobile
   '@media (max-width: 1000px)': {
     maxWidth: '100vw',
-    overflowX: 'hidden',
+    ...clipX,
     // Hide scrollbar on mobile
     '&::-webkit-scrollbar': {
       display: 'none',
@@ -284,7 +309,7 @@ const MainContent = styled('div', {
     borderLeft: 'none',
     borderRight: 'none',
     maxWidth: '100vw',
-    overflowX: 'hidden',
+    ...clipX,
     // Hide scrollbar on mobile
     '&::-webkit-scrollbar': {
       display: 'none',
@@ -347,7 +372,7 @@ const CenterSection = styled('div')(({ theme }) => ({
       maxWidth: '100%',
     },
     paddingBottom: 'calc(70px + var(--torq-safe-bottom))',
-    overflowX: 'hidden', // Prevent horizontal scroll only on mobile
+    ...clipX, // Prevent horizontal scroll only on mobile
     // Hide scrollbar on mobile
     '&::-webkit-scrollbar': {
       display: 'none',
@@ -375,54 +400,62 @@ const RightSection = styled('div')(({ theme }) => ({
   },
 }));
 
-const ScrollToTopButton = styled(Fab)<{ visible?: boolean }>(
-  ({ theme, visible = true }) => ({
-    position: 'fixed',
-    bottom: theme.spacing(3),
-    right: theme.spacing(3),
-    zIndex: 1000,
-    backgroundColor: theme.palette.primary.main,
-    color: theme.palette.primary.contrastText,
-    boxShadow: '0 4px 12px rgba(0, 0, 0, 0.15)',
-    transition: 'all 0.3s ease',
+// Zoom scales this spot, which leaves the button's own hover motion free.
+const ScrollToTopSpot = styled('div')(({ theme }) => ({
+  position: 'fixed',
+  bottom: theme.spacing(3),
+  right: theme.spacing(3),
+  zIndex: 1000,
+}));
+
+// A phone has its own scroll-to-top button among the round ones.
+const ScrollToTopButton = styled(Fab)(() => {
+  const shadow = '0 4px 12px rgba(0, 0, 0, 0.15)';
+  return {
     width: '56px',
     height: '56px',
-    '&:hover': {
-      backgroundColor: theme.palette.primary.dark,
-      transform: 'translateY(-4px)',
-      boxShadow: '0 6px 20px rgba(0, 0, 0, 0.25)',
-    },
-    '&:active': {
-      transform: 'translateY(-2px)',
-    },
-    // Adjust position and hide/show on mobile like the FAB
-    '@media (max-width: 1000px)': {
-      bottom: 'calc(150px + var(--torq-safe-bottom))',
-      right: theme.spacing(2),
-      backgroundColor: alpha(theme.palette.primary.main, 0.55),
-      boxShadow: `0 2px 10px ${alpha(theme.palette.primary.main, 0.22)}`,
-      transform: visible
-        ? 'translateY(0)'
-        : 'translateY(calc(100% + 166px + var(--torq-safe-bottom)))',
-      opacity: 1,
-      pointerEvents: visible ? 'auto' : 'none',
-      transition: 'transform 0.28s cubic-bezier(0.4, 0, 0.2, 1)',
+    boxShadow: shadow,
+    transition:
+      'background-color 0.3s ease, transform 0.3s ease, box-shadow 0.3s ease',
+    // Fab's own pressed shadow would pop.
+    '&:active': { boxShadow: shadow },
+    // A touch screen keeps :hover after a tap.
+    [HOVER_MEDIA]: {
       '&:hover': {
-        backgroundColor: alpha(theme.palette.primary.main, 0.78),
-        transform: visible
-          ? 'translateY(-2px)'
-          : 'translateY(calc(100% + 166px + var(--torq-safe-bottom)))',
-        boxShadow: `0 4px 14px ${alpha(theme.palette.primary.main, 0.28)}`,
+        transform: 'translateY(-4px)',
+        boxShadow: '0 6px 20px rgba(0, 0, 0, 0.25)',
       },
-      '&:active': {
-        backgroundColor: alpha(theme.palette.primary.main, 0.9),
-        transform: visible
-          ? 'translateY(1px)'
-          : 'translateY(calc(100% + 166px + var(--torq-safe-bottom)))',
-      },
+      '&:active': { transform: 'translateY(-2px)' },
     },
-  })
-);
+  };
+});
+
+/** Follows the scroll by itself, so showing it re-renders nothing else. */
+function DesktopScrollToTop() {
+  const show = useScrolledPast(400);
+  const glideToTop = useGlideToTop();
+  return (
+    <Zoom in={show}>
+      <ScrollToTopSpot>
+        <ScrollToTopButton
+          color="primary"
+          size="medium"
+          onClick={glideToTop}
+          aria-label="Scroll to top"
+        >
+          <KeyboardArrowUpIcon />
+        </ScrollToTopButton>
+      </ScrollToTopSpot>
+    </Zoom>
+  );
+}
+
+/** Home reloads the feed at its top, again once posts above have grown in. */
+function refreshHome() {
+  requestHomeRefresh();
+  window.requestAnimationFrame(scrollFeedToTop);
+  window.setTimeout(scrollFeedToTop, 250);
+}
 
 interface SocialAppProps {
   userName?: string;
@@ -456,6 +489,10 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
     userName?: string;
   }>();
   const [isPostModalOpen, setIsPostModalOpen] = useState(false);
+  // A reply or edit hides its dialog while the Hub asks for approval. It
+  // closes once published, and comes back with the draft if declined.
+  const [isPostModalHidden, setIsPostModalHidden] = useState(false);
+  const setRevViewerRequest = useSetAtom(revViewerAtom);
   const [isPublishing, setIsPublishing] = useState(false);
   const publishingRef = useRef(false);
   const [editingPost, setEditingPost] = useState<{
@@ -478,6 +515,12 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
     name: string;
     groupId?: number;
   } | null>(null);
+  // A photo picked to post from a long press opens a fresh composer with it.
+  const composeSeed = useComposeSeed(isPostModalOpen, () => {
+    setEditingPost(null);
+    setReplyingToPost(null);
+    setIsPostModalOpen(true);
+  });
   const [confirmDialog, setConfirmDialog] = useState<{
     open: boolean;
     title: string;
@@ -490,12 +533,8 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
     message: '',
     onConfirm: () => {},
   });
-  const [showScrollTop, setShowScrollTop] = useState(false);
-  const [mobileNavVisible, setMobileNavVisible] = useState(true);
   const phoneLayout = usePhoneLayout();
   const [isInputFocused, setIsInputFocused] = useState(false);
-  const lastScrollY = useRef(0);
-  const scrollTicking = useRef(false);
 
   // Track navigation history to determine if we came from another post
   const previousPathRef = useRef<string>('');
@@ -570,79 +609,89 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
     previousNameRef.current = auth?.name;
   }, [auth?.name, setFollowedUsers]);
 
+  // Update previous path when location changes
+  const currentPathRef = useRef(location.pathname);
   useEffect(() => {
-    // Update previous path when location changes
-    return () => {
-      previousPathRef.current = location.pathname;
-    };
+    const from = currentPathRef.current;
+    currentPathRef.current = location.pathname;
+    if (from === location.pathname) return;
+    // Profile tabs replace one another in history, so the page before the
+    // profile stays the one Back returns to.
+    const profile = profileBasePath(location.pathname);
+    if (profile && profile === profileBasePath(from)) return;
+    previousPathRef.current = from;
+    // A new page opens with its header and round buttons showing. This runs
+    // after the page is placed, so Home put back far down counts from there.
+    revealScrollChrome();
   }, [location.pathname]);
 
-  // Hide the phone bar while the feed moves down, including when Hub
-  // scrolls the iframe body instead of the window.
+  // Home's refresh scrolls to the top, so from another page it waits until
+  // Home is in: the page being left would jump. This runs before paint and
+  // before AppWrapper places the page, which then finds no feed spot to put
+  // back and opens Home at the top.
+  const refreshOnHomeRef = useRef(false);
+  useLayoutEffect(() => {
+    if (!refreshOnHomeRef.current) return;
+    refreshOnHomeRef.current = false;
+    if (location.pathname === '/') refreshHome();
+  }, [location.pathname]);
+
+  // A Rev link opens the viewer over Home.
+  const revLink = parseRevLinkPath(location.pathname);
+  const revLinkKind = revLink?.kind ?? 'rev';
+  const revLinkName = revLink?.name ?? '';
+  const revLinkId = revLink?.identifier ?? '';
+  const revLinkReplies =
+    new URLSearchParams(location.search).get('replies') === '1';
   useEffect(() => {
-    let scrollTimeout = 0;
-    let chromeHidden = false;
-    lastScrollY.current = pageScrollTop();
-
-    const updateScrollState = () => {
-      const currentScrollY = pageScrollTop();
-      const scrollDiff = currentScrollY - lastScrollY.current;
-      const narrow = window.innerWidth <= 1000;
-
-      setShowScrollTop(currentScrollY > 400);
-
-      if (narrow) {
-        if (currentScrollY <= 100) {
-          chromeHidden = false;
-          setMobileNavVisible(true);
-        } else if (scrollDiff > 5) {
-          chromeHidden = true;
-          setMobileNavVisible(false);
-        } else if (scrollDiff < -5) {
-          chromeHidden = false;
-          setMobileNavVisible(true);
+    if (!revLinkName || !revLinkId) return;
+    let alive = true;
+    const open = (name: string, identifier: string, openReplies: boolean) =>
+      setRevViewerRequest({
+        people: [{ name, revs: [{ name, identifier, created: 0 }] }],
+        startIdentifier: identifier,
+        fromLink: true,
+        openReplies,
+      });
+    if (revLinkKind === 'rev-reply') {
+      void fetchRevReply(revLinkName, revLinkId).then((reply) => {
+        if (!alive) return;
+        if (reply) {
+          open(reply.revName, reply.revIdentifier, true);
+        } else {
+          showError("This reply isn't available right now.");
+          navigate('/', { replace: true });
         }
-        lastScrollY.current = currentScrollY;
-      } else if (chromeHidden) {
-        chromeHidden = false;
-        setMobileNavVisible(true);
-        lastScrollY.current = currentScrollY;
-      }
-
-      scrollTicking.current = false;
-    };
-
-    const handleScroll = () => {
-      if (!scrollTicking.current) {
-        window.requestAnimationFrame(updateScrollState);
-        scrollTicking.current = true;
-      }
-
-      clearTimeout(scrollTimeout);
-      scrollTimeout = window.setTimeout(() => {
-        if (pageScrollTop() < 100 && window.innerWidth <= 1000) {
-          chromeHidden = false;
-          setMobileNavVisible(true);
-        }
-      }, 150);
-    };
-
-    const stop = subscribePageScroll(handleScroll);
+      });
+    } else {
+      open(revLinkName, revLinkId, revLinkReplies);
+    }
     return () => {
-      stop();
-      clearTimeout(scrollTimeout);
+      alive = false;
     };
-  }, []);
+  }, [
+    revLinkKind,
+    revLinkName,
+    revLinkId,
+    revLinkReplies,
+    setRevViewerRequest,
+    navigate,
+  ]);
 
-  const handleScrollToTop = useCallback(() => {
-    scrollPageToTop('smooth');
-  }, []);
+  // qortal://APP/Torq/rev/new and GO's share sheet: the Rev editor.
+  useRevComposeLink({
+    pathname: location.pathname,
+    navigate,
+    authName: auth?.name,
+    isLoadingUser: auth?.isLoadingUser,
+  });
 
   // Determine which page we're on
   const isPostPage = !!params.postId && !!params.name;
   const isUserPage = !!params.userName && !params.postId;
   const isSearchPage = location.pathname.startsWith('/search');
   const isNotificationsPage = location.pathname === '/notifications';
+  useUnreadNotificationDot(isNotificationsPage);
   const isBlockedUsersPage = location.pathname === '/blocked';
   const isSettingsPage = location.pathname === '/settings';
   const isBookmarksPage = location.pathname === '/bookmarks';
@@ -683,6 +732,11 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
     leftPanelRef,
     rightPanelRef
   );
+  // Tabs of one profile are one page, and so are Discover's: changing tab
+  // must not rebuild it.
+  const pageKey =
+    profileBasePath(location.pathname) ??
+    (isSearchPage ? '/search' : location.pathname);
   const isFeedPage =
     !isPostPage &&
     !isUserPage &&
@@ -706,13 +760,12 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
       navigate(path, same ? { replace: true } : undefined);
     };
     if (page === 'home') {
-      requestHomeRefresh();
-      if (location.pathname !== '/') {
+      if (location.pathname === '/') {
+        refreshHome();
+      } else {
+        refreshOnHomeRef.current = true;
         navigate('/');
       }
-      scrollFeedToTop();
-      window.requestAnimationFrame(scrollFeedToTop);
-      window.setTimeout(scrollFeedToTop, 250);
     } else if (page === 'profile') {
       // Navigate to current user's profile
       if (auth?.name) {
@@ -721,25 +774,11 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
     } else if (page === 'search') {
       go('/search/creators');
     } else if (page === 'notifications') {
-      const phone = isPhoneWidth();
-      if (
-        phone &&
-        phoneNotificationBellAction(isNotificationsPage) === 'close'
-      ) {
-        if (
-          previousPathRef.current &&
-          previousPathRef.current !== location.pathname
-        ) {
-          navigate(-1);
-        } else {
-          navigate('/');
-        }
-        return;
-      }
+      // Like every side bar row, the one already open stays on its page.
       go('/notifications');
-      if (phone) {
+      if (isPhoneWidth()) {
         scrollPageToTop();
-        window.requestAnimationFrame(scrollPageToTop);
+        window.requestAnimationFrame(() => scrollPageToTop());
         window.setTimeout(scrollPageToTop, 250);
       }
     } else if (page === 'bookmarks') {
@@ -759,8 +798,10 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
     const userPagePattern = /^\/user\/[^/]+$/;
     const userRepliesPattern = /^\/user\/[^/]+\/replies$/;
     const userLikesPattern = /^\/user\/[^/]+\/likes$/;
+    const userRevsPattern = /^\/user\/[^/]+\/revs$/;
     const userFollowersPattern = /^\/user\/[^/]+\/followers$/;
     const userFollowingPattern = /^\/user\/[^/]+\/following$/;
+    const userGroupPostsPattern = /^\/user\/[^/]+\/group-posts$/;
     const searchPagePattern = /^\/search\/(creators|users|hashtags)/;
     const notificationsPagePattern = /^\/notifications$/;
     const bookmarksPagePattern = /^\/bookmarks$/;
@@ -773,8 +814,10 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
         userPagePattern.test(previousPathRef.current) ||
         userRepliesPattern.test(previousPathRef.current) ||
         userLikesPattern.test(previousPathRef.current) ||
+        userRevsPattern.test(previousPathRef.current) ||
         userFollowersPattern.test(previousPathRef.current) ||
         userFollowingPattern.test(previousPathRef.current) ||
+        userGroupPostsPattern.test(previousPathRef.current) ||
         searchPagePattern.test(previousPathRef.current) ||
         notificationsPagePattern.test(previousPathRef.current) ||
         bookmarksPagePattern.test(previousPathRef.current) ||
@@ -790,6 +833,12 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
       navigate('/');
     }
   }, [navigate]);
+
+  const closeComposer = () => {
+    setIsPostModalOpen(false);
+    setEditingPost(null);
+    setReplyingToPost(null);
+  };
 
   const handleTweet = () => {
     flushSync(() => {
@@ -847,8 +896,7 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
           poll: content.poll,
         });
         setOptimisticReplies((list) => addOptimisticReply(list, optimistic));
-        setIsPostModalOpen(false);
-        setReplyingToPost(null);
+        setIsPostModalHidden(true);
 
         try {
           const identifier = await publishReply({
@@ -876,6 +924,8 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
           throw error;
         }
 
+        setIsPostModalOpen(false);
+        setReplyingToPost(null);
         showSuccess('Reply published successfully!');
       } else if (editingPost) {
         // Handle edit
@@ -914,8 +964,7 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
             { encryptedSource }
           )
         );
-        setIsPostModalOpen(false);
-        setEditingPost(null);
+        setIsPostModalHidden(true);
 
         try {
           const { published, display } = await updatePost(
@@ -949,6 +998,8 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
           throw error;
         }
 
+        setIsPostModalOpen(false);
+        setEditingPost(null);
         showSuccess('Post updated successfully!');
       } else {
         // Handle new post
@@ -1038,6 +1089,7 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
       }
       publishingRef.current = false;
       setIsPublishing(false);
+      setIsPostModalHidden(false);
     }
   };
 
@@ -1099,13 +1151,13 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
             );
           }
         });
-      likeQueue.current.set(
-        postId,
-        run.then(
-          () => undefined,
-          () => undefined
-        )
+      const settled = run.then(
+        () => undefined,
+        () => undefined
       );
+      likeQueue.current.set(postId, settled);
+      // Settles once Hub has answered, so the Rev viewer can wait for it.
+      return settled;
     },
     [
       auth?.name,
@@ -1752,7 +1804,8 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
           </div>
           {isFeedPage ? null : (
             <RenderBoundary
-              key={location.pathname}
+              key={pageKey}
+              resetKey={location.pathname}
               label="This page couldn’t be shown."
             >
               {isPostPage && params.postId && params.name ? (
@@ -1903,15 +1956,20 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
         )}
       </MainContent>
 
+      {/* A composer that breaks closes, so Post, Reply and Edit open a new
+          one; one missing because Torq was published again says so first. */}
       {isPostModalOpen && (
-        <RenderBoundary quiet>
+        <RenderBoundary
+          quiet
+          onError={(error) => {
+            if (!isStaleChunkError(error)) closeComposer();
+          }}
+          onDismiss={closeComposer}
+        >
           <NewPostModal
             open={isPostModalOpen}
-            onClose={() => {
-              setIsPostModalOpen(false);
-              setEditingPost(null);
-              setReplyingToPost(null);
-            }}
+            hidden={isPostModalHidden}
+            onClose={closeComposer}
             onPost={handleNewPost}
             userAvatar={userAvatar}
             userName={userName}
@@ -2000,29 +2058,60 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
                           )
                         )
                       : []),
-                    ...(
-                      editingPost.decryptedContent?.gifs ||
-                      editingPost.post.data.gifs ||
-                      []
-                    ).map((gif) => createLibraryGifAttachment(gif)),
-                    ...(
-                      editingPost.decryptedContent?.attachments ||
-                      editingPost.post.data.attachments ||
-                      []
-                    ).map((attachment) =>
+                    // GIFs and files linked only in the text count too. The
+                    // editor strips those links, so without a tile they were
+                    // invisible and lost on save.
+                    ...gifsFromPostSources({
+                      gifs:
+                        editingPost.decryptedContent?.gifs ||
+                        editingPost.post.data.gifs,
+                      text:
+                        editingPost.decryptedContent?.text ||
+                        editingPost.post.data.text,
+                    }).map((gif) => createLibraryGifAttachment(gif)),
+                    // Linked QDN pictures (Q-MEME memes) come back as tiles
+                    // too, unless the author kept the link as text.
+                    ...findQdnImageEmbeds(
+                      editingPost.decryptedContent?.text ||
+                        editingPost.post.data.text ||
+                        ''
+                    )
+                      .filter(
+                        (embed) =>
+                          !isPlainQortalLink(
+                            embed.link,
+                            editingPost.decryptedContent?.plainLinks ||
+                              editingPost.post.data.plainLinks
+                          )
+                      )
+                      .map((embed) => createQdnImageAttachment(embed)),
+                    ...attachmentsFromPostSources({
+                      attachments:
+                        editingPost.decryptedContent?.attachments ||
+                        editingPost.post.data.attachments,
+                      text:
+                        editingPost.decryptedContent?.text ||
+                        editingPost.post.data.text,
+                      richText:
+                        editingPost.decryptedContent?.richText ||
+                        editingPost.post.data.richText,
+                    }).map((attachment) =>
                       createLinkedAttachmentMedia(attachment)
                     ),
                   ]
-                : []
+                : composeSeed?.media || []
             }
             isEditing={!!editingPost}
             isReplying={!!replyingToPost}
             replyToUsername={replyingToPost?.name}
+            replyToIdentifier={replyingToPost?.id}
             editingPostGroupId={editingPost?.post.data.groupId}
             replyingToGroupId={replyingToPost?.groupId}
           />
         </RenderBoundary>
       )}
+
+      <RevLayers name={auth?.name} />
 
       <ConfirmDialog
         open={confirmDialog.open}
@@ -2033,62 +2122,42 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
         onCancel={() => setConfirmDialog((prev) => ({ ...prev, open: false }))}
       />
 
-      {/* Scroll to top button */}
-      <RenderBoundary quiet>
-        {phoneLayout ? (
-          <ScrollToTopButton
-            size="medium"
-            onClick={handleScrollToTop}
-            aria-label="scroll to top"
-            visible={showScrollTop && mobileNavVisible}
-          >
-            <KeyboardArrowUpIcon />
-          </ScrollToTopButton>
-        ) : (
-          <Zoom in={showScrollTop}>
-            <ScrollToTopButton
-              size="medium"
-              onClick={handleScrollToTop}
-              aria-label="scroll to top"
-            >
-              <KeyboardArrowUpIcon />
-            </ScrollToTopButton>
-          </Zoom>
-        )}
-      </RenderBoundary>
-
-      {/* Mobile Navigation - hide only when on feed page with input focused */}
-      {!(isFeedPage && isInputFocused) && (
+      {phoneLayout ? null : (
         <RenderBoundary quiet>
-          <MobileNavigation
-            activePage={
-              isOwnProfile
-                ? 'profile'
-                : isSearchPage
-                  ? 'search'
-                  : isNotificationsPage
-                    ? 'notifications'
-                    : isBookmarksPage
-                      ? 'bookmarks'
-                      : isSettingsPage || isBlockedUsersPage
-                        ? 'settings'
-                        : isGroupsPage
-                          ? 'groups'
-                          : !isPostPage && !isUserPage
-                            ? 'home'
-                            : undefined
-            }
-            onNavigate={handleNavigate}
-            onTweet={handleTweet}
-            visible={mobileNavVisible}
-            showFloatingButton={isFeedPage && !isInputFocused}
-            showBackButton={!isFeedPage}
-            onBack={handleBackToHome}
-          />
+          <DesktopScrollToTop />
         </RenderBoundary>
       )}
 
-      <BackgroundVideoHost chromeVisible={mobileNavVisible} />
+      {/* The round phone buttons stay mounted, so they always animate. */}
+      <RenderBoundary quiet>
+        <MobileNavigation
+          activePage={
+            isOwnProfile
+              ? 'profile'
+              : isSearchPage
+                ? 'search'
+                : isNotificationsPage
+                  ? 'notifications'
+                  : isBookmarksPage
+                    ? 'bookmarks'
+                    : isSettingsPage || isBlockedUsersPage
+                      ? 'settings'
+                      : isGroupsPage
+                        ? 'groups'
+                        : !isPostPage && !isUserPage
+                          ? 'home'
+                          : undefined
+          }
+          onNavigate={handleNavigate}
+          onTweet={handleTweet}
+          forceHidden={isFeedPage && isInputFocused}
+          showBackButton={!isFeedPage}
+          onBack={handleBackToHome}
+          routeKey={location.key}
+        />
+      </RenderBoundary>
+
+      <BackgroundVideoHost />
 
       {/* Notification Snackbar */}
       <RenderBoundary quiet>

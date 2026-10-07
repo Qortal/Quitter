@@ -112,4 +112,29 @@ describe('NewPostInput emoji', () => {
 
     expect(editor.textContent).toBe('Reply 😀here');
   });
+
+  it('inserts an emoji under a card embed where the caret was', async () => {
+    renderComposer();
+    const editor = screen.getByTestId('new-post-composer');
+    editor.focus();
+    editor.textContent =
+      'Above the card\n\nqortal://APP/Q-Tube/channel/Alice/videos\n\nUnder card';
+    fireEvent.input(editor);
+    const below = await screen.findByTestId('composer-text-after-embed');
+
+    below.focus();
+    fireEvent.focus(below);
+    placeCaret(below, 5);
+
+    fireEvent.pointerDown(screen.getByTitle('Add emoji'));
+    below.blur();
+    window.getSelection()?.removeAllRanges();
+
+    fireEvent.click(screen.getByTitle('Add emoji'));
+    fireEvent.click(await findSmile());
+
+    // It used to land in the field above the card.
+    expect(below.textContent).toBe('Under😀 card');
+    expect(editor.textContent).not.toContain('😀');
+  });
 });

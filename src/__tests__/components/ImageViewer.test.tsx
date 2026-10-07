@@ -1,8 +1,17 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 import { ThemeProvider, createTheme } from '@mui/material/styles';
 import { ImageViewer } from '../../components/ImageViewer';
 import { lockScreenOrientation } from '../../utils/screenOrientation';
+import { fullScreenRequests, phoneInGo } from '../../test/goFullScreen';
+import { goEndsFullScreen } from '../../test/goBack';
 
 vi.mock('../../utils/screenOrientation', () => ({
   lockScreenOrientation: vi.fn(),
@@ -54,6 +63,19 @@ function renderViewer(
     </ThemeProvider>
   );
   return { onClose, onIndexChange };
+}
+
+function mockPhone() {
+  vi.spyOn(window, 'matchMedia').mockImplementation((query: string) => ({
+    matches: query.includes('1000px') || query.includes('coarse'),
+    media: query,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+    addListener: () => undefined,
+    removeListener: () => undefined,
+    dispatchEvent: () => false,
+    onchange: null,
+  }));
 }
 
 describe('ImageViewer', () => {
@@ -144,6 +166,37 @@ describe('ImageViewer', () => {
     });
   });
 
+  it('fills the phone’s screen in Qortal GO while open', async () => {
+    const restore = phoneInGo(['1000px']);
+    const qortalRequest = vi.fn(async () => true);
+    vi.stubGlobal('qortalRequest', qortalRequest);
+    try {
+      renderViewer();
+      expect(fullScreenRequests(qortalRequest)).toEqual([true]);
+      cleanup();
+      await waitFor(() =>
+        expect(fullScreenRequests(qortalRequest)).toEqual([true, false])
+      );
+    } finally {
+      vi.unstubAllGlobals();
+      restore();
+    }
+  });
+
+  it('closes on Android Back in Qortal GO', () => {
+    const restore = phoneInGo(['1000px']);
+    const qortalRequest = vi.fn(async () => true);
+    vi.stubGlobal('qortalRequest', qortalRequest);
+    try {
+      const { onClose } = renderViewer();
+      goEndsFullScreen();
+      expect(onClose).toHaveBeenCalledOnce();
+    } finally {
+      vi.unstubAllGlobals();
+      restore();
+    }
+  });
+
   it('slides to the next photo on a phone swipe', () => {
     vi.spyOn(window, 'matchMedia').mockImplementation((query: string) => ({
       matches: query.includes('1000px') || query.includes('coarse'),
@@ -205,6 +258,115 @@ describe('ImageViewer', () => {
     vi.mocked(window.matchMedia).mockRestore?.();
     delete (HTMLElement.prototype as { requestFullscreen?: unknown })
       .requestFullscreen;
+  });
+
+  it('keeps the post page back button on a phone and closes with it', () => {
+    vi.spyOn(window, 'matchMedia').mockImplementation((query: string) => ({
+      matches: query.includes('1000px') || query.includes('coarse'),
+      media: query,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+      addListener: () => undefined,
+      removeListener: () => undefined,
+      dispatchEvent: () => false,
+      onchange: null,
+    }));
+    const { onClose } = renderViewer();
+    const back = screen.getByRole('button', { name: 'Back' });
+    fireEvent.pointerDown(back, { pointerId: 9 });
+    fireEvent.pointerUp(back, { pointerId: 9 });
+    expect(screen.queryByRole('button', { name: 'Close image' })).toBeNull();
+    fireEvent.click(back);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    vi.mocked(window.matchMedia).mockRestore?.();
+  });
+
+  it('keeps the photo count up on a phone without a tap', () => {
+    mockPhone();
+    renderViewer();
+    expect(screen.getByText('1 / 3')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Next image' })).toBeNull();
+    vi.mocked(window.matchMedia).mockRestore?.();
+  });
+
+  it('hides the back button and photo count on a phone while zoomed', () => {
+    mockPhone();
+    renderViewer();
+    const stage = screen.getByTestId('image-reel').parentElement as HTMLElement;
+    const doubleTap = (pointerId: number) => {
+      for (let tap = 0; tap < 2; tap += 1) {
+        fireEvent.pointerDown(stage, { pointerId, clientX: 100, clientY: 80 });
+        fireEvent.pointerUp(stage, { pointerId, clientX: 100, clientY: 80 });
+      }
+    };
+
+    doubleTap(1);
+    expect(screen.queryByRole('button', { name: 'Back' })).toBeNull();
+    expect(screen.queryByText('1 / 3')).toBeNull();
+
+    doubleTap(2);
+    expect(screen.getByRole('button', { name: 'Back' })).toBeTruthy();
+    expect(screen.getByText('1 / 3')).toBeTruthy();
+    vi.mocked(window.matchMedia).mockRestore?.();
+  });
+
+  it('hides the back button and photo count on a phone during a pinch', () => {
+    mockPhone();
+    renderViewer();
+    const stage = screen.getByTestId('image-reel').parentElement as HTMLElement;
+    fireEvent.pointerDown(stage, { pointerId: 1, clientX: 100, clientY: 200 });
+    fireEvent.pointerDown(stage, { pointerId: 2, clientX: 200, clientY: 200 });
+    expect(screen.queryByRole('button', { name: 'Back' })).toBeNull();
+    expect(screen.queryByText('1 / 3')).toBeNull();
+
+    fireEvent.pointerUp(stage, { pointerId: 2, clientX: 200, clientY: 200 });
+    expect(screen.getByRole('button', { name: 'Back' })).toBeTruthy();
+    expect(screen.getByText('1 / 3')).toBeTruthy();
+    vi.mocked(window.matchMedia).mockRestore?.();
+  });
+
+  it('fades the back button and photo count on a phone left alone', () => {
+    mockPhone();
+    vi.useFakeTimers();
+    renderViewer();
+    const back = screen.getByRole('button', { name: 'Back' });
+    const counter = screen.getByText('1 / 3').parentElement as HTMLElement;
+    expect(back.getAttribute('data-idle')).toBe('false');
+
+    act(() => vi.advanceTimersByTime(5000));
+    expect(back.getAttribute('data-idle')).toBe('true');
+    expect(counter.getAttribute('data-idle')).toBe('true');
+
+    const stage = screen.getByTestId('image-reel').parentElement as HTMLElement;
+    fireEvent.pointerDown(stage, { pointerId: 3, clientX: 200, clientY: 200 });
+    expect(back.getAttribute('data-idle')).toBe('false');
+    expect(counter.getAttribute('data-idle')).toBe('false');
+
+    // Held fingers keep them up; the wait starts again once they lift.
+    act(() => vi.advanceTimersByTime(6000));
+    expect(back.getAttribute('data-idle')).toBe('false');
+    fireEvent.pointerMove(stage, { pointerId: 3, clientX: 40, clientY: 200 });
+    fireEvent.pointerUp(stage, { pointerId: 3, clientX: 40, clientY: 200 });
+    act(() => vi.advanceTimersByTime(4999));
+    expect(counter.getAttribute('data-idle')).toBe('false');
+    act(() => vi.advanceTimersByTime(1));
+    expect(counter.getAttribute('data-idle')).toBe('true');
+    vi.useRealTimers();
+    vi.mocked(window.matchMedia).mockRestore?.();
+  });
+
+  it('never fades the photo count on a computer', () => {
+    vi.useFakeTimers();
+    renderViewer();
+    act(() => vi.advanceTimersByTime(10000));
+    const counter = screen.getByText('1 / 3').parentElement as HTMLElement;
+    expect(counter.getAttribute('data-idle')).toBe('false');
+    vi.useRealTimers();
+  });
+
+  it('leaves the back button to phones', () => {
+    renderViewer();
+    expect(screen.queryByRole('button', { name: 'Back' })).toBeNull();
   });
 
   it('double-taps to zoom in and back out', () => {

@@ -483,15 +483,103 @@ export function setPageScrollTop(top: number): void {
   });
 }
 
-/** Put every page scroller back at the top, including the Hub frame. */
+/**
+ * Put every page scroller back at the top, including the Hub frame. Framed
+ * in Hub or GO the page scrolls inside #root, not the window.
+ */
 export function scrollPageToTop(behavior: ScrollBehavior = 'auto'): void {
   if (typeof window === 'undefined') return;
-  if (behavior === 'auto') window.scrollTo(0, 0);
-  else window.scrollTo({ top: 0, behavior });
+  // Handed straight to requestAnimationFrame, it gets a timestamp here.
+  if (behavior === 'smooth' || behavior === 'instant') {
+    window.scrollTo({ top: 0, left: 0, behavior });
+  } else {
+    window.scrollTo(0, 0);
+  }
   if (document.documentElement) document.documentElement.scrollTop = 0;
   if (document.body) document.body.scrollTop = 0;
   const root = document.getElementById('root');
   if (root) root.scrollTop = 0;
+}
+
+const TOP_JUMP_SCREENS = 3;
+const TOP_GLIDE_SCREENS = 1.5;
+const TOP_GLIDE_MS = 420;
+const TOP_SETTLE_MS = 900;
+
+/**
+ * Take the page all the way to the top, even from far down a long feed.
+ * A native smooth scroll stops short there: posts above load and grow while
+ * it runs, and the browser's scroll anchoring ends the animation part way.
+ * This jumps to just above the top first (so the posts in between are not
+ * all fetched), glides the rest reading the real position every frame, then
+ * holds the top while late posts settle. The reader scrolling cancels it.
+ * Returns a function that stops it.
+ */
+export function glidePageToTop(): () => void {
+  if (typeof window === 'undefined') return () => {};
+  let stopped = false;
+  let frameId = 0;
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    window.cancelAnimationFrame(frameId);
+    window.removeEventListener('wheel', stop);
+    window.removeEventListener('touchstart', stop);
+    window.removeEventListener('keydown', onKey);
+  };
+  function onKey(event: KeyboardEvent) {
+    if (USER_SCROLL_KEYS.has(event.key)) stop();
+  }
+  window.addEventListener('wheel', stop, { passive: true });
+  window.addEventListener('touchstart', stop, { passive: true });
+  window.addEventListener('keydown', onKey);
+
+  const screen =
+    window.innerHeight || document.documentElement.clientHeight || 800;
+  const settle = () => {
+    const settleUntil = performance.now() + TOP_SETTLE_MS;
+    const hold = () => {
+      if (stopped) return;
+      if (pageScrollTop() > 1) setPageScrollTop(0);
+      if (performance.now() >= settleUntil) {
+        stop();
+        return;
+      }
+      frameId = window.requestAnimationFrame(hold);
+    };
+    hold();
+  };
+
+  if (pageScrollTop() > screen * TOP_JUMP_SCREENS) {
+    setPageScrollTop(Math.round(screen * TOP_GLIDE_SCREENS));
+  }
+  const reduce = window.matchMedia?.(
+    '(prefers-reduced-motion: reduce)'
+  )?.matches;
+  // A hidden page gets no animation frames: go straight there.
+  const hidden = document.visibilityState === 'hidden';
+  const start = pageScrollTop();
+  if (reduce || hidden || start <= 1) {
+    setPageScrollTop(0);
+    if (hidden) stop();
+    else settle();
+    return stop;
+  }
+
+  const began = performance.now();
+  const step = (now: number) => {
+    if (stopped) return;
+    const t = Math.min(1, (now - began) / TOP_GLIDE_MS);
+    // Ease from wherever the page really is now, so a post growing above
+    // the screen mid-glide cannot leave the page short of the top.
+    const current = pageScrollTop();
+    const planned = start * (1 - easeOutCubic(t));
+    setPageScrollTop(t >= 1 ? 0 : Math.max(0, Math.min(current, planned)));
+    if (t < 1) frameId = window.requestAnimationFrame(step);
+    else settle();
+  };
+  frameId = window.requestAnimationFrame(step);
+  return stop;
 }
 
 type RememberedFeed = {

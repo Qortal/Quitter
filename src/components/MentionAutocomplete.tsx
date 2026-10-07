@@ -15,6 +15,7 @@ import {
   qortalAvatarUrl,
   splitNameHighlight,
 } from '../utils/mentionSearch';
+import { WithRevRing } from './WithRevRing';
 
 const MentionPopover = styled(Paper)(({ theme }) => ({
   position: 'fixed',
@@ -313,14 +314,16 @@ export const MentionAutocomplete = forwardRef<
                   onSelect(name);
                 }}
               >
-                <MentionAvatar
-                  src={qortalAvatarUrl(name)}
-                  alt={`${name} avatar`}
-                >
-                  {name[0]?.toUpperCase() || (
-                    <PersonIcon sx={{ fontSize: 18 }} />
-                  )}
-                </MentionAvatar>
+                <WithRevRing name={name} tap={false}>
+                  <MentionAvatar
+                    src={qortalAvatarUrl(name)}
+                    alt={`${name} avatar`}
+                  >
+                    {name[0]?.toUpperCase() || (
+                      <PersonIcon sx={{ fontSize: 18 }} />
+                    )}
+                  </MentionAvatar>
+                </WithRevRing>
                 <Box sx={{ minWidth: 0, flex: 1 }}>
                   <Typography
                     variant="body2"

@@ -28,7 +28,7 @@ import { ImageViewer } from './ImageViewer';
 import { TextPreviewDialog } from './TextPreviewDialog';
 import { ParkButton, useParkAttachment } from './ParkButton';
 
-const Card = styled('div', {
+export const AttachmentCard = styled('div', {
   shouldForwardProp: (prop) => prop !== '$compact' && prop !== '$bare',
 })<{ $compact?: boolean; $bare?: boolean }>(({ theme, $compact, $bare }) => ({
   display: 'flex',
@@ -64,7 +64,7 @@ const Card = styled('div', {
     : {}),
 }));
 
-const FileRow = styled('div')(({ theme }) => ({
+export const AttachmentFileRow = styled('div')(({ theme }) => ({
   display: 'flex',
   alignItems: 'center',
   justifyContent: 'flex-start',
@@ -74,7 +74,7 @@ const FileRow = styled('div')(({ theme }) => ({
   width: '100%',
 }));
 
-const FileActions = styled('div')(({ theme }) => ({
+export const AttachmentFileActions = styled('div')(({ theme }) => ({
   display: 'flex',
   alignItems: 'center',
   flexWrap: 'wrap',
@@ -87,7 +87,7 @@ const FileActions = styled('div')(({ theme }) => ({
   },
 }));
 
-const Cover = styled('div')(({ theme }) => ({
+export const AttachmentCoverBox = styled('div')(({ theme }) => ({
   width: 56,
   height: 56,
   borderRadius: 12,
@@ -100,7 +100,7 @@ const Cover = styled('div')(({ theme }) => ({
   color: theme.palette.primary.main,
 }));
 
-function KindIcon({ kind }: { kind: ReturnType<typeof attachmentKind> }) {
+export function AttachmentKindIcon({ kind }: { kind: ReturnType<typeof attachmentKind> }) {
   if (kind === 'pdf') return <PictureAsPdfIcon />;
   if (kind === 'audio') return <AudioFileIcon />;
   if (kind === 'archive') return <FolderZipIcon />;
@@ -190,13 +190,13 @@ export function PostAttachments({
       onTouchStart={(event) => event.stopPropagation()}
     >
       {audioTracks.length > 0 ? (
-        <Card $compact={compact} $bare={compact}>
+        <AttachmentCard $compact={compact} $bare={compact}>
           <ThemedAudioPlayer
             compact={compact}
             tracks={audioTracks}
             onSave={(attachment) => void saveAttachment(attachment)}
           />
-        </Card>
+        </AttachmentCard>
       ) : null}
       {otherAttachments.map((attachment) => {
         const kind = attachmentKind(attachment);
@@ -206,8 +206,8 @@ export function PostAttachments({
         );
 
         return (
-          <Card $compact={compact} key={`${attachment.name}:${attachment.identifier}`}>
-            <FileRow
+          <AttachmentCard $compact={compact} key={`${attachment.name}:${attachment.identifier}`}>
+            <AttachmentFileRow
               onClick={(event) => {
                 const target = event.target;
                 if (target instanceof Element && target.closest('button, a')) {
@@ -221,12 +221,12 @@ export function PostAttachments({
                   : undefined
               }
             >
-              <Cover>
+              <AttachmentCoverBox>
                 <AttachmentCover
                   thumbnail={attachment.thumbnail}
-                  fallback={<KindIcon kind={kind} />}
+                  fallback={<AttachmentKindIcon kind={kind} />}
                 />
-              </Cover>
+              </AttachmentCoverBox>
               <Box sx={{ minWidth: 0, flex: '1 1 160px' }}>
                 <Typography noWrap fontWeight={700}>
                   {title}
@@ -237,7 +237,7 @@ export function PostAttachments({
                   {` · ${attachment.name}`}
                 </Typography>
               </Box>
-              <FileActions data-testid="attachment-actions">
+              <AttachmentFileActions data-testid="attachment-actions">
                 {kind === 'pdf' ? (
                   <Button size="small" onClick={() => setPdf(attachment)}>
                     Preview
@@ -264,9 +264,9 @@ export function PostAttachments({
                     <OpenInNewIcon fontSize="small" />
                   </IconButton>
                 ) : null}
-              </FileActions>
-            </FileRow>
-          </Card>
+              </AttachmentFileActions>
+            </AttachmentFileRow>
+          </AttachmentCard>
         );
       })}
 

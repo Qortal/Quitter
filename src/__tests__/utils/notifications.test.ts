@@ -106,6 +106,55 @@ describe('notification helpers', () => {
     ).toEqual({ type: 'post', postId: 'post-1', postName: 'alice' });
   });
 
+  it('opens a Rev mention as the Rev and says where you were mentioned', () => {
+    const revMention = note({
+      id: 'rev-mention-REV_1',
+      type: 'rev-mention',
+      userName: 'bob',
+      message: 'mentioned you in a Rev',
+      revName: 'bob',
+      revIdentifier: 'REV_1',
+    });
+
+    expect(resolveNotificationTarget(revMention)).toEqual({
+      type: 'rev',
+      name: 'bob',
+      identifier: 'REV_1',
+    });
+    expect(
+      resolveNotificationTarget({ ...revMention, revIdentifier: undefined })
+    ).toBeNull();
+    expect(notificationTextParts(revMention)).toEqual([
+      { text: '@bob', bold: true },
+      { text: ' mentioned you in a Rev' },
+    ]);
+  });
+
+  it('opens a Rev reply as your Rev with its replies showing', () => {
+    const revReply = note({
+      id: 'rev-reply-REPLY_1',
+      type: 'rev-reply',
+      userName: 'bob',
+      message: 'replied to your Rev',
+      revName: 'alice',
+      revIdentifier: 'REV_1',
+    });
+
+    expect(resolveNotificationTarget(revReply)).toEqual({
+      type: 'rev',
+      name: 'alice',
+      identifier: 'REV_1',
+      replies: true,
+    });
+    expect(
+      resolveNotificationTarget({ ...revReply, revIdentifier: undefined })
+    ).toBeNull();
+    expect(notificationTextParts(revReply)).toEqual([
+      { text: '@bob', bold: true },
+      { text: ' replied to your Rev' },
+    ]);
+  });
+
   it('writes a combined like sentence and marks a new liker unread', () => {
     expect(likeNotificationParts(['alice']).map((part) => part.text).join('')).toBe(
       '@alice liked your recent post'

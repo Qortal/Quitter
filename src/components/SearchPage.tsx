@@ -1,9 +1,10 @@
 import { styled } from '@mui/system';
 import { headerFill } from '../styles/theme/theme';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { usePhoneLayout } from '../hooks/usePhoneLayout';
-import { useHideOnScroll } from '../hooks/useHideOnScroll';
+import { useScrollChromeHidden } from '../utils/scrollChrome';
+import { HOVER_MEDIA } from '../styles/pressable';
 import { useNavigate, useLocation, useSearchParams } from 'react-router-dom';
 import { useAtomValue } from 'jotai';
 import {
@@ -17,6 +18,7 @@ import {
   Button,
 } from '@mui/material';
 import SearchIcon from '@mui/icons-material/Search';
+import CloseIcon from '@mui/icons-material/Close';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import PersonIcon from '@mui/icons-material/Person';
 import TagIcon from '@mui/icons-material/Tag';
@@ -33,9 +35,20 @@ import { useHashtagTrends } from '../hooks/useHashtagTrends';
 import { suggestHashtags } from '../utils/hashtagTrends';
 import { followedUsersAtom } from '../state/global/follows';
 
+/** About the full phone header, so even the first layout leaves room for it. */
+const PHONE_HEADER_PX = 148;
+
+/** The same motion as the Feed header and the floating buttons. */
+function headerMotion(properties: string[], showing: boolean) {
+  const ease = showing
+    ? '260ms cubic-bezier(0.2, 0.9, 0.25, 1)'
+    : '200ms cubic-bezier(0.4, 0, 1, 1)';
+  return properties.map((property) => `${property} ${ease}`).join(', ');
+}
+
 const PageContainer = styled('div')(({ theme }) => ({
   width: '100%',
-  minHeight: 'var(--torq-app-height)',
+  minHeight: 'var(--torq-page-min-height)',
   borderLeft: `1px solid ${theme.palette.divider}`,
   borderRight: `1px solid ${theme.palette.divider}`,
   backgroundColor: headerFill(theme, 'chromeMuted'),
@@ -60,7 +73,10 @@ const Header = styled('div', {
   flexDirection: 'column',
   gap: $compact ? 0 : theme.spacing(2),
   overflowAnchor: 'none',
-  transition: 'padding 0.24s ease, gap 0.24s ease',
+  transition: headerMotion(['padding', 'gap'], !$compact),
+  '@media (prefers-reduced-motion: reduce)': {
+    transition: 'none',
+  },
   // Mobile adjustments
   [theme.breakpoints.down('sm')]: {
     padding: $compact ? theme.spacing(0.75, 1.5) : theme.spacing(1.5),
@@ -87,8 +103,13 @@ const HeaderDetails = styled('div', {
   visibility: $open ? 'visible' : 'hidden',
   pointerEvents: $open ? 'auto' : 'none',
   overflowAnchor: 'none',
-  transition:
-    'grid-template-rows 0.24s ease, opacity 0.2s ease, visibility 0.24s',
+  transition: headerMotion(
+    ['grid-template-rows', 'opacity', 'visibility'],
+    $open
+  ),
+  '@media (prefers-reduced-motion: reduce)': {
+    transition: 'none',
+  },
   '& > div': {
     overflow: 'hidden',
     minHeight: 0,
@@ -109,11 +130,13 @@ const TopRow = styled('div')({
 
 const BackButton = styled(IconButton)(({ theme }) => ({
   color: theme.palette.text.primary,
-  '&:hover': {
-    backgroundColor:
-      theme.palette.mode === 'dark'
-        ? 'rgba(255, 255, 255, 0.1)'
-        : 'rgba(0, 0, 0, 0.05)',
+  [HOVER_MEDIA]: {
+    '&:hover': {
+      backgroundColor:
+        theme.palette.mode === 'dark'
+          ? 'rgba(255, 255, 255, 0.1)'
+          : 'rgba(0, 0, 0, 0.05)',
+    },
   },
 }));
 
@@ -148,15 +171,23 @@ const StyledToggleButtonGroup = styled(ToggleButtonGroup)(({ theme }) => ({
     '&.Mui-selected': {
       backgroundColor: theme.palette.primary.main,
       color: '#fff',
+      // Beats MUI's touch hover reset, which would fade the chosen tab.
       '&:hover': {
-        backgroundColor: theme.palette.primary.dark,
+        backgroundColor: theme.palette.primary.main,
+      },
+      [HOVER_MEDIA]: {
+        '&:hover': {
+          backgroundColor: theme.palette.primary.dark,
+        },
       },
     },
-    '&:hover': {
-      backgroundColor:
-        theme.palette.mode === 'dark'
-          ? 'rgba(29, 155, 240, 0.1)'
-          : 'rgba(29, 155, 240, 0.08)',
+    [HOVER_MEDIA]: {
+      '&:hover': {
+        backgroundColor:
+          theme.palette.mode === 'dark'
+            ? 'rgba(29, 155, 240, 0.1)'
+            : 'rgba(29, 155, 240, 0.08)',
+      },
     },
   },
 }));
@@ -216,7 +247,7 @@ export function SearchPage({
   const [nameMenuPosition, setNameMenuPosition] = useState({ top: 0, left: 0 });
   const [nameMenuWidth, setNameMenuWidth] = useState(320);
   const phone = usePhoneLayout();
-  const headerHidden = useHideOnScroll(48, 8);
+  const headerHidden = useScrollChromeHidden();
   const activeHashtag = (searchParams.get('q') || '').replace(/^#/, '').trim();
   const wantCompact =
     searchType === 'hashtags' && Boolean(activeHashtag) && headerHidden;
@@ -248,9 +279,12 @@ export function SearchPage({
     const timer = window.setTimeout(() => apply(wantCompactRef.current), wait);
     return () => window.clearTimeout(timer);
   }, [wantCompact]);
-  const [headerHeight, setHeaderHeight] = useState(0);
+  const [headerHeight, setHeaderHeight] = useState(() =>
+    phone ? PHONE_HEADER_PX : 0
+  );
   const headerRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
+  // Measured before paint: the results never show under the fixed header.
+  useLayoutEffect(() => {
     const node = headerRef.current;
     if (!node) return;
     const measure = () => setHeaderHeight(node.offsetHeight);
@@ -265,6 +299,7 @@ export function SearchPage({
     };
   }, [phone, searchType, compactHashtag]);
   const userFieldRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
   const followedUsers = useAtomValue(followedUsersAtom);
   const followedNames = useMemo(
     () => followedUsers.map((user) => user.userName).filter(Boolean),
@@ -298,6 +333,11 @@ export function SearchPage({
     setNameMenuOpen(false);
     setSelectedNameIndex(0);
     resetNameSuggestions();
+  };
+
+  // Put the phone keyboard away so the results get the whole screen.
+  const dismissKeyboard = () => {
+    if (phone) inputRef.current?.blur();
   };
 
   useEffect(() => {
@@ -367,6 +407,7 @@ export function SearchPage({
   const selectSuggestedUser = (name: string) => {
     setInputValue(name);
     closeNameMenu();
+    dismissKeyboard();
     if (onUserClick) {
       onUserClick(name);
       return;
@@ -380,13 +421,23 @@ export function SearchPage({
     closeNameMenu();
     setInputValue(tag);
     setSearchParams({ q: tag }, { replace: true });
+    dismissKeyboard();
   };
 
   const executeSearch = () => {
     closeNameMenu();
     if (inputValue.trim()) {
       setSearchParams({ q: inputValue.trim() }, { replace: true });
+      dismissKeyboard();
     }
+  };
+
+  const clearSearch = () => {
+    // Focus first: the focus handler reopens suggestions for the old text.
+    inputRef.current?.focus();
+    setInputValue('');
+    closeNameMenu();
+    if (queryFromUrl) setSearchParams({}, { replace: true });
   };
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
@@ -476,6 +527,8 @@ export function SearchPage({
             }
             variant="outlined"
             size="small"
+            type="search"
+            inputRef={inputRef}
             value={inputValue}
             onChange={handleSearchChange}
             onKeyDown={handleKeyDown}
@@ -496,6 +549,7 @@ export function SearchPage({
             }}
             inputProps={{
               autoComplete: 'off',
+              enterKeyHint: 'search',
               'aria-autocomplete':
                 searchType === 'users' || searchType === 'hashtags'
                   ? 'list'
@@ -516,6 +570,21 @@ export function SearchPage({
                   <SearchIcon />
                 </InputAdornment>
               ),
+              endAdornment: inputValue ? (
+                <InputAdornment position="end">
+                  <IconButton
+                    size="small"
+                    edge="end"
+                    aria-label="Clear search"
+                    data-close-x="plain"
+                    // Keeps the field focused, so the keyboard stays up.
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={clearSearch}
+                  >
+                    <CloseIcon fontSize="small" />
+                  </IconButton>
+                </InputAdornment>
+              ) : null,
               sx: {
                 borderRadius: '24px',
                 backgroundColor: (theme) =>
@@ -523,6 +592,11 @@ export function SearchPage({
                     ? 'rgba(255, 255, 255, 0.1)'
                     : 'rgba(0, 0, 0, 0.05)',
                 fontSize: { xs: 16, sm: 14 },
+                // The clear button above replaces the browser's own.
+                '& input::-webkit-search-cancel-button': {
+                  WebkitAppearance: 'none',
+                  display: 'none',
+                },
               },
             }}
           />

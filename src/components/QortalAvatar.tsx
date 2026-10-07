@@ -5,10 +5,9 @@ import {
   type QortalAvatarService,
 } from '../utils/mentionSearch';
 import { knockOutNearBlackFromImage } from '../utils/avatarTransparency';
-import {
-  rememberLoadedAvatar,
-  useLoadedAvatar,
-} from '../utils/loadedAvatar';
+import { useRevRing } from '../hooks/useRevRing';
+import { revOriginOf } from '../state/global/revs';
+import { rememberLoadedAvatar, useLoadedAvatar } from '../utils/loadedAvatar';
 
 export type AvatarFetchStep = {
   service: QortalAvatarService;
@@ -55,6 +54,17 @@ type QortalAvatarProps = AvatarProps & {
   preferOriginal?: boolean;
   /** Transparent plate + knock out leftover black so chosen-name avatars sit cleanly. */
   transparentBackground?: boolean;
+  /**
+   * Show the gold ring while this person has Revs (on by default). Off where
+   * a ring would be doubled or out of place, such as inside a Rev.
+   */
+  revRing?: boolean;
+  /**
+   * While ringed, a tap plays their Revs instead of what the avatar would
+   * do. For avatars that stand for the person, not for menu icons, pickers,
+   * or app logos.
+   */
+  revRingTap?: boolean;
 };
 
 export function QortalAvatar({
@@ -63,9 +73,14 @@ export function QortalAvatar({
   imgProps,
   preferOriginal = false,
   transparentBackground = false,
+  revRing = true,
+  revRingTap = false,
   sx,
+  onClick,
   ...props
 }: QortalAvatarProps) {
+  const { ring, open } = useRevRing(revRing ? name : undefined);
+  const tappable = Boolean(revRingTap && ring);
   const steps = useMemo(
     () => avatarFetchSteps(preferOriginal),
     [preferOriginal]
@@ -89,10 +104,24 @@ export function QortalAvatar({
 
   return (
     <Avatar
+      data-rev-ring={ring}
       {...props}
+      onClick={
+        tappable
+          ? (event) => {
+              if (open(revOriginOf(event.currentTarget))) {
+                event.stopPropagation();
+                event.preventDefault();
+                return;
+              }
+              onClick?.(event);
+            }
+          : onClick
+      }
       src={currentSrc}
       sx={{
         bgcolor: transparentBackground ? 'transparent' : undefined,
+        ...(tappable && { cursor: 'pointer' }),
         '& .MuiAvatar-img': {
           objectFit: transparentBackground ? 'contain' : undefined,
           backgroundColor: 'transparent',
@@ -103,8 +132,11 @@ export function QortalAvatar({
         ...imgProps,
         onLoad: (event) => {
           imgProps?.onLoad?.(event);
+          // The see-through copy is for this spot only; every other avatar
+          // of this name keeps the real picture.
+          if (knockedSrc) return;
           rememberLoadedAvatar(name, event.currentTarget.currentSrc);
-          if (!transparentBackground || knockedSrc) return;
+          if (!transparentBackground) return;
           const next = knockOutNearBlackFromImage(event.currentTarget);
           if (next) setKnockedSrc(next);
         },

@@ -143,9 +143,10 @@ globalThis.__torqReleaseRequestQueues = () => {
     next,
     `lists.deleteList(listName);
     getResourceList();`,
+    // Returned so a pull-to-refresh can stop its spinner when the page is in.
     `globalThis.__torqFeedTrustIncoming = listName;
     useCacheStore.getState().deleteSearchCache(listName);
-    getResourceList();`,
+    return getResourceList();`,
     2,
     'resetSearch list deletes'
   );

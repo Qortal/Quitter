@@ -11,13 +11,17 @@ vi.mock('qapp-core', () => ({
 import { useGlobal, usePublish } from 'qapp-core';
 import { useConversationThread } from '../../hooks/useConversationThread';
 import {
+  isPendingReplyBody,
   readReplyPreviews,
+  REPLY_BODY_RETRY_MS,
+  rememberOptimisticReplies,
   rememberReplyPreviews,
   rememberReplyPreviewTree,
   resetReplyPreviewCache,
 } from '../../hooks/replyThread';
 import { expandNestedRepliesAtom } from '../../state/global/settings';
 import {
+  addOptimisticReply,
   confirmOptimisticReply,
   createOptimisticReply,
   optimisticRepliesAtom,
@@ -1082,6 +1086,105 @@ describe('useConversationThread', () => {
     ).toHaveLength(1);
   });
 
+  it('keeps the temp id of a published reply out of the parent after an in-flight expand', async () => {
+    const parents: Record<string, string> = {
+      'reply-a': 'POST_1',
+      'reply-real': 'reply-a',
+    };
+    let published = false;
+    let releaseTempFetch: () => void = () => {};
+    const tempFetch = new Promise<void>((resolve) => {
+      releaseTempFetch = resolve;
+    });
+    const mock = makeGlobalMock();
+    mock.lists.fetchResourcesResultsOnly = vi.fn(async ({ identifier }) => {
+      if (identifier === 'PREFIX:POST_1') {
+        return [{ name: 'bob', identifier: 'reply-a', created: 10 }];
+      }
+      if (identifier === 'PREFIX:reply-a' && published) {
+        return [{ name: 'Simon James', identifier: 'reply-real', created: 20 }];
+      }
+      return [];
+    });
+    fetchPublish.mockImplementation(
+      async ({ identifier }: { identifier: string }) => {
+        if (identifier.startsWith('optimistic-')) {
+          await tempFetch;
+          throw new Error('not published yet');
+        }
+        return {
+          hasResource: true,
+          resource: {
+            data: {
+              text: identifier,
+              location: {
+                name: 'bob',
+                identifier: parents[identifier],
+                service: 'DOCUMENT',
+              },
+            },
+            qortalMetadata: { name: 'bob', identifier, service: 'DOCUMENT' },
+          },
+        };
+      }
+    );
+    vi.mocked(useGlobal).mockReturnValue(mock as any);
+    const store = createStore();
+    store.set(expandNestedRepliesAtom, true);
+    const { result } = renderConversation('POST_1', undefined, store);
+    await act(async () => {
+      await result.current.expand('reply-a');
+    });
+    await waitFor(() =>
+      expect(result.current.branches['reply-a']?.bodiesLoaded).toBe(true)
+    );
+
+    // The reply card lists the reply while it publishes, and the parent
+    // expands again before the publish confirms.
+    const optimistic = createOptimisticReply({
+      parentId: 'reply-a',
+      userName: 'Simon James',
+      text: 'ok, maybe assumes a little bit',
+    });
+    act(() => {
+      store.set(optimisticRepliesAtom, (list) =>
+        addOptimisticReply(list, optimistic)
+      );
+      rememberOptimisticReplies('reply-a', store.get(optimisticRepliesAtom));
+    });
+    await waitFor(() =>
+      expect(Object.keys(result.current.branches['reply-a'].posts)).toContain(
+        optimistic.id
+      )
+    );
+    let inflight: Promise<void> = Promise.resolve();
+    act(() => {
+      inflight = result.current.expand('reply-a');
+    });
+
+    published = true;
+    act(() => {
+      store.set(optimisticRepliesAtom, (list) =>
+        confirmOptimisticReply(list, optimistic.id, 'reply-real')
+      );
+      rememberOptimisticReplies('reply-a', store.get(optimisticRepliesAtom));
+    });
+    await act(async () => {
+      releaseTempFetch();
+      await inflight;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+
+    const branch = result.current.branches['reply-a'];
+    const listed = [
+      ...branch.rawMetas,
+      ...branch.metas,
+      ...branch.inheritedMetas,
+    ].map((meta) => meta.identifier);
+    expect(listed).not.toContain(optimistic.id);
+    expect(Object.keys(branch.posts)).toEqual(['reply-real']);
+  });
+
   it('publishes reply metas before the slowest body returns', async () => {
     const mock = makeGlobalMock();
     mock.lists.fetchResourcesResultsOnly = vi.fn(async ({ identifier }) => {
@@ -1219,5 +1322,95 @@ describe('useConversationThread', () => {
         .displayPosts('root-cached')
         .some((post) => post.qortalMetadata.identifier === 'cached-24')
     ).toBe(true);
+  });
+
+  describe('a reply the node has not fetched yet', () => {
+    const slowReply = (ready: () => boolean) => {
+      const mock = makeGlobalMock();
+      mock.lists.fetchResourcesResultsOnly = vi.fn(async ({ identifier }) =>
+        identifier === 'PREFIX:root-slow'
+          ? [{ name: 'bob', identifier: 'reply-slow', created: 10 }]
+          : []
+      );
+      fetchPublish.mockImplementation(
+        async ({ identifier }: { identifier: string }) => {
+          // qapp-core gives up on the raw fetch and returns no body.
+          if (identifier === 'reply-slow' && !ready()) {
+            return { hasResource: true, resource: null, error: null };
+          }
+          return {
+            hasResource: true,
+            resource: {
+              data: {
+                text: 'Finally here',
+                location: {
+                  name: 'alice',
+                  identifier: 'root-slow',
+                  service: 'DOCUMENT',
+                },
+              },
+            },
+          };
+        }
+      );
+      vi.mocked(useGlobal).mockReturnValue(mock as any);
+    };
+
+    const firstReply = (
+      result: ReturnType<typeof renderConversation>['result']
+    ) => result.current.displayPosts('root-slow')[0];
+
+    it('stays a ghost and asks again until the body arrives', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        let ready = false;
+        slowReply(() => ready);
+        const { result } = renderConversation('root-slow');
+
+        await waitFor(() =>
+          expect(result.current.branches['root-slow']?.bodiesLoaded).toBe(true)
+        );
+        expect(firstReply(result)?.qortalMetadata.identifier).toBe(
+          'reply-slow'
+        );
+        expect(isPendingReplyBody(firstReply(result)?.data)).toBe(true);
+
+        ready = true;
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(REPLY_BODY_RETRY_MS[0]);
+        });
+
+        await waitFor(() =>
+          expect(firstReply(result)?.data.text).toBe('Finally here')
+        );
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('drops the ghost once the retries run out', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        slowReply(() => false);
+        const { result } = renderConversation('root-slow');
+
+        await waitFor(() =>
+          expect(isPendingReplyBody(firstReply(result)?.data)).toBe(true)
+        );
+
+        for (const delay of REPLY_BODY_RETRY_MS) {
+          await act(async () => {
+            await vi.advanceTimersByTimeAsync(delay);
+          });
+        }
+
+        await waitFor(() =>
+          expect(isPendingReplyBody(firstReply(result)?.data)).toBe(false)
+        );
+        expect(firstReply(result)?.data).toEqual({});
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 });

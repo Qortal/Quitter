@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   Box,
   Button,
@@ -16,10 +16,15 @@ import PlayArrowIcon from '@mui/icons-material/PlayArrow';
 import SkipNextIcon from '@mui/icons-material/SkipNext';
 import SkipPreviousIcon from '@mui/icons-material/SkipPrevious';
 import VolumeUpIcon from '@mui/icons-material/VolumeUp';
+import AddPhotoAlternateIcon from '@mui/icons-material/AddPhotoAlternate';
 import {
   attachmentThumbnailUrl,
   defaultAttachmentTitle,
+  fetchQdnBlob,
+  playableAudioMime,
   qdnArbitraryUrl,
+  rememberQdnBlob,
+  typedQdnBlob,
   waitForQdnResource,
   type PostAttachment,
   type QdnResourceProgress,
@@ -189,6 +194,30 @@ const TrackButton = styled('button')<{ $active?: boolean }>(({ theme, $active })
   minWidth: 0,
 }));
 
+function CoverEditBadge() {
+  return (
+    <Box
+      aria-hidden
+      sx={{
+        position: 'absolute',
+        right: 3,
+        bottom: 3,
+        width: 22,
+        height: 22,
+        borderRadius: '50%',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        bgcolor: 'rgba(0, 0, 0, 0.6)',
+        color: '#fff',
+        pointerEvents: 'none',
+      }}
+    >
+      <AddPhotoAlternateIcon sx={{ fontSize: 14 }} />
+    </Box>
+  );
+}
+
 function formatTime(seconds: number) {
   if (!Number.isFinite(seconds) || seconds < 0) return '0:00';
   const mins = Math.floor(seconds / 60);
@@ -271,6 +300,20 @@ function SlidingTitle({ text, size = 15 }: { text: string; size?: number }) {
   );
 }
 
+export type AudioTrackPreview = {
+  /** A file picked in the composer: plays from the device, not QDN. */
+  src?: string;
+  coverUrl?: string;
+  /** Not on QDN yet: never ask the node for it. */
+  local?: boolean;
+};
+
+function errorName(error: unknown): string {
+  return error && typeof error === 'object' && 'name' in error
+    ? String((error as { name?: unknown }).name)
+    : '';
+}
+
 export function ThemedAudioPlayer({
   attachment,
   compact = false,
@@ -278,6 +321,9 @@ export function ThemedAudioPlayer({
   tracks,
   onSave,
   parkable = true,
+  previews,
+  onCoverClick,
+  renderActions,
 }: {
   attachment?: PostAttachment;
   compact?: boolean;
@@ -286,6 +332,12 @@ export function ThemedAudioPlayer({
   onSave?: (attachment: PostAttachment) => void;
   /** Offer the side panel while fetching. Off inside the side panel itself. */
   parkable?: boolean;
+  /** Per track, by index: local sources and covers shown before publishing. */
+  previews?: Array<AudioTrackPreview | undefined>;
+  /** Makes the cover a button that adds or changes the track's thumbnail. */
+  onCoverClick?: (track: PostAttachment, index: number) => void;
+  /** Controls shown in place of Save, on the player and on each track row. */
+  renderActions?: (track: PostAttachment, index: number) => ReactNode;
 }) {
   const park = useParkAttachment();
   // Bumped when a fetch is handed to the side panel, so it never plays here.
@@ -294,6 +346,7 @@ export function ThemedAudioPlayer({
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [index, setIndex] = useState(0);
   const [playing, setPlaying] = useState(false);
+  const [buffering, setBuffering] = useState(false);
   const [current, setCurrent] = useState(0);
   const [duration, setDuration] = useState(0);
   const [volume, setVolume] = useState(0.9);
@@ -303,9 +356,20 @@ export function ThemedAudioPlayer({
   const [fetchPercent, setFetchPercent] = useState(0);
   const [fetchStatus, setFetchStatus] = useState('');
   const [coverOpen, setCoverOpen] = useState(false);
+  const [blobSrc, setBlobSrc] = useState('');
+  const [failed, setFailed] = useState(false);
+  // The listener asked for sound; survives the wait for QDN and source swaps.
+  const wantPlay = useRef(false);
+  const playPending = useRef(false);
+  // 0 streaming, 1 reloaded once, 2 playing a downloaded copy, 3 gave up.
+  const recovery = useRef(0);
+  const mediaError = useRef(false);
   const safeIndex = Math.min(index, Math.max(0, list.length - 1));
   const currentTrack = list[safeIndex];
-  const src = currentTrack
+  const preview = previews?.[safeIndex];
+  const localSrc = preview?.src || '';
+  const localOnly = Boolean(preview?.local);
+  const qdnSrc = currentTrack
     ? qdnArbitraryUrl(
         currentTrack.name,
         currentTrack.service,
@@ -313,8 +377,14 @@ export function ThemedAudioPlayer({
         { key: currentTrack.key }
       )
     : '';
+  // No source until QDN has built the file: an early `async` request fails,
+  // and the element never retries it on its own (silent 0:00 on phones).
+  const mediaSrc =
+    localSrc || blobSrc || (ready && !localOnly ? qdnSrc : '');
   const coverThumbnail = currentTrack?.thumbnail;
-  const coverSrc = coverUrl || attachmentThumbnailUrl(coverThumbnail);
+  const shownCoverUrl = preview?.coverUrl || coverUrl;
+  const coverSrc = shownCoverUrl || attachmentThumbnailUrl(coverThumbnail);
+  const coverEditable = Boolean(onCoverClick);
   const rawTrackTitle = currentTrack?.title || currentTrack?.filename || '';
   const trackTitle = rawTrackTitle
     ? defaultAttachmentTitle(rawTrackTitle)
@@ -337,16 +407,32 @@ export function ThemedAudioPlayer({
     const audio = audioRef.current;
     if (!audio) return;
     audio.playbackRate = rate;
-  }, [rate, src]);
+  }, [rate, mediaSrc]);
+
+  useEffect(() => {
+    if (!blobSrc) return;
+    return () => URL.revokeObjectURL(blobSrc);
+  }, [blobSrc]);
 
   useEffect(() => {
     if (!currentTrack) return;
     let cancelled = false;
+    recovery.current = 0;
+    mediaError.current = false;
+    setBlobSrc('');
+    setFailed(false);
+    setBuffering(false);
+    setCurrent(0);
+    setDuration(0);
+    if (localSrc || localOnly) {
+      setReady(Boolean(localSrc));
+      setFetchPercent(100);
+      setFetchStatus('');
+      return;
+    }
     setReady(false);
     setFetchPercent(0);
     setFetchStatus('');
-    setCurrent(0);
-    setDuration(0);
     void waitForQdnResource(
       currentTrack.name,
       currentTrack.service,
@@ -364,31 +450,109 @@ export function ThemedAudioPlayer({
     currentTrack?.identifier,
     currentTrack?.name,
     currentTrack?.service,
+    localSrc,
+    localOnly,
   ]);
 
-  useEffect(() => {
+  const giveUp = () => {
+    recovery.current = 3;
+    wantPlay.current = false;
+    setPlaying(false);
+    setFetching(false);
+    setBuffering(false);
+    setFailed(true);
+  };
+
+  // A failed stream is reloaded once, then downloaded whole and played from a
+  // typed blob: some phone WebViews refuse `FILE` audio served as octet-stream.
+  const recover = () => {
     const audio = audioRef.current;
-    if (!audio || !src) return;
-    audio.currentTime = 0;
-    audio.playbackRate = rate;
-    if (playing && ready) {
-      void audio.play().catch(() => setPlaying(false));
+    const track = currentTrack;
+    if (!audio || !track) return;
+    if (localSrc || localOnly || recovery.current >= 2) {
+      giveUp();
+      return;
     }
-  }, [src, ready]);
+    if (recovery.current === 0) {
+      recovery.current = 1;
+      mediaError.current = false;
+      audio.load();
+      if (wantPlay.current) playAudio();
+      return;
+    }
+    recovery.current = 2;
+    setPlaying(false);
+    setFetching(true);
+    const run = ++fetchRun.current;
+    const mimeType = playableAudioMime(track);
+    void fetchQdnBlob(track.name, track.service, track.identifier, {
+      key: track.key,
+      iv: track.iv,
+      mimeType,
+    })
+      .then((blob) => {
+        rememberQdnBlob(track.name, track.service, track.identifier, blob);
+        if (run !== fetchRun.current) return;
+        mediaError.current = false;
+        setBlobSrc(URL.createObjectURL(typedQdnBlob(blob, mimeType)));
+        setFetching(false);
+      })
+      .catch(() => {
+        if (run === fetchRun.current) giveUp();
+      });
+  };
+
+  const playAudio = () => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    audio.playbackRate = rate;
+    setPlaying(true);
+    setFetching(false);
+    setFailed(false);
+    playPending.current = true;
+    let attempt: Promise<void> | undefined;
+    try {
+      attempt = audio.play();
+    } catch (error) {
+      attempt = Promise.reject(error);
+    }
+    void Promise.resolve(attempt)
+      .then(() => {
+        playPending.current = false;
+      })
+      .catch((error: unknown) => {
+        playPending.current = false;
+        const name = errorName(error);
+        // A newer source or a pause replaced this attempt.
+        if (name === 'AbortError') return;
+        if (name === 'NotAllowedError') {
+          wantPlay.current = false;
+          setPlaying(false);
+          return;
+        }
+        recover();
+      });
+  };
+
+  useEffect(() => {
+    if (!mediaSrc || !wantPlay.current) return;
+    playAudio();
+    // Only a new source starts playback; playAudio changes every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mediaSrc]);
 
   const startPlayback = () => {
     const audio = audioRef.current;
     if (!audio || !currentTrack) return;
-    const play = () => {
-      audio.playbackRate = rate;
-      void audio.play();
-      setPlaying(true);
-      setFetching(false);
-    };
-    if (ready) {
-      play();
+    wantPlay.current = true;
+    setFailed(false);
+    if (recovery.current >= 3) recovery.current = 0;
+    if (mediaSrc) {
+      if (mediaError.current) recover();
+      else playAudio();
       return;
     }
+    if (localOnly) return;
     setFetching(true);
     const run = ++fetchRun.current;
     void waitForQdnResource(
@@ -401,20 +565,34 @@ export function ThemedAudioPlayer({
     ).then((ok) => {
       setReady(ok);
       if (run !== fetchRun.current) return;
-      if (ok) {
-        play();
-        return;
-      }
+      if (ok) return; // the new source starts playing once it is attached
+      wantPlay.current = false;
       setFetching(false);
+      setFailed(true);
     });
   };
 
   const parkTrack = () => {
     if (!currentTrack) return;
     fetchRun.current += 1;
+    wantPlay.current = false;
     setFetching(false);
     setPlaying(false);
     park(currentTrack);
+  };
+
+  const openCover = () => {
+    if (onCoverClick && currentTrack) {
+      onCoverClick(currentTrack, safeIndex);
+      return;
+    }
+    if (coverSrc) setCoverOpen(true);
+  };
+
+  const selectTrack = (trackIndex: number) => {
+    wantPlay.current = true;
+    setIndex(trackIndex);
+    setPlaying(true);
   };
 
   if (!currentTrack) return null;
@@ -438,49 +616,84 @@ export function ThemedAudioPlayer({
       <Player $compact={compact} data-compact={compact ? 'true' : undefined}>
         <audio
           ref={audioRef}
-          src={src}
+          src={mediaSrc || undefined}
           preload="metadata"
           onTimeUpdate={() => setCurrent(audioRef.current?.currentTime || 0)}
           onLoadedMetadata={() => setDuration(audioRef.current?.duration || 0)}
+          onDurationChange={() => {
+            const next = audioRef.current?.duration || 0;
+            if (Number.isFinite(next) && next > 0) setDuration(next);
+          }}
+          onPlay={() => setPlaying(true)}
+          onPlaying={() => {
+            setPlaying(true);
+            setBuffering(false);
+          }}
+          onWaiting={() => setBuffering(true)}
+          onCanPlay={() => setBuffering(false)}
+          onPause={() => {
+            setBuffering(false);
+            const audio = audioRef.current;
+            if (audio?.ended || playPending.current) return;
+            wantPlay.current = false;
+            setPlaying(false);
+          }}
+          onError={() => {
+            if (!mediaSrc) return;
+            mediaError.current = true;
+            setBuffering(false);
+            // A pending play() rejects for the same failure and recovers.
+            if (wantPlay.current && !playPending.current) recover();
+          }}
           onEnded={() => {
             if (safeIndex + 1 < list.length) {
-              setIndex(safeIndex + 1);
-              setPlaying(true);
+              selectTrack(safeIndex + 1);
               return;
             }
+            wantPlay.current = false;
             setPlaying(false);
           }}
         />
         <Header $compact={compact}>
           <Cover
             $compact={compact}
-            $clickable={Boolean(coverSrc)}
-            role={coverSrc ? 'button' : undefined}
-            tabIndex={coverSrc ? 0 : undefined}
-            aria-label={coverSrc ? 'View cover' : undefined}
+            $clickable={coverEditable || Boolean(coverSrc)}
+            role={coverEditable || coverSrc ? 'button' : undefined}
+            tabIndex={coverEditable || coverSrc ? 0 : undefined}
+            aria-label={
+              coverEditable
+                ? coverSrc
+                  ? 'Change thumbnail'
+                  : 'Add thumbnail'
+                : coverSrc
+                  ? 'View cover'
+                  : undefined
+            }
             onClick={(event) => {
-              if (!coverSrc) return;
+              if (!coverEditable && !coverSrc) return;
               event.stopPropagation();
-              setCoverOpen(true);
+              openCover();
             }}
             onKeyDown={(event) => {
-              if (!coverSrc) return;
+              if (!coverEditable && !coverSrc) return;
               if (event.key === 'Enter' || event.key === ' ') {
                 event.preventDefault();
                 event.stopPropagation();
-                setCoverOpen(true);
+                openCover();
               }
             }}
+            sx={{ position: 'relative' }}
           >
-            {coverUrl ? (
+            {shownCoverUrl ? (
               <img
-                src={coverUrl}
+                src={shownCoverUrl}
                 alt=""
                 style={{ width: '100%', height: '100%', objectFit: 'cover' }}
               />
             ) : (
               <AttachmentCover thumbnail={coverThumbnail} fallback="♪" />
             )}
+            {coverEditable ? <CoverEditBadge /> : null}
           </Cover>
           <Box sx={{ flex: 1, minWidth: 0 }}>
             <SlidingTitle text={trackTitle} size={compact ? 13 : 15} />
@@ -503,10 +716,7 @@ export function ThemedAudioPlayer({
               size="small"
               aria-label="Previous track"
               disabled={safeIndex === 0}
-              onClick={() => {
-                setIndex(safeIndex - 1);
-                setPlaying(true);
-              }}
+              onClick={() => selectTrack(safeIndex - 1)}
             >
               <SkipPreviousIcon />
             </IconButton>
@@ -526,14 +736,17 @@ export function ThemedAudioPlayer({
               const audio = audioRef.current;
               if (!audio) return;
               if (playing) {
+                wantPlay.current = false;
+                fetchRun.current += 1;
                 audio.pause();
                 setPlaying(false);
+                setFetching(false);
                 return;
               }
               startPlayback();
             }}
           >
-            {fetching && !playing ? (
+            {(fetching && !playing) || (playing && buffering) ? (
               <CircularProgress size={20} />
             ) : playing ? (
               <PauseIcon />
@@ -546,10 +759,7 @@ export function ThemedAudioPlayer({
               size="small"
               aria-label="Next track"
               disabled={safeIndex >= list.length - 1}
-              onClick={() => {
-                setIndex(safeIndex + 1);
-                setPlaying(true);
-              }}
+              onClick={() => selectTrack(safeIndex + 1)}
             >
               <SkipNextIcon />
             </IconButton>
@@ -653,7 +863,11 @@ export function ThemedAudioPlayer({
               </MenuItem>
             ))}
           </Select>
-          {onSave ? (
+          {renderActions && list.length === 1 ? (
+            <Box sx={{ display: 'flex', alignItems: 'center', flexShrink: 0 }}>
+              {renderActions(currentTrack, safeIndex)}
+            </Box>
+          ) : onSave ? (
             <Button
               size="small"
               data-testid="audio-save"
@@ -733,6 +947,11 @@ export function ThemedAudioPlayer({
               : formatTime(duration)}
           </Typography>
         </Box>
+        {failed && !fetching ? (
+          <Typography variant="caption" color="error" data-testid="audio-error">
+            Couldn't play this audio. Tap play to try again.
+          </Typography>
+        ) : null}
         {showFetchProgress ? (
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
             <Typography variant="caption" color="text.secondary" sx={{ flex: 1 }}>
@@ -764,8 +983,7 @@ export function ThemedAudioPlayer({
                     startPlayback();
                     return;
                   }
-                  setIndex(trackIndex);
-                  setPlaying(true);
+                  selectTrack(trackIndex);
                 }}
               >
                 <Typography variant="caption" color="text.secondary" sx={{ width: 18 }}>
@@ -777,7 +995,9 @@ export function ThemedAudioPlayer({
                   </Typography>
                 </Box>
               </TrackButton>
-              {onSave ? (
+              {renderActions ? (
+                renderActions(track, trackIndex)
+              ) : onSave ? (
                 <Button size="small" onClick={() => onSave(track)}>
                   Save
                 </Button>
@@ -787,7 +1007,7 @@ export function ThemedAudioPlayer({
         </Box>
       ) : null}
       <ImageViewer
-        open={coverOpen && Boolean(coverSrc)}
+        open={coverOpen && !coverEditable && Boolean(coverSrc)}
         images={coverSrc ? [coverSrc] : []}
         index={0}
         authorName={currentTrack?.name}

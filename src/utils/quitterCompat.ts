@@ -12,6 +12,7 @@ import { isSubwireArticleLink } from './subwireLinks';
 import { isQortalAppOrWebsiteLink } from './qortalAppLinks';
 import { isPlainQortalLink } from './plainQortalLinks';
 import { findLibraryGifEmbeds, isLibraryGifEmbedUrl } from './libraryGifs';
+import { findQdnImageEmbeds, isQdnImageEmbedUrl } from './qdnImageEmbeds';
 import {
   findAttachmentRefsInText,
   isAttachmentEmbedMarker,
@@ -138,23 +139,54 @@ export function appendLinkIfMissing(text: string, url: string): string {
   return trimmed ? `${trimmed}\n\n${link}` : link;
 }
 
+/**
+ * Quitter's media grid shows two rows of two and clips the rest, so a fifth
+ * picture is never on screen there.
+ */
+export const QUITTER_VISIBLE_IMAGES = 4;
+
+export type TorqOnlyContent = {
+  poll?: PostPoll | null;
+  imageCount?: number;
+  gifCount?: number;
+  attachmentCount?: number;
+};
+
+/**
+ * Quitter drops `qortal://use-embed/...` links (GIFs, files, audio) from the
+ * text, ignores polls, and clips large photo sets. Posts with any of those
+ * carry their own Torq link so Quitter readers can open the full post.
+ */
+export function needsTorqPostLink({
+  poll,
+  imageCount = 0,
+  gifCount = 0,
+  attachmentCount = 0,
+}: TorqOnlyContent): boolean {
+  return (
+    isValidPoll(poll) ||
+    gifCount > 0 ||
+    attachmentCount > 0 ||
+    imageCount > QUITTER_VISIBLE_IMAGES
+  );
+}
+
 export function applyQuitterCompatText({
   text,
   name,
   identifier,
-  poll,
   sourceUrls = [],
+  ...content
 }: {
   text: string;
   name: string;
   identifier: string;
-  poll?: PostPoll | null;
   sourceUrls?: string[];
-}): string {
-  const pollLink = buildTorqPostLink(name, identifier);
-  let next = isValidPoll(poll)
-    ? appendLinkIfMissing(text, pollLink)
-    : removeUrlFromText(text, pollLink);
+} & TorqOnlyContent): string {
+  const postLink = buildTorqPostLink(name, identifier);
+  let next = needsTorqPostLink(content)
+    ? appendLinkIfMissing(text, postLink)
+    : removeUrlFromText(text, postLink);
 
   for (const url of sourceUrls) {
     next = appendLinkIfMissing(next, url);
@@ -181,6 +213,7 @@ const EDITOR_HIDDEN_LINK_OPTIONS: HiddenCompatLinkOptions = {
   hasPoll: true,
   hasEmbeddedVideo: true,
   hasEmbeddedGif: true,
+  hasEmbeddedImage: true,
   hasEmbeddedAttachment: true,
   keepCardEmbeds: true,
 };
@@ -200,8 +233,11 @@ export function stripQuitterCompatLinks(
     ...findQTubeLinks(next),
     ...findSubscreenLinks(next),
     ...findLibraryGifEmbeds(next),
+    ...findQdnImageEmbeds(next).map((embed) => ({ url: embed.link })),
     ...findAttachmentRefsInText(next),
   ]) {
+    // A link the author kept as text stays text, as the rich copy keeps it.
+    if (isPlainQortalLink(url, options.plainLinks)) continue;
     next = removeUrlFromText(next, url);
   }
   return visiblePostText(next, {
@@ -285,7 +321,11 @@ export type HiddenCompatLinkOptions = {
   hasPoll?: boolean;
   hasEmbeddedVideo?: boolean;
   hasEmbeddedGif?: boolean;
+  /** QDN pictures linked in the text, such as Q-MEME memes, shown as photos. */
+  hasEmbeddedImage?: boolean;
   hasEmbeddedAttachment?: boolean;
+  /** Photos stored on the post; past Quitter's grid they earn a Torq link. */
+  imageCount?: number;
   plainLinks?: string[];
   /**
    * Keep Q-App, website, group, and article links. The editor turns them
@@ -320,6 +360,9 @@ export function shouldHideQuitterCompatLink(
   if (options.hasEmbeddedGif && isLibraryGifEmbedUrl(url)) {
     return true;
   }
+  if (options.hasEmbeddedImage && isQdnImageEmbedUrl(url)) {
+    return true;
+  }
   if (isAttachmentEmbedUrl(url)) {
     return true;
   }
@@ -338,7 +381,13 @@ export function shouldHideQuitterCompatLink(
       options.postIdentifier &&
       isTorqPostLinkFor(url, options.postName, options.postIdentifier)
     ) {
-      return Boolean(options.hasPoll);
+      // The post's own link is only for Quitter readers.
+      return (
+        Boolean(options.hasPoll) ||
+        Boolean(options.hasEmbeddedGif) ||
+        Boolean(options.hasEmbeddedAttachment) ||
+        (options.imageCount ?? 0) > QUITTER_VISIBLE_IMAGES
+      );
     }
     return true;
   }
@@ -426,5 +475,8 @@ export function visiblePostText(
     const url = stripTrailingPunctuation(raw);
     return shouldHideQuitterCompatLink(url, options) ? '' : raw;
   });
-  return next.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+  return next
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
 }

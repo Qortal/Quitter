@@ -189,9 +189,7 @@ const Poster = styled('div')({
   background: '#111',
 });
 
-const NarrowDock = styled('div', {
-  shouldForwardProp: (prop) => prop !== '$chromeVisible',
-})<{ $chromeVisible?: boolean }>(({ theme, $chromeVisible = true }) => ({
+const NarrowDock = styled('div')(({ theme }) => ({
   display: 'none',
   '@media (max-width: 1300px)': {
     display: 'flex',
@@ -216,17 +214,14 @@ const NarrowDock = styled('div', {
     maxWidth: 'calc(100vw - 24px)',
     maxHeight: 'none',
     overflow: 'hidden',
-    bottom: 'calc(72px + var(--torq-safe-bottom))',
+    // Level with the menu button in the other corner.
+    bottom: 'calc(20px + var(--torq-safe-bottom))',
     zIndex: 40,
-    transform: $chromeVisible
-      ? 'translateY(0)'
-      : 'translateY(calc(var(--torq-mobile-nav-height) + 12px))',
-    transition: 'transform 0.28s cubic-bezier(0.4, 0, 0.2, 1)',
     padding: theme.spacing(0.75),
     // A second parked clip stretches the tray across the screen so the row
     // can scroll sideways instead of stacking off the bottom.
     '&:has([data-testid="background-video-rail"] > :nth-of-type(2))': {
-      // Stay clear of the 56px post button (16px from the right edge).
+      // Stay clear of the round buttons in the right corner.
       right: 'calc(16px + 56px + 12px)',
       width: 'auto',
       '[data-testid="background-video-rail"]': {
@@ -343,6 +338,7 @@ export function BackgroundVideoStack({
             >
               <IconButton
                 aria-label={`Dismiss ${video.title}`}
+                data-close-x="solid"
                 size="small"
                 onClick={() => {
                   setVideos((current) =>
@@ -881,6 +877,7 @@ export function BackgroundVideoDialog() {
               )}
               <IconButton
                 aria-label="Close video"
+                data-close-x="plain"
                 onClick={closeVideo}
                 size="small"
               >
@@ -996,7 +993,12 @@ function ParkedFileViewer({
           <Typography fontWeight={700} noWrap>
             {entry.title}
           </Typography>
-          <IconButton aria-label="Close audio" onClick={onClose} size="small">
+          <IconButton
+            aria-label="Close audio"
+            onClick={onClose}
+            size="small"
+            data-close-x="plain"
+          >
             <CloseIcon />
           </IconButton>
         </Box>
@@ -1023,20 +1025,13 @@ function ParkedFileViewer({
   return null;
 }
 
-export function BackgroundVideoHost({
-  chromeVisible = true,
-}: {
-  chromeVisible?: boolean;
-}) {
+export function BackgroundVideoHost() {
   const videos = useAtomValue(backgroundVideosAtom);
   return (
     <>
       <BackgroundVideoFetcher />
       {videos.length > 0 ? (
-        <NarrowDock
-          $chromeVisible={chromeVisible}
-          data-testid="background-video-dock"
-        >
+        <NarrowDock data-testid="background-video-dock">
           <BackgroundVideoStack compact />
         </NarrowDock>
       ) : null}

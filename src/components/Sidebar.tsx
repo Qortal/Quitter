@@ -21,7 +21,6 @@ import {
   trendingEnabledAtom,
 } from '../state/global/settings';
 import {
-  notificationsAtom,
   hasUnreadNotificationsAtom,
   hubNotificationSupportedAtom,
   notificationPermissionAtom,
@@ -30,10 +29,7 @@ import {
 import { useGlobal } from 'qapp-core';
 import { useEffect, useRef, useState } from 'react';
 import { usePhoneLayout } from '../hooks/usePhoneLayout';
-import {
-  getLastViewedTimestamp,
-  setLastViewedNotificationsTimestamp,
-} from '../utils/notificationTimestamp';
+import { setLastViewedNotificationsTimestamp } from '../utils/notificationTimestamp';
 import { QortalAvatar } from './QortalAvatar';
 
 const SidebarContainer = styled('div')(({ theme }) => ({
@@ -59,7 +55,9 @@ const Spacer = styled('div')(({ theme }) => ({
   minHeight: theme.spacing(2),
 }));
 
-const NavButton = styled('button')<{ active?: boolean; disabled?: boolean }>(
+const NavButton = styled('button', {
+  shouldForwardProp: (prop) => prop !== 'active',
+})<{ active?: boolean; disabled?: boolean }>(
   ({ theme, active, disabled }) => ({
     display: 'flex',
     alignItems: 'center',
@@ -364,7 +362,6 @@ export function Sidebar({
   const phone = usePhoneLayout();
   const subscriptionsEnabled = useAtomValue(subscriptionsEnabledAtom);
   const nameSwitcherOnHome = useAtomValue(nameSwitcherOnHomeAtom);
-  const notifications = useAtomValue(notificationsAtom);
   const [hasUnread, setHasUnread] = useAtom(hasUnreadNotificationsAtom);
   const rightPanelNotificationsEnabled = useAtomValue(
     rightPanelNotificationsEnabledAtom
@@ -395,36 +392,6 @@ export function Sidebar({
       console.error('Notification permission declined or errored:', error);
     }
   };
-
-  // Check for unread notifications
-  useEffect(() => {
-    if (!auth?.name || notifications.length === 0) {
-      setHasUnread(false);
-      return;
-    }
-
-    const lastViewed = getLastViewedTimestamp(auth.name);
-    const now = Date.now();
-    const fortyEightHoursAgo = now - 48 * 60 * 60 * 1000; // 48 hours in milliseconds
-
-    // Find the latest notification timestamp
-    const latestNotificationTimestamp = Math.max(
-      ...notifications.map((n) => n.timestamp)
-    );
-
-    // Don't show indicator if latest notification is older than 48 hours
-    if (latestNotificationTimestamp < fortyEightHoursAgo) {
-      setHasUnread(false);
-      return;
-    }
-
-    // Check if there's any notification newer than last viewed timestamp
-    const hasNewNotifications = notifications.some(
-      (notification) => notification.timestamp > lastViewed
-    );
-
-    setHasUnread(hasNewNotifications);
-  }, [notifications, auth?.name, setHasUnread]);
 
   const handleNotificationsClick = () => {
     if (!auth?.name) return; // Don't navigate if no auth.name

@@ -5,6 +5,7 @@ import { ThemeProvider, createTheme } from '@mui/material/styles';
 const waitForQdnResource = vi.hoisted(() =>
   vi.fn(async () => true)
 );
+const fetchQdnBlob = vi.hoisted(() => vi.fn());
 
 vi.mock('../../components/ImageViewer', () => ({
   ImageViewer: ({
@@ -31,6 +32,7 @@ vi.mock('../../utils/qdnAttachments', async (importOriginal) => {
   return {
     ...actual,
     waitForQdnResource,
+    fetchQdnBlob,
   };
 });
 
@@ -56,6 +58,7 @@ function renderPlayer() {
 describe('ThemedAudioPlayer', () => {
   beforeEach(() => {
     waitForQdnResource.mockReset();
+    fetchQdnBlob.mockReset();
     Object.defineProperty(HTMLMediaElement.prototype, 'play', {
       configurable: true,
       value: vi.fn().mockResolvedValue(undefined),
@@ -205,5 +208,108 @@ describe('ThemedAudioPlayer', () => {
     expect(css).toContain('flex: 1 1 auto');
     expect(css).toContain('[data-compact="true"]');
     expect(css).toContain('flex: 1 1 64px');
+  });
+
+  it('attaches no source until QDN has built the file', async () => {
+    let finish: (ready: boolean) => void = () => undefined;
+    waitForQdnResource.mockImplementation(
+      () => new Promise<boolean>((resolve) => (finish = resolve))
+    );
+    const { container } = renderPlayer();
+    const audio = container.querySelector('audio')!;
+    expect(audio.hasAttribute('src')).toBe(false);
+    finish(true);
+    await waitFor(() => {
+      expect(audio.getAttribute('src')).toContain('/arbitrary/AUDIO/alice/song-1');
+    });
+  });
+
+  it('plays a downloaded copy when the phone refuses the stream', async () => {
+    waitForQdnResource.mockResolvedValue(true);
+    const refused = Object.assign(new Error('no supported source'), {
+      name: 'NotSupportedError',
+    });
+    const play = vi
+      .fn()
+      .mockRejectedValueOnce(refused)
+      .mockRejectedValueOnce(refused)
+      .mockResolvedValue(undefined);
+    Object.defineProperty(HTMLMediaElement.prototype, 'play', {
+      configurable: true,
+      value: play,
+    });
+    Object.defineProperty(HTMLMediaElement.prototype, 'load', {
+      configurable: true,
+      value: vi.fn(),
+    });
+    const createObjectURL = vi.fn(() => 'blob:torq-audio');
+    Object.defineProperty(URL, 'createObjectURL', {
+      configurable: true,
+      value: createObjectURL,
+    });
+    Object.defineProperty(URL, 'revokeObjectURL', {
+      configurable: true,
+      value: vi.fn(),
+    });
+    fetchQdnBlob.mockResolvedValue(new Blob(['m4a'], { type: 'audio/mp4' }));
+
+    const { container } = render(
+      <ThemeProvider theme={createTheme()}>
+        <ThemedAudioPlayer
+          attachment={{ ...track, service: 'FILE', filename: 'night.m4a', mimeType: 'audio/m4a' }}
+        />
+      </ThemeProvider>
+    );
+    await waitFor(() => {
+      expect(container.querySelector('audio')?.getAttribute('src')).toBeTruthy();
+    });
+    fireEvent.click(screen.getByLabelText('Play'));
+
+    // Two refused attempts and a download: slower on a busy test run.
+    await waitFor(
+      () => {
+        expect(container.querySelector('audio')?.getAttribute('src')).toBe(
+          'blob:torq-audio'
+        );
+      },
+      { timeout: 4000 }
+    );
+    expect(fetchQdnBlob).toHaveBeenCalledWith(
+      'alice',
+      'FILE',
+      'song-1',
+      expect.objectContaining({ mimeType: 'audio/mp4' })
+    );
+    await waitFor(() => expect(play).toHaveBeenCalledTimes(3), {
+      timeout: 4000,
+    });
+    expect(screen.getByLabelText('Pause')).toBeInTheDocument();
+  });
+
+  it('says so instead of showing pause at 0:00 when audio cannot play', async () => {
+    waitForQdnResource.mockResolvedValue(true);
+    const refused = Object.assign(new Error('no supported source'), {
+      name: 'NotSupportedError',
+    });
+    Object.defineProperty(HTMLMediaElement.prototype, 'play', {
+      configurable: true,
+      value: vi.fn().mockRejectedValue(refused),
+    });
+    Object.defineProperty(HTMLMediaElement.prototype, 'load', {
+      configurable: true,
+      value: vi.fn(),
+    });
+    fetchQdnBlob.mockRejectedValue(new Error('Could not load that file from QDN'));
+
+    renderPlayer();
+    await waitFor(() => {
+      expect(document.querySelector('audio')?.getAttribute('src')).toBeTruthy();
+    });
+    fireEvent.click(screen.getByLabelText('Play'));
+
+    expect(
+      await screen.findByTestId('audio-error', {}, { timeout: 4000 })
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText('Play')).toBeInTheDocument();
   });
 });

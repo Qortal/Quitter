@@ -18,6 +18,7 @@ import {
   VIDEO_CORNER_SIZE,
   videoCornerReserve,
 } from '../utils/videoControlLayout';
+import { useQortalFullScreen } from '../hooks/useQortalFullScreen';
 
 /**
  * The player fullscreens its own frame. A save control outside that frame
@@ -197,6 +198,9 @@ export function TorqVideoPlayer({
   const pointerOnVideo = useRef(false);
   const touchPlayback = tapPlayback();
   portraitStageRef.current = portraitStage;
+  // The upright video stage fills a phone's screen in Qortal GO, and
+  // Android Back steps out of it.
+  useQortalFullScreen(portraitStage, () => setPortraitStage(false));
 
   useEffect(() => {
     const host = globalThis as { __torqPortraitFullscreen?: boolean };

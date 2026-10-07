@@ -1,5 +1,12 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
+import type { ReactNode } from 'react';
 import { ThemeProvider, createTheme } from '@mui/material/styles';
 import { MemoryRouter } from 'react-router-dom';
 
@@ -10,7 +17,7 @@ vi.mock('qapp-core', () => ({
   showSuccess: vi.fn(),
 }));
 
-import { useGlobal, useAuth } from 'qapp-core';
+import { useGlobal, useAuth, showError } from 'qapp-core';
 import { NameSwitcher } from '../../components/NameSwitcher';
 import { userNamesAtom } from '../../state/global/userNames';
 import { resetQortalAvatarPrefetch } from '../../utils/prefetchQortalAvatars';
@@ -18,7 +25,9 @@ import { createTestStore, jotaiWrapper } from '../../test/jotaiTestHelpers';
 
 function renderSwitcher(
   names: string[],
-  variant: 'panel' | 'settings' = 'panel'
+  variant: 'panel' | 'settings' | 'drawer' = 'panel',
+  fetchNames?: () => Promise<unknown>,
+  known = names
 ) {
   vi.mocked(useGlobal).mockReturnValue({
     auth: {
@@ -34,16 +43,19 @@ function renderSwitcher(
 
   vi.stubGlobal(
     'fetch',
-    vi.fn(async () => ({
-      ok: true,
-      json: async () => names.map((name) => ({ name })),
-    }))
+    vi.fn(
+      fetchNames ??
+        (async () => ({
+          ok: true,
+          json: async () => names.map((name) => ({ name })),
+        }))
+    )
   );
 
-  const store = createTestStore([[userNamesAtom, names]]);
+  const store = createTestStore([[userNamesAtom, known]]);
   const Wrapper = jotaiWrapper(store);
 
-  return render(
+  render(
     <MemoryRouter>
       <Wrapper>
         <ThemeProvider theme={createTheme()}>
@@ -52,6 +64,11 @@ function renderSwitcher(
       </Wrapper>
     </MemoryRouter>
   );
+  return store;
+}
+
+async function offline(): Promise<unknown> {
+  throw new Error('offline');
 }
 
 describe('NameSwitcher', () => {
@@ -131,5 +148,136 @@ describe('NameSwitcher', () => {
     fireEvent.change(search, { target: { value: 'fra' } });
     expect(screen.getByText('@frank')).toBeInTheDocument();
     expect(screen.queryByText('@bob')).not.toBeInTheDocument();
+  });
+
+  it('keeps the names it knows while they refresh, even if that fails', async () => {
+    let fail: (error: Error) => void = () => {};
+    const store = renderSwitcher(
+      ['alice', 'bob'],
+      'panel',
+      () =>
+        new Promise((_resolve, reject) => {
+          fail = reject;
+        })
+    );
+
+    // No "Loading..." flash over names already shown.
+    expect(screen.getByText('2 names')).toBeInTheDocument();
+    fail(new Error('offline'));
+
+    await waitFor(() => expect(fetch).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(screen.getByText('2 names')).toBeInTheDocument()
+    );
+    expect(store.get(userNamesAtom)).toEqual(['alice', 'bob']);
+    expect(showError).not.toHaveBeenCalled();
+  });
+
+  it('says when the names it shows could not load', async () => {
+    renderSwitcher(['alice'], 'panel', offline, []);
+    await waitFor(() =>
+      expect(showError).toHaveBeenCalledWith('Failed to load names')
+    );
+  });
+
+  it('loads out of sight in the side bar, with no toast if that fails', async () => {
+    renderSwitcher(['alice'], 'drawer', offline, []);
+    expect(screen.getByText('Loading...')).toBeInTheDocument();
+
+    await waitFor(() => expect(screen.getByText('Switch name')).toBeVisible());
+    expect(showError).not.toHaveBeenCalled();
+  });
+
+  it('opens downward from the side bar header, with no edge of its own', () => {
+    renderSwitcher(['alice', 'bob'], 'drawer');
+
+    expect(screen.getByTestId('KeyboardArrowUpIcon')).toHaveStyle({
+      transform: 'rotate(180deg)',
+    });
+    const container = screen.getByRole('button', { name: /@alice/i })
+      .parentElement as HTMLElement;
+    expect(container).toHaveStyle({ flexGrow: '1', minWidth: '0px' });
+    expect(container).not.toHaveStyle({ borderTopStyle: 'solid' });
+  });
+});
+
+/** Signs in as alice; names requests take these answers in turn. */
+function signIn(...answers: Array<() => Promise<unknown>>) {
+  vi.mocked(useGlobal).mockReturnValue({
+    auth: { address: 'addr', name: 'alice', primaryName: 'alice' },
+    lists: { deleteList: vi.fn() },
+  } as never);
+  vi.mocked(useAuth).mockReturnValue({ switchName: vi.fn() } as never);
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(() => (answers.length > 1 ? answers.shift()! : answers[0])())
+  );
+}
+
+function names(...list: string[]) {
+  return async () => ({
+    ok: true,
+    json: async () => list.map((name) => ({ name })),
+  });
+}
+
+function inApp(store: ReturnType<typeof createTestStore>) {
+  const Wrapper = jotaiWrapper(store);
+  return (ui: ReactNode) => (
+    <MemoryRouter>
+      <Wrapper>
+        <ThemeProvider theme={createTheme()}>{ui}</ThemeProvider>
+      </Wrapper>
+    </MemoryRouter>
+  );
+}
+
+describe('NameSwitcher beside another switcher', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.unstubAllGlobals();
+    resetQortalAvatarPrefetch();
+  });
+
+  it('closes its names menu when the side bar holding it closes', async () => {
+    signIn(names('alice', 'bob'));
+    const tree = inApp(createTestStore([[userNamesAtom, ['alice', 'bob']]]));
+    const { rerender } = render(tree(<NameSwitcher variant="drawer" open />));
+    fireEvent.click(screen.getByRole('button', { name: /@alice/i }));
+    expect(await screen.findByRole('menu')).toBeInTheDocument();
+
+    // Back in GO closes the side bar, which stays built.
+    rerender(tree(<NameSwitcher variant="drawer" open={false} />));
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+  });
+
+  it('keeps the names another switcher loaded when its own request fails', async () => {
+    let fail: (error: Error) => void = () => {};
+    signIn(
+      names('alice', 'bob'),
+      () =>
+        new Promise((_resolve, reject) => {
+          fail = reject;
+        })
+    );
+    const store = createTestStore([[userNamesAtom, []]]);
+    const tree = inApp(store);
+    // The panel and the always-built side bar both ask at startup.
+    render(
+      tree(
+        <>
+          <NameSwitcher />
+          <NameSwitcher variant="drawer" />
+        </>
+      )
+    );
+    await waitFor(() =>
+      expect(store.get(userNamesAtom)).toEqual(['alice', 'bob'])
+    );
+
+    await act(async () => fail(new Error('offline')));
+    expect(store.get(userNamesAtom)).toEqual(['alice', 'bob']);
+    expect(screen.getAllByText('2 names')).toHaveLength(2);
+    expect(showError).not.toHaveBeenCalled();
   });
 });

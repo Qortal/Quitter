@@ -6,23 +6,116 @@ import {
   isUiThemeId,
   type TorqUiThemeId,
 } from '../styles/theme/theme';
+import {
+  COLOR_MODE_STORAGE_KEY,
+  normalizeColorMode,
+  type ColorModeChoice,
+} from '../state/global/settings';
 import { resolveQdnBase } from './hubLocation';
 
 const UI_THEME_STORAGE_KEY = 'torq-ui-theme-v2';
+// Hub's theme and language for this tab, kept by the boot script in
+// index.html and by the listener for Hub's changes.
+const HUB_THEME_STORAGE_KEY = 'torq-hub-theme';
+const HUB_LANG_STORAGE_KEY = 'torq-hub-lang';
 
 export type HubFrameTheme = 'dark' | 'light';
 
+type HubWindow = Window & {
+  _qdnTheme?: string;
+  _qdnLang?: string;
+  __torqHubTheme?: string;
+  __torqHubLang?: string;
+  __torqHubIdentifier?: string | null;
+};
+
+function hubWindow(): HubWindow {
+  return window as HubWindow;
+}
+
+function isHubFrameTheme(value: unknown): value is HubFrameTheme {
+  return value === 'dark' || value === 'light';
+}
+
+function readSearchParam(key: string): string | null {
+  try {
+    return new URLSearchParams(window.location.search).get(key);
+  } catch {
+    return null;
+  }
+}
+
+function readSession(key: string): string | null {
+  try {
+    return window.sessionStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writeSession(key: string, value: string) {
+  try {
+    window.sessionStorage.setItem(key, value);
+  } catch {
+    // Storage blocked: this document still has the window value.
+  }
+}
+
+/**
+ * Hub's dark or light, as Hub opened this frame or last said. Never the
+ * node's `_qdnTheme`: a URL without `?theme=` (a reload after Torq tidied its
+ * URL) gets "light" from the node whatever Hub shows. Keep in sync with the
+ * boot script in index.html.
+ */
 export function readHubFrameTheme(): HubFrameTheme {
   if (typeof window === 'undefined') return 'dark';
-  const injected = (window as Window & { _qdnTheme?: string })._qdnTheme;
-  if (injected === 'light' || injected === 'dark') return injected;
-  try {
-    const fromUrl = new URLSearchParams(window.location.search).get('theme');
-    if (fromUrl === 'light' || fromUrl === 'dark') return fromUrl;
-  } catch {
-    // ignore invalid search
-  }
+  const remembered = hubWindow().__torqHubTheme;
+  if (isHubFrameTheme(remembered)) return remembered;
+  const fromUrl = readSearchParam('theme');
+  if (isHubFrameTheme(fromUrl)) return fromUrl;
+  const stored = readSession(HUB_THEME_STORAGE_KEY);
+  if (isHubFrameTheme(stored)) return stored;
   return 'dark';
+}
+
+/** Hub's language, found the same way as its theme. */
+export function readHubLang(): string {
+  if (typeof window === 'undefined') return 'en';
+  const win = hubWindow();
+  return (
+    win.__torqHubLang ||
+    readSearchParam('lang') ||
+    readSession(HUB_LANG_STORAGE_KEY) ||
+    win._qdnLang ||
+    'en'
+  );
+}
+
+/** The identifier Hub opened this frame with, or '' as Hub sends for none. */
+export function readHubIdentifier(): string {
+  if (typeof window === 'undefined') return '';
+  return hubWindow().__torqHubIdentifier ?? '';
+}
+
+/** Hub changed its theme: Torq loaded again must open in it too. */
+export function rememberHubFrameTheme(theme: HubFrameTheme) {
+  if (typeof window === 'undefined') return;
+  const win = hubWindow();
+  win.__torqHubTheme = theme;
+  // q-apps.js adds _qdnTheme and _qdnLang to the links it builds.
+  win._qdnTheme = theme;
+  writeSession(HUB_THEME_STORAGE_KEY, theme);
+}
+
+/** Hub changed its language: Torq loaded again must open in it too. */
+export function rememberHubLang(lang: string) {
+  if (typeof window === 'undefined') return;
+  // It goes into URLs as is, so only a language code.
+  if (!/^[\w-]{1,20}$/.test(lang)) return;
+  const win = hubWindow();
+  win.__torqHubLang = lang;
+  win._qdnLang = lang;
+  writeSession(HUB_LANG_STORAGE_KEY, lang);
 }
 
 export function readStoredUiTheme(): TorqUiThemeId {
@@ -37,10 +130,44 @@ export function readStoredUiTheme(): TorqUiThemeId {
   }
 }
 
+/** The viewer's light or dark choice in Settings, kept on this device. */
+export function readStoredColorMode(): ColorModeChoice {
+  if (typeof window === 'undefined') return 'hub';
+  try {
+    const raw = window.localStorage.getItem(COLOR_MODE_STORAGE_KEY);
+    return raw ? normalizeColorMode(JSON.parse(raw)) : 'hub';
+  } catch {
+    return 'hub';
+  }
+}
+
+/**
+ * Light or dark as Torq paints it: White is always light, then the viewer's
+ * choice in Settings, then Hub's. Keep in sync with the boot script in
+ * index.html.
+ */
+export function paintedMode(
+  hubMode: HubFrameTheme,
+  ui: TorqUiThemeId,
+  choice: ColorModeChoice
+): HubFrameTheme {
+  if (ui === UI_THEME_WHITE) return 'light';
+  return choice === 'hub' ? hubMode : choice;
+}
+
+/**
+ * The page colour before React paints, while Hub shows `hubMode`. Keep in
+ * sync with the boot script in index.html.
+ */
 export function bootBackground(
-  mode: HubFrameTheme,
-  ui: TorqUiThemeId = UI_THEME_HUB
+  hubMode: HubFrameTheme,
+  ui: TorqUiThemeId = UI_THEME_HUB,
+  choice: ColorModeChoice = readStoredColorMode()
 ): string {
+  return modeBackground(paintedMode(hubMode, ui, choice), ui);
+}
+
+function modeBackground(mode: HubFrameTheme, ui: TorqUiThemeId): string {
   if (ui === UI_THEME_WHITE) return '#ffffff';
   if (ui === UI_THEME_X) return mode === 'light' ? '#ffffff' : '#000000';
   if (mode === 'light') {
@@ -84,16 +211,19 @@ export function watchEmbeddedFrame(win: Window = window): () => void {
   return () => win.removeEventListener('resize', apply);
 }
 
+/** Paints the page in `mode`, by default the light or dark Torq would pick. */
 export function applyDocumentChrome(
-  mode: HubFrameTheme = readHubFrameTheme(),
+  mode?: HubFrameTheme,
   ui: TorqUiThemeId = readStoredUiTheme()
 ) {
   if (typeof document === 'undefined') return;
-  const background = bootBackground(mode, ui);
+  const painted =
+    mode ?? paintedMode(readHubFrameTheme(), ui, readStoredColorMode());
+  const background = modeBackground(painted, ui);
   const root = document.documentElement;
-  root.setAttribute('data-theme', mode);
+  root.setAttribute('data-theme', painted);
   root.setAttribute('data-ui-theme', ui);
-  root.style.colorScheme = mode;
+  root.style.colorScheme = painted;
   root.style.background = background;
   if (document.body) {
     document.body.style.background = background;

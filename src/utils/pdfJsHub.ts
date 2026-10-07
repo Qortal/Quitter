@@ -13,6 +13,8 @@
 
 export type PdfJsLib = {
   GlobalWorkerOptions: { workerPort: Worker | null };
+  /** Operator codes, for reading a page's drawing commands. */
+  OPS: Record<string, number>;
   getDocument: (src: {
     data: Uint8Array;
     disableStream?: boolean;
@@ -34,8 +36,19 @@ export type PdfJsDocument = {
   destroy: () => void;
 };
 
+export type PdfJsViewport = {
+  width: number;
+  height: number;
+  /** Page space to canvas pixels. */
+  transform: number[];
+};
+
 export type PdfJsPage = {
-  getViewport: (opts: { scale: number }) => { width: number; height: number };
+  getViewport: (opts: { scale: number }) => PdfJsViewport;
+  getOperatorList: () => Promise<{
+    fnArray: ArrayLike<number>;
+    argsArray: ArrayLike<unknown>;
+  }>;
   render: (opts: {
     canvasContext: CanvasRenderingContext2D;
     viewport: { width: number; height: number };

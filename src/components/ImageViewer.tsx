@@ -8,7 +8,10 @@ import {
 } from 'react';
 import { flushSync } from 'react-dom';
 import { Dialog, IconButton, Typography } from '@mui/material';
+import type { Theme } from '@mui/material/styles';
+import { glassButton } from '../styles/glassButton';
 import { styled } from '@mui/system';
+import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import CloseIcon from '@mui/icons-material/Close';
 import DownloadIcon from '@mui/icons-material/Download';
 import ZoomInIcon from '@mui/icons-material/ZoomIn';
@@ -38,10 +41,20 @@ import {
   zoomToward,
   type ImageView,
 } from '../utils/imageZoom';
+import { useQortalFullScreen } from '../hooks/useQortalFullScreen';
 
 const SWIPE_THRESHOLD_PX = 56;
 const SETTLE_MS = 220;
 const SLIDE_MS = 380;
+const IDLE_FADE_MS = 5000;
+
+// Faded chrome lets a tap fall through to the photo, which wakes it again.
+const idleFade = {
+  '&[data-idle="true"]': {
+    opacity: 0,
+    pointerEvents: 'none' as const,
+  },
+};
 
 function phoneGallery() {
   if (typeof window.matchMedia !== 'function') return false;
@@ -215,6 +228,18 @@ const NavButton = styled(IconButton)(({ theme }) => ({
   },
 }));
 
+// Same round glass button a phone shows on a post page, in the same place.
+const BackButton = styled(IconButton)(({ theme }) => ({
+  ...glassButton(theme as unknown as Theme),
+  position: 'absolute',
+  right: theme.spacing(2),
+  bottom: 'calc(84px + var(--torq-safe-bottom))',
+  zIndex: 3,
+  transition:
+    'background-color 150ms ease, opacity 400ms ease, scale 0.12s ease',
+  ...idleFade,
+}));
+
 const Dots = styled('div')(({ theme }) => ({
   position: 'absolute',
   left: '50%',
@@ -226,9 +251,15 @@ const Dots = styled('div')(({ theme }) => ({
   zIndex: 2,
   maxWidth: '80vw',
   overflowX: 'auto',
+  // Always on for a phone, so keep it clear of the back button.
+  '@media (max-width: 1000px), (pointer: coarse)': {
+    maxWidth: 'min(80vw, calc(100vw - 176px))',
+  },
   padding: theme.spacing(0.75, 1.25),
   borderRadius: 999,
   backgroundColor: 'rgba(0, 0, 0, 0.55)',
+  transition: 'opacity 400ms ease',
+  ...idleFade,
 }));
 
 const Dot = styled('button')<{ $active?: boolean }>(({ $active }) => ({
@@ -264,9 +295,14 @@ export function ImageViewer({
   onImageError,
   authorName,
 }: ImageViewerProps) {
+  // Photos fill a phone's screen in Qortal GO, and Android Back closes them.
+  useQortalFullScreen(open, onClose);
   const [view, setView] = useState<ImageView>(REST_VIEW);
   const [isSaving, setIsSaving] = useState(false);
   const [chromeOn, setChromeOn] = useState(false);
+  const [pinching, setPinching] = useState(false);
+  const [idle, setIdle] = useState(false);
+  const idleTimerRef = useRef<number | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const reelRef = useRef<HTMLDivElement | null>(null);
   const photoRef = useRef<HTMLImageElement | null>(null);
@@ -342,6 +378,7 @@ export function ImageViewer({
     if (open) {
       viewRef.current = REST_VIEW;
       setView(REST_VIEW);
+      setPinching(false);
       paint(REST_VIEW, false);
     }
   }, [index, open, paint]);
@@ -441,6 +478,34 @@ export function ImageViewer({
     }
   };
 
+  const stopIdleTimer = useCallback(() => {
+    if (idleTimerRef.current == null) return;
+    window.clearTimeout(idleTimerRef.current);
+    idleTimerRef.current = null;
+  }, []);
+
+  // A phone fades the back button and photo count once the screen has been
+  // left alone for a while; any touch brings them back.
+  const wakeChrome = useCallback(() => {
+    stopIdleTimer();
+    setIdle(false);
+  }, [stopIdleTimer]);
+
+  const armIdleFade = useCallback(() => {
+    wakeChrome();
+    if (!phoneGallery()) return;
+    idleTimerRef.current = window.setTimeout(() => {
+      idleTimerRef.current = null;
+      setIdle(true);
+    }, IDLE_FADE_MS);
+  }, [wakeChrome]);
+
+  useEffect(() => {
+    if (!open) return;
+    armIdleFade();
+    return stopIdleTimer;
+  }, [armIdleFade, open, stopIdleTimer]);
+
   useEffect(() => {
     if (!open) {
       setChromeOn(false);
@@ -504,6 +569,7 @@ export function ImageViewer({
       view: { ...viewRef.current },
     };
     dragRef.current = null;
+    setPinching(true);
   };
 
   const applyWheelZoom = useCallback(
@@ -639,6 +705,7 @@ export function ImageViewer({
     }
     if (pinchRef.current) {
       pinchRef.current = null;
+      setPinching(false);
       commit(viewRef.current, true);
       dragRef.current = null;
       return;
@@ -696,7 +763,13 @@ export function ImageViewer({
     goTo(dx < 0 ? index + 1 : index - 1);
   };
 
-  const controlsVisible = !phoneGallery() || chromeOn;
+  const phone = phoneGallery();
+  const controlsVisible = !phone || chromeOn;
+  // A phone keeps the back button and photo count up until the photo is
+  // zoomed, so they never sit on top of the part being looked at.
+  const zoomed = pinching || view.scale > 1.02;
+  const backVisible = phone && !zoomed;
+  const counterVisible = count > 1 && (phone ? !zoomed : controlsVisible);
 
   return (
     <ViewerDialog
@@ -737,6 +810,9 @@ export function ImageViewer({
         ref={setStageNode}
         className="image-stage"
         onClick={(event) => event.stopPropagation()}
+        onPointerDownCapture={wakeChrome}
+        onPointerUpCapture={armIdleFade}
+        onPointerCancelCapture={armIdleFade}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={endPointers}
@@ -779,6 +855,7 @@ export function ImageViewer({
             </ToolButton>
             <ToolButton
               aria-label="Close image"
+              data-close-x="solid"
               onPointerDown={stopChromePointer}
               onClick={(event) => {
                 event.stopPropagation();
@@ -821,6 +898,22 @@ export function ImageViewer({
           ) : null}
         </Reel>
 
+        {backVisible ? (
+          <BackButton
+            data-viewer-chrome
+            data-idle={idle}
+            aria-label="Back"
+            onPointerDown={stopChromePointer}
+            onPointerUp={stopChromePointer}
+            onClick={(event) => {
+              event.stopPropagation();
+              onClose();
+            }}
+          >
+            <ArrowBackIcon />
+          </BackButton>
+        ) : null}
+
         {count > 1 && controlsVisible ? (
           <>
             <NavButton
@@ -847,32 +940,36 @@ export function ImageViewer({
             >
               <ArrowForwardIosIcon />
             </NavButton>
-            <Dots
-              data-viewer-chrome
-              onPointerDown={stopChromePointer}
-              onClick={(event) => event.stopPropagation()}
-            >
-              {images.map((_, dotIndex) => (
-                <Dot
-                  key={dotIndex}
-                  type="button"
-                  $active={dotIndex === index}
-                  aria-label={`Show image ${dotIndex + 1}`}
-                  onClick={() => {
-                    if (dotIndex === index) return;
-                    const forward = (dotIndex - index + count) % count;
-                    const back = (index - dotIndex + count) % count;
-                    animateSlide(forward <= back ? forward : -back);
-                  }}
-                />
-              ))}
-              <Typography
-                sx={{ color: '#fff', fontSize: 13, fontWeight: 650, pl: 0.5 }}
-              >
-                {index + 1} / {count}
-              </Typography>
-            </Dots>
           </>
+        ) : null}
+
+        {counterVisible ? (
+          <Dots
+            data-viewer-chrome
+            data-idle={phone && idle}
+            onPointerDown={stopChromePointer}
+            onClick={(event) => event.stopPropagation()}
+          >
+            {images.map((_, dotIndex) => (
+              <Dot
+                key={dotIndex}
+                type="button"
+                $active={dotIndex === index}
+                aria-label={`Show image ${dotIndex + 1}`}
+                onClick={() => {
+                  if (dotIndex === index) return;
+                  const forward = (dotIndex - index + count) % count;
+                  const back = (index - dotIndex + count) % count;
+                  animateSlide(forward <= back ? forward : -back);
+                }}
+              />
+            ))}
+            <Typography
+              sx={{ color: '#fff', fontSize: 13, fontWeight: 650, pl: 0.5 }}
+            >
+              {index + 1} / {count}
+            </Typography>
+          </Dots>
         ) : null}
       </Stage>
     </ViewerDialog>

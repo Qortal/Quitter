@@ -34,6 +34,7 @@ const sampleValues = {
   notificationSound: true,
   subscriptionsEnabled: false,
   editHistoryEnabled: false,
+  revsHidden: true,
   hiddenWords: ['spam', 'buy now'],
   hiddenUsers: ['bob'],
 };
@@ -124,6 +125,33 @@ describe('settingsQdn', () => {
     expect(qortalRequestMock.mock.calls[0][0].data64).toContain(
       '"nameSwitcherOnHome":true'
     );
+    expect(qortalRequestMock.mock.calls[0][0].data64).toContain(
+      '"revsHidden":true'
+    );
+  });
+
+  it('leaves light or dark out: Hub on another device may show the other', async () => {
+    qortalRequestMock.mockResolvedValueOnce(true);
+    const withMode = { ...sampleValues, colorMode: 'light' };
+
+    await publishSettingsToQdn('alice', withMode, makeOps());
+
+    const data64 = qortalRequestMock.mock.calls[0][0].data64 as string;
+    expect(data64).not.toMatch(/colorMode|light|dark/);
+    expect(collectSettingsSnapshot(withMode, 1)).not.toHaveProperty(
+      'colorMode'
+    );
+    expect(
+      normalizeSettingsSnapshot({ ...withMode, version: 1 })
+    ).not.toHaveProperty('colorMode');
+  });
+
+  it('shows Revs for settings saved before Revs existed', () => {
+    const { revsHidden, ...older } = sampleValues;
+    expect(revsHidden).toBe(true);
+    expect(normalizeSettingsSnapshot({ ...older, version: 1 })?.revsHidden).toBe(
+      false
+    );
   });
 
   it('reads the most recently saved settings from QDN', async () => {
@@ -136,6 +164,7 @@ describe('settingsQdn', () => {
       trendingEnabled: false,
       expandNestedReplies: false,
       nameSwitcherOnHome: true,
+      revsHidden: true,
       hiddenWords: ['spam', 'buy now'],
       hiddenUsers: ['bob'],
       updatedAt: 99,

@@ -15,7 +15,7 @@ import CheckIcon from '@mui/icons-material/Check';
 import StarIcon from '@mui/icons-material/Star';
 import { useGlobal, showError, showSuccess, useAuth } from 'qapp-core';
 import { useNavigate } from 'react-router-dom';
-import { useAtom, useSetAtom } from 'jotai';
+import { useAtom, useSetAtom, useStore } from 'jotai';
 import { preferredNamesMapAtom } from '../state/global/profile';
 import {
   userNamesAtom,
@@ -23,22 +23,32 @@ import {
 } from '../state/global/userNames';
 import { LIST_POSTS_FEED } from '../constants/qdn';
 import { prefetchQortalAvatars } from '../utils/prefetchQortalAvatars';
+import { HOVER_MEDIA } from '../styles/pressable';
 import { QortalAvatar } from './QortalAvatar';
 
 const NAME_SEARCH_MIN = 6;
 
+type NameSwitcherVariant = 'panel' | 'settings' | 'drawer';
+
 const NameSwitcherContainer = styled('div', {
-  shouldForwardProp: (prop) => prop !== '$settings',
-})<{ $settings?: boolean }>(({ theme, $settings }) => ({
-  padding: $settings ? 0 : theme.spacing(2),
-  borderTop: $settings ? 'none' : `1px solid ${theme.palette.divider}`,
-  width: $settings ? 'min(520px, 100%)' : 'auto',
-  marginLeft: $settings ? 'auto' : undefined,
-  marginRight: $settings ? 'auto' : undefined,
-  '@media (min-width: 1001px)': {
-    marginTop: $settings ? 0 : 'auto',
-  },
-}));
+  shouldForwardProp: (prop) => prop !== '$variant',
+})<{ $variant: NameSwitcherVariant }>(({ theme, $variant }) => {
+  if ($variant === 'drawer') {
+    // The phone side bar's header holds it beside the close button.
+    return { flex: 1, minWidth: 0 };
+  }
+  const settings = $variant === 'settings';
+  return {
+    padding: settings ? 0 : theme.spacing(2),
+    borderTop: settings ? 'none' : `1px solid ${theme.palette.divider}`,
+    width: settings ? 'min(520px, 100%)' : 'auto',
+    marginLeft: settings ? 'auto' : undefined,
+    marginRight: settings ? 'auto' : undefined,
+    '@media (min-width: 1001px)': {
+      marginTop: settings ? 0 : 'auto',
+    },
+  };
+});
 
 const NameSwitcherButton = styled('button')(({ theme }) => ({
   width: '100%',
@@ -55,17 +65,27 @@ const NameSwitcherButton = styled('button')(({ theme }) => ({
       ? 'rgba(255, 255, 255, 0.08)'
       : 'rgba(0, 0, 0, 0.05)',
   cursor: 'pointer',
-  transition: 'all 0.3s cubic-bezier(0.4, 0, 0.2, 1)',
-  '&:hover': {
+  transition:
+    'background-color 0.2s ease, transform 0.3s cubic-bezier(0.4, 0, 0.2, 1), box-shadow 0.3s ease',
+  // A mouse only: after a tap, Android would leave it lifted.
+  [HOVER_MEDIA]: {
+    '&:hover': {
+      backgroundColor:
+        theme.palette.mode === 'dark'
+          ? 'rgba(255, 255, 255, 0.12)'
+          : 'rgba(0, 0, 0, 0.08)',
+      transform: 'translateY(-2px)',
+      boxShadow:
+        theme.palette.mode === 'dark'
+          ? '0 4px 12px rgba(0, 0, 0, 0.3)'
+          : '0 4px 12px rgba(0, 0, 0, 0.1)',
+    },
+  },
+  '&:active': {
     backgroundColor:
       theme.palette.mode === 'dark'
-        ? 'rgba(255, 255, 255, 0.12)'
-        : 'rgba(0, 0, 0, 0.08)',
-    transform: 'translateY(-2px)',
-    boxShadow:
-      theme.palette.mode === 'dark'
-        ? '0 4px 12px rgba(0, 0, 0, 0.3)'
-        : '0 4px 12px rgba(0, 0, 0, 0.1)',
+        ? 'rgba(255, 255, 255, 0.14)'
+        : 'rgba(0, 0, 0, 0.1)',
   },
 }));
 
@@ -162,8 +182,12 @@ const PrimaryBadge = styled(Chip)(({ theme }) => ({
 
 export function NameSwitcher({
   variant = 'panel',
+  open = true,
 }: {
-  variant?: 'panel' | 'settings';
+  /** 'drawer' sits in the phone side bar's header, which stays built. */
+  variant?: NameSwitcherVariant;
+  /** False while the side bar holding it is closed; its menu closes too. */
+  open?: boolean;
 } = {}) {
   const { auth, lists } = useGlobal();
   const { switchName } = useAuth();
@@ -176,11 +200,22 @@ export function NameSwitcher({
   const [isLoading] = useAtom(isLoadingUserNamesAtom);
   const setUserNames = useSetAtom(userNamesAtom);
   const setIsLoadingUserNames = useSetAtom(isLoadingUserNamesAtom);
+  const store = useStore();
   const [anchorEl, setAnchorEl] = useState<null | HTMLElement>(null);
   const [isSwitching, setIsSwitching] = useState(false);
   const [nameQuery, setNameQuery] = useState('');
+  // The side bar can close under its open menu (Back in GO, a notification
+  // tapped), and stays built: the menu would float over the next page.
+  if (!open && anchorEl) {
+    setAnchorEl(null);
+    setNameQuery('');
+  }
   const menuOpen = Boolean(anchorEl);
   const settingsLayout = variant === 'settings';
+  // See-through avatars suit the glass corner of the desktop panel only.
+  const seeThrough = variant === 'panel';
+  // The side bar's switcher opens downward from the header, like settings.
+  const opensDown = variant !== 'panel';
 
   // Fetch names when component mounts or address changes
   useEffect(() => {
@@ -202,15 +237,20 @@ export function NameSwitcher({
         setUserNames(fetchedNames);
       } catch (error) {
         console.error('Error fetching names:', error);
-        showError('Failed to load names');
-        setUserNames([]);
+        // Names already known stay shown, so only a switcher with none says
+        // so. Another switcher (the side bar's is always built) may have
+        // loaded them while this request was out, so they are read now. The
+        // side bar loads out of sight: no toast for what isn't shown.
+        if (store.get(userNamesAtom).length === 0 && variant !== 'drawer') {
+          showError('Failed to load names');
+        }
       } finally {
         setIsLoadingUserNames(false);
       }
     };
 
     fetchNames();
-  }, [auth?.address, setUserNames, setIsLoadingUserNames]);
+  }, [auth?.address, setUserNames, setIsLoadingUserNames, store, variant]);
 
   useEffect(() => {
     if (!auth?.name && names.length === 0) return;
@@ -290,7 +330,7 @@ export function NameSwitcher({
 
   if (!auth?.address) {
     return (
-      <NameSwitcherContainer $settings={settingsLayout}>
+      <NameSwitcherContainer $variant={variant}>
         <NameSwitcherButton
           onClick={handleAuthenticate}
           disabled={isSwitching || auth?.isLoadingUser}
@@ -333,7 +373,7 @@ export function NameSwitcher({
   // If user is authenticated but has no name, show message about needing a name
   if (!auth?.name) {
     return (
-      <NameSwitcherContainer $settings={settingsLayout}>
+      <NameSwitcherContainer $variant={variant}>
         <NameSwitcherButton
           onClick={async () => {
             try {
@@ -386,14 +426,14 @@ export function NameSwitcher({
   const currentName = auth.name;
 
   return (
-    <NameSwitcherContainer $settings={settingsLayout}>
+    <NameSwitcherContainer $variant={variant}>
       <NameSwitcherButton onClick={handleMenuClick} disabled={isSwitching}>
         <NameInfo>
           <NameAvatar>
             <QortalAvatar
               name={currentName}
               alt={`${currentName} avatar`}
-              transparentBackground={!settingsLayout}
+              transparentBackground={seeThrough}
               sx={{ width: 40, height: 40 }}
             >
               <PersonIcon sx={{ fontSize: '20px' }} />
@@ -410,7 +450,7 @@ export function NameSwitcher({
                 color: 'text.secondary',
               }}
             >
-              {isLoading
+              {isLoading && names.length === 0
                 ? 'Loading...'
                 : names.length > 1
                   ? `${names.length} names`
@@ -423,7 +463,7 @@ export function NameSwitcher({
         ) : (
           <ArrowIcon
             sx={{
-              transform: settingsLayout
+              transform: opensDown
                 ? menuOpen
                   ? 'rotate(0deg)'
                   : 'rotate(180deg)'
@@ -440,11 +480,11 @@ export function NameSwitcher({
         open={menuOpen}
         onClose={handleMenuClose}
         anchorOrigin={{
-          vertical: settingsLayout ? 'bottom' : 'top',
+          vertical: opensDown ? 'bottom' : 'top',
           horizontal: 'center',
         }}
         transformOrigin={{
-          vertical: settingsLayout ? 'top' : 'bottom',
+          vertical: opensDown ? 'top' : 'bottom',
           horizontal: 'center',
         }}
         slotProps={{
@@ -459,7 +499,7 @@ export function NameSwitcher({
                 theme.palette.mode === 'dark'
                   ? '0 8px 24px rgba(0, 0, 0, 0.4)'
                   : '0 8px 24px rgba(0, 0, 0, 0.15)',
-              mt: settingsLayout ? 1 : -1,
+              mt: opensDown ? 1 : -1,
             },
           },
         }}
@@ -488,7 +528,7 @@ export function NameSwitcher({
             />
           </Box>
         ) : null}
-        {isLoading ? (
+        {isLoading && names.length === 0 ? (
           <StyledMenuItem>
             <CircularProgress size={20} />
           </StyledMenuItem>
@@ -527,8 +567,8 @@ export function NameSwitcher({
                   <MenuNameAvatar
                     name={name}
                     alt={`${name} avatar`}
-                    $solid={settingsLayout}
-                    transparentBackground={!settingsLayout}
+                    $solid={!seeThrough}
+                    transparentBackground={seeThrough}
                     imgProps={{ loading: 'lazy' }}
                   >
                     {name[0]?.toUpperCase() || (

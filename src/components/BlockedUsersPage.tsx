@@ -1,5 +1,6 @@
 import { styled } from '@mui/system';
-import { headerFill } from '../styles/theme/theme';
+import { pinnedHeaderFill } from '../styles/theme/theme';
+import { PHONE_LAYOUT_MEDIA, scrollAwayHeader } from '../styles/scrollAway';
 import {
   Typography,
   IconButton,
@@ -17,12 +18,13 @@ import { useBlockedNames as useBlockedNamesQapp } from 'qapp-core';
 import { LIST_POSTS_FEED } from '../constants/qdn';
 import { useAtomValue } from 'jotai';
 import { userNamesAtom } from '../state/global/userNames';
+import { ScrollAwayHeader } from './ScrollAwayHeader';
 
 const PageContainer = styled('div')(({ theme }) => ({
   width: '100%',
   maxWidth: '600px',
   margin: '0 auto',
-  minHeight: 'var(--torq-app-height)',
+  minHeight: 'var(--torq-page-min-height)',
   position: 'relative',
   // Expand when right sidebar is hidden
   '@media (max-width: 1300px)': {
@@ -33,8 +35,7 @@ const PageContainer = styled('div')(({ theme }) => ({
 const PageHeader = styled('div')(({ theme }) => ({
   position: 'sticky',
   top: 0,
-  background:
-    headerFill(theme),
+  ...pinnedHeaderFill(theme),
   backdropFilter: 'blur(20px) saturate(180%)',
   WebkitBackdropFilter: 'blur(20px) saturate(180%)',
   borderBottom: `1px solid ${theme.palette.divider}`,
@@ -47,12 +48,14 @@ const PageHeader = styled('div')(({ theme }) => ({
     theme.palette.mode === 'dark'
       ? '0 1px 0 rgba(255, 255, 255, 0.05), 0 2px 8px rgba(0, 0, 0, 0.3)'
       : '0 1px 0 rgba(0, 0, 0, 0.05), 0 2px 8px rgba(0, 0, 0, 0.08)',
+  // On a phone it makes way while you read down the page, as on Home.
+  ...scrollAwayHeader(PHONE_LAYOUT_MEDIA),
 }));
 
 const BackButton = styled(IconButton)(({ theme }) => ({
   padding: theme.spacing(1),
   borderRadius: '50%',
-  transition: 'all 0.2s ease',
+  transition: 'background-color 160ms ease, transform 160ms ease',
   '&:hover': {
     backgroundColor:
       theme.palette.mode === 'dark'
@@ -253,7 +256,7 @@ export function BlockedUsersPage({
 
   return (
     <PageContainer>
-      <PageHeader>
+      <ScrollAwayHeader header={PageHeader}>
         <BackButton onClick={onBack} size="small">
           <ArrowBackIcon />
         </BackButton>
@@ -293,7 +296,7 @@ export function BlockedUsersPage({
             </UnblockButton>
           </HeaderActions>
         )}
-      </PageHeader>
+      </ScrollAwayHeader>
 
       {!hasFetched && !isLoading ? (
         <FetchPrompt>

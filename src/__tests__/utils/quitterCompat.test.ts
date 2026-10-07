@@ -47,6 +47,52 @@ describe('quitterCompat', () => {
     ).toBe('Weekend plans?');
   });
 
+  it('links Quitter readers to Torq for GIFs, files, and big photo sets', () => {
+    const link = buildTorqPostLink('bob', 'POST_1');
+    const publish = (content: {
+      imageCount?: number;
+      gifCount?: number;
+      attachmentCount?: number;
+    }) =>
+      applyQuitterCompatText({
+        text: 'Look',
+        name: 'bob',
+        identifier: 'POST_1',
+        ...content,
+      });
+
+    expect(publish({ gifCount: 1 })).toBe(`Look\n\n${link}`);
+    expect(publish({ attachmentCount: 1 })).toBe(`Look\n\n${link}`);
+    expect(publish({ imageCount: 5 })).toBe(`Look\n\n${link}`);
+    expect(publish({ imageCount: 4 })).toBe('Look');
+    expect(publish({})).toBe('Look');
+    expect(
+      applyQuitterCompatText({
+        text: `Look\n\n${link}`,
+        name: 'bob',
+        identifier: 'POST_1',
+        imageCount: 2,
+      })
+    ).toBe('Look');
+  });
+
+  it('hides the post’s own Torq link on Torq whenever it was added for Quitter', () => {
+    const link = buildTorqPostLink('bob', 'POST_1');
+    const own = { postName: 'bob', postIdentifier: 'POST_1' };
+    expect(
+      shouldHideQuitterCompatLink(link, { ...own, hasEmbeddedGif: true })
+    ).toBe(true);
+    expect(
+      shouldHideQuitterCompatLink(link, { ...own, hasEmbeddedAttachment: true })
+    ).toBe(true);
+    expect(shouldHideQuitterCompatLink(link, { ...own, imageCount: 6 })).toBe(
+      true
+    );
+    expect(shouldHideQuitterCompatLink(link, { ...own, imageCount: 4 })).toBe(
+      false
+    );
+  });
+
   it('keeps embed source URLs in published text', () => {
     expect(
       applyQuitterCompatText({
@@ -90,6 +136,22 @@ describe('quitterCompat', () => {
         identifier: 'POST_1',
       })
     ).toBe('<b>Short note</b>');
+  });
+
+  it('keeps a video link the author kept as text when the post is edited', () => {
+    const link =
+      'qortal://APP/Q-Tube/video/Alice/qtube_vid_hello_abc_metadata';
+    const text = `Watch this as a link\n\n${link}`;
+    expect(
+      stripQuitterCompatLinks(text, {
+        name: 'bob',
+        identifier: 'POST_1',
+        plainLinks: [link],
+      })
+    ).toBe(text);
+    expect(
+      stripQuitterCompatLinks(text, { name: 'bob', identifier: 'POST_1' })
+    ).toBe('Watch this as a link');
   });
 
   it('keeps Q-App and group links in the editor so their cards come back', () => {

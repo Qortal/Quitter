@@ -16,6 +16,11 @@ export const HUB_BLUE = {
   gradientBottom: '#6FA3F0',
 } as const;
 
+// Named properties, not `all`, so a size or theme change doesn't animate.
+// `scale` is the close × hover (closeButtonStyles), which this rule outranks.
+const ICON_BUTTON_TRANSITION =
+  'background-color 160ms ease, color 160ms ease, transform 160ms ease, scale 160ms ease';
+
 const quitterTypography = {
   fontFamily: [
     '-apple-system',
@@ -218,7 +223,7 @@ function createQuitterTheme(mode: 'light' | 'dark') {
         },
       },
       MuiIconButton: {
-        styleOverrides: { root: { transition: 'all 0.2s ease' } },
+        styleOverrides: { root: { transition: ICON_BUTTON_TRANSITION } },
       },
     },
   });
@@ -349,7 +354,7 @@ function createHubTheme(mode: 'light' | 'dark') {
       },
       MuiIconButton: {
         styleOverrides: {
-          root: { transition: 'all 0.2s ease' },
+          root: { transition: ICON_BUTTON_TRANSITION },
         },
       },
       MuiCard: {
@@ -639,14 +644,34 @@ export function isUiThemeId(value: unknown): value is TorqUiThemeId {
   );
 }
 
+type HeaderFillStrength = keyof Pick<
+  TorqThemeTokens,
+  'chrome' | 'chromeStrong' | 'chromeSoft' | 'chromeMuted' | 'chromeFaint'
+>;
+
 export function headerFill(
   theme: Theme,
-  strength: keyof Pick<
-    TorqThemeTokens,
-    'chrome' | 'chromeStrong' | 'chromeSoft' | 'chromeMuted' | 'chromeFaint'
-  > = 'chrome'
+  strength: HeaderFillStrength = 'chrome'
 ) {
   return theme.torq?.[strength] || quitterTokens(theme.palette.mode)[strength];
+}
+
+/**
+ * The fill of a header pinned over the page. Touch screens get no blur
+ * (index.css), so there the fill sits on the page colour and posts don't
+ * show through as they pass under it.
+ */
+export function pinnedHeaderFill(
+  theme: Theme,
+  strength: HeaderFillStrength = 'chrome'
+) {
+  const fill = headerFill(theme, strength);
+  return {
+    background: fill,
+    '@media (pointer: coarse)': {
+      background: `linear-gradient(${fill}, ${fill}) ${theme.palette.background.default}`,
+    },
+  };
 }
 
 export function appSurface(theme: Theme) {
@@ -679,6 +704,42 @@ export function primarySoft(theme: Theme) {
 
 export function accentWash(theme: Theme, amount = 0.12) {
   return alpha(theme.palette.primary.main, amount);
+}
+
+/**
+ * Hover on every close and remove ×, as on the create-post window: the ×
+ * turns a quarter while its button grows a little and tints red. Mark the
+ * button with `data-close-x`:
+ * - `plain`: a bare ×, tinted red behind it
+ * - `solid`: a × on a dark chip over a photo or video, which turns red
+ * - `icon`: a × beside a word, such as Cancel, where only the × turns
+ * The × turns, not the button, so buttons placed with a transform stay put.
+ */
+export function closeButtonStyles(theme: Theme) {
+  return {
+    '[data-close-x]': {
+      transition:
+        'background-color 0.2s ease, color 0.2s ease, scale 0.2s ease',
+    },
+    '[data-close-x] > svg': { transition: 'transform 0.2s ease' },
+    '@media (hover: hover)': {
+      '[data-close-x]:not(:disabled):hover > svg': {
+        transform: 'rotate(90deg)',
+      },
+      '[data-close-x="plain"]:not(:disabled):hover': {
+        scale: '1.1',
+        backgroundColor:
+          theme.palette.mode === 'dark'
+            ? 'rgba(239, 68, 68, 0.2)'
+            : 'rgba(239, 68, 68, 0.1)',
+      },
+      '[data-close-x="solid"]:not(:disabled):hover': {
+        scale: '1.1',
+        color: '#fff',
+        backgroundColor: 'rgba(239, 68, 68, 0.9)',
+      },
+    },
+  };
 }
 
 export const lightTheme = createQuitterTheme('light');

@@ -133,6 +133,7 @@ import {
   optimisticRepliesAtom,
 } from '../../state/global/optimisticReplies';
 import {
+  pendingReplyBody,
   rememberReplyPreviews,
   resetReplyPreviewCache,
 } from '../../hooks/replyThread';
@@ -962,6 +963,100 @@ describe('ReplyThread', () => {
     );
   });
 
+  it('stops indenting after the 4th reply and names the parent of a later sibling', () => {
+    const chainPost = (id: string, name: string): PostData => ({
+      data: { text: `Text of ${id}`, timestamp: 1, name },
+      qortalMetadata: {
+        identifier: id,
+        name,
+        service: 'DOCUMENT',
+        created: 1,
+      } as PostData['qortalMetadata'],
+    });
+    const children: Record<string, PostData[]> = {
+      POST_1: [chainPost('c0', 'bob')],
+      c0: [chainPost('c1', 'carol')],
+      c1: [chainPost('c2', 'bob')],
+      c2: [chainPost('c3', 'carol')],
+      c3: [chainPost('c4', 'bob'), chainPost('c4b', 'dave')],
+      c4: [chainPost('c5', 'carol')],
+    };
+    const branches: UseConversationThreadResult['branches'] = {};
+    for (const [parentId, posts] of Object.entries(children)) {
+      const metas = posts.map((post) => ({
+        identifier: post.qortalMetadata.identifier,
+        name: post.qortalMetadata.name,
+        created: 1,
+      }));
+      branches[parentId] = {
+        parentId,
+        rawMetas: metas,
+        inheritedMetas: [],
+        metas,
+        posts: Object.fromEntries(
+          posts.map((post) => [post.qortalMetadata.identifier, post])
+        ),
+        expanded: true,
+        loading: false,
+        loadingMore: false,
+        hasMore: false,
+        metasLoaded: true,
+        bodiesLoaded: true,
+        fetchedCount: posts.length,
+      };
+    }
+
+    renderThread(
+      threadStub({
+        branches,
+        displayPosts: (parentId: string) => children[parentId] || [],
+      })
+    );
+
+    expect(screen.getByTestId('thread-children-c1')).toHaveAttribute(
+      'data-stem',
+      'nested'
+    );
+    expect(screen.getByTestId('thread-children-c2')).toHaveAttribute(
+      'data-stem',
+      'nested'
+    );
+    expect(screen.getByTestId('reply-node-c3')).not.toHaveAttribute(
+      'data-flat'
+    );
+    // The 5th reply and deeper keep the 4th reply's width.
+    expect(screen.getByTestId('thread-children-c3')).toHaveAttribute(
+      'data-stem',
+      'flat'
+    );
+    expect(screen.getByTestId('thread-children-c4')).toHaveAttribute(
+      'data-stem',
+      'flat'
+    );
+    expect(screen.getByTestId('reply-node-c4')).toHaveAttribute('data-flat');
+    expect(screen.getByTestId('reply-node-c5')).toHaveAttribute('data-flat');
+    expect(screen.getByTestId('reply-node-c5')).toHaveAttribute(
+      'data-thread-depth',
+      '5'
+    );
+    // The first reply hangs off its parent's toggle; a later one names it.
+    expect(screen.queryByTestId('reply-to-c4')).not.toBeInTheDocument();
+    expect(screen.getByTestId('reply-to-c4b')).toHaveTextContent(
+      'Replying to @carol'
+    );
+    // No rail runs through a capped row, so none is there to click.
+    expect(
+      screen
+        .getByTestId('thread-connector-c4')
+        .querySelector(':scope > button[aria-label="Hide replies"]')
+    ).toBeNull();
+    expect(
+      screen
+        .getByTestId('thread-connector-c3')
+        .querySelector(':scope > button[aria-label="Hide replies"]')
+    ).not.toBeNull();
+  });
+
   it('closes the nested reply composer', async () => {
     const { user } = renderThread(threadStub());
 
@@ -1048,6 +1143,85 @@ describe('ReplyThread', () => {
     );
 
     expect(screen.getAllByText('You can set price in QORT')).toHaveLength(1);
+  });
+
+  it('does not wait on a second reply when the temp id of a published reply is still listed', () => {
+    const optimistic = createOptimisticReply({
+      parentId: 'reply-a',
+      userName: 'Simon James',
+      text: 'ok, maybe assumes a little bit',
+    });
+    const published: PostData = {
+      data: {
+        text: 'ok, maybe assumes a little bit',
+        timestamp: optimistic.timestamp,
+        name: 'Simon James',
+        location: { name: 'bob', identifier: 'reply-a', service: 'DOCUMENT' },
+      },
+      qortalMetadata: {
+        identifier: 'reply-real',
+        name: 'Simon James',
+        service: 'DOCUMENT',
+        created: optimistic.timestamp,
+      } as PostData['qortalMetadata'],
+    };
+    const store = createStore();
+    store.set(expandNestedRepliesAtom, true);
+    store.set(
+      optimisticRepliesAtom,
+      confirmOptimisticReply([optimistic], optimistic.id, 'reply-real')
+    );
+    const listed = [
+      {
+        identifier: 'reply-real',
+        name: 'Simon James',
+        created: optimistic.timestamp,
+      },
+      {
+        identifier: optimistic.id,
+        name: 'Simon James',
+        created: optimistic.timestamp,
+      },
+    ];
+    const base = threadStub();
+    const thread = threadStub({
+      branches: {
+        ...base.branches,
+        'reply-a': {
+          ...base.branches['reply-a'],
+          expanded: true,
+          rawMetas: listed,
+          metas: listed,
+          posts: { 'reply-real': published },
+        },
+      },
+      displayPosts: (parentId: string) => {
+        if (parentId === 'POST_1') return [replyA];
+        if (parentId === 'reply-a') return [published];
+        return [];
+      },
+    });
+
+    render(
+      <Provider store={store}>
+        <ThemeProvider theme={createTheme()}>
+          <ReplyThread
+            rootId="POST_1"
+            thread={thread}
+            focusId={null}
+            onNewReply={vi.fn()}
+          />
+        </ThemeProvider>
+      </Provider>
+    );
+
+    expect(
+      screen.queryByTestId('reply-skeleton-reply-a-0')
+    ).not.toBeInTheDocument();
+    expect(screen.getByTestId('hide-replies-reply-a')).toHaveTextContent(
+      'Hide reply'
+    );
+    expect(screen.getByTestId('reply-count-reply-a')).toHaveTextContent('1');
   });
 
   it('shows a recognized reply under its parent before the body is loaded', () => {
@@ -1178,7 +1352,7 @@ describe('ReplyThread', () => {
     expect(peekReplyCount('POST_1')?.count).toBe(1);
   });
 
-  it('shows Loading replies on a phone while other replies are still unfetched', () => {
+  it('shows a ghost post for each reply still unfetched', () => {
     const restore = phoneMedia(true);
     publishReplyCount('POST_1', {
       count: 3,
@@ -1188,15 +1362,191 @@ describe('ReplyThread', () => {
     try {
       renderThread(oneFetchedReply());
       expect(screen.getByText('Top reply')).toBeInTheDocument();
-      expect(screen.getByTestId('loading-replies-root')).toHaveTextContent(
-        'Loading replies'
-      );
+      // Three replies, one shown: two ghosts hold the others' places.
+      const ghosts = screen.getByTestId('ghost-replies');
+      expect(ghosts.children).toHaveLength(2);
+      expect(
+        screen.getByText('Top reply').compareDocumentPosition(ghosts) &
+          Node.DOCUMENT_POSITION_FOLLOWING
+      ).toBeTruthy();
     } finally {
       restore();
     }
   });
 
-  it('keeps the phone loading replies label off once every known reply card is in', () => {
+  it('shows ghost posts on desktop for listed replies whose text is still loading', () => {
+    const restore = phoneMedia(false);
+    try {
+      renderThread(
+        threadStub({
+          branches: {
+            POST_1: {
+              parentId: 'POST_1',
+              rawMetas: [
+                { identifier: 'reply-a', name: 'bob', created: 1 },
+                { identifier: 'reply-x', name: 'dan', created: 2 },
+                { identifier: 'reply-y', name: 'eve', created: 3 },
+              ],
+              inheritedMetas: [],
+              metas: [
+                { identifier: 'reply-a', name: 'bob', created: 1 },
+                { identifier: 'reply-x', name: 'dan', created: 2 },
+                { identifier: 'reply-y', name: 'eve', created: 3 },
+              ],
+              posts: { 'reply-a': replyA },
+              expanded: true,
+              loading: false,
+              loadingMore: false,
+              hasMore: false,
+              metasLoaded: true,
+              bodiesLoaded: true,
+              fetchedCount: 1,
+            },
+          },
+          displayPosts: (parentId: string) =>
+            parentId === 'POST_1' ? [replyA] : [],
+        })
+      );
+      expect(screen.getByText('Top reply')).toBeInTheDocument();
+      expect(screen.getByTestId('ghost-replies').children).toHaveLength(2);
+    } finally {
+      restore();
+    }
+  });
+
+  it('drops ghost posts for listed replies that never arrive', () => {
+    vi.useFakeTimers();
+    const restore = phoneMedia(false);
+    try {
+      renderThread(
+        threadStub({
+          branches: {
+            POST_1: {
+              parentId: 'POST_1',
+              rawMetas: [
+                { identifier: 'reply-a', name: 'bob', created: 1 },
+                { identifier: 'reply-gone', name: 'dan', created: 2 },
+              ],
+              inheritedMetas: [],
+              metas: [
+                { identifier: 'reply-a', name: 'bob', created: 1 },
+                { identifier: 'reply-gone', name: 'dan', created: 2 },
+              ],
+              posts: { 'reply-a': replyA },
+              expanded: true,
+              loading: false,
+              loadingMore: false,
+              hasMore: false,
+              metasLoaded: true,
+              bodiesLoaded: true,
+              fetchedCount: 1,
+            },
+          },
+          displayPosts: (parentId: string) =>
+            parentId === 'POST_1' ? [replyA] : [],
+        })
+      );
+      expect(screen.getByTestId('ghost-replies')).toBeInTheDocument();
+      act(() => {
+        vi.advanceTimersByTime(12_000);
+      });
+      expect(screen.queryByTestId('ghost-replies')).toBeNull();
+      expect(screen.getByText('Top reply')).toBeInTheDocument();
+    } finally {
+      restore();
+      vi.useRealTimers();
+    }
+  });
+
+  it('shows a ghost post instead of a spinner while the first replies load', () => {
+    renderThread(
+      threadStub({
+        branches: {
+          POST_1: {
+            parentId: 'POST_1',
+            rawMetas: [],
+            inheritedMetas: [],
+            metas: [],
+            posts: {},
+            expanded: true,
+            loading: true,
+            loadingMore: false,
+            hasMore: false,
+            metasLoaded: false,
+            bodiesLoaded: false,
+            fetchedCount: 0,
+          },
+        },
+        displayPosts: () => [],
+        isLoadingRoot: true,
+        loadedCardCount: 0,
+      })
+    );
+    expect(screen.getByTestId('ghost-replies').children).toHaveLength(1);
+    expect(
+      screen.queryByText('Be the first to reply to this post!')
+    ).toBeNull();
+  });
+
+  it('shows a ghost in place of a reply whose body is still coming, and drops an empty one', () => {
+    const unread = (identifier: string, name: string, created: number) =>
+      ({
+        data: pendingReplyBody(),
+        qortalMetadata: { identifier, name, service: 'DOCUMENT', created },
+      }) as unknown as PostData;
+    const empty = {
+      data: {},
+      qortalMetadata: {
+        identifier: 'reply-gone',
+        name: 'eve',
+        service: 'DOCUMENT',
+        created: 3,
+      },
+    } as unknown as PostData;
+    const metas = [
+      { identifier: 'reply-a', name: 'bob', created: 1 },
+      { identifier: 'reply-slow', name: 'dan', created: 2 },
+      { identifier: 'reply-gone', name: 'eve', created: 3 },
+    ];
+    const posts = [replyA, unread('reply-slow', 'dan', 2), empty];
+    renderThread(
+      threadStub({
+        branches: {
+          POST_1: {
+            parentId: 'POST_1',
+            rawMetas: metas,
+            inheritedMetas: [],
+            metas,
+            posts: Object.fromEntries(
+              posts.map((post) => [post.qortalMetadata.identifier, post])
+            ),
+            expanded: true,
+            loading: false,
+            loadingMore: false,
+            hasMore: false,
+            metasLoaded: true,
+            bodiesLoaded: true,
+            fetchedCount: 3,
+          },
+        },
+        displayPosts: (parentId: string) =>
+          parentId === 'POST_1' ? posts : [],
+      })
+    );
+
+    const ghost = screen.getByTestId('ghost-reply-reply-slow');
+    expect(ghost).toHaveAttribute('aria-busy', 'true');
+    expect(
+      screen.getByText('Top reply').compareDocumentPosition(ghost) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+    // Neither shows as a blank card.
+    expect(screen.queryByTestId('reply-count-reply-slow')).toBeNull();
+    expect(screen.queryByTestId('reply-count-reply-gone')).toBeNull();
+    expect(screen.queryByTestId('ghost-reply-reply-gone')).toBeNull();
+  });
+
+  it('shows no ghost posts once every known reply card is in', () => {
     const restore = phoneMedia(true);
     publishReplyCount('POST_1', {
       count: 1,
@@ -1227,9 +1577,7 @@ describe('ReplyThread', () => {
         })
       );
       expect(screen.getByText('Top reply')).toBeInTheDocument();
-      expect(
-        screen.queryByTestId('loading-replies-root')
-      ).not.toBeInTheDocument();
+      expect(screen.queryByTestId('ghost-replies')).not.toBeInTheDocument();
     } finally {
       restore();
     }

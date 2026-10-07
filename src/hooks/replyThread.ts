@@ -27,6 +27,12 @@ export const MAX_REPLY_THREAD_NODES = 30;
  */
 export const REPLY_PREVIEW_BODY_WAIT_MS = 2500;
 export const REPLY_FETCH_CONCURRENCY = 4;
+/**
+ * Waits before asking again for a reply body that did not come back. The
+ * node may still be downloading it (often on mobile); the reply shows as a
+ * ghost post meanwhile, and is dropped once these run out.
+ */
+export const REPLY_BODY_RETRY_MS = [10_000, 20_000, 40_000];
 export const CONVERSATION_PAGE_SIZE = 20;
 export const CONVERSATION_AUTO_EXPAND_DEPTH = 40;
 export const CONVERSATION_AUTO_EXPAND_LIMIT = 500;
@@ -107,7 +113,11 @@ export interface ReplyPreview {
   identifier: string;
   userName: string;
   timestamp: number;
+  /** One line, for hover cards and comment previews. */
   text: string;
+  /** The text as written, paragraphs and all, when it differs from `text`.
+   *  A reply card shows this, so it never reads as one batch of text. */
+  body?: string;
   mediaLabel?: string;
   mediaKinds?: CommentMediaKind[];
   isEncrypted: boolean;
@@ -125,6 +135,7 @@ export interface ReplyResourceMeta {
 
 export function summarizeReplyBody(data: unknown): {
   text: string;
+  body?: string;
   mediaLabel?: string;
   mediaKinds?: CommentMediaKind[];
   isEncrypted: boolean;
@@ -167,8 +178,11 @@ export function summarizeReplyBody(data: unknown): {
     ? undefined
     : commentMediaLabelFor(mediaKinds);
 
+  const written = raw.trim();
   return {
     text: preview.text,
+    // Only paragraphs are worth a second copy: the one-line text loses them.
+    ...(written.includes('\n') ? { body: written } : {}),
     ...(mediaLabel ? { mediaLabel } : {}),
     ...(mediaKinds.length > 0 ? { mediaKinds } : {}),
     isEncrypted: false,
@@ -530,6 +544,7 @@ function toOptimisticPreview(item: {
   id: string;
   userName: string;
   text: string;
+  body?: string;
   timestamp: number;
   mediaLabel?: string;
   mediaKinds?: CommentMediaKind[];
@@ -540,6 +555,7 @@ function toOptimisticPreview(item: {
     userName: item.userName,
     timestamp: item.timestamp,
     text: item.text,
+    ...(item.body ? { body: item.body } : {}),
     mediaLabel: item.mediaLabel,
     ...(item.mediaKinds ? { mediaKinds: item.mediaKinds } : {}),
     isEncrypted: false,
@@ -622,6 +638,7 @@ export function toOptimisticConversationPost(item: {
   parentId: string;
   userName: string;
   text: string;
+  body?: string;
   richText?: string;
   richTextAfter?: string;
   plainLinks?: string[];
@@ -641,7 +658,8 @@ export function toOptimisticConversationPost(item: {
       created: item.timestamp,
     },
     data: {
-      text: item.text,
+      // The text as written: `text` is the one-line preview.
+      text: item.body || item.text,
       name: item.userName,
       timestamp: item.timestamp,
       ...(item.richText?.trim() ? { richText: item.richText } : {}),
@@ -703,6 +721,7 @@ export function replyPreviewsFromBranches(
       timestamp:
         meta.updated || meta.created || post?.qortalMetadata?.created || 0,
       text: summary.text,
+      ...(summary.body ? { body: summary.body } : {}),
       mediaLabel: summary.mediaLabel,
       ...(summary.mediaKinds ? { mediaKinds: summary.mediaKinds } : {}),
       isEncrypted: summary.isEncrypted,
@@ -734,6 +753,7 @@ function sameReplyPreviews(
     return (
       item.identifier === other.identifier &&
       item.text === other.text &&
+      item.body === other.body &&
       item.userName === other.userName &&
       item.bodyState === other.bodyState &&
       item.mediaLabel === other.mediaLabel &&
@@ -1000,6 +1020,18 @@ export function isReplyPreviewBody(data: unknown): boolean {
   );
 }
 
+/** A listed reply whose body has not come back yet. */
+export function pendingReplyBody(): Record<string, unknown> {
+  const data: Record<string, unknown> = {};
+  Object.defineProperty(data, PREVIEW_BODY, { value: true });
+  return data;
+}
+
+/** A stand-in with nothing to show yet: the thread draws a ghost post for it. */
+export function isPendingReplyBody(data: unknown): boolean {
+  return isReplyPreviewBody(data) && !replyHasVisibleContent(data);
+}
+
 export function previewReplyBody(
   text: string,
   parentId: string
@@ -1035,9 +1067,10 @@ export function seededReplyPost(
     !isReplyPreviewBody(cachedBody)
       ? { ...(cachedBody as Record<string, unknown>) }
       : null;
-  const data = cached || previewReplyBody(preview.text, parentId);
-  if (!replyBodyText(data) && preview.text.trim()) {
-    data.text = preview.text;
+  const written = preview.body || preview.text;
+  const data = cached || previewReplyBody(written, parentId);
+  if (!replyBodyText(data) && written.trim()) {
+    data.text = written;
   }
   if (!readReplyParentId(data)) {
     data.location = { identifier: parentId, name: '', service: 'DOCUMENT' };
@@ -1095,6 +1128,7 @@ export function overlayRecognizedReplies<T extends OverlayPost>(
     parentId: string;
     userName: string;
     text: string;
+    body?: string;
     richText?: string;
     richTextAfter?: string;
     plainLinks?: string[];

@@ -113,6 +113,34 @@ describe('usePollVotes', () => {
     );
   });
 
+  it('leaves out votes published after the poll closed and stops new ones', async () => {
+    const resources = [
+      { name: 'bob', created: 10, data: { optionId: 'opt_1' } },
+      { name: 'carol', created: 900, data: { optionId: 'opt_2' } },
+    ];
+    const mock = makeGlobalMock({ authName: 'alice', listResults: resources });
+    vi.mocked(useGlobal).mockReturnValue(mock as any);
+    vi.mocked(useListReturn).mockReturnValue(resources as any);
+    writeStoredPollVote('alice', 'post-closed', 'opt_2');
+
+    const { result } = renderHook(
+      () => usePollVotes('post-closed', true, undefined, undefined, 500),
+      { wrapper }
+    );
+
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(result.current.closed).toBe(true);
+    expect(result.current.total).toBe(1);
+    expect(result.current.counts).toEqual({ opt_1: 1 });
+    expect(result.current.myOptionId).toBeNull();
+
+    await act(async () => {
+      await result.current.vote('opt_1');
+    });
+    expect(voteOnPoll).not.toHaveBeenCalled();
+    expect(result.current.total).toBe(1);
+  });
+
   it('is loading until votes are fetched, then remembers them', async () => {
     const resources = [{ name: 'bob', created: 10, data: { optionId: 'opt_1' } }];
     const mock = makeGlobalMock({ authName: 'alice', listResults: resources });

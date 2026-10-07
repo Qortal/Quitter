@@ -1,5 +1,6 @@
 import { styled } from '@mui/system';
-import { headerFill, primarySoft } from '../styles/theme/theme';
+import { pinnedHeaderFill, primarySoft } from '../styles/theme/theme';
+import { PHONE_LAYOUT_MEDIA, scrollAwayHeader } from '../styles/scrollAway';
 import {
   Typography,
   IconButton,
@@ -30,6 +31,7 @@ import { PostWrapper } from './PostWrapper';
 import { GROUP_PRIVATE } from '../constants/qdn';
 import { LoaderState, LoaderItem } from './LoaderState';
 import { AddGroupPage } from './AddGroupPage';
+import { ScrollAwayHeader } from './ScrollAwayHeader';
 import { useAtomValue } from 'jotai';
 import {
   groupOwnerPrimaryNamesAtom,
@@ -51,8 +53,7 @@ const PageContainer = styled('div')({
 const PageHeader = styled('div')(({ theme }) => ({
   position: 'sticky',
   top: 0,
-  background:
-    headerFill(theme),
+  ...pinnedHeaderFill(theme),
   backdropFilter: 'blur(20px) saturate(180%)',
   WebkitBackdropFilter: 'blur(20px) saturate(180%)',
   borderBottom: `1px solid ${theme.palette.divider}`,
@@ -65,12 +66,14 @@ const PageHeader = styled('div')(({ theme }) => ({
     theme.palette.mode === 'dark'
       ? '0 1px 0 rgba(255, 255, 255, 0.05), 0 2px 8px rgba(0, 0, 0, 0.3)'
       : '0 1px 0 rgba(0, 0, 0, 0.05), 0 2px 8px rgba(0, 0, 0, 0.08)',
+  // On a phone it makes way while you read down the page, as on Home.
+  ...scrollAwayHeader(PHONE_LAYOUT_MEDIA),
 }));
 
 const BackButton = styled(IconButton)(({ theme }) => ({
   padding: theme.spacing(1),
   borderRadius: '50%',
-  transition: 'all 0.2s ease',
+  transition: 'background-color 160ms ease, transform 160ms ease',
   '&:hover': {
     backgroundColor: theme.palette.action.hover,
     transform: 'scale(1.1)',
@@ -347,7 +350,7 @@ export function GroupsPage({
 
   return (
     <PageContainer>
-      <PageHeader>
+      <ScrollAwayHeader header={PageHeader}>
         <BackButton onClick={handleBack} size="small">
           <ArrowBackIcon />
         </BackButton>
@@ -359,7 +362,7 @@ export function GroupsPage({
             Posts published by group owners
           </Typography>
         </HeaderTitle>
-      </PageHeader>
+      </ScrollAwayHeader>
 
       {/* Info Button */}
       <InfoButton onClick={() => setShowInfoModal(true)}>
@@ -386,6 +389,7 @@ export function GroupsPage({
       >
         <IconButton
           aria-label="Close"
+          data-close-x="plain"
           onClick={() => setShowInfoModal(false)}
           size="small"
           sx={{ position: 'absolute', right: 8, top: 8 }}
@@ -456,6 +460,7 @@ export function GroupsPage({
       >
         <IconButton
           aria-label="Close"
+          data-close-x="plain"
           onClick={closeManageModal}
           size="small"
           sx={{ position: 'absolute', right: 8, top: 8 }}

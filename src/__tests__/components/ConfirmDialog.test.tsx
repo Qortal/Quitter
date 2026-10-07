@@ -87,6 +87,29 @@ describe('ConfirmDialog', () => {
     expect(onCancel).toHaveBeenCalled();
   });
 
+  it('makes the confirm button red, or primary for going ahead', () => {
+    const { unmount } = renderDialog({ confirmText: 'Discard' });
+    expect(screen.getByRole('button', { name: 'Discard' })).toHaveStyle({
+      backgroundColor: theme.palette.error.main,
+    });
+    unmount();
+
+    renderDialog({ confirmText: 'Share', confirmColor: 'primary' });
+    expect(screen.getByRole('button', { name: 'Share' })).toHaveStyle({
+      backgroundColor: theme.palette.primary.main,
+    });
+  });
+
+  it('focuses the confirm button, or Cancel when asked', () => {
+    const { unmount } = renderDialog({ confirmText: 'Discard' });
+    expect(screen.getByRole('button', { name: 'Discard' })).toHaveFocus();
+    unmount();
+
+    // Enter or Space straight after opening must not lose anything for good.
+    renderDialog({ confirmText: 'Discard', initialFocus: 'cancel' });
+    expect(screen.getByRole('button', { name: 'Cancel' })).toHaveFocus();
+  });
+
   it('does not call onConfirm without user interaction', () => {
     const { onConfirm } = renderDialog();
     expect(onConfirm).not.toHaveBeenCalled();

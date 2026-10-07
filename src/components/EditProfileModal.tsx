@@ -212,7 +212,12 @@ export function EditProfileModal({
         <Typography variant="h6" fontWeight={700} component="span">
           {currentProfile ? 'Edit Profile' : 'Create Profile'}
         </Typography>
-        <IconButton onClick={onClose} size="small">
+        <IconButton
+          onClick={onClose}
+          size="small"
+          aria-label="Close"
+          data-close-x="plain"
+        >
           <CloseIcon />
         </IconButton>
       </StyledDialogTitle>

@@ -1,0 +1,621 @@
+import {
+  memo,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
+} from 'react';
+import { ButtonBase } from '@mui/material';
+import { alpha, type Theme } from '@mui/material/styles';
+import { keyframes, styled, type CSSObject } from '@mui/system';
+import ChevronLeftRoundedIcon from '@mui/icons-material/ChevronLeftRounded';
+import ChevronRightRoundedIcon from '@mui/icons-material/ChevronRightRounded';
+import { appGlow } from '../../styles/theme/theme';
+import {
+  buildMonthGrid,
+  localeWeekStart,
+  monthIndex,
+  monthOf,
+  monthTitle,
+  revMonthSummary,
+  sameMonth,
+  weekdayLabels,
+  type CalendarDay,
+  type CalendarMonth,
+} from '../../utils/revCalendar';
+import { useQdnImageSrc } from '../../hooks/useQdnImageSrc';
+import { REV_GOLD, REV_GOLD_DARK, REV_GOLD_LIGHT } from '../../styles/revRing';
+import { lastInPlayOrder } from '../../utils/revOrder';
+import { revPosterIdentifier, type RevRow } from '../../utils/revQdn';
+
+/** A sideways swipe at least this long changes the month. */
+const SWIPE_PX = 50;
+
+const slideFromRight = keyframes({
+  from: { opacity: 0, transform: 'translateX(36px)' },
+  to: { opacity: 1, transform: 'translateX(0)' },
+});
+
+const slideFromLeft = keyframes({
+  from: { opacity: 0, transform: 'translateX(-36px)' },
+  to: { opacity: 1, transform: 'translateX(0)' },
+});
+
+const riseIn = keyframes({
+  from: { opacity: 0, transform: 'translateY(5px)' },
+  to: { opacity: 1, transform: 'translateY(0)' },
+});
+
+// The card follows each Torq theme: Hub and Quitter get their soft glow and
+// a shadow; X and White stay flat, with a border, as their cards are.
+const Card = styled('section')(({ theme }) => {
+  const dark = theme.palette.mode === 'dark';
+  const themeId = (theme as Theme).torq?.id;
+  const flat = themeId === 'x' || themeId === 'white';
+  const glow = appGlow(theme as Theme);
+  const wash = alpha(theme.palette.primary.main, dark ? 0.12 : 0.07);
+  const layers = [`linear-gradient(180deg, ${wash} 0%, transparent 150px)`];
+  if (!flat && glow && glow !== 'none') layers.push(glow);
+  return {
+    position: 'relative',
+    margin: theme.spacing(0, 2),
+    padding: theme.spacing(2, 2, 1.75),
+    borderRadius: Math.min(24, Number(theme.shape.borderRadius) + 6),
+    border: `1px solid ${theme.palette.divider}`,
+    backgroundColor: theme.palette.background.paper,
+    backgroundImage: layers.join(', '),
+    boxShadow: flat
+      ? 'none'
+      : dark
+        ? '0 18px 40px -28px rgba(0, 0, 0, 0.9)'
+        : '0 18px 40px -30px rgba(31, 41, 55, 0.45)',
+    overflow: 'hidden',
+    // Sideways swipes change the month; the page still scrolls up and down.
+    touchAction: 'pan-y pinch-zoom',
+    [theme.breakpoints.down('sm')]: {
+      margin: theme.spacing(0, 1.5),
+      padding: theme.spacing(1.75, 1.5, 1.5),
+    },
+  };
+});
+
+const Header = styled('div')({
+  display: 'flex',
+  alignItems: 'flex-start',
+  justifyContent: 'space-between',
+  flexWrap: 'wrap',
+  gap: 12,
+});
+
+const Heading = styled('div')({
+  display: 'flex',
+  flexDirection: 'column',
+  alignItems: 'flex-start',
+  gap: 8,
+  minWidth: 0,
+});
+
+const Title = styled('h2')(({ theme }) => ({
+  margin: 0,
+  fontFamily: 'inherit',
+  fontSize: 20,
+  fontWeight: 750,
+  lineHeight: 1.2,
+  letterSpacing: '-0.01em',
+  color: theme.palette.text.primary,
+  '& > span': {
+    display: 'inline-block',
+    animation: `${riseIn} 220ms ease-out`,
+  },
+  '& .year': { color: theme.palette.primary.main },
+  '@media (prefers-reduced-motion: reduce)': {
+    '& > span': { animation: 'none' },
+  },
+}));
+
+const Summary = styled('span')(({ theme }) => {
+  const dark = theme.palette.mode === 'dark';
+  const gold = REV_GOLD;
+  return {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: 7,
+    height: 24,
+    padding: '0 10px',
+    borderRadius: 999,
+    fontSize: 12.5,
+    fontWeight: 650,
+    lineHeight: 1,
+    whiteSpace: 'nowrap',
+    color: dark ? REV_GOLD_LIGHT : REV_GOLD_DARK,
+    backgroundColor: alpha(gold, dark ? 0.16 : 0.12),
+    '&::before': {
+      content: '""',
+      flexShrink: 0,
+      width: 6,
+      height: 6,
+      borderRadius: '50%',
+      backgroundColor: gold,
+      boxShadow: `0 0 0 3px ${alpha(gold, 0.2)}`,
+    },
+    '&[data-empty="true"]': {
+      color: theme.palette.text.secondary,
+      backgroundColor: alpha(theme.palette.text.primary, dark ? 0.08 : 0.05),
+      '&::before': {
+        backgroundColor: theme.palette.text.disabled,
+        boxShadow: 'none',
+      },
+    },
+  };
+});
+
+const Nav = styled('div')({
+  display: 'flex',
+  alignItems: 'center',
+  gap: 6,
+  marginLeft: 'auto',
+});
+
+// The same pills as the poll length picker.
+const Pill = styled(ButtonBase)(({ theme }) => ({
+  height: 32,
+  minWidth: 32,
+  padding: '0 12px',
+  borderRadius: 999,
+  border: `1px solid ${theme.palette.divider}`,
+  backgroundColor: 'transparent',
+  color: theme.palette.text.primary,
+  fontFamily: 'inherit',
+  fontSize: 13,
+  fontWeight: 650,
+  transition:
+    'background-color 160ms ease, border-color 160ms ease, opacity 160ms ease',
+  '& svg': { fontSize: 20 },
+  '&[data-icon="true"]': { width: 32, padding: 0 },
+  '&[aria-pressed="true"]': {
+    borderColor: theme.palette.primary.main,
+    backgroundColor: alpha(theme.palette.primary.main, 0.14),
+    color: theme.palette.primary.main,
+  },
+  '&.Mui-disabled': { opacity: 0.38 },
+  '&.Mui-focusVisible': {
+    outline: `2px solid ${theme.palette.primary.main}`,
+    outlineOffset: 2,
+  },
+  '@media (hover: hover)': {
+    '&:not(.Mui-disabled):not([aria-pressed="true"]):hover': {
+      backgroundColor: alpha(theme.palette.text.primary, 0.06),
+    },
+  },
+}));
+
+const Weekdays = styled('div')(({ theme }) => ({
+  display: 'grid',
+  gridTemplateColumns: 'repeat(7, minmax(0, 1fr))',
+  margin: theme.spacing(2.25, 0, 1),
+  '& > span': {
+    overflow: 'hidden',
+    textAlign: 'center',
+    whiteSpace: 'nowrap',
+    fontSize: 11,
+    fontWeight: 700,
+    letterSpacing: '0.06em',
+    textTransform: 'uppercase',
+    color: theme.palette.text.secondary,
+  },
+  '& .narrow': { display: 'none' },
+  '@media (max-width: 420px)': {
+    '& .short': { display: 'none' },
+    '& .narrow': { display: 'inline' },
+  },
+}));
+
+// Room around the days for the rings and counts, which sit outside the
+// circles, while the sliding month stays clipped to the card.
+const Viewport = styled('div')({
+  margin: '0 -6px',
+  padding: '6px 6px 4px',
+  overflow: 'hidden',
+});
+
+const Days = styled('div')(({ theme }) => ({
+  display: 'grid',
+  gridTemplateColumns: 'repeat(7, minmax(0, 1fr))',
+  rowGap: 10,
+  justifyItems: 'center',
+  alignItems: 'center',
+  '&[data-slide="next"]': {
+    animation: `${slideFromRight} 300ms cubic-bezier(0.2, 0.8, 0.2, 1)`,
+  },
+  '&[data-slide="prev"]': {
+    animation: `${slideFromLeft} 300ms cubic-bezier(0.2, 0.8, 0.2, 1)`,
+  },
+  '@media (prefers-reduced-motion: reduce)': {
+    '&[data-slide]': { animation: 'none' },
+  },
+  [theme.breakpoints.down('sm')]: { rowGap: 8 },
+}));
+
+// About 40px, smaller when seven columns don't leave room for the rings
+// (4px each side) and a sliver between neighbours.
+function dayShape(theme: Theme): CSSObject {
+  return {
+    position: 'relative',
+    boxSizing: 'border-box',
+    width: 'min(40px, calc(100% - 10px))',
+    aspectRatio: '1 / 1',
+    borderRadius: '50%',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    fontSize: 13.5,
+    fontWeight: 600,
+    lineHeight: 1,
+    fontVariantNumeric: 'tabular-nums',
+    color: theme.palette.text.secondary,
+    [theme.breakpoints.up('sm')]: {
+      width: 'min(46px, calc(100% - 10px))',
+      fontSize: 14,
+    },
+  };
+}
+
+const PlainDay = styled('span')(({ theme }) => ({
+  ...dayShape(theme as Theme),
+  '&[data-today="true"]': {
+    color: theme.palette.text.primary,
+    fontWeight: 800,
+    boxShadow: `inset 0 0 0 2px ${theme.palette.primary.main}`,
+  },
+  '&[data-future="true"]': { opacity: 0.35 },
+}));
+
+const RevDay = styled('button')(({ theme }) => {
+  const gold = REV_GOLD;
+  return {
+    ...dayShape(theme as Theme),
+    margin: 0,
+    padding: 0,
+    border: 0,
+    cursor: 'pointer',
+    fontFamily: 'inherit',
+    fontWeight: 800,
+    color: '#fff',
+    // Shows while the poster loads, and if it never does.
+    background: `linear-gradient(135deg, ${gold}, ${alpha(gold, 0.62)})`,
+    // The ring sits outside the poster, with a gap in the card's colour.
+    boxShadow: `0 0 0 2px ${theme.palette.background.paper}, 0 0 0 4px ${gold}`,
+    transition: 'transform 160ms ease',
+    WebkitTapHighlightColor: 'transparent',
+    '& > img': {
+      position: 'absolute',
+      inset: 0,
+      width: '100%',
+      height: '100%',
+      borderRadius: '50%',
+      objectFit: 'cover',
+    },
+    // Keeps the day's number readable on any poster.
+    '&::after': {
+      content: '""',
+      position: 'absolute',
+      inset: 0,
+      borderRadius: '50%',
+      background:
+        'radial-gradient(circle, rgba(0, 0, 0, 0.42) 0%, rgba(0, 0, 0, 0.16) 72%)',
+      pointerEvents: 'none',
+    },
+    '& .number': {
+      position: 'relative',
+      zIndex: 1,
+      textShadow: '0 1px 2px rgba(0, 0, 0, 0.55)',
+    },
+    '&[data-today="true"] .number': {
+      padding: '3px 6px',
+      borderRadius: 999,
+      backgroundColor: theme.palette.primary.main,
+      color: theme.palette.primary.contrastText,
+      textShadow: 'none',
+    },
+    '&:focus-visible': {
+      outline: `2px solid ${theme.palette.primary.main}`,
+      outlineOffset: 5,
+    },
+    '&:active': { transform: 'scale(0.94)' },
+    '@media (hover: hover)': {
+      '&:hover': { transform: 'scale(1.08)' },
+    },
+    '@media (prefers-reduced-motion: reduce)': { transition: 'none' },
+  };
+});
+
+const Count = styled('span')(({ theme }) => ({
+  position: 'absolute',
+  zIndex: 2,
+  top: -5,
+  right: -7,
+  boxSizing: 'border-box',
+  minWidth: 18,
+  height: 18,
+  padding: '0 4px',
+  borderRadius: 999,
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  border: `2px solid ${theme.palette.background.paper}`,
+  backgroundColor: REV_GOLD,
+  color: '#1f1606',
+  fontSize: 10,
+  fontWeight: 800,
+  lineHeight: 1,
+}));
+
+let dayLabelFormat: Intl.DateTimeFormat | null = null;
+
+function dayLabel(date: Date, revs: number): string {
+  if (!dayLabelFormat) {
+    dayLabelFormat = new Intl.DateTimeFormat(undefined, {
+      weekday: 'long',
+      month: 'long',
+      day: 'numeric',
+    });
+  }
+  return `${dayLabelFormat.format(date)}: ${revs} ${revs === 1 ? 'Rev' : 'Revs'}`;
+}
+
+/** A day's last poster, fetched again if this node didn't have it yet. */
+function DayCover({ row }: { row: RevRow }) {
+  const poster = useQdnImageSrc(
+    row.name,
+    'IMAGE',
+    revPosterIdentifier(row.identifier)
+  );
+  return (
+    <img
+      src={poster.src}
+      alt=""
+      loading="lazy"
+      decoding="async"
+      draggable={false}
+      onError={poster.onError}
+      style={poster.failed ? { display: 'none' } : undefined}
+    />
+  );
+}
+
+function Day({
+  day,
+  revs,
+  onOpen,
+}: {
+  day: CalendarDay;
+  revs: RevRow[] | undefined;
+  onOpen: (revs: RevRow[], from: HTMLElement) => void;
+}) {
+  if (!day.inMonth) return <span aria-hidden />;
+  const number = day.date.getDate();
+  const today = day.isToday ? 'true' : undefined;
+
+  if (!revs?.length) {
+    return (
+      <PlainDay
+        data-day={day.key}
+        data-today={today}
+        data-future={day.isFuture ? 'true' : undefined}
+      >
+        {number}
+      </PlainDay>
+    );
+  }
+
+  // The Rev that plays last, as a set shared together is ordered.
+  const cover = lastInPlayOrder(revs)!;
+  return (
+    <RevDay
+      type="button"
+      data-day={day.key}
+      data-revs={revs.length}
+      data-today={today}
+      aria-label={dayLabel(day.date, revs.length)}
+      onClick={(event) => onOpen(revs, event.currentTarget)}
+    >
+      <DayCover row={cover} />
+      <span className="number">{number}</span>
+      {revs.length > 1 ? (
+        <Count aria-hidden>{revs.length > 99 ? '99+' : revs.length}</Count>
+      ) : null}
+    </RevDay>
+  );
+}
+
+interface RevCalendarProps {
+  month: CalendarMonth;
+  /** The person's Revs by local day (see groupRevsByDay). */
+  revsByDay: Map<string, RevRow[]>;
+  canGoBack: boolean;
+  canGoForward: boolean;
+  /** -1 for the month before, 1 for the month after. */
+  onChangeMonth: (step: number) => void;
+  onToday: () => void;
+  /** `from` is the day tapped, for the viewer to grow out of. */
+  onOpenDay: (revs: RevRow[], from: HTMLElement) => void;
+}
+
+/**
+ * A month of Revs: each day someone posted shows that day's newest poster in
+ * a gold ring. Chevrons or a sideways swipe change the month.
+ */
+export const RevCalendar = memo(function RevCalendar({
+  month,
+  revsByDay,
+  canGoBack,
+  canGoForward,
+  onChangeMonth,
+  onToday,
+  onOpenDay,
+}: RevCalendarProps) {
+  const { year, month: monthNumber } = month;
+  const weekStart = useMemo(() => localeWeekStart(), []);
+  const labels = useMemo(
+    () => ({
+      short: weekdayLabels(weekStart, 'short'),
+      narrow: weekdayLabels(weekStart, 'narrow'),
+    }),
+    [weekStart]
+  );
+  const days = useMemo(
+    () => buildMonthGrid(year, monthNumber, weekStart).flat(),
+    [year, monthNumber, weekStart]
+  );
+  const title = useMemo(
+    () => monthTitle(year, monthNumber),
+    [year, monthNumber]
+  );
+  const summary = useMemo(() => {
+    let revs = 0;
+    let active = 0;
+    for (const day of days) {
+      const list = day.inMonth ? revsByDay.get(day.key) : undefined;
+      if (!list?.length) continue;
+      revs += list.length;
+      active += 1;
+    }
+    return { revs, active };
+  }, [days, revsByDay]);
+
+  // The new month slides in from the side it came from.
+  const index = monthIndex(month);
+  const [slide, setSlide] = useState({ index, direction: 0 });
+  if (slide.index !== index) {
+    setSlide({ index, direction: index > slide.index ? 1 : -1 });
+  }
+
+  const swipe = useRef<{ id: number; x: number; y: number } | null>(null);
+  const swiped = useRef(false);
+
+  const onPointerDown = (event: ReactPointerEvent<HTMLElement>) => {
+    swiped.current = false;
+    if (event.pointerType === 'mouse') return;
+    swipe.current = {
+      id: event.pointerId,
+      x: event.clientX,
+      y: event.clientY,
+    };
+  };
+
+  const onPointerUp = (event: ReactPointerEvent<HTMLElement>) => {
+    const start = swipe.current;
+    swipe.current = null;
+    if (!start || start.id !== event.pointerId) return;
+    const dx = event.clientX - start.x;
+    const dy = event.clientY - start.y;
+    if (Math.abs(dx) < SWIPE_PX || Math.abs(dx) < Math.abs(dy) * 1.2) return;
+    // The finger lifting after a swipe must not also open a day.
+    swiped.current = true;
+    if (dx < 0 && canGoForward) onChangeMonth(1);
+    else if (dx > 0 && canGoBack) onChangeMonth(-1);
+  };
+
+  const onClickCapture = (event: ReactMouseEvent<HTMLElement>) => {
+    if (!swiped.current) return;
+    swiped.current = false;
+    event.preventDefault();
+    event.stopPropagation();
+  };
+
+  const current = sameMonth(month, monthOf(Date.now()));
+
+  return (
+    <Card
+      aria-label="Revs calendar"
+      data-testid="rev-calendar"
+      data-no-tab-swipe=""
+      onPointerDown={onPointerDown}
+      onPointerUp={onPointerUp}
+      onPointerCancel={() => {
+        swipe.current = null;
+      }}
+      onClickCapture={onClickCapture}
+    >
+      <Header>
+        <Heading>
+          <Title aria-live="polite" data-testid="rev-calendar-title">
+            <span key={index}>
+              {title.month} <span className="year">{title.year}</span>
+            </span>
+          </Title>
+          <Summary
+            data-empty={summary.revs ? undefined : 'true'}
+            data-testid="rev-calendar-summary"
+          >
+            {revMonthSummary(summary.revs, summary.active)}
+          </Summary>
+        </Heading>
+        <Nav>
+          <Pill
+            data-icon="true"
+            aria-label="Previous month"
+            title="Previous month"
+            disabled={!canGoBack}
+            onClick={() => onChangeMonth(-1)}
+            data-testid="rev-calendar-prev"
+          >
+            <ChevronLeftRoundedIcon />
+          </Pill>
+          <Pill
+            aria-pressed={current}
+            onClick={onToday}
+            data-testid="rev-calendar-today"
+          >
+            Today
+          </Pill>
+          <Pill
+            data-icon="true"
+            aria-label="Next month"
+            title="Next month"
+            disabled={!canGoForward}
+            onClick={() => onChangeMonth(1)}
+            data-testid="rev-calendar-next"
+          >
+            <ChevronRightRoundedIcon />
+          </Pill>
+        </Nav>
+      </Header>
+
+      <Weekdays aria-hidden>
+        {labels.short.map((label, column) => (
+          <span key={column}>
+            <span className="short">{label}</span>
+            <span className="narrow">{labels.narrow[column]}</span>
+          </span>
+        ))}
+      </Weekdays>
+
+      <Viewport>
+        <Days
+          key={index}
+          role="group"
+          aria-label={`${title.month} ${title.year}`}
+          data-slide={
+            slide.direction > 0
+              ? 'next'
+              : slide.direction < 0
+                ? 'prev'
+                : undefined
+          }
+          data-testid="rev-calendar-days"
+        >
+          {days.map((day) => (
+            <Day
+              key={day.key}
+              day={day}
+              revs={day.inMonth ? revsByDay.get(day.key) : undefined}
+              onOpen={onOpenDay}
+            />
+          ))}
+        </Days>
+      </Viewport>
+    </Card>
+  );
+});

@@ -12,7 +12,11 @@ export interface OptimisticReply {
   parentId: string;
   parentName?: string;
   userName: string;
+  /** One line, for the comment preview under a feed card. */
   text: string;
+  /** The reply as written, paragraphs and mentions intact, for the card
+   *  that shows in the thread while the publish confirms. */
+  body?: string;
   /** Bold/italic/lists the author wrote. Without it the card that shows
    *  while the publish confirms renders the reply as flat text. */
   richText?: string;
@@ -73,6 +77,7 @@ export function createOptimisticReply(input: {
       : {}),
     userName: input.userName,
     text: preview.text,
+    ...(input.text.trim() ? { body: input.text.trim() } : {}),
     ...(input.richText?.trim() ? { richText: input.richText } : {}),
     ...(input.richTextAfter?.trim()
       ? { richTextAfter: input.richTextAfter }

@@ -231,7 +231,12 @@ export function EditHistoryButton({
           }}
         >
           Edit history
-          <IconButton aria-label="Close" onClick={() => setOpen(false)} size="small">
+          <IconButton
+            aria-label="Close"
+            onClick={() => setOpen(false)}
+            size="small"
+            data-close-x="plain"
+          >
             <CloseIcon fontSize="small" />
           </IconButton>
         </DialogTitle>

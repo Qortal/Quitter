@@ -36,13 +36,22 @@ describe('commentPreviewMedia', () => {
     ).toEqual(['gif']);
   });
 
-  it('treats the reply’s own post link as a poll', () => {
+  it('drops the reply’s own Quitter link without guessing what it stands for', () => {
     expect(
-      commentPreviewMedia(
-        'Vote qortal://APP/Torq/post/alice/reply-1',
-        { name: 'alice', identifier: 'reply-1' }
-      )
-    ).toEqual({ text: 'Vote', kinds: ['poll'] });
+      commentPreviewMedia('Vote qortal://APP/Torq/post/alice/reply-1', {
+        name: 'alice',
+        identifier: 'reply-1',
+      })
+    ).toEqual({ text: 'Vote', kinds: [] });
+  });
+
+  it('keeps a poll reply marked as a poll from its stored body', () => {
+    expect(
+      summarizeReplyBody({
+        text: 'Vote qortal://APP/Torq/post/alice/reply-1',
+        poll: { options: [{ id: 'a' }, { id: 'b' }] },
+      }).mediaKinds
+    ).toEqual(['poll']);
   });
 
   it('leaves ordinary links in the comment', () => {

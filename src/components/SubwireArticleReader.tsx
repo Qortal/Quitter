@@ -34,6 +34,7 @@ import {
   type SubwirePlayableVideo,
 } from '../utils/subwireLinks';
 import type { PostAttachment } from '../utils/qdnAttachments';
+import { openContentLink } from '../utils/openContentLink';
 import { OpenInSubwireLabel, SubwireAvatar } from './SubwireAvatar';
 
 const InlinePostVideo = lazy(() =>
@@ -56,14 +57,18 @@ import {
   removeSubwireLike,
   subwireLikeIdentifier,
 } from '../utils/subwireLikes';
+import { useQortalFullScreen } from '../hooks/useQortalFullScreen';
 
 function ArticleHtml({ html }: { html: string }) {
+  const { auth } = useGlobal();
+  const address = (auth as { address?: string } | null)?.address;
+  // Hub blocks a Q-App's own new windows, so every link goes through Torq.
   const onClick = (event: MouseEvent<HTMLDivElement>) => {
-    const link = (event.target as HTMLElement).closest('a[data-qortal-href]');
-    if (!link) return;
+    const link = (event.target as Element).closest?.('a[href]');
+    if (!link || !event.currentTarget.contains(link)) return;
     event.preventDefault();
-    const href = link.getAttribute('data-qortal-href');
-    if (href) void openSubwireArticle(href).catch(() => undefined);
+    event.stopPropagation();
+    void openContentLink(link.getAttribute('href') || '', address);
   };
 
   return (
@@ -92,7 +97,22 @@ function ArticleHtml({ html }: { html: string }) {
           maxWidth: '100%',
           my: 1.4,
         },
-        '& a': { color: 'primary.main' },
+        '& a': {
+          color: 'primary.main',
+          cursor: 'pointer',
+          fontWeight: 600,
+          textDecoration: 'underline',
+          textDecorationThickness: '1px',
+          textUnderlineOffset: '3px',
+          overflowWrap: 'anywhere',
+          '&:hover': { textDecorationThickness: '2px' },
+          '&:focus-visible': {
+            borderRadius: '2px',
+            outline: '2px solid',
+            outlineColor: 'primary.main',
+            outlineOffset: '2px',
+          },
+        },
         '& blockquote': {
           borderLeft: '3px solid',
           borderColor: 'divider',
@@ -396,6 +416,9 @@ export function SubwireArticleReader({
   onUserClick?: (userName: string) => void;
 }) {
   const phone = usePhoneLayout();
+  // An article reads on the whole screen of a phone in Qortal GO, and
+  // Android Back closes it.
+  useQortalFullScreen(open, onClose);
   const [body, setBody] = useState<SubwireArticleBody | null>(null);
   const [state, setState] = useState<'loading' | 'ready' | 'missing'>(
     'loading'
@@ -457,7 +480,11 @@ export function SubwireArticleReader({
             SubWire
           </Typography>
         </Box>
-        <IconButton aria-label="Close article" onClick={onClose}>
+        <IconButton
+          aria-label="Close article"
+          onClick={onClose}
+          data-close-x="plain"
+        >
           <CloseIcon />
         </IconButton>
       </DialogTitle>

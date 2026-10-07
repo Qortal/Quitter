@@ -124,6 +124,11 @@ function renderInline(
         nodes.push(
           <LinkText
             key={`${keyPrefix}-q-${index}`}
+            data-post-control=""
+            data-post-link=""
+            onPointerDown={(event) => event.stopPropagation()}
+            onMouseDown={(event) => event.stopPropagation()}
+            onTouchStart={(event) => event.stopPropagation()}
             onClick={(event) => props.onQortalLinkClick(event, url)}
             onContextMenu={(event) => event.stopPropagation()}
           >
@@ -135,6 +140,7 @@ function renderInline(
           <LinkText
             key={`${keyPrefix}-u-${index}`}
             data-post-control=""
+            data-post-link=""
             onPointerDown={(event) => event.stopPropagation()}
             onMouseDown={(event) => event.stopPropagation()}
             onTouchStart={(event) => event.stopPropagation()}

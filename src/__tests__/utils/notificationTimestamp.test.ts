@@ -5,6 +5,7 @@ import {
   readSeenNotifications,
   rememberSeenNotifications,
   setLastViewedNotificationsTimestamp,
+  subscribeSeenNotifications,
 } from '../../utils/notificationTimestamp';
 
 const USER = 'alice';
@@ -52,6 +53,12 @@ describe('notificationTimestamp', () => {
       expect(stored).toBeGreaterThan(1000);
     });
 
+    it('keeps up with a notification stamped ahead of this clock', () => {
+      const ahead = Date.now() + 90_000;
+      setLastViewedNotificationsTimestamp(USER, ahead);
+      expect(Number(localStorage.getItem(KEY))).toBe(ahead);
+    });
+
     it('stores timestamps independently per user', () => {
       setLastViewedNotificationsTimestamp('alice');
       setLastViewedNotificationsTimestamp('bob');
@@ -64,6 +71,16 @@ describe('notificationTimestamp', () => {
   });
 
   describe('seen notifications', () => {
+    it('tells listeners when notifications are marked seen', () => {
+      const listener = vi.fn();
+      const stop = subscribeSeenNotifications(listener);
+      rememberSeenNotifications(USER, [{ id: 'post-1', timestamp: 10 }]);
+      expect(listener).toHaveBeenCalledTimes(1);
+      stop();
+      rememberSeenNotifications(USER, [{ id: 'post-2', timestamp: 20 }]);
+      expect(listener).toHaveBeenCalledTimes(1);
+    });
+
     it('remembers a previewed notification and treats a newer one as unseen', () => {
       rememberSeenNotifications(USER, [
         { id: 'reply-1', timestamp: 100 },

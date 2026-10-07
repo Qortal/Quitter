@@ -710,7 +710,11 @@ export function VideoMetadataDialog({
         </ThumbnailSection>
 
         <ButtonContainer>
-          <ActionButton variant="secondary" onClick={handleCancel}>
+          <ActionButton
+            variant="secondary"
+            onClick={handleCancel}
+            data-close-x="icon"
+          >
             <CloseIcon fontSize="small" />
             Cancel
           </ActionButton>

@@ -3,6 +3,7 @@ import { Box, Typography } from '@mui/material';
 import { alpha, styled } from '@mui/material/styles';
 import { embedFill } from '../styles/theme/theme';
 import { EmbedDismissButton } from './EmbedDismissButton';
+import { LinkedText } from './LinkedText';
 
 /**
  * Card for content from another Q-App (Subscreen, Q-Tube, Q-Share, Q-Blog…):
@@ -132,10 +133,13 @@ export function MediaEmbedText({
   title,
   byline,
   description,
+  linkDescription = false,
 }: {
   title: string;
   byline?: ReactNode;
   description?: string;
+  /** Make the description's Qortal and web links live. */
+  linkDescription?: boolean;
 }) {
   return (
     <>
@@ -184,7 +188,7 @@ export function MediaEmbedText({
             whiteSpace: 'pre-line',
           }}
         >
-          {description}
+          {linkDescription ? <LinkedText text={description} /> : description}
         </Typography>
       ) : null}
     </>

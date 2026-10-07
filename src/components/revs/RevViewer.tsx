@@ -1,0 +1,2197 @@
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+} from 'react';
+import { flushSync } from 'react-dom';
+import {
+  ButtonBase,
+  CircularProgress,
+  Dialog,
+  IconButton,
+  Menu,
+  MenuItem,
+  Typography,
+} from '@mui/material';
+import { keyframes, styled } from '@mui/system';
+import ArrowBackIosNewIcon from '@mui/icons-material/ArrowBackIosNew';
+import ArrowForwardIosIcon from '@mui/icons-material/ArrowForwardIos';
+import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutline';
+import CloseIcon from '@mui/icons-material/Close';
+import KeyboardArrowUpIcon from '@mui/icons-material/KeyboardArrowUp';
+import MoreHorizIcon from '@mui/icons-material/MoreHoriz';
+import VolumeOffIcon from '@mui/icons-material/VolumeOff';
+import VolumeUpIcon from '@mui/icons-material/VolumeUp';
+import { atom, useAtom, useAtomValue, useSetAtom, useStore } from 'jotai';
+import { useNavigate } from 'react-router-dom';
+import { showError, showSuccess, useGlobal } from 'qapp-core';
+import type { QortalMetadata } from 'qapp-core';
+import { ConfirmDialog } from '../ConfirmDialog';
+import { ImageViewer } from '../ImageViewer';
+import { LikeHeart } from '../LikeHeart';
+import { QortalAvatar } from '../QortalAvatar';
+import { RevStage } from './RevStage';
+import {
+  REV_HEART_BURST_MS,
+  RevHeartBursts,
+  type RevHeartBurstItem,
+} from './RevHeartBurst';
+import { RevRepliesSheet, type RevSheetTab } from './RevReplies';
+import { useHasLiked } from '../../hooks/useHasLiked';
+import { useLikes } from '../../hooks/useLikes';
+import { usePhoneLayout } from '../../hooks/usePhoneLayout';
+import { useQortalFullScreen } from '../../hooks/useQortalFullScreen';
+import { useShownOnScreen } from '../../hooks/useShownOnScreen';
+import { useSteadyHeight } from '../../hooks/useSteadyHeight';
+import { useRevLike } from '../../hooks/useRevLike';
+import { useRevReplies, useWaitingRevReplies } from '../../hooks/useRevReplies';
+import { refreshRevTray } from '../../hooks/useRevTray';
+import { forgetArchivedRev } from '../../hooks/useUserRevArchive';
+import { likeBurstAtom } from '../../state/global/likes';
+import {
+  dropRevAtom,
+  markRevSeenAtom,
+  revSeenAtom,
+  revTrayEntriesAtom,
+  revClosingPoint,
+  revViewerAtom,
+  type RevViewerRequest,
+} from '../../state/global/revs';
+import {
+  addRevReactionAtom,
+  cancelRevReactionAtom,
+  pendingTotal,
+  revPendingAtom,
+  revPendingSummaryAtom,
+} from '../../state/global/revPending';
+import { copyToClipboard } from '../../utils/clipboard';
+import { compactCount } from '../../utils/compactCount';
+import { qortalAvatarViewerSources } from '../../utils/mentionSearch';
+import { formatNotificationTimestamp } from '../../utils/notifications';
+import { qdnArbitraryUrl } from '../../utils/qdnAttachments';
+import {
+  buildTorqRevLink,
+  revPosterIdentifier,
+  revResources,
+} from '../../utils/revQdn';
+import { openContentLink } from '../../utils/openContentLink';
+import { parseTorqPostLink } from '../../utils/quitterCompat';
+import { revPostPath } from '../../utils/revPostCard';
+import {
+  MAX_HIDDEN_USERS,
+  addHiddenUsers,
+  isHiddenUser,
+} from '../../utils/contentFilters';
+import { hiddenUsersAtom } from '../../state/global/settings';
+import type { RevStageActions } from './revStageContext';
+import {
+  forgetRev,
+  peekReadyRev,
+  prepareRev,
+  releaseRev,
+  type ReadyRev,
+} from '../../utils/revReadiness';
+import { firstUnseenIndex } from '../../utils/revTray';
+import {
+  REV_EASE_IN,
+  REV_EASE_OUT,
+  REV_SOFT_SPRING,
+  canAnimate,
+  playMotion,
+  releaseTiming,
+} from '../../utils/revMotion';
+
+const HOLD_MS = 220;
+/**
+ * A second press this soon after the first tap lifts makes a double tap: a
+ * like. As on Android, it counts from the first lift to the second press.
+ */
+const DOUBLE_TAP_MS = 300;
+const DOUBLE_TAP_SLOP_PX = 40;
+const TAP_SLOP_PX = 12;
+/** Movement before a drag picks sideways or up/down. */
+const AXIS_SLOP_PX = 10;
+/** A sideways drag this far across (of the width) changes person. */
+const TURN_FRACTION = 0.25;
+const CLOSE_DRAG_PX = 110;
+const REPLY_PULL_PX = 70;
+/** px/ms: a quick flick counts even when short. */
+const FLICK_SPEED = 0.45;
+const SPEED_WINDOW_MS = 100;
+/** How far the face of a Rev turns as it leaves, like a cube. */
+const TURN_DEGREES = 38;
+const ORIGIN_SIZE_PX = 56;
+/** Taps on the left part go back, on the right part forward; the middle
+ * shows or hides the name, buttons, and reply bar. */
+const TAP_BACK_FRACTION = 0.3;
+const TAP_FORWARD_FRACTION = 0.35;
+/** How long the name and buttons show when a Rev opens or someone new
+ * starts, and after a tap in the middle, before they get out of the way. */
+const CHROME_INTRO_MS = 2200;
+const CHROME_SHOW_MS = 4000;
+const CHROME_HOVER_MS = 2500;
+const SKIP_UNAVAILABLE_MS = 2500;
+/** The next Revs of the person playing, fetched ahead of the background. */
+const FETCH_AHEAD = 2;
+
+// Unmuting holds for the rest of the visit, as it does on other apps.
+let rememberedMuted = true;
+// The swipe-up hint nudges only on the first Rev of a visit.
+let hintShown = false;
+
+// Something was liked or reacted to since the viewer opened. Kept outside
+// the session: a link opened while watching starts a new one.
+const queuedWhileOpenAtom = atom(false);
+
+const stageIn = keyframes({
+  from: { opacity: 0.35, transform: 'scale(1.015)' },
+  to: { opacity: 1, transform: 'none' },
+});
+
+const nudge = keyframes({
+  '0%, 100%': { transform: 'translateY(0)' },
+  '40%': { transform: 'translateY(-6px)' },
+  '70%': { transform: 'translateY(1px)' },
+});
+
+const iconPop = keyframes({
+  '0%': { transform: 'scale(0.6)' },
+  '60%': { transform: 'scale(1.15)' },
+  '100%': { transform: 'scale(1)' },
+});
+
+const ViewerDialog = styled(Dialog)({
+  '& .MuiDialog-paper': {
+    margin: 0,
+    width: '100vw',
+    maxWidth: '100vw',
+    height: 'var(--torq-app-height)',
+    maxHeight: 'var(--torq-app-height)',
+    borderRadius: 0,
+    backgroundColor: 'transparent',
+    backgroundImage: 'none',
+    color: '#fff',
+    overflow: 'hidden',
+    boxShadow: 'none',
+    perspective: 1400,
+    // A press around the Rev mustn't select the blurred picture behind it,
+    // which browsers tint blue.
+    userSelect: 'none',
+    WebkitUserSelect: 'none',
+    '& img': { WebkitUserDrag: 'none' },
+  },
+});
+
+const Scrim = styled('div')({
+  position: 'absolute',
+  inset: 0,
+  overflow: 'hidden',
+  backgroundColor: '#000',
+});
+
+const Backdrop = styled('img')({
+  position: 'absolute',
+  inset: 0,
+  width: '100%',
+  height: '100%',
+  objectFit: 'cover',
+  filter: 'blur(48px) brightness(0.45)',
+  transform: 'scale(1.2)',
+});
+
+const Column = styled('div')({
+  position: 'absolute',
+  top: 0,
+  bottom: 0,
+  left: 0,
+  right: 0,
+  margin: '0 auto',
+  width: 'min(100vw, calc(var(--torq-app-height) * 9 / 16))',
+  // An upright phone is always narrower than that, and the keyboard
+  // shortens the window: the width mustn't follow it in. Neither may a
+  // tablet's or a phone on its side, so every touch screen in the phone
+  // layout takes the full width (the Rev fits inside, with bars).
+  '@media (max-width: 600px), (max-width: 1000px) and (pointer: coarse)': {
+    width: '100vw',
+  },
+  overflow: 'hidden',
+  backgroundColor: '#000',
+  touchAction: 'none',
+  userSelect: 'none',
+  WebkitUserSelect: 'none',
+  WebkitTouchCallout: 'none',
+  '@media (min-width: 1001px)': {
+    top: '3vh',
+    bottom: '3vh',
+    width: 'calc(94vh * 9 / 16)',
+    borderRadius: 14,
+    boxShadow: '0 20px 60px rgba(0, 0, 0, 0.6)',
+  },
+});
+
+const StageLayer = styled('div')({
+  position: 'absolute',
+  inset: 0,
+  transition: 'transform 0.38s cubic-bezier(0.22, 1, 0.36, 1)',
+  '&[data-sheet="true"]': { transform: 'translateY(-4%) scale(0.94)' },
+  '@media (prefers-reduced-motion: reduce)': { transition: 'none' },
+});
+
+const StageFade = styled('div')({
+  position: 'absolute',
+  inset: 0,
+  animation: `${stageIn} 0.24s ease-out`,
+  '@media (prefers-reduced-motion: reduce)': { animation: 'none' },
+});
+
+const Dim = styled('div')({
+  position: 'absolute',
+  inset: 0,
+  zIndex: 7,
+  backgroundColor: '#000',
+  opacity: 0,
+  pointerEvents: 'none',
+  transition: 'opacity 0.3s ease',
+  '&[data-on="true"]': { opacity: 0.5 },
+});
+
+const Shade = styled('div')({
+  position: 'absolute',
+  inset: 0,
+  zIndex: 9,
+  backgroundColor: '#000',
+  opacity: 0,
+  pointerEvents: 'none',
+});
+
+const Chrome = styled('div')({
+  position: 'absolute',
+  left: 0,
+  right: 0,
+  top: 0,
+  zIndex: 2,
+  padding: 'max(8px, env(safe-area-inset-top)) 8px 28px',
+  transition: 'opacity 0.2s ease',
+  // Taps on the empty gradient fall through to the Rev.
+  pointerEvents: 'none',
+  '&::before': {
+    content: '""',
+    position: 'absolute',
+    inset: 0,
+    zIndex: -1,
+    background: 'linear-gradient(rgba(0, 0, 0, 0.5), transparent)',
+    transition: 'opacity 0.35s ease',
+  },
+  // While a Rev plays with nothing showing, only the progress stays.
+  '&[data-immersive="true"]::before': { opacity: 0.45 },
+  '&[data-hidden="true"]': { opacity: 0 },
+  '&[data-hidden="true"] *': { pointerEvents: 'none' },
+});
+
+const Segments = styled('div')({
+  display: 'flex',
+  gap: 4,
+  padding: '0 2px 8px',
+});
+
+const Segment = styled('div')({
+  flex: 1,
+  height: 2.5,
+  borderRadius: 2,
+  overflow: 'hidden',
+  backgroundColor: 'rgba(255, 255, 255, 0.35)',
+});
+
+const Fill = styled('div')({
+  width: '100%',
+  height: '100%',
+  backgroundColor: '#fff',
+  transformOrigin: 'left center',
+  transform: 'scaleX(0)',
+});
+
+const HeaderRow = styled('div')({
+  pointerEvents: 'auto',
+  display: 'flex',
+  alignItems: 'center',
+  gap: 8,
+  minWidth: 0,
+  transition:
+    'opacity 0.3s ease, transform 0.3s cubic-bezier(0.22, 1, 0.36, 1)',
+  '&[data-hidden="true"]': {
+    opacity: 0,
+    transform: 'translateY(-6px)',
+    pointerEvents: 'none',
+    '& *': { pointerEvents: 'none' },
+  },
+  '& .MuiIconButton-root': {
+    color: '#fff',
+    filter: 'drop-shadow(0 1px 2px rgba(0, 0, 0, 0.5))',
+  },
+  '& [data-pop] svg': {
+    animation: `${iconPop} 0.28s cubic-bezier(0.34, 1.56, 0.64, 1)`,
+  },
+  '@media (prefers-reduced-motion: reduce)': {
+    '& [data-pop] svg': { animation: 'none' },
+  },
+});
+
+const NameButton = styled(ButtonBase)({
+  minWidth: 0,
+  fontSize: 15,
+  fontWeight: 750,
+  color: '#fff',
+  textShadow: '0 1px 3px rgba(0, 0, 0, 0.5)',
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
+  whiteSpace: 'nowrap',
+  justifyContent: 'flex-start',
+  '&:hover': { textDecoration: 'underline' },
+});
+
+const When = styled('span')({
+  flexShrink: 0,
+  fontSize: 13,
+  opacity: 0.75,
+  textShadow: '0 1px 3px rgba(0, 0, 0, 0.5)',
+});
+
+const Bar = styled('div')({
+  position: 'absolute',
+  left: 0,
+  right: 0,
+  bottom: 0,
+  zIndex: 3,
+  display: 'flex',
+  alignItems: 'center',
+  gap: 10,
+  padding: '34px 12px max(12px, calc(env(safe-area-inset-bottom) + 8px)) 12px',
+  background: 'linear-gradient(transparent, rgba(0, 0, 0, 0.45))',
+  pointerEvents: 'none',
+  transition:
+    'opacity 0.22s ease, transform 0.3s cubic-bezier(0.22, 1, 0.36, 1)',
+  '& > *': { pointerEvents: 'auto' },
+  '&[data-hidden="true"]': {
+    opacity: 0,
+    transform: 'translateY(16px)',
+    '& > *': { pointerEvents: 'none' },
+  },
+});
+
+const ReplyPill = styled(ButtonBase)({
+  position: 'relative',
+  flex: 1,
+  minWidth: 0,
+  height: 46,
+  justifyContent: 'flex-start',
+  gap: 8,
+  padding: '0 16px',
+  borderRadius: 999,
+  border: '1.5px solid rgba(255, 255, 255, 0.6)',
+  backgroundColor: 'rgba(0, 0, 0, 0.16)',
+  color: '#fff',
+  fontSize: 15,
+  fontWeight: 550,
+  textShadow: '0 1px 2px rgba(0, 0, 0, 0.4)',
+  transition:
+    'background-color 0.2s ease, border-color 0.2s ease, transform 0.14s ease',
+  '&:hover': {
+    borderColor: '#fff',
+    backgroundColor: 'rgba(255, 255, 255, 0.1)',
+  },
+  '&:active': { transform: 'scale(0.97)' },
+  '& .label': {
+    flex: 1,
+    minWidth: 0,
+    textAlign: 'left',
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap',
+  },
+  '& .count': {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: 4,
+    fontSize: 14,
+    fontWeight: 700,
+    '& svg': { fontSize: 17 },
+  },
+  '& .hint': {
+    position: 'absolute',
+    left: '50%',
+    top: -22,
+    marginLeft: -12,
+    opacity: 0.85,
+    filter: 'drop-shadow(0 1px 2px rgba(0, 0, 0, 0.5))',
+  },
+  '& .hint[data-nudge="true"]': {
+    animation: `${nudge} 0.9s 0.7s ease-in-out 2`,
+  },
+  '@media (prefers-reduced-motion: reduce)': {
+    '& .hint[data-nudge="true"]': { animation: 'none' },
+  },
+});
+
+const LikeButton = styled(ButtonBase)({
+  flexShrink: 0,
+  minWidth: 46,
+  height: 46,
+  gap: 6,
+  padding: '0 8px',
+  borderRadius: 999,
+  color: '#fff',
+  fontSize: 15,
+  fontWeight: 700,
+  filter: 'drop-shadow(0 1px 2px rgba(0, 0, 0, 0.45))',
+  transition: 'transform 0.14s ease',
+  '&:active': { transform: 'scale(0.9)' },
+  '& svg': { fontSize: 30 },
+  '& .like-emoji': { fontSize: 26 },
+  '&[data-liked="true"]': { color: '#ff3b5c' },
+  '&.Mui-disabled': { color: '#fff', opacity: 0.6 },
+  '&.Mui-disabled[data-liked="true"]': { color: '#ff3b5c' },
+  '& .count': { color: '#fff', fontVariantNumeric: 'tabular-nums' },
+});
+
+const Center = styled('div')({
+  position: 'absolute',
+  inset: 0,
+  display: 'flex',
+  flexDirection: 'column',
+  alignItems: 'center',
+  justifyContent: 'center',
+  gap: 12,
+  padding: 24,
+  textAlign: 'center',
+  pointerEvents: 'none',
+  textShadow: '0 1px 3px rgba(0, 0, 0, 0.55)',
+  '&[data-over-rev="true"]': { backgroundColor: 'rgba(0, 0, 0, 0.55)' },
+});
+
+// While a Rev is on its way, its poster shows blurred under the spinner.
+const LoadingPoster = styled('img')({
+  position: 'absolute',
+  inset: 0,
+  width: '100%',
+  height: '100%',
+  objectFit: 'cover',
+  filter: 'blur(24px) brightness(0.6)',
+  transform: 'scale(1.15)',
+  pointerEvents: 'none',
+});
+
+const Percent = styled('span')({
+  fontSize: 13,
+  fontWeight: 700,
+  fontVariantNumeric: 'tabular-nums',
+  opacity: 0.85,
+});
+
+const SideButton = styled(IconButton)({
+  position: 'absolute',
+  top: '50%',
+  zIndex: 3,
+  transform: 'translateY(-50%)',
+  color: '#fff',
+  backgroundColor: 'rgba(255, 255, 255, 0.12)',
+  transition: 'background-color 0.2s ease, transform 0.15s ease',
+  '&:hover': { backgroundColor: 'rgba(255, 255, 255, 0.22)' },
+  '&:active': { transform: 'translateY(-50%) scale(0.9)' },
+  '@media (max-width: 1000px)': { display: 'none' },
+});
+
+type Position = { person: number; rev: number };
+
+type Sample = { x: number; y: number; at: number };
+
+interface Drag {
+  id: number;
+  x: number;
+  y: number;
+  dx: number;
+  dy: number;
+  axis: 'x' | 'y' | null;
+  samples: Sample[];
+  timer: number;
+  held: boolean;
+  /**
+   * Started on a button or sticker, or only plays the Rev on after a link:
+   * it can swipe, but not tap or hold.
+   */
+  control: boolean;
+  /** Pressed soon after a tap, near it: a tap now is a double tap. */
+  secondTap: boolean;
+}
+
+/** Where a dragged Rev was let go, and how fast it was moving (px/ms). */
+interface Release {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+}
+
+/** How far a sideways swipe went, and its speed that way (px/ms). */
+interface TurnRelease {
+  travelled: number;
+  speed: number;
+}
+
+function releaseVelocity(samples: Sample[], now: number) {
+  const recent = samples.filter((sample) => now - sample.at <= SPEED_WINDOW_MS);
+  if (recent.length < 2) return { vx: 0, vy: 0 };
+  const first = recent[0];
+  const last = recent[recent.length - 1];
+  const span = last.at - first.at;
+  if (span < 16) return { vx: 0, vy: 0 };
+  return { vx: (last.x - first.x) / span, vy: (last.y - first.y) / span };
+}
+
+/** Gives way less and less the further it is pulled. */
+function rubberBand(distance: number, limit: number) {
+  return limit * (1 - 1 / (distance / limit + 1));
+}
+
+interface ViewerSessionProps {
+  request: RevViewerRequest;
+  onClose: () => void;
+}
+
+function startPosition(
+  request: RevViewerRequest,
+  people: RevViewerRequest['people'],
+  seen: Record<string, number>
+): Position {
+  const person = Math.max(
+    0,
+    people.findIndex((entry) => entry.name === request.startName)
+  );
+  const revs = people[person]?.revs ?? [];
+  const byId = request.startIdentifier
+    ? revs.findIndex((row) => row.identifier === request.startIdentifier)
+    : -1;
+  return { person, rev: byId >= 0 ? byId : firstUnseenIndex(revs, seen) };
+}
+
+/**
+ * Plays Revs full screen. A tap on the right goes forward and on the left
+ * goes back, a double tap likes, holding pauses, a sideways swipe turns to
+ * the next person, a swipe up opens the replies, and a swipe down closes.
+ * On a desktop the arrow keys and Space work too.
+ *
+ * Likes and quick reactions don't ask Hub one by one: they wait on this
+ * device, and once the viewer closes a summary asks for them all at once.
+ */
+export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
+  const { auth, lists } = useGlobal();
+  const navigate = useNavigate();
+  const phone = usePhoneLayout();
+  const seen = useAtomValue(revSeenAtom);
+  const markSeen = useSetAtom(markRevSeenAtom);
+  const setTrayEntries = useSetAtom(revTrayEntriesAtom);
+  const dropRev = useSetAtom(dropRevAtom);
+  const [hiddenUsers, setHiddenUsers] = useAtom(hiddenUsersAtom);
+  const likeBursts = useAtomValue(likeBurstAtom);
+  const store = useStore();
+  const likeRev = useRevLike();
+  const addReaction = useSetAtom(addRevReactionAtom);
+  const cancelReaction = useSetAtom(cancelRevReactionAtom);
+  const openPendingSummary = useSetAtom(revPendingSummaryAtom);
+  const setQueuedWhileOpen = useSetAtom(queuedWhileOpenAtom);
+
+  const people = useMemo(
+    () => request.people.filter((entry) => entry.revs.length > 0),
+    [request.people]
+  );
+  // The starting point is worked out once; watching changes `seen`.
+  const [position, setPosition] = useState<Position>(() =>
+    startPosition(request, people, seen)
+  );
+  const positionRef = useRef(position);
+  positionRef.current = position;
+  const startNameRef = useRef(people[position.person]?.name);
+  const seenRef = useRef(seen);
+  seenRef.current = seen;
+  // Read through a ref, so hiding someone doesn't restart the Rev's timer.
+  const hiddenUsersRef = useRef(hiddenUsers);
+  hiddenUsersRef.current = hiddenUsers;
+  const me = auth?.name;
+
+  /**
+   * The nearest person that way whose Revs still play, or -1. Someone hidden
+   * while watching stays in `people`, so the positions held stay valid, and
+   * is stepped over instead. Your own Revs are never skipped.
+   */
+  const shownPerson = useCallback(
+    (from: number, step: 1 | -1) => {
+      for (
+        let index = from + step;
+        index >= 0 && index < people.length;
+        index += step
+      ) {
+        const { name } = people[index];
+        if (name === me || !isHiddenUser(name, hiddenUsersRef.current)) {
+          return index;
+        }
+      }
+      return -1;
+    },
+    [people, me]
+  );
+
+  const person = people[position.person];
+  const row = person?.revs[position.rev];
+  const [ready, setReady] = useState<ReadyRev | null>(() =>
+    row ? peekReadyRev(row.identifier) : null
+  );
+  const [unavailable, setUnavailable] = useState(false);
+  // How far the photo or video on its way has come, 0 to 100.
+  const [percent, setPercent] = useState(0);
+  const [held, setHeld] = useState(false);
+  // What a drag is doing once it has picked a direction.
+  const [dragKind, setDragKind] = useState<'close' | 'reply' | 'turn' | null>(
+    null
+  );
+  const [menuAnchor, setMenuAnchor] = useState<HTMLElement | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [avatarOpen, setAvatarOpen] = useState(false);
+  const [avatarSource, setAvatarSource] = useState(0);
+  const [muted, setMuted] = useState(rememberedMuted);
+  const [restart, setRestart] = useState(0);
+  // A link opened from a sticker pauses the Rev until the next tap.
+  const [linkOpened, setLinkOpened] = useState(false);
+  // The heart button waits for Qortal; the Rev holds still meanwhile.
+  const [likeAsking, setLikeAsking] = useState(false);
+  // So does a poll vote waiting for Hub (how many are), and a delete.
+  const [busyStickers, setBusyStickers] = useState(0);
+  const [deleting, setDeleting] = useState(false);
+  const [bursts, setBursts] = useState<RevHeartBurstItem[]>([]);
+  const [sheet, setSheet] = useState<{
+    tab: RevSheetTab;
+    focus: boolean;
+    identifier: string;
+  } | null>(() => {
+    const opening =
+      request.openSheet ??
+      (request.openReplies ? { tab: 'replies' as const } : null);
+    return opening && row
+      ? {
+          tab: opening.tab,
+          focus: Boolean(opening.focus),
+          identifier: row.identifier,
+        }
+      : null;
+  });
+  const [sheetClosing, setSheetClosing] = useState(false);
+  const [stageMounted, setStageMounted] = useState(false);
+  // Hub hides the tabs not in front with display:none and doesn't tell the
+  // page, so the dialog itself tells whether the Revs are on screen. It is
+  // fixed over the whole window: it stays put while the Rev turns or slides,
+  // and the replies sheet drawn over it doesn't count as hiding it.
+  const [dialogNode, setDialogNode] = useState<HTMLDivElement | null>(null);
+  const onScreen = useShownOnScreen(dialogNode);
+  // How far along each Rev was when it was left: a photo counts as seen, a
+  // video keeps how much of it played, so a skipped one shows as unfinished.
+  const [leftAt, setLeftAt] = useState<Record<string, number>>({});
+  // The name, buttons, and reply bar show for a moment, then get out of the
+  // way while the Rev plays; a tap in the middle brings them back.
+  const [chromeShown, setChromeShown] = useState(true);
+  const chromeTimerRef = useRef(0);
+  const chromeShownRef = useRef(true);
+  chromeShownRef.current = chromeShown;
+  const [nudgeHint] = useState(() => {
+    const first = !hintShown;
+    hintShown = true;
+    return first;
+  });
+
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const fillRef = useRef<HTMLDivElement | null>(null);
+  const columnRef = useRef<HTMLDivElement | null>(null);
+  const stageLayerRef = useRef<HTMLDivElement | null>(null);
+  const scrimRef = useRef<HTMLDivElement | null>(null);
+  const shadeRef = useRef<HTMLDivElement | null>(null);
+  const barRef = useRef<HTMLDivElement | null>(null);
+  const elapsedRef = useRef(0);
+  const dragRef = useRef<Drag | null>(null);
+  const paintRef = useRef(0);
+  const tapRef = useRef<{
+    x: number;
+    y: number;
+    at: number;
+    timer: number;
+  } | null>(null);
+  const burstCount = useRef(0);
+  const closingRef = useRef(false);
+  const turningRef = useRef(false);
+  const aliveRef = useRef(true);
+
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+      cancelAnimationFrame(paintRef.current);
+      if (tapRef.current) window.clearTimeout(tapRef.current.timer);
+      if (dragRef.current) window.clearTimeout(dragRef.current.timer);
+    };
+  }, []);
+
+  // Done watching: what was liked and reacted to goes to Hub in one go.
+  useEffect(
+    () => () => {
+      // Still open: another session took over.
+      if (store.get(revViewerAtom) || !store.get(queuedWhileOpenAtom)) return;
+      store.set(queuedWhileOpenAtom, false);
+      if (pendingTotal(store.get(revPendingAtom))) {
+        openPendingSummary({ auto: true });
+      }
+    },
+    [store, openPendingSummary]
+  );
+
+  // The keyboard for a reply mustn't shrink the Rev behind the sheet. It
+  // starts once the dialog has put the stage on the page.
+  useSteadyHeight(stageLayerRef, stageMounted);
+
+  const sheetOpen = Boolean(
+    sheet && row && sheet.identifier === row.identifier
+  );
+  const paused =
+    held ||
+    dragKind !== null ||
+    linkOpened ||
+    likeAsking ||
+    busyStickers > 0 ||
+    deleting ||
+    sheetOpen ||
+    Boolean(menuAnchor) ||
+    confirmDelete ||
+    avatarOpen ||
+    !onScreen;
+
+  const own = Boolean(auth?.name && person && person.name === auth.name);
+  const current =
+    ready && row && ready.row.identifier === row.identifier ? ready : null;
+  const currentRef = useRef(current);
+  currentRef.current = current;
+  const replies = useRevReplies(
+    row ? { name: row.name, identifier: row.identifier } : null,
+    sheetOpen
+  );
+  const { count: likeCount, likers } = useLikes(
+    row?.identifier ?? '',
+    Boolean(current)
+  );
+  const { hasLiked, isLoading: likeLoading } = useHasLiked(
+    row?.identifier ?? '',
+    Boolean(current)
+  );
+  // Whether it is liked already is looked up once the Rev has loaded; until
+  // then a like can't be told from one that is already saved.
+  const likeKnown = Boolean(current) && !likeLoading;
+  const likeBurst = row ? (likeBursts[row.identifier] ?? 0) : 0;
+  const waitingReplies = useWaitingRevReplies(
+    row?.identifier ?? '',
+    auth?.name
+  );
+
+  // The viewer grows out of the avatar that was tapped, or fades up.
+  const placeColumn = useCallback(
+    (node: HTMLDivElement | null) => {
+      columnRef.current = node;
+      // The dialog mounts its content a step after this component, so the
+      // progress bar and video exist only from here on.
+      if (node) setStageMounted(true);
+      if (!node || !canAnimate(node)) return;
+      const origin = request.origin;
+      if (origin) {
+        const box = node.getBoundingClientRect();
+        const dx = origin.x - (box.left + box.width / 2);
+        const dy = origin.y - (box.top + box.height / 2);
+        const scale = ORIGIN_SIZE_PX / Math.max(box.width, 1);
+        const from: Keyframe = {
+          transform: `translate3d(${dx}px, ${dy}px, 0) scale(${scale})`,
+          opacity: 0,
+        };
+        const to: Keyframe = {
+          transform: 'translate3d(0, 0, 0) scale(1)',
+          opacity: 1,
+        };
+        // A circle opening out on a desktop. A phone only fades in as it
+        // grows: rounding the corners would repaint the whole Rev, video
+        // and all, on every frame.
+        if (!phone) {
+          from.borderRadius = '50%';
+          from.opacity = 0.5;
+          to.borderRadius = getComputedStyle(node).borderRadius || '0px';
+        }
+        void playMotion(node, [from, to], {
+          duration: 380,
+          easing: REV_EASE_OUT,
+        });
+      } else {
+        void playMotion(
+          node,
+          [
+            { transform: 'scale(0.94)', opacity: 0 },
+            { transform: 'scale(1)', opacity: 1 },
+          ],
+          { duration: 280, easing: REV_EASE_OUT }
+        );
+      }
+    },
+    // Only the first mount animates.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    []
+  );
+
+  const placeScrim = useCallback((node: HTMLDivElement | null) => {
+    scrimRef.current = node;
+    if (!node || !canAnimate(node)) return;
+    void playMotion(node, [{ opacity: 0 }, { opacity: 1 }], {
+      duration: 260,
+      easing: 'ease-out',
+    });
+  }, []);
+
+  /**
+   * Shrinks back into the avatar it came from (or slides away), then
+   * closes. `after` runs once closed, such as opening a profile. Let go
+   * from a swipe (`release`), it carries on at the finger's speed.
+   */
+  const closeAnimated = useCallback(
+    (after?: () => void, release?: Release) => {
+      if (closingRef.current) return;
+      closingRef.current = true;
+      const finish = () => {
+        onClose();
+        after?.();
+      };
+      const column = columnRef.current;
+      if (!column || !canAnimate(column)) {
+        finish();
+        return;
+      }
+      const from = column.style.transform || 'none';
+      const origin = revClosingPoint(
+        people[positionRef.current.person]?.name,
+        startNameRef.current,
+        request.origin
+      );
+      // Where it goes, from where the column sits at rest.
+      let target: { x: number; y: number };
+      let scale: number;
+      if (origin) {
+        // Aim from where the column sits at rest; a drag may have moved it.
+        const parent = column.offsetParent?.getBoundingClientRect();
+        const centerX =
+          (parent?.left ?? 0) + column.offsetLeft + column.offsetWidth / 2;
+        const centerY =
+          (parent?.top ?? 0) + column.offsetTop + column.offsetHeight / 2;
+        target = { x: origin.x - centerX, y: origin.y - centerY };
+        scale = ORIGIN_SIZE_PX / Math.max(column.offsetWidth, 1);
+      } else {
+        target = { x: 0, y: Math.round(column.offsetHeight * 0.6) };
+        scale = 0.8;
+      }
+      const first: Keyframe = { transform: from, opacity: 1 };
+      const to: Keyframe = {
+        transform: `translate3d(${target.x}px, ${target.y}px, 0) scale(${scale})`,
+        opacity: 0,
+      };
+      // Phones keep square corners: rounding repaints the Rev every frame.
+      if (!phone) {
+        if (column.style.borderRadius) {
+          first.borderRadius = column.style.borderRadius;
+        }
+        if (origin) to.borderRadius = '50%';
+      }
+      let timing = { duration: origin ? 300 : 240, easing: REV_EASE_IN };
+      if (release) {
+        const dx = target.x - release.x;
+        const dy = target.y - release.y;
+        const distance = Math.hypot(dx, dy);
+        // Its speed toward where it is going.
+        const toward =
+          distance > 0 ? (release.vx * dx + release.vy * dy) / distance : 0;
+        timing = releaseTiming(distance, toward, { max: origin ? 300 : 260 });
+      }
+      const scrim = scrimRef.current;
+      void Promise.all([
+        playMotion(column, [first, to], { ...timing, commit: true }),
+        playMotion(
+          scrim,
+          [{ opacity: scrim?.style.opacity || '1' }, { opacity: 0 }],
+          {
+            duration: release ? timing.duration : 260,
+            easing: 'ease-out',
+            commit: true,
+          }
+        ),
+      ]).then(finish);
+    },
+    [onClose, people, request.origin, phone]
+  );
+
+  const revealChrome = useCallback((ms: number) => {
+    window.clearTimeout(chromeTimerRef.current);
+    setChromeShown(true);
+    chromeTimerRef.current = window.setTimeout(() => {
+      if (aliveRef.current) setChromeShown(false);
+    }, ms);
+  }, []);
+
+  const hideChrome = useCallback(() => {
+    window.clearTimeout(chromeTimerRef.current);
+    setChromeShown(false);
+  }, []);
+
+  // How much of the Rev on screen has been seen, from 0 to 1.
+  const progressNow = useCallback((): number => {
+    const rev = currentRef.current;
+    if (!rev) return 0;
+    if (rev.document.media.type !== 'video') return 1;
+    const video = videoRef.current;
+    if (!video) return 0;
+    if (video.ended) return 1;
+    const length =
+      Number.isFinite(video.duration) && video.duration > 0
+        ? video.duration
+        : rev.document.durationMs / 1000;
+    return length > 0 ? Math.min(1, video.currentTime / length) : 0;
+  }, []);
+
+  // Moving on fills a photo's bar and leaves a video's where it got to;
+  // going back empties it.
+  const settleBar = useCallback(
+    (forward: boolean) => {
+      const value = forward ? progressNow() : 0;
+      const fill = fillRef.current;
+      if (fill) fill.style.transform = `scaleX(${value})`;
+      const rev = currentRef.current;
+      if (forward && rev) {
+        setLeftAt((map) => ({ ...map, [rev.row.identifier]: value }));
+      }
+    },
+    [progressNow]
+  );
+
+  const go = useCallback((to: Position) => {
+    // A tap still waiting to be a skip was about the Rev that is leaving.
+    if (tapRef.current) {
+      window.clearTimeout(tapRef.current.timer);
+      tapRef.current = null;
+    }
+    elapsedRef.current = 0;
+    // A link sticker's pause was for the Rev that is leaving.
+    setLinkOpened(false);
+    setPosition(to);
+    setRestart((count) => count + 1);
+  }, []);
+
+  /**
+   * Turns to another person like the face of a cube, then plays them. Let
+   * go from a swipe, it carries on at the finger's speed.
+   */
+  const turnTo = useCallback(
+    async (to: Position, direction: 1 | -1, release?: TurnRelease) => {
+      const column = columnRef.current;
+      if (turningRef.current) return;
+      if (!column || !canAnimate(column)) {
+        go(to);
+        return;
+      }
+      turningRef.current = true;
+      const width = column.offsetWidth || window.innerWidth;
+      const shade = shadeRef.current;
+      column.style.transformOrigin = direction > 0 ? '100% 50%' : '0% 50%';
+      const leave = release
+        ? releaseTiming(width - release.travelled, release.speed)
+        : { duration: 200, easing: REV_EASE_IN };
+      await Promise.all([
+        playMotion(
+          column,
+          [
+            { transform: column.style.transform || 'none' },
+            {
+              transform: `translate3d(${-direction * width}px, 0, 0) rotateY(${
+                -direction * TURN_DEGREES
+              }deg)`,
+            },
+          ],
+          { ...leave, commit: true }
+        ),
+        playMotion(
+          shade,
+          [{ opacity: shade?.style.opacity || '0' }, { opacity: 0.55 }],
+          { duration: leave.duration, easing: 'linear', commit: true }
+        ),
+      ]);
+      if (!aliveRef.current) return;
+      flushSync(() => go(to));
+      // The next person comes in from the other side; nothing paints between.
+      column.style.transform = '';
+      column.style.transformOrigin = direction > 0 ? '0% 50%' : '100% 50%';
+      await Promise.all([
+        playMotion(
+          column,
+          [
+            {
+              transform: `translate3d(${direction * width * 0.6}px, 0, 0) rotateY(${
+                direction * TURN_DEGREES
+              }deg)`,
+            },
+            { transform: 'translate3d(0, 0, 0) rotateY(0deg)' },
+          ],
+          { duration: 340, easing: REV_EASE_OUT }
+        ),
+        playMotion(shade, [{ opacity: 0.55 }, { opacity: 0 }], {
+          duration: 340,
+          easing: 'ease-out',
+          commit: true,
+        }),
+      ]);
+      column.style.transformOrigin = '';
+      turningRef.current = false;
+    },
+    [go]
+  );
+
+  const moveTo = useCallback(
+    (to: Position | null, release?: TurnRelease) => {
+      const from = positionRef.current;
+      const forward =
+        !to ||
+        to.person > from.person ||
+        (to.person === from.person && to.rev > from.rev);
+      settleBar(forward);
+      if (!to) {
+        closeAnimated();
+        return;
+      }
+      if (to.person === from.person) go(to);
+      else void turnTo(to, to.person > from.person ? 1 : -1, release);
+    },
+    [closeAnimated, go, turnTo, settleBar]
+  );
+
+  const next = useCallback(() => {
+    const { person: index, rev } = positionRef.current;
+    const after = shownPerson(index, 1);
+    if (rev + 1 < (people[index]?.revs.length ?? 0)) {
+      moveTo({ person: index, rev: rev + 1 });
+    } else if (after >= 0) {
+      moveTo({
+        person: after,
+        rev: firstUnseenIndex(people[after].revs, seenRef.current),
+      });
+    } else {
+      moveTo(null);
+    }
+  }, [moveTo, people, shownPerson]);
+
+  const previous = useCallback(() => {
+    const { person: index, rev } = positionRef.current;
+    const before = shownPerson(index, -1);
+    if (rev > 0) moveTo({ person: index, rev: rev - 1 });
+    else if (before >= 0) moveTo({ person: before, rev: 0 });
+    else go({ person: index, rev });
+  }, [go, moveTo, shownPerson]);
+
+  const nextPerson = useCallback(
+    (release?: TurnRelease) => {
+      const after = shownPerson(positionRef.current.person, 1);
+      if (after >= 0) {
+        moveTo(
+          {
+            person: after,
+            rev: firstUnseenIndex(people[after].revs, seenRef.current),
+          },
+          release
+        );
+      } else {
+        moveTo(null);
+      }
+    },
+    [moveTo, people, shownPerson]
+  );
+
+  const previousPerson = useCallback(
+    (release?: TurnRelease) => {
+      const before = shownPerson(positionRef.current.person, -1);
+      if (before >= 0) moveTo({ person: before, rev: 0 }, release);
+    },
+    [moveTo, shownPerson]
+  );
+
+  const openSheet = useCallback(
+    (tab: RevSheetTab, focus: boolean) => {
+      if (!row) return;
+      setSheetClosing(false);
+      setSheet({ tab, focus, identifier: row.identifier });
+    },
+    [row]
+  );
+
+  const closeSheet = useCallback(() => {
+    if (sheet) setSheetClosing(true);
+  }, [sheet]);
+
+  // On a phone in Qortal GO the Revs take the whole screen. Android Back
+  // puts away what is open over the Rev first (the delete question, the
+  // menu, the replies), as Escape does, and the Rev keeps the whole screen;
+  // with nothing open it closes them as a swipe down would. Another Rev
+  // opened from a link on the way keeps it.
+  const keepFullScreen = useQortalFullScreen(true, () => {
+    if (confirmDelete) setConfirmDelete(false);
+    else if (menuAnchor) setMenuAnchor(null);
+    else if (sheetOpen) closeSheet();
+    else {
+      closeAnimated();
+      return;
+    }
+    keepFullScreen();
+  });
+
+  // Who it is shows for a moment when they start, then steps aside.
+  useEffect(() => {
+    revealChrome(CHROME_INTRO_MS);
+  }, [position.person, revealChrome]);
+
+  useEffect(() => () => window.clearTimeout(chromeTimerRef.current), []);
+
+  // The Rev is usually fetched already. If not, wait for it here, ahead of
+  // anything fetching in the background.
+  useEffect(() => {
+    if (!row) return;
+    setUnavailable(false);
+    setPercent(0);
+    const cached = peekReadyRev(row.identifier);
+    setReady(cached);
+    if (cached) return;
+    let alive = true;
+    void prepareRev(row, {
+      urgent: true,
+      onProgress: (value) => {
+        if (alive) setPercent(value);
+      },
+    }).then((rev) => {
+      if (!alive) return;
+      if (rev) setReady(rev);
+      else setUnavailable(true);
+    });
+    return () => {
+      alive = false;
+      // Skipped past or closed: nobody is waiting for it now.
+      releaseRev(row.identifier);
+    };
+  }, [row]);
+
+  // The next few of this person's Revs are fetched next, ahead of the
+  // background, so watching a profile doesn't stop to wait at each one.
+  // Only the Rev on screen goes past the limit on downloads at once.
+  useEffect(() => {
+    if (!person) return;
+    for (const upcoming of person.revs.slice(
+      position.rev + 1,
+      position.rev + 1 + FETCH_AHEAD
+    )) {
+      void prepareRev(upcoming, { soon: true });
+    }
+  }, [person, position.rev]);
+
+  // A Rev that will not arrive is skipped after a moment, but not off
+  // screen: the next would start unseen.
+  useEffect(() => {
+    if (!unavailable || sheetOpen || !onScreen) return;
+    const timer = window.setTimeout(next, SKIP_UNAVAILABLE_MS);
+    return () => window.clearTimeout(timer);
+  }, [unavailable, sheetOpen, onScreen, next]);
+
+  // One that arrives off screen counts as watched once it is back on.
+  useEffect(() => {
+    if (current && onScreen) markSeen(current.row.identifier);
+  }, [current, onScreen, markSeen]);
+
+  // Progress, written straight to the bar so nothing re-renders per frame.
+  useEffect(() => {
+    if (!current || !stageMounted) return;
+    let frame = 0;
+    const fill = fillRef.current;
+    if (current.document.media.type === 'video') {
+      const video = videoRef.current;
+      if (!video) return;
+      let live = true;
+      if (paused) {
+        video.pause();
+      } else {
+        video.play().catch((error: unknown) => {
+          // Sound needs a tap first on some devices (a video that starts on
+          // its own after the one before): play muted instead, straight
+          // away rather than after React's next render.
+          if ((error as { name?: string })?.name !== 'NotAllowedError') return;
+          rememberedMuted = true;
+          setMuted(true);
+          if (!live) return;
+          video.muted = true;
+          void video.play().catch(() => undefined);
+          // The sound icon shows why it went quiet.
+          revealChrome(CHROME_SHOW_MS);
+        });
+      }
+      // Some recordings (WebM from phones and browsers) don't say how long
+      // they are until fully loaded; the length saved with the Rev stands in.
+      const saved = current.document.durationMs / 1000;
+      const tick = () => {
+        // A frame left over from the Rev before must not touch its bar,
+        // which now shows how far it got.
+        if (fillRef.current !== fill) return;
+        const length =
+          Number.isFinite(video.duration) && video.duration > 0
+            ? video.duration
+            : saved;
+        if (fill && length > 0) {
+          fill.style.transform = `scaleX(${Math.min(1, video.currentTime / length)})`;
+        }
+        frame = requestAnimationFrame(tick);
+      };
+      frame = requestAnimationFrame(tick);
+      return () => {
+        live = false;
+        cancelAnimationFrame(frame);
+      };
+    }
+    if (paused) return;
+    const duration = current.document.durationMs;
+    const started = performance.now() - elapsedRef.current;
+    // The clock itself, not the frame's timestamp, which some WebViews
+    // count from somewhere else.
+    const tick = () => {
+      if (fillRef.current !== fill) return;
+      const elapsed = performance.now() - started;
+      elapsedRef.current = elapsed;
+      if (fill)
+        fill.style.transform = `scaleX(${Math.min(1, elapsed / duration)})`;
+      if (elapsed >= duration) {
+        next();
+        return;
+      }
+      frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [current, paused, next, restart, stageMounted, revealChrome]);
+
+  // Back to the start of a video when the same Rev restarts.
+  useEffect(() => {
+    if (videoRef.current) videoRef.current.currentTime = 0;
+  }, [restart]);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (menuAnchor || confirmDelete || avatarOpen || sheetOpen) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest?.('input, textarea, [contenteditable="true"]')) {
+        return;
+      }
+      // Enter or Space on a sticker in focus (a link, a mention, a poll
+      // choice, a caption's @name or #tag) taps it, as a button would.
+      const sticker = target?.closest?.<HTMLElement>('[data-rev-action]');
+      if (sticker && (event.key === 'Enter' || event.key === ' ')) {
+        event.preventDefault();
+        sticker.click();
+      } else if (event.key === 'ArrowRight') next();
+      else if (event.key === 'ArrowLeft') previous();
+      else if (event.key === ' ') {
+        event.preventDefault();
+        // After a link sticker, Space plays the Rev on, as a tap does.
+        if (linkOpened) setLinkOpened(false);
+        else setHeld((value) => !value);
+      } else return;
+      event.stopPropagation();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [
+    next,
+    previous,
+    menuAnchor,
+    confirmDelete,
+    avatarOpen,
+    sheetOpen,
+    linkOpened,
+  ]);
+
+  // Next photo in the row, decoded before it is needed.
+  useEffect(() => {
+    if (!person) return;
+    const upcoming =
+      person.revs[position.rev + 1] ??
+      people[shownPerson(position.person, 1)]?.revs[0];
+    const rev = upcoming && peekReadyRev(upcoming.identifier);
+    if (rev?.document.media.type !== 'image') return;
+    const image = new Image();
+    image.src = qdnArbitraryUrl(
+      rev.row.name,
+      'IMAGE',
+      rev.document.media.identifier
+    );
+  }, [person, people, position, shownPerson]);
+
+  const likeEmoji = current?.document.likeEmoji;
+  const likedRev = useMemo(
+    () =>
+      row ? { identifier: row.identifier, name: row.name, likeEmoji } : null,
+    [row, likeEmoji]
+  );
+
+  // A double tap: waits with the others for one approval after watching.
+  const likeLater = useCallback(() => {
+    if (likedRev && likeRev.queue(likedRev, hasLiked)) {
+      setQueuedWhileOpen(true);
+    }
+  }, [likedRev, likeRev, hasLiked, setQueuedWhileOpen]);
+
+  // The heart button: asks Qortal right away.
+  const likeNow = useCallback(async () => {
+    if (!likedRev || likeAsking) return;
+    setLikeAsking(true);
+    try {
+      await likeRev.now(likedRev, hasLiked);
+    } finally {
+      if (aliveRef.current) setLikeAsking(false);
+    }
+  }, [likedRev, likeAsking, likeRev, hasLiked]);
+
+  // A sticker waiting on Hub, such as a poll vote, holds the Rev still.
+  const stickerBusy = useCallback((busy: boolean) => {
+    setBusyStickers((count) => Math.max(0, count + (busy ? 1 : -1)));
+  }, []);
+
+  const react = useCallback(
+    (emoji: string) => {
+      if (!row || !auth?.name) return;
+      addReaction({
+        rev: { identifier: row.identifier, name: row.name },
+        emoji,
+      });
+      setQueuedWhileOpen(true);
+    },
+    [row, auth?.name, addReaction, setQueuedWhileOpen]
+  );
+
+  const doubleTap = (x: number, y: number) => {
+    const column = columnRef.current;
+    const box = column?.getBoundingClientRect();
+    if (box) {
+      const id = ++burstCount.current;
+      setBursts((items) => [
+        ...items.slice(-3),
+        {
+          id,
+          x: x - box.left,
+          y: y - box.top,
+          tilt: Math.round((Math.random() - 0.5) * 30),
+          emoji: likeEmoji,
+        },
+      ]);
+      window.setTimeout(() => {
+        if (aliveRef.current) {
+          setBursts((items) => items.filter((item) => item.id !== id));
+        }
+      }, REV_HEART_BURST_MS + 50);
+    }
+    // A double tap only ever likes, and never your own Rev; the heart below
+    // takes a like back. It waits until the Rev has loaded with its like
+    // emoji and whether it is liked already is known, and while the heart
+    // is asking Qortal, it leaves that to the heart.
+    if (likeKnown && !own && !hasLiked && !likeAsking) likeLater();
+    // More taps straight after keep popping hearts, not skipping.
+    if (tapRef.current) window.clearTimeout(tapRef.current.timer);
+    tapRef.current = {
+      x,
+      y,
+      at: performance.now(),
+      timer: window.setTimeout(() => {
+        tapRef.current = null;
+      }, DOUBLE_TAP_MS),
+    };
+  };
+
+  const tap = (x: number, y: number, box: DOMRect) => {
+    if (tapRef.current) window.clearTimeout(tapRef.current.timer);
+    const across = box.width > 0 ? (x - box.left) / box.width : 1;
+    const zone =
+      across < TAP_BACK_FRACTION
+        ? 'back'
+        : across > 1 - TAP_FORWARD_FRACTION
+          ? 'forward'
+          : 'middle';
+    // Wait a moment: a second tap makes it a like, not a skip.
+    tapRef.current = {
+      x,
+      y,
+      at: performance.now(),
+      timer: window.setTimeout(() => {
+        tapRef.current = null;
+        if (zone === 'back') previous();
+        else if (zone === 'forward') next();
+        else if (chromeShownRef.current) hideChrome();
+        else revealChrome(CHROME_SHOW_MS);
+      }, DOUBLE_TAP_MS),
+    };
+  };
+
+  // Follows the finger, painted once per frame.
+  const paintDrag = () => {
+    cancelAnimationFrame(paintRef.current);
+    paintRef.current = requestAnimationFrame(() => {
+      const drag = dragRef.current;
+      const column = columnRef.current;
+      if (!drag || !column) return;
+      if (drag.axis === 'y' && drag.dy >= 0) {
+        const height = column.offsetHeight || window.innerHeight;
+        const progress = Math.min(1, drag.dy / height);
+        column.style.transform = `translate3d(${drag.dx * 0.3}px, ${drag.dy}px, 0) scale(${1 - progress * 0.22})`;
+        // Rounder as it is pulled, on a desktop; on a phone that would
+        // repaint the whole Rev on every move.
+        if (!phone) {
+          column.style.borderRadius = `${Math.min(28, drag.dy / 4)}px`;
+        }
+        if (scrimRef.current) {
+          scrimRef.current.style.opacity = String(
+            1 - Math.min(0.85, progress * 1.6)
+          );
+        }
+      } else if (drag.axis === 'y') {
+        const lift = rubberBand(-drag.dy, 150);
+        if (barRef.current) {
+          barRef.current.style.transform = `translate3d(0, ${-lift}px, 0)`;
+        }
+        column.style.transform = `translate3d(0, ${-lift * 0.18}px, 0)`;
+      } else if (drag.axis === 'x') {
+        const width = column.offsetWidth || window.innerWidth;
+        const canTurn =
+          drag.dx < 0 || shownPerson(positionRef.current.person, -1) >= 0;
+        const dx = canTurn ? drag.dx : rubberBand(drag.dx, 60);
+        const progress = Math.max(-1, Math.min(1, dx / width));
+        column.style.transformOrigin = dx < 0 ? '100% 50%' : '0% 50%';
+        column.style.transform = `translate3d(${dx}px, 0, 0) rotateY(${
+          progress * TURN_DEGREES
+        }deg)`;
+        if (shadeRef.current) {
+          shadeRef.current.style.opacity = String(Math.abs(progress) * 0.55);
+        }
+      }
+    });
+  };
+
+  // Back to rest when a drag doesn't go anywhere.
+  const settle = () => {
+    cancelAnimationFrame(paintRef.current);
+    const column = columnRef.current;
+    const bar = barRef.current;
+    const scrim = scrimRef.current;
+    const shade = shadeRef.current;
+    if (column?.style.transform) {
+      const from = column.style.transform;
+      const radius = column.style.borderRadius;
+      column.style.transform = '';
+      column.style.borderRadius = '';
+      const first: Keyframe = { transform: from };
+      const last: Keyframe = { transform: 'translate3d(0, 0, 0)' };
+      if (radius) {
+        first.borderRadius = radius;
+        last.borderRadius = getComputedStyle(column).borderRadius;
+      }
+      void playMotion(column, [first, last], {
+        duration: 320,
+        easing: REV_SOFT_SPRING,
+      }).then(() => {
+        if (column.style.transformOrigin && !turningRef.current) {
+          column.style.transformOrigin = '';
+        }
+      });
+    }
+    if (bar?.style.transform) {
+      const from = bar.style.transform;
+      bar.style.transform = '';
+      void playMotion(bar, [{ transform: from }, { transform: 'none' }], {
+        duration: 320,
+        easing: REV_SOFT_SPRING,
+      });
+    }
+    if (scrim?.style.opacity) {
+      const from = scrim.style.opacity;
+      scrim.style.opacity = '';
+      void playMotion(scrim, [{ opacity: from }, { opacity: 1 }], {
+        duration: 240,
+        easing: 'ease-out',
+      });
+    }
+    if (shade?.style.opacity) {
+      const from = shade.style.opacity;
+      shade.style.opacity = '';
+      void playMotion(shade, [{ opacity: from }, { opacity: 0 }], {
+        duration: 240,
+        easing: 'ease-out',
+      });
+    }
+  };
+
+  const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
+    // Dialogs opened from inside (they portal out) aren't the Rev.
+    if (!event.currentTarget.contains(event.target as Node)) return;
+    const target = event.target as Element;
+    if (sheetOpen) {
+      if (!target.closest('[data-testid="rev-replies-sheet"]')) closeSheet();
+      return;
+    }
+    if (closingRef.current || turningRef.current || dragRef.current) return;
+    // Stickers handle their own taps, and the first press after a link
+    // sticker opened only plays the Rev on, but a swipe can start from
+    // either: like a button, they get a drag that never taps.
+    const sticker = Boolean(target.closest('[data-rev-action]'));
+    const resuming = linkOpened && !sticker;
+    if (resuming) setLinkOpened(false);
+    const control =
+      sticker ||
+      resuming ||
+      Boolean(target.closest('button, a, input, textarea'));
+    // A double tap is decided as the second finger comes down, not when it
+    // lifts: the first tap must not move on in the meantime.
+    const last = tapRef.current;
+    const secondTap = Boolean(
+      !control &&
+        last &&
+        performance.now() - last.at < DOUBLE_TAP_MS &&
+        Math.hypot(event.clientX - last.x, event.clientY - last.y) <
+          DOUBLE_TAP_SLOP_PX
+    );
+    if (secondTap && last) {
+      window.clearTimeout(last.timer);
+      tapRef.current = null;
+    }
+    const drag: Drag = {
+      id: event.pointerId,
+      x: event.clientX,
+      y: event.clientY,
+      dx: 0,
+      dy: 0,
+      axis: null,
+      samples: [{ x: event.clientX, y: event.clientY, at: performance.now() }],
+      held: false,
+      control,
+      secondTap,
+      timer: control
+        ? 0
+        : window.setTimeout(() => {
+            drag.held = true;
+            setHeld(true);
+          }, HOLD_MS),
+    };
+    dragRef.current = drag;
+  };
+
+  const onPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current;
+    if (!drag && event.pointerType === 'mouse') {
+      revealChrome(CHROME_HOVER_MS);
+      return;
+    }
+    if (!drag || drag.id !== event.pointerId) return;
+    drag.dx = event.clientX - drag.x;
+    drag.dy = event.clientY - drag.y;
+    drag.samples = [
+      ...drag.samples.slice(-12),
+      { x: event.clientX, y: event.clientY, at: performance.now() },
+    ];
+    if (!drag.axis) {
+      if (Math.hypot(drag.dx, drag.dy) < AXIS_SLOP_PX) return;
+      drag.axis = Math.abs(drag.dx) > Math.abs(drag.dy) ? 'x' : 'y';
+      window.clearTimeout(drag.timer);
+      try {
+        event.currentTarget.setPointerCapture(event.pointerId);
+      } catch {
+        // Synthetic pointers can't be captured.
+      }
+      setDragKind(drag.axis === 'x' ? 'turn' : drag.dy < 0 ? 'reply' : 'close');
+    }
+    paintDrag();
+  };
+
+  const onPointerUp = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current;
+    if (!drag || drag.id !== event.pointerId) return;
+    dragRef.current = null;
+    window.clearTimeout(drag.timer);
+    // Judge a drag by where the finger lifted, not the last move reported.
+    if (drag.axis) {
+      drag.dx = event.clientX - drag.x;
+      drag.dy = event.clientY - drag.y;
+      setDragKind(null);
+    }
+    if (drag.held) setHeld(false);
+    const { vx, vy } = releaseVelocity(drag.samples, performance.now());
+
+    if (drag.axis === 'y' && drag.dy > 0) {
+      if (drag.dy > CLOSE_DRAG_PX || (drag.dy > 24 && vy > FLICK_SPEED)) {
+        cancelAnimationFrame(paintRef.current);
+        // The column follows the finger across at 0.3 of its pace.
+        closeAnimated(undefined, {
+          x: drag.dx * 0.3,
+          y: drag.dy,
+          vx: vx * 0.3,
+          vy,
+        });
+      } else {
+        settle();
+      }
+      return;
+    }
+    if (drag.axis === 'y') {
+      settle();
+      if (-drag.dy > REPLY_PULL_PX || (-drag.dy > 24 && vy < -FLICK_SPEED)) {
+        openSheet('replies', !own);
+      }
+      return;
+    }
+    if (drag.axis === 'x') {
+      const width = columnRef.current?.offsetWidth || window.innerWidth;
+      const far = Math.abs(drag.dx) > width * TURN_FRACTION;
+      const flick = Math.abs(drag.dx) > 24 && Math.abs(vx) > FLICK_SPEED;
+      const forward = drag.dx < 0;
+      // Back with nobody shown behind would leave the Rev mid-turn.
+      const possible =
+        forward || shownPerson(positionRef.current.person, -1) >= 0;
+      if (
+        (far || (flick && Math.sign(vx) === Math.sign(drag.dx))) &&
+        possible
+      ) {
+        cancelAnimationFrame(paintRef.current);
+        const release = {
+          travelled: Math.abs(drag.dx),
+          speed: forward ? -vx : vx,
+        };
+        if (forward) nextPerson(release);
+        else previousPerson(release);
+      } else {
+        settle();
+      }
+      return;
+    }
+    if (drag.held || drag.control) return;
+    if (Math.hypot(drag.dx, drag.dy) >= TAP_SLOP_PX) return;
+    if (drag.secondTap) doubleTap(event.clientX, event.clientY);
+    else {
+      tap(
+        event.clientX,
+        event.clientY,
+        event.currentTarget.getBoundingClientRect()
+      );
+    }
+  };
+
+  const onPointerCancel = () => {
+    const drag = dragRef.current;
+    dragRef.current = null;
+    if (!drag) return;
+    window.clearTimeout(drag.timer);
+    if (drag.axis) {
+      setDragKind(null);
+      settle();
+    }
+    if (drag.held) setHeld(false);
+  };
+
+  const hideUser = () => {
+    setMenuAnchor(null);
+    if (!person) return;
+    if (hiddenUsers.length >= MAX_HIDDEN_USERS) {
+      showError(`You can hide up to ${MAX_HIDDEN_USERS} users`);
+      return;
+    }
+    if (!isHiddenUser(person.name, hiddenUsers)) {
+      setHiddenUsers(addHiddenUsers(hiddenUsers, person.name));
+    }
+    setTrayEntries((entries) =>
+      entries.filter((entry) => entry.name !== person.name)
+    );
+    showSuccess(`${person.name} is hidden in Torq`);
+    nextPerson();
+  };
+
+  const toggleMute = () => {
+    rememberedMuted = !muted;
+    setMuted(!muted);
+  };
+
+  const copyLink = async () => {
+    setMenuAnchor(null);
+    if (!row) return;
+    try {
+      await copyToClipboard(buildTorqRevLink(row.name, row.identifier));
+      showSuccess('Link copied');
+    } catch {
+      showError("The link couldn't be copied.");
+    }
+  };
+
+  const deleteRev = async () => {
+    setConfirmDelete(false);
+    if (!current || deleting) return;
+    const { row: rev, document } = current;
+    // Held still while Hub asks, and until it has closed once deleted.
+    setDeleting(true);
+    try {
+      await lists.deleteResource(
+        revResources(document, rev.identifier) as unknown as QortalMetadata[]
+      );
+      forgetRev(rev.identifier);
+      forgetArchivedRev(rev.identifier);
+      dropRev(rev.identifier);
+      showSuccess('Rev deleted');
+      refreshRevTray();
+      closeAnimated();
+    } catch {
+      if (aliveRef.current) setDeleting(false);
+      showError("This Rev couldn't be deleted. Try again.");
+    }
+  };
+
+  const openProfile = (name: string) =>
+    closeAnimated(() => navigate(`/user/${encodeURIComponent(name)}`));
+
+  if (!person || !row) return null;
+
+  const media = current?.document.media;
+  const posterUrl = current
+    ? qdnArbitraryUrl(person.name, 'IMAGE', current.document.poster.identifier)
+    : null;
+  const avatarSources = qortalAvatarViewerSources(person.name);
+  const stageActions: RevStageActions = {
+    interactive: true,
+    revIdentifier: row.identifier,
+    own,
+    onMention: openProfile,
+    onTag: (tag) =>
+      closeAnimated(() =>
+        navigate(`/search/hashtags?q=${encodeURIComponent(tag)}`)
+      ),
+    onLink: (url) => {
+      // A Torq post opens right here, its reply in focus, as a profile does.
+      const post = parseTorqPostLink(url);
+      if (post) {
+        closeAnimated(() => navigate(revPostPath(post)));
+        return;
+      }
+      setLinkOpened(true);
+      void openContentLink(url, auth?.address ?? undefined);
+    },
+    onBusy: stickerBusy,
+  };
+  const createdAt = current?.document.createdAt || row.created;
+  // Your reactions waiting for approval count, as your waiting likes do.
+  const savedReplies = replies.replies
+    ? replies.replies.filter((reply) => !reply.pending).length
+    : replies.count;
+  const replyCount =
+    savedReplies === null && !waitingReplies.length
+      ? null
+      : (savedReplies ?? 0) + waitingReplies.length;
+  // A swipe down fades everything; pulling up keeps the reply bar in hand.
+  // While a Rev plays, the name, buttons, and reply bar step aside unless
+  // called back, or a menu from them is open.
+  const chromeHidden = held || dragKind === 'close' || dragKind === 'reply';
+  const keepChrome = Boolean(menuAnchor) || confirmDelete || avatarOpen;
+  const immersive = !chromeShown && !keepChrome;
+  const barHidden =
+    held ||
+    dragKind === 'close' ||
+    sheetOpen ||
+    (immersive && dragKind !== 'reply');
+
+  return (
+    <ViewerDialog
+      ref={setDialogNode}
+      open
+      fullScreen
+      hideBackdrop
+      transitionDuration={0}
+      // Escape puts the replies away first, then the Rev.
+      onClose={() => {
+        if (sheetOpen) closeSheet();
+        else closeAnimated();
+      }}
+      aria-label={`${person.name}'s Revs`}
+      data-testid="rev-viewer"
+    >
+      {/* A click or tap around the Rev closes it (or its replies first). */}
+      <Scrim
+        ref={placeScrim}
+        data-testid="rev-viewer-surround"
+        onClick={() => {
+          if (sheetOpen) closeSheet();
+          else closeAnimated();
+        }}
+      >
+        {!phone && posterUrl && (
+          <Backdrop src={posterUrl} alt="" aria-hidden draggable={false} />
+        )}
+      </Scrim>
+      <Column
+        ref={placeColumn}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerCancel={onPointerCancel}
+        onContextMenu={(event) => event.preventDefault()}
+        // Focusing the reply box must not scroll the Rev out of place.
+        onScroll={(event) => {
+          event.currentTarget.scrollTop = 0;
+          event.currentTarget.scrollLeft = 0;
+        }}
+        data-testid="rev-viewer-stage"
+      >
+        <StageLayer
+          ref={stageLayerRef}
+          data-sheet={sheetOpen ? 'true' : undefined}
+        >
+          {current && media ? (
+            <StageFade key={current.row.identifier}>
+              <RevStage
+                media={{
+                  type: media.type,
+                  src: qdnArbitraryUrl(
+                    person.name,
+                    media.service,
+                    media.identifier
+                  ),
+                  width: media.width,
+                  height: media.height,
+                }}
+                frame={current.document.frame}
+                layers={current.document.layers}
+                backdropSrc={posterUrl}
+                placeholderSrc={posterUrl}
+                drawingSrc={
+                  current.document.drawing
+                    ? qdnArbitraryUrl(
+                        person.name,
+                        'IMAGE',
+                        current.document.drawing.identifier
+                      )
+                    : null
+                }
+                photoSrc={(layer) =>
+                  qdnArbitraryUrl(person.name, 'IMAGE', layer.identifier)
+                }
+                actions={stageActions}
+                videoRef={videoRef}
+                videoProps={{
+                  muted,
+                  playsInline: true,
+                  onEnded: next,
+                  onError: () => setUnavailable(true),
+                }}
+              />
+            </StageFade>
+          ) : (
+            <>
+              <LoadingPoster
+                key={row.identifier}
+                src={qdnArbitraryUrl(
+                  row.name,
+                  'IMAGE',
+                  revPosterIdentifier(row.identifier)
+                )}
+                alt=""
+                aria-hidden
+                draggable={false}
+              />
+              {!unavailable && (
+                <Center>
+                  <CircularProgress sx={{ color: '#fff' }} />
+                  {percent > 0 && percent < 100 && (
+                    <Percent role="status">{Math.round(percent)}%</Percent>
+                  )}
+                </Center>
+              )}
+            </>
+          )}
+          {unavailable && (
+            // Also over a Rev whose video stopped loading, before it moves on.
+            <Center data-over-rev={current ? 'true' : undefined}>
+              <Typography sx={{ fontWeight: 650 }}>
+                This Rev isn't available right now.
+              </Typography>
+            </Center>
+          )}
+        </StageLayer>
+
+        <RevHeartBursts bursts={bursts} />
+
+        <Chrome
+          data-hidden={chromeHidden ? 'true' : undefined}
+          data-immersive={immersive ? 'true' : undefined}
+        >
+          <Segments aria-hidden data-testid="rev-progress">
+            {person.revs.map((item, index) => (
+              <Segment key={item.identifier}>
+                <Fill
+                  ref={index === position.rev ? fillRef : undefined}
+                  style={
+                    index < position.rev
+                      ? {
+                          transform: `scaleX(${leftAt[item.identifier] ?? 1})`,
+                        }
+                      : index > position.rev
+                        ? { transform: 'scaleX(0)' }
+                        : undefined
+                  }
+                />
+              </Segment>
+            ))}
+          </Segments>
+          <HeaderRow
+            data-hidden={immersive ? 'true' : undefined}
+            data-testid="rev-viewer-header"
+            // Moving through the buttons by keyboard keeps them up.
+            onFocus={() => revealChrome(CHROME_SHOW_MS * 2)}
+          >
+            <ButtonBase
+              aria-label={`View ${person.name} avatar`}
+              onClick={() => {
+                setAvatarSource(0);
+                setAvatarOpen(true);
+              }}
+              sx={{ borderRadius: '50%', flexShrink: 0 }}
+            >
+              <QortalAvatar
+                name={person.name}
+                alt=""
+                aria-hidden
+                revRing={false}
+                sx={{ width: 34, height: 34, fontSize: 15 }}
+              >
+                {person.name[0]?.toUpperCase()}
+              </QortalAvatar>
+            </ButtonBase>
+            <NameButton onClick={() => openProfile(person.name)}>
+              {person.name}
+            </NameButton>
+            {createdAt > 0 && (
+              <When>{formatNotificationTimestamp(createdAt)}</When>
+            )}
+            <span style={{ flex: 1 }} />
+            {media?.type === 'video' && (
+              <IconButton
+                key={muted ? 'muted' : 'sound'}
+                data-pop
+                aria-label={muted ? 'Play sound' : 'Mute'}
+                onClick={toggleMute}
+              >
+                {muted ? <VolumeOffIcon /> : <VolumeUpIcon />}
+              </IconButton>
+            )}
+            <IconButton
+              aria-label="More"
+              onClick={(event) => setMenuAnchor(event.currentTarget)}
+            >
+              <MoreHorizIcon />
+            </IconButton>
+            <IconButton
+              aria-label="Close"
+              data-close-x="plain"
+              onClick={() => closeAnimated()}
+            >
+              <CloseIcon />
+            </IconButton>
+          </HeaderRow>
+        </Chrome>
+
+        <Bar
+          ref={barRef}
+          data-hidden={barHidden ? 'true' : undefined}
+          data-testid="rev-viewer-bar"
+        >
+          <ReplyPill
+            aria-label={own ? 'Replies' : `Reply to ${person.name}`}
+            onClick={() => openSheet('replies', !own)}
+          >
+            <KeyboardArrowUpIcon
+              className="hint"
+              aria-hidden
+              data-nudge={nudgeHint ? 'true' : undefined}
+            />
+            <span className="label">
+              {own ? 'Replies' : `Reply to ${person.name}…`}
+            </span>
+            {replyCount ? (
+              <span className="count">
+                <ChatBubbleOutlineIcon aria-hidden />
+                {compactCount(replyCount)}
+              </span>
+            ) : null}
+          </ReplyPill>
+          <LikeButton
+            aria-label={
+              own
+                ? `Likes${likeCount ? ` (${likeCount})` : ''}`
+                : hasLiked
+                  ? 'Unlike'
+                  : 'Like'
+            }
+            aria-pressed={own ? undefined : hasLiked}
+            data-liked={hasLiked || (own && likeCount > 0) ? 'true' : undefined}
+            aria-busy={likeAsking || undefined}
+            // A like or unlike from an unknown state could undo a saved one.
+            disabled={likeAsking || (!own && !likeKnown)}
+            onClick={() => {
+              if (own) openSheet('likes', false);
+              else void likeNow();
+            }}
+          >
+            <LikeHeart
+              liked={hasLiked || (own && likeCount > 0)}
+              burst={hasLiked ? likeBurst : 0}
+              emoji={likeEmoji}
+            />
+            {likeCount > 0 && (
+              <span className="count">{compactCount(likeCount)}</span>
+            )}
+          </LikeButton>
+        </Bar>
+
+        <Dim data-on={sheetOpen ? 'true' : undefined} />
+
+        {sheetOpen && sheet && (
+          <RevRepliesSheet
+            revName={person.name}
+            me={auth?.name}
+            tab={sheet.tab}
+            onTabChange={(tab) =>
+              setSheet((value) => (value ? { ...value, tab } : value))
+            }
+            replies={
+              replies.replies ? [...replies.replies, ...waitingReplies] : null
+            }
+            replyCount={replyCount}
+            loading={replies.loading}
+            failed={replies.failed}
+            onRetry={() => void replies.reload()}
+            onSend={replies.send}
+            onReact={react}
+            onCancelWaiting={(reply) => {
+              if (reply.waiting) cancelReaction(reply.waiting);
+            }}
+            onDelete={replies.remove}
+            likers={likers}
+            likeCount={likeCount}
+            likeEmoji={likeEmoji}
+            focusComposer={sheet.focus}
+            closing={sheetClosing}
+            onRequestClose={closeSheet}
+            onClosed={() => {
+              setSheet(null);
+              setSheetClosing(false);
+            }}
+            onOpenProfile={openProfile}
+          />
+        )}
+
+        <Shade ref={shadeRef} aria-hidden />
+      </Column>
+
+      {shownPerson(position.person, -1) >= 0 && (
+        <SideButton
+          aria-label="Previous person"
+          onClick={() => previousPerson()}
+          sx={{ left: 'calc(50% - 47vh * 9 / 16 - 64px)' }}
+        >
+          <ArrowBackIosNewIcon />
+        </SideButton>
+      )}
+      {shownPerson(position.person, 1) >= 0 && (
+        <SideButton
+          aria-label="Next person"
+          onClick={() => nextPerson()}
+          sx={{ right: 'calc(50% - 47vh * 9 / 16 - 64px)' }}
+        >
+          <ArrowForwardIosIcon />
+        </SideButton>
+      )}
+
+      <Menu
+        anchorEl={menuAnchor}
+        open={Boolean(menuAnchor)}
+        onClose={() => setMenuAnchor(null)}
+      >
+        {own && current && !deleting && (
+          <MenuItem
+            onClick={() => {
+              setMenuAnchor(null);
+              setConfirmDelete(true);
+            }}
+            sx={{ color: 'error.main' }}
+          >
+            Delete Rev
+          </MenuItem>
+        )}
+        <MenuItem onClick={() => void copyLink()}>Copy link</MenuItem>
+        {!own && <MenuItem onClick={hideUser}>Hide {person.name}</MenuItem>}
+      </Menu>
+
+      <ConfirmDialog
+        open={confirmDelete}
+        title="Delete this Rev?"
+        message="It will be removed from QDN for everyone. This can't be undone."
+        confirmText="Delete"
+        onConfirm={() => void deleteRev()}
+        onCancel={() => setConfirmDelete(false)}
+      />
+
+      <ImageViewer
+        open={avatarOpen}
+        images={[avatarSources[avatarSource] || avatarSources[0]]}
+        index={0}
+        authorName={person.name}
+        onClose={() => setAvatarOpen(false)}
+        onIndexChange={() => undefined}
+        onImageError={() =>
+          setAvatarSource((index) =>
+            index + 1 < avatarSources.length ? index + 1 : index
+          )
+        }
+      />
+    </ViewerDialog>
+  );
+}
+
+let sessionCount = 0;
+const sessionKeys = new WeakMap<RevViewerRequest, number>();
+
+/** Opens whenever something asks to play Revs (revViewerAtom). */
+export function RevViewer() {
+  const [request, setRequest] = useAtom(revViewerAtom);
+  const navigate = useNavigate();
+
+  const close = useCallback(() => {
+    const fromLink = request?.fromLink;
+    setRequest(null);
+    if (fromLink) navigate('/', { replace: true });
+  }, [request, setRequest, navigate]);
+
+  if (!request) return null;
+  // A new request starts a fresh session, even for the same person.
+  let key = sessionKeys.get(request);
+  if (!key) {
+    key = ++sessionCount;
+    sessionKeys.set(request, key);
+  }
+  return <RevViewerSession key={key} request={request} onClose={close} />;
+}

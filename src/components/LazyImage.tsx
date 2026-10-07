@@ -1,6 +1,14 @@
-import { useState, useEffect, useRef } from 'react';
-import { Skeleton } from '@mui/material';
+import { useState, useEffect, useMemo, useRef } from 'react';
+import type { MouseEvent, SyntheticEvent } from 'react';
+import { useLongPress } from '../hooks/useLongPress';
+import { ButtonBase, Skeleton } from '@mui/material';
 import { styled } from '@mui/system';
+import RefreshIcon from '@mui/icons-material/Refresh';
+import {
+  QDN_IMAGE_WAIT_MS,
+  qdnImageResource,
+  waitForQdnImage,
+} from '../utils/qdnImageWait';
 
 // Cache for image aspect ratios
 interface AspectRatioCacheEntry {
@@ -17,8 +25,9 @@ const CACHE_DURATION = 10 * 60 * 1000; // 10 minutes in milliseconds
  */
 function getCacheKey(base64: string): string {
   if (!base64 || base64.length < 150) {
-    // For short strings, use the whole thing
-    return base64.substring(0, 50);
+    // A short string (a QDN link) is its own key: two links can share a
+    // long start.
+    return base64;
   }
   // Use first 100 chars + last 50 chars + length for uniqueness
   const start = base64.substring(0, 100);
@@ -76,17 +85,31 @@ if (typeof window !== 'undefined') {
   setInterval(cleanupExpiredCache, 5 * 60 * 1000);
 }
 
-const ImageWrapper = styled('div')<{ aspectRatio?: string }>(
-  ({ aspectRatio = '16/9' }) => ({
+/** The shape held for a picture not seen before, until it loads. */
+const DEFAULT_ASPECT_RATIO = '16/9';
+
+/** The shape to hold for a picture while it loads: its own if seen lately. */
+function reservedAspectRatio(src: string): string {
+  return getCachedAspectRatio(extractBase64(src)) || DEFAULT_ASPECT_RATIO;
+}
+
+// In a box of its own height (a grid of pictures, a quote) the picture fills
+// it. Where the height is left to the picture (one picture in a post), the
+// aspect ratio holds its space while it loads.
+const ImageWrapper = styled('div')<{ aspectRatio: string }>(
+  ({ aspectRatio }) => ({
     position: 'relative',
     width: '100%',
     height: '100%',
+    aspectRatio,
     overflow: 'hidden',
     backgroundColor: 'rgba(0, 0, 0, 0.05)',
   })
 );
 
 const StyledImage = styled('img')<{ isLoaded: boolean }>(({ isLoaded }) => ({
+  // Not inline: a line's descender gap would add height under the picture.
+  display: 'block',
   width: '100%',
   height: '100%',
   objectFit: 'cover',
@@ -104,10 +127,52 @@ const ImageSkeleton = styled(Skeleton)({
   transform: 'none',
 });
 
+// Our own placeholder: a failed img would show the browser's broken-image
+// icon and its alt text.
+const FailedImage = styled(ButtonBase)({
+  position: 'absolute',
+  inset: 0,
+  display: 'flex',
+  flexDirection: 'column',
+  alignItems: 'center',
+  justifyContent: 'center',
+  gap: '4px',
+  fontSize: '12px',
+});
+
+/** Tries that may still fail after the node says it has the file. */
+const MAX_READY_RETRIES = 2;
+
+type LoadState = {
+  src: string;
+  /**
+   * showing: the img is up, loaded or loading. waiting: a QDN picture still
+   * on its way to this node. failed: given up until the reader taps it.
+   */
+  phase: 'showing' | 'waiting' | 'failed';
+  /** New tries at the picture so far; each asks with a fresh URL. */
+  tries: number;
+  /** Tries since the node said it had the file. */
+  readyTries: number;
+  /** When a QDN picture still on its way counts as failed; 0 before that. */
+  giveUpAt: number;
+};
+
+function freshLoad(src: string, tries = 0): LoadState {
+  return { src, phase: 'showing', tries, readyTries: 0, giveUpAt: 0 };
+}
+
+/** Another try gets its own URL, so a failed answer is never reused. */
+function retryUrl(src: string, tries: number): string {
+  return `${src}${src.includes('?') ? '&' : '?'}retry=${tries}`;
+}
+
 interface LazyImageProps {
   src: string;
   alt: string;
   onClick?: (e: React.MouseEvent) => void;
+  /** A finger resting on the photo, for the photo's own menu. */
+  onLongPress?: (image: HTMLImageElement) => void;
   threshold?: number;
   rootMargin?: string;
   minHeight?: string;
@@ -144,51 +209,52 @@ function calculateAspectRatio(width: number, height: number): string {
  * - GPU-accelerated rendering
  * - Aspect ratio caching to prevent layout shift
  * - Support for data URLs
+ * - QDN pictures the node is still fetching wait and load once it has them
  */
 export function LazyImage({
   src,
   alt,
   onClick,
+  onLongPress,
   threshold = 0.01,
   rootMargin = '150px', // Increased for smoother loading
   minHeight = '200px',
 }: LazyImageProps) {
   const [isLoaded, setIsLoaded] = useState(false);
   const [isInView, setIsInView] = useState(false);
-  const [error, setError] = useState(false);
-  const [aspectRatio, setAspectRatio] = useState<string>('16/9'); // Default aspect ratio
-  const imgRef = useRef<HTMLImageElement>(null);
+  const [isNear, setIsNear] = useState(false);
+  const [aspectRatio, setAspectRatio] = useState(() =>
+    reservedAspectRatio(src)
+  );
+  const [load, setLoad] = useState(() => freshLoad(src));
   const wrapperRef = useRef<HTMLDivElement>(null);
+  const longPress = useLongPress<HTMLImageElement>(onLongPress);
+  const resource = useMemo(() => qdnImageResource(src), [src]);
 
-  // Extract base64 and check cache on mount
-  useEffect(() => {
-    const base64 = extractBase64(src);
-    if (base64) {
-      const cached = getCachedAspectRatio(base64);
-      if (cached) {
-        setAspectRatio(cached);
-      }
-    }
-  }, [src]);
-
-  // Reset loading state when src changes
-  useEffect(() => {
+  // A new picture starts over. Reset while rendering, so no frame shows the
+  // old picture's state.
+  if (load.src !== src) {
+    setLoad(freshLoad(src));
     setIsLoaded(false);
-    setError(false);
-  }, [src]);
+    setAspectRatio(reservedAspectRatio(src));
+  }
 
-  // Intersection Observer to detect when image enters viewport
+  // Watch the picture until it loads: it renders once near the screen, and
+  // a wait for a QDN picture stops while it is scrolled away.
   useEffect(() => {
-    if (!wrapperRef.current) return;
+    const wrapper = wrapperRef.current;
+    if (!wrapper || isLoaded) return;
+    if (typeof IntersectionObserver === 'undefined') {
+      setIsInView(true);
+      setIsNear(true);
+      return;
+    }
 
     const observer = new IntersectionObserver(
       (entries) => {
-        entries.forEach((entry) => {
-          if (entry.isIntersecting) {
-            setIsInView(true);
-            observer.disconnect();
-          }
-        });
+        const near = Boolean(entries[entries.length - 1]?.isIntersecting);
+        setIsNear(near);
+        if (near) setIsInView(true);
       },
       {
         threshold,
@@ -196,98 +262,123 @@ export function LazyImage({
       }
     );
 
-    observer.observe(wrapperRef.current);
+    observer.observe(wrapper);
 
     return () => {
       observer.disconnect();
     };
-  }, [threshold, rootMargin]);
+  }, [isLoaded, threshold, rootMargin]);
 
-  // Handle image loading and cache aspect ratio
+  // Right after a post is published, a picture it links is often not on this
+  // node yet. Wait while the card is near the screen, then try again.
+  const { phase, giveUpAt } = load;
   useEffect(() => {
-    if (!isInView || !imgRef.current || !src) return;
+    if (phase !== 'waiting' || !isNear || !resource) return;
+    const controller = new AbortController();
+    void waitForQdnImage(resource, {
+      signal: controller.signal,
+      timeoutMs: giveUpAt - Date.now(),
+      graceFrom: giveUpAt - QDN_IMAGE_WAIT_MS,
+    }).then((result) => {
+      if (result === 'stopped') return;
+      setLoad((current) => {
+        if (current.phase !== 'waiting') return current;
+        if (result === 'failed') return { ...current, phase: 'failed' };
+        return {
+          ...current,
+          phase: 'showing',
+          tries: current.tries + 1,
+          readyTries: current.readyTries + 1,
+        };
+      });
+    });
+    return () => controller.abort();
+  }, [giveUpAt, isNear, phase, resource]);
 
-    const img = imgRef.current;
+  const handleLoad = (event: SyntheticEvent<HTMLImageElement>) => {
+    const img = event.currentTarget;
     const base64 = extractBase64(src);
+    setIsLoaded(true);
 
-    const handleLoad = () => {
-      setIsLoaded(true);
-
-      // Cache aspect ratio when image loads
-      if (img.naturalWidth > 0 && img.naturalHeight > 0 && base64) {
-        const calculatedAspectRatio = calculateAspectRatio(
-          img.naturalWidth,
-          img.naturalHeight
-        );
-        setAspectRatio(calculatedAspectRatio);
-        cacheAspectRatio(base64, calculatedAspectRatio);
-      }
-    };
-
-    const handleError = () => {
-      setError(true);
-      setIsLoaded(true);
-    };
-
-    // Check if image is already loaded
-    if (img.complete) {
-      if (img.naturalWidth === 0 || img.naturalHeight === 0) {
-        handleError();
-      } else {
-        handleLoad();
-      }
-    } else {
-      img.addEventListener('load', handleLoad);
-      img.addEventListener('error', handleError);
-
-      return () => {
-        img.removeEventListener('load', handleLoad);
-        img.removeEventListener('error', handleError);
-      };
+    // Cache aspect ratio when image loads
+    if (img.naturalWidth > 0 && img.naturalHeight > 0 && base64) {
+      const calculatedAspectRatio = calculateAspectRatio(
+        img.naturalWidth,
+        img.naturalHeight
+      );
+      setAspectRatio(calculatedAspectRatio);
+      cacheAspectRatio(base64, calculatedAspectRatio);
     }
-  }, [isInView, src]);
+  };
+
+  const handleError = () => {
+    setIsLoaded(false);
+    setLoad((current) => {
+      // Only a QDN picture can still be on its way; anything else failed.
+      if (!resource || current.readyTries >= MAX_READY_RETRIES) {
+        return { ...current, phase: 'failed' };
+      }
+      return {
+        ...current,
+        phase: 'waiting',
+        giveUpAt: current.giveUpAt || Date.now() + QDN_IMAGE_WAIT_MS,
+      };
+    });
+  };
+
+  const handleRetry = (event: MouseEvent) => {
+    // The tap is for the picture, not for opening the post under it.
+    event.stopPropagation();
+    event.preventDefault();
+    setIsLoaded(false);
+    setLoad((current) => freshLoad(src, current.tries + 1));
+  };
+
+  const imageSrc = resource && load.tries ? retryUrl(src, load.tries) : src;
 
   return (
     <ImageWrapper
       ref={wrapperRef}
-      aspectRatio={aspectRatio}
+      // Once loaded, the picture itself sets the height.
+      aspectRatio={isLoaded ? 'auto' : aspectRatio}
       sx={{ minHeight }}
     >
-      {!isLoaded && !error && (
+      {phase !== 'failed' && !isLoaded && (
         <ImageSkeleton
           variant="rectangular"
           animation="wave"
           sx={{ minHeight }}
         />
       )}
-      {isInView && src && (
+      {isInView && src && phase === 'showing' && (
         <StyledImage
-          ref={imgRef}
-          src={src}
+          src={imageSrc}
           alt={alt}
           onClick={onClick}
+          onLoad={handleLoad}
+          onError={handleError}
+          {...longPress}
+          sx={
+            onLongPress
+              ? { userSelect: 'none', WebkitTouchCallout: 'none' }
+              : undefined
+          }
           isLoaded={isLoaded}
           loading="lazy"
           decoding="async"
         />
       )}
-      {error && (
-        <ImageSkeleton
-          variant="rectangular"
-          animation={false}
-          sx={{
-            minHeight,
-            bgcolor: 'rgba(255, 255, 255, 0.1)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            '&::after': {
-              content: '"Failed to load"',
-              color: 'text.secondary',
-              fontSize: '12px',
-            },
-          }}
-        />
+      {phase === 'failed' && (
+        <FailedImage
+          type="button"
+          data-post-control=""
+          onClick={handleRetry}
+          sx={{ minHeight, bgcolor: 'action.hover', color: 'text.secondary' }}
+        >
+          <RefreshIcon fontSize="small" />
+          <span>Failed to load</span>
+          <span>Tap to retry</span>
+        </FailedImage>
       )}
     </ImageWrapper>
   );

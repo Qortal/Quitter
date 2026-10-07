@@ -1,0 +1,1996 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
+import type { ReactNode } from 'react';
+import { MemoryRouter, useLocation } from 'react-router-dom';
+import { ThemeProvider, createTheme } from '@mui/material/styles';
+
+vi.mock('qapp-core', () =>
+  import('../../test/qappCoreMock').then((m) => m.qappCoreModuleMock())
+);
+
+vi.mock('../../utils/revReadiness', () => ({
+  peekReadyRev: vi.fn(),
+  prepareRev: vi.fn(),
+  forgetRev: vi.fn(),
+  releaseRev: vi.fn(),
+}));
+
+vi.mock('../../hooks/useRevTray', () => ({
+  refreshRevTray: vi.fn(),
+}));
+
+vi.mock('../../utils/openContentLink', () => ({
+  openContentLink: vi.fn(),
+}));
+
+vi.mock('../../hooks/useLinkPreview', () => ({
+  useLinkPreview: (url: string) => ({ kind: 'Q-App', title: url }),
+}));
+
+const pollState = vi.hoisted(() => ({ isVoting: false }));
+
+vi.mock('../../hooks/usePollVotes', () => ({
+  usePollVotes: () => ({
+    counts: {},
+    total: 0,
+    myOptionId: null,
+    vote: async () => undefined,
+    isVoting: pollState.isVoting,
+  }),
+}));
+
+const likeState = vi.hoisted(() => ({
+  count: 0,
+  hasLiked: false,
+  // Whether it is liked is still being looked up.
+  loading: false,
+  likers: [] as { userName: string; timestamp: number }[],
+}));
+
+vi.mock('../../hooks/useLikes', () => ({
+  useLikes: () => ({
+    count: likeState.count,
+    likers: likeState.likers,
+    isLoading: false,
+  }),
+}));
+
+// Like the real hook: a like waiting for approval, or just given, shows.
+vi.mock('../../hooks/useHasLiked', async () => {
+  const { useAtomValue } = await import('jotai');
+  const { shownLikesAtom } = await import('../../state/global/likes');
+  return {
+    useHasLiked: (identifier: string) => {
+      const shown = useAtomValue(shownLikesAtom)[identifier];
+      return {
+        hasLiked: shown ? shown.liked : likeState.hasLiked,
+        isLoading: likeState.loading,
+      };
+    },
+  };
+});
+
+vi.mock('../../utils/postQdn', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../utils/postQdn')>()),
+  likePost: vi.fn(async () => 'like-id'),
+  unlikePost: vi.fn(async () => undefined),
+}));
+
+vi.mock('../../utils/qdnResourceSearch', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../utils/qdnResourceSearch')>()),
+  searchQdnResources: vi.fn(async () => []),
+}));
+
+vi.mock('../../utils/revReplies', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../utils/revReplies')>()),
+  revReplyPrefix: vi.fn(async () => 'reply-prefix'),
+  fetchRevReplies: vi.fn(async () => []),
+  publishRevReply: vi.fn(),
+}));
+
+import { showError, showSuccess, useGlobal } from 'qapp-core';
+import { RevViewer } from '../../components/revs/RevViewer';
+import {
+  revSeenAtom,
+  revViewerAtom,
+  type RevViewerRequest,
+} from '../../state/global/revs';
+import { createTestStore, jotaiWrapper } from '../../test/jotaiTestHelpers';
+import { openContentLink } from '../../utils/openContentLink';
+import { hiddenUsersAtom } from '../../state/global/settings';
+import { makeGlobalMock } from '../../test/qappCoreMock';
+import {
+  forgetRev,
+  peekReadyRev,
+  prepareRev,
+  releaseRev,
+  type ReadyRev,
+} from '../../utils/revReadiness';
+import {
+  fetchRevReplies,
+  publishRevReply,
+  type RevReply,
+} from '../../utils/revReplies';
+import { resetRevReplyCache } from '../../hooks/useRevReplies';
+import { likePost, unlikePost } from '../../utils/postQdn';
+import {
+  QORTAL_FULL_SCREEN_RELEASE_MS,
+  resetQortalFullScreen,
+} from '../../hooks/useQortalFullScreen';
+import { fullScreenRequests, phoneInGo } from '../../test/goFullScreen';
+import { goEndsFullScreen } from '../../test/goBack';
+import { fakeIntersectionObserver } from '../../test/fakeIntersectionObserver';
+import {
+  revPendingAtom,
+  revPendingOwnerAtom,
+  revPendingStoreAtom,
+  revPendingSummaryAtom,
+} from '../../state/global/revPending';
+
+const NOW = Date.now();
+
+function readyRev(name: string, identifier: string): ReadyRev {
+  return {
+    row: { name, identifier, created: NOW - 60_000 },
+    document: {
+      version: 1,
+      name,
+      createdAt: NOW - 60_000,
+      media: {
+        type: 'image',
+        service: 'IMAGE',
+        identifier: `${identifier}_m`,
+        mimeType: 'image/webp',
+        width: 1080,
+        height: 1920,
+      },
+      poster: {
+        service: 'IMAGE',
+        identifier: `${identifier}_p`,
+        width: 360,
+        height: 640,
+      },
+      frame: {
+        background: 'blur',
+        media: { x: 540, y: 960, scale: 1, rotation: 0 },
+      },
+      durationMs: 6000,
+      layers: [],
+      mentions: [],
+    },
+  };
+}
+
+const revs: Record<string, ReadyRev> = {
+  a1: readyRev('ann', 'a1'),
+  a2: readyRev('ann', 'a2'),
+  b1: readyRev('bob', 'b1'),
+};
+
+const request: RevViewerRequest = {
+  people: [
+    { name: 'ann', revs: [revs.a1.row, revs.a2.row] },
+    { name: 'bob', revs: [revs.b1.row] },
+  ],
+};
+
+const deleteResource = vi.fn(async () => true);
+const qortalRequest = vi.fn(async () => true);
+vi.stubGlobal('qortalRequest', qortalRequest);
+
+function renderViewer(
+  viewerRequest: RevViewerRequest = request,
+  authName = 'viewer',
+  /** Rendered beside the viewer, inside the router. */
+  beside?: ReactNode
+) {
+  vi.mocked(useGlobal).mockReturnValue({
+    ...makeGlobalMock({ authName }),
+    lists: { deleteResource },
+  } as unknown as ReturnType<typeof useGlobal>);
+  const store = createTestStore([
+    [revViewerAtom, viewerRequest],
+    [revSeenAtom, {}],
+    [revPendingStoreAtom, {}],
+    [revPendingOwnerAtom, authName],
+  ]);
+  const Wrapper = jotaiWrapper(store);
+  render(
+    <MemoryRouter>
+      <Wrapper>
+        <ThemeProvider theme={createTheme()}>
+          <RevViewer />
+        </ThemeProvider>
+      </Wrapper>
+      {beside}
+    </MemoryRouter>
+  );
+  return store;
+}
+
+function tapRight() {
+  const stage = screen.getByTestId('rev-viewer-stage');
+  fireEvent.pointerDown(stage, { pointerId: 1, clientX: 0, clientY: 0 });
+  fireEvent.pointerUp(stage, { pointerId: 1, clientX: 0, clientY: 0 });
+}
+
+/** Lets timers (the double-tap wait, motion) run inside act. */
+async function pause(ms: number) {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, ms));
+  });
+}
+
+function doubleTap() {
+  tapRight();
+  tapRight();
+}
+
+/** The progress of the Rev playing now. */
+function currentFill() {
+  return document.querySelector(
+    '[data-testid="rev-progress"] > div > div'
+  ) as HTMLElement;
+}
+
+function videoRev(identifier: string): ReadyRev {
+  const rev = readyRev('ann', identifier);
+  return {
+    ...rev,
+    document: {
+      ...rev.document,
+      media: {
+        ...rev.document.media,
+        type: 'video',
+        service: 'VIDEO',
+        mimeType: 'video/mp4',
+        durationMs: 9000,
+      },
+      durationMs: 9000,
+    },
+  };
+}
+
+/** Element.animate, which jsdom lacks: every motion ends at once. */
+function recordMotion() {
+  const animate = vi.fn<
+    (frames: Keyframe[], options: KeyframeAnimationOptions) => unknown
+  >(() => ({ finished: Promise.resolve(), cancel: vi.fn() }));
+  Object.defineProperty(HTMLElement.prototype, 'animate', {
+    configurable: true,
+    writable: true,
+    value: animate,
+  });
+  return {
+    animate,
+    /** The motions played on one element, in order. */
+    on: (element: Element) =>
+      animate.mock.calls
+        .filter((_, index) => animate.mock.contexts[index] === element)
+        .map(([frames, options]) => ({ frames, options })),
+    restore: () => {
+      delete (HTMLElement.prototype as { animate?: unknown }).animate;
+    },
+  };
+}
+
+function swipeDownSlowly(stage: HTMLElement) {
+  fireEvent.pointerDown(stage, { pointerId: 1, clientX: 100, clientY: 100 });
+  return (async () => {
+    for (const y of [160, 220, 280]) {
+      await pause(20);
+      fireEvent.pointerMove(stage, { pointerId: 1, clientX: 100, clientY: y });
+    }
+    fireEvent.pointerUp(stage, { pointerId: 1, clientX: 100, clientY: 280 });
+  })();
+}
+
+/** Drags across the Rev from one point to another, in a few steps. */
+function swipe(from: [number, number], to: [number, number]) {
+  const stage = screen.getByTestId('rev-viewer-stage');
+  fireEvent.pointerDown(stage, {
+    pointerId: 1,
+    clientX: from[0],
+    clientY: from[1],
+  });
+  for (const step of [0.25, 0.6, 1]) {
+    fireEvent.pointerMove(stage, {
+      pointerId: 1,
+      clientX: from[0] + (to[0] - from[0]) * step,
+      clientY: from[1] + (to[1] - from[1]) * step,
+    });
+  }
+  fireEvent.pointerUp(stage, { pointerId: 1, clientX: to[0], clientY: to[1] });
+}
+
+/** ann's first Rev, with a link sticker in the middle. */
+function linkedRev(): ReadyRev {
+  return {
+    ...revs.a1,
+    document: {
+      ...revs.a1.document,
+      layers: [
+        {
+          id: 'l',
+          type: 'link',
+          url: 'qortal://APP/Q-Share',
+          variant: 0,
+          z: 1,
+          x: 540,
+          y: 960,
+          scale: 1,
+          rotation: 0,
+        },
+      ],
+    },
+  };
+}
+
+/** The viewer plays ann's first Rev with a link sticker on it. */
+function showLinkedRev() {
+  const linked = linkedRev();
+  vi.mocked(peekReadyRev).mockImplementation((identifier) =>
+    identifier === 'a1' ? linked : (revs[identifier] ?? null)
+  );
+}
+
+function reply(text: string, overrides: Partial<RevReply> = {}): RevReply {
+  return {
+    name: 'cat',
+    identifier: `reply-${text}`,
+    revName: 'ann',
+    revIdentifier: 'a1',
+    text,
+    createdAt: NOW - 30_000,
+    ...overrides,
+  };
+}
+
+describe('RevViewer', () => {
+  beforeEach(() => {
+    vi.mocked(peekReadyRev).mockImplementation(
+      (identifier) => revs[identifier] ?? null
+    );
+    vi.mocked(prepareRev).mockImplementation(async (row) =>
+      revs[row.identifier] ? revs[row.identifier] : null
+    );
+    deleteResource.mockClear();
+    likeState.count = 0;
+    likeState.hasLiked = false;
+    likeState.likers = [];
+    resetRevReplyCache();
+    vi.mocked(fetchRevReplies).mockResolvedValue([]);
+    vi.mocked(publishRevReply).mockReset();
+  });
+
+  it('plays the first Rev and marks it watched', async () => {
+    const store = renderViewer();
+    expect(screen.getByRole('button', { name: 'ann' })).toBeInTheDocument();
+    await waitFor(() => expect(store.get(revSeenAtom).a1).toBeTypeOf('number'));
+    expect(screen.getByText('1m')).toBeInTheDocument();
+  });
+
+  it('goes forward through a person, then on to the next person, then closes', async () => {
+    const store = renderViewer();
+
+    tapRight();
+    await waitFor(() => expect(store.get(revSeenAtom).a2).toBeDefined());
+
+    tapRight();
+    expect(
+      await screen.findByRole('button', { name: 'bob' })
+    ).toBeInTheDocument();
+
+    tapRight();
+    await waitFor(() => expect(store.get(revViewerAtom)).toBeNull());
+  });
+
+  it('moves with the arrow keys', async () => {
+    const store = renderViewer();
+    fireEvent.keyDown(window, { key: 'ArrowRight' });
+    await waitFor(() => expect(store.get(revSeenAtom).a2).toBeDefined());
+  });
+
+  it('starts at the first Rev not yet watched', async () => {
+    vi.mocked(useGlobal).mockReturnValue(
+      makeGlobalMock() as unknown as ReturnType<typeof useGlobal>
+    );
+    const store = createTestStore([
+      [revViewerAtom, request],
+      [revSeenAtom, { a1: NOW }],
+    ]);
+    const Wrapper = jotaiWrapper(store);
+    render(
+      <MemoryRouter>
+        <Wrapper>
+          <ThemeProvider theme={createTheme()}>
+            <RevViewer />
+          </ThemeProvider>
+        </Wrapper>
+      </MemoryRouter>
+    );
+    await waitFor(() => expect(store.get(revSeenAtom).a2).toBeDefined());
+  });
+
+  it('says so and moves on when a Rev will not load', async () => {
+    renderViewer({
+      people: [
+        {
+          name: 'ann',
+          revs: [{ name: 'ann', identifier: 'missing', created: NOW }],
+        },
+      ],
+    });
+    expect(
+      await screen.findByText("This Rev isn't available right now.")
+    ).toBeInTheDocument();
+  });
+
+  it('lets you delete your own Rev', async () => {
+    const store = renderViewer(
+      { people: [{ name: 'ann', revs: [revs.a1.row] }] },
+      'ann'
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'More' }));
+    fireEvent.click(
+      await screen.findByRole('menuitem', { name: 'Delete Rev' })
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+
+    await waitFor(() =>
+      expect(deleteResource).toHaveBeenCalledWith([
+        { name: 'ann', service: 'DOCUMENT', identifier: 'a1' },
+        { name: 'ann', service: 'IMAGE', identifier: 'a1_m' },
+        { name: 'ann', service: 'IMAGE', identifier: 'a1_p' },
+      ])
+    );
+    expect(forgetRev).toHaveBeenCalledWith('a1');
+    expect(showSuccess).toHaveBeenCalledWith('Rev deleted');
+    await waitFor(() => expect(store.get(revViewerAtom)).toBeNull());
+  });
+
+  it('offers no delete on someone else’s Rev', async () => {
+    renderViewer();
+    fireEvent.click(screen.getByRole('button', { name: 'More' }));
+    expect(
+      await screen.findByRole('menuitem', { name: 'Copy link' })
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: 'Delete Rev' })).toBeNull();
+  });
+
+  it('opens a link sticker without moving on', async () => {
+    const linked: ReadyRev = {
+      ...revs.a1,
+      document: {
+        ...revs.a1.document,
+        layers: [
+          {
+            id: 'l',
+            type: 'link',
+            url: 'qortal://APP/Q-Share',
+            variant: 0,
+            z: 1,
+            x: 540,
+            y: 960,
+            scale: 1,
+            rotation: 0,
+          },
+        ],
+      },
+    };
+    vi.mocked(peekReadyRev).mockImplementation((identifier) =>
+      identifier === 'a1' ? linked : (revs[identifier] ?? null)
+    );
+    const store = renderViewer();
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Open qortal://APP/Q-Share' })
+    );
+    expect(openContentLink).toHaveBeenCalledWith(
+      'qortal://APP/Q-Share',
+      undefined
+    );
+    expect(store.get(revSeenAtom).a2).toBeUndefined();
+  });
+
+  it('opens a Torq post sticker in Torq, its reply in focus', async () => {
+    const replyUrl = 'qortal://APP/Torq/post/bob/post-1/reply/reply-9';
+    const linked: ReadyRev = {
+      ...revs.a1,
+      document: {
+        ...revs.a1.document,
+        layers: [
+          {
+            id: 'l',
+            type: 'link',
+            url: replyUrl,
+            variant: 1,
+            post: { name: 'carol', text: 'Same here', reply: true },
+            z: 1,
+            x: 540,
+            y: 960,
+            scale: 1,
+            rotation: 0,
+          },
+        ],
+      },
+    };
+    vi.mocked(peekReadyRev).mockImplementation((identifier) =>
+      identifier === 'a1' ? linked : (revs[identifier] ?? null)
+    );
+    let path = '';
+    function Path() {
+      path = useLocation().pathname;
+      return null;
+    }
+    const store = renderViewer(request, 'viewer', <Path />);
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Open reply by carol' })
+    );
+    await waitFor(() => expect(store.get(revViewerAtom)).toBeNull());
+    expect(path).toBe('/post/bob/post-1/reply/reply-9');
+    expect(openContentLink).not.toHaveBeenCalled();
+  });
+
+  it('closes when swiped down from a sticker', async () => {
+    showLinkedRev();
+    const store = renderViewer();
+    const sticker = await screen.findByRole('button', {
+      name: 'Open qortal://APP/Q-Share',
+    });
+    const stage = screen.getByTestId('rev-viewer-stage');
+    fireEvent.pointerDown(sticker, {
+      pointerId: 1,
+      clientX: 100,
+      clientY: 100,
+    });
+    for (const y of [150, 240, 320]) {
+      fireEvent.pointerMove(stage, { pointerId: 1, clientX: 100, clientY: y });
+    }
+    fireEvent.pointerUp(stage, { pointerId: 1, clientX: 100, clientY: 320 });
+    await waitFor(() => expect(store.get(revViewerAtom)).toBeNull());
+    expect(openContentLink).not.toHaveBeenCalled();
+  });
+
+  it('turns to the next person with a swipe straight after a link sticker', async () => {
+    showLinkedRev();
+    renderViewer();
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Open qortal://APP/Q-Share' })
+    );
+    swipe([600, 300], [200, 300]);
+    expect(
+      await screen.findByRole('button', { name: 'bob' })
+    ).toBeInTheDocument();
+  });
+
+  it('plays the next Rev after a link sticker when moved on by key', async () => {
+    showLinkedRev();
+    renderViewer();
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Open qortal://APP/Q-Share' })
+    );
+    fireEvent.keyDown(window, { key: 'ArrowRight' });
+    await pause(300);
+    const fills = document.querySelectorAll<HTMLElement>(
+      '[data-testid="rev-progress"] > div > div'
+    );
+    expect(fills[1].style.transform).toMatch(/^scaleX\(0\.0\d+\)$/);
+  });
+
+  it('plays on with Space after a link sticker', async () => {
+    showLinkedRev();
+    renderViewer();
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Open qortal://APP/Q-Share' })
+    );
+    await pause(100);
+    const held = currentFill().style.transform;
+    await pause(100);
+    expect(currentFill().style.transform).toBe(held);
+    fireEvent.keyDown(window, { key: ' ' });
+    await pause(150);
+    expect(currentFill().style.transform).not.toBe(held);
+  });
+
+  it('opens a sticker with Enter or Space from the keyboard', async () => {
+    showLinkedRev();
+    renderViewer();
+    const sticker = await screen.findByRole('button', {
+      name: 'Open qortal://APP/Q-Share',
+    });
+    sticker.focus();
+    fireEvent.keyDown(sticker, { key: 'Enter' });
+    expect(openContentLink).toHaveBeenCalledTimes(1);
+    fireEvent.keyDown(sticker, { key: ' ' });
+    expect(openContentLink).toHaveBeenCalledTimes(2);
+  });
+
+  it('hides a person in Torq from the menu', async () => {
+    const store = renderViewer();
+    fireEvent.click(screen.getByRole('button', { name: 'More' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Hide ann' }));
+    expect(store.get(hiddenUsersAtom)).toEqual(['ann']);
+    expect(
+      await screen.findByRole('button', { name: 'bob' })
+    ).toBeInTheDocument();
+  });
+
+  it('never goes back to someone hidden from the menu', async () => {
+    renderViewer();
+    fireEvent.click(screen.getByRole('button', { name: 'More' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Hide ann' }));
+    expect(
+      await screen.findByRole('button', { name: 'bob' })
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Previous person' })
+    ).toBeNull();
+
+    fireEvent.keyDown(window, { key: 'ArrowLeft' });
+    await pause(100);
+    swipe([200, 300], [600, 300]);
+    await pause(300);
+    expect(screen.getByRole('button', { name: 'bob' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'ann' })).toBeNull();
+  });
+
+  it('steps over someone hidden while watching, either way', async () => {
+    const cat = readyRev('cat', 'c1');
+    vi.mocked(peekReadyRev).mockImplementation((identifier) =>
+      identifier === 'c1' ? cat : (revs[identifier] ?? null)
+    );
+    vi.mocked(prepareRev).mockImplementation(async (row) =>
+      row.identifier === 'c1' ? cat : (revs[row.identifier] ?? null)
+    );
+    const store = renderViewer({
+      people: [
+        { name: 'ann', revs: [revs.a1.row] },
+        { name: 'bob', revs: [revs.b1.row] },
+        { name: 'cat', revs: [cat.row] },
+      ],
+    });
+    act(() => store.set(hiddenUsersAtom, ['bob']));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Next person' }));
+    expect(
+      await screen.findByRole('button', { name: 'cat' })
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Next person' })).toBeNull();
+
+    fireEvent.keyDown(window, { key: 'ArrowLeft' });
+    expect(
+      await screen.findByRole('button', { name: 'ann' })
+    ).toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: 'ArrowRight' });
+    expect(
+      await screen.findByRole('button', { name: 'cat' })
+    ).toBeInTheDocument();
+    expect(prepareRev).not.toHaveBeenCalledWith(revs.b1.row, expect.anything());
+
+    // Nobody shown ahead: on past the last one closes.
+    fireEvent.keyDown(window, { key: 'ArrowRight' });
+    await waitFor(() => expect(store.get(revViewerAtom)).toBeNull());
+  });
+
+  it('never steps over your own Revs', async () => {
+    const store = renderViewer(request, 'bob');
+    act(() => store.set(hiddenUsersAtom, ['bob']));
+    fireEvent.click(screen.getByRole('button', { name: 'Next person' }));
+    expect(
+      await screen.findByRole('button', { name: 'bob' })
+    ).toBeInTheDocument();
+    expect(store.get(revViewerAtom)).not.toBeNull();
+  });
+
+  it('closes with the ×', async () => {
+    const store = renderViewer();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    });
+    expect(store.get(revViewerAtom)).toBeNull();
+  });
+
+  it('fills the bar for a Rev that was ready before the viewer opened', async () => {
+    renderViewer({ people: [{ name: 'ann', revs: [revs.a1.row] }] });
+    await pause(120);
+    const fill = document.querySelector(
+      '[data-testid="rev-progress"] > div > div'
+    ) as HTMLElement;
+    expect(fill.style.transform).toMatch(/^scaleX\(0\.0\d+\)$/);
+  });
+
+  it('fills a photo’s bar when moving on early', async () => {
+    renderViewer({
+      people: [{ name: 'ann', revs: [revs.a1.row, revs.a2.row] }],
+    });
+    await pause(100);
+    tapRight();
+    await pause(320);
+    const [first] = Array.from(
+      document.querySelectorAll<HTMLElement>(
+        '[data-testid="rev-progress"] > div > div'
+      )
+    );
+    expect(first.style.transform).toBe('scaleX(1)');
+  });
+
+  it('keeps a skipped video’s bar where it got to', async () => {
+    const clip: ReadyRev = {
+      ...revs.a1,
+      document: {
+        ...revs.a1.document,
+        media: {
+          ...revs.a1.document.media,
+          type: 'video',
+          service: 'VIDEO',
+          mimeType: 'video/mp4',
+          durationMs: 9000,
+        },
+        durationMs: 9000,
+      },
+    };
+    vi.mocked(peekReadyRev).mockImplementation((identifier) =>
+      identifier === 'a1' ? clip : (revs[identifier] ?? null)
+    );
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+    vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
+    renderViewer({
+      people: [{ name: 'ann', revs: [revs.a1.row, revs.a2.row] }],
+    });
+    const video = document.querySelector('video')!;
+    Object.defineProperty(video, 'duration', { value: 9 });
+    Object.defineProperty(video, 'currentTime', { value: 3, writable: true });
+    await pause(60);
+    tapRight();
+    await pause(320);
+    const [first] = Array.from(
+      document.querySelectorAll<HTMLElement>(
+        '[data-testid="rev-progress"] > div > div'
+      )
+    );
+    expect(first.style.transform).toBe(`scaleX(${3 / 9})`);
+  });
+
+  it('fills the bar for a video that does not say how long it is', async () => {
+    const clip: ReadyRev = {
+      ...revs.a1,
+      document: {
+        ...revs.a1.document,
+        media: {
+          ...revs.a1.document.media,
+          type: 'video',
+          service: 'VIDEO',
+          mimeType: 'video/webm',
+          durationMs: 9000,
+        },
+        durationMs: 9000,
+      },
+    };
+    vi.mocked(peekReadyRev).mockImplementation((identifier) =>
+      identifier === 'a1' ? clip : (revs[identifier] ?? null)
+    );
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+    vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
+    renderViewer({ people: [{ name: 'ann', revs: [revs.a1.row] }] });
+    const video = document.querySelector('video')!;
+    // WebM from phones and browsers: no length until fully loaded.
+    Object.defineProperty(video, 'duration', { value: Infinity });
+    Object.defineProperty(video, 'currentTime', { value: 3, writable: true });
+    await pause(80);
+    const fill = document.querySelector(
+      '[data-testid="rev-progress"] > div > div'
+    ) as HTMLElement;
+    expect(fill.style.transform).toBe(`scaleX(${3 / 9})`);
+  });
+
+  it('hides the name and buttons, and brings them back with a tap in the middle', async () => {
+    const store = renderViewer();
+    const stage = screen.getByTestId('rev-viewer-stage');
+    stage.getBoundingClientRect = () =>
+      ({ left: 0, top: 0, width: 300, height: 600 }) as DOMRect;
+    const header = screen.getByTestId('rev-viewer-header');
+    const bar = screen.getByTestId('rev-viewer-bar');
+    expect(header).not.toHaveAttribute('data-hidden');
+
+    const tapAt = async (x: number) => {
+      fireEvent.pointerDown(stage, { pointerId: 1, clientX: x, clientY: 300 });
+      fireEvent.pointerUp(stage, { pointerId: 1, clientX: x, clientY: 300 });
+      await pause(320);
+    };
+    await tapAt(150);
+    expect(header).toHaveAttribute('data-hidden', 'true');
+    expect(bar).toHaveAttribute('data-hidden', 'true');
+    // The middle only shows and hides: it doesn't move on.
+    expect(store.get(revSeenAtom).a2).toBeUndefined();
+
+    await tapAt(150);
+    expect(header).not.toHaveAttribute('data-hidden');
+    expect(bar).not.toHaveAttribute('data-hidden');
+
+    // The right side moves on, the left side goes back.
+    await tapAt(280);
+    await waitFor(() => expect(store.get(revSeenAtom).a2).toBeDefined());
+    await tapAt(20);
+    expect(screen.getByRole('button', { name: 'ann' })).toBeInTheDocument();
+  });
+
+  it('closes with a click around the Rev', async () => {
+    const store = renderViewer();
+    fireEvent.click(screen.getByTestId('rev-viewer-surround'));
+    await waitFor(() => expect(store.get(revViewerAtom)).toBeNull());
+  });
+
+  it('puts the replies away first when clicked around', async () => {
+    const store = renderViewer();
+    fireEvent.click(screen.getByRole('button', { name: 'Reply to ann' }));
+    await screen.findByTestId('rev-replies-sheet');
+    fireEvent.click(screen.getByTestId('rev-viewer-surround'));
+    await waitFor(() =>
+      expect(screen.queryByTestId('rev-replies-sheet')).toBeNull()
+    );
+    expect(store.get(revViewerAtom)).not.toBeNull();
+    fireEvent.click(screen.getByTestId('rev-viewer-surround'));
+    await waitFor(() => expect(store.get(revViewerAtom)).toBeNull());
+  });
+
+  it('closes when swiped down', async () => {
+    const store = renderViewer();
+    swipe([100, 100], [100, 320]);
+    await waitFor(() => expect(store.get(revViewerAtom)).toBeNull());
+  });
+
+  it('springs back from a short swipe down', async () => {
+    const store = renderViewer();
+    const stage = screen.getByTestId('rev-viewer-stage');
+    fireEvent.pointerDown(stage, { pointerId: 1, clientX: 100, clientY: 100 });
+    fireEvent.pointerMove(stage, { pointerId: 1, clientX: 100, clientY: 120 });
+    fireEvent.pointerMove(stage, { pointerId: 1, clientX: 100, clientY: 140 });
+    // Held still before letting go: a slow, short drag, not a flick (a
+    // quick flick down closes, however short).
+    await pause(150);
+    fireEvent.pointerUp(stage, { pointerId: 1, clientX: 100, clientY: 140 });
+    await pause(300);
+    expect(store.get(revViewerAtom)).not.toBeNull();
+  });
+
+  it('turns to the next person when swiped sideways', async () => {
+    renderViewer();
+    swipe([600, 300], [200, 300]);
+    expect(
+      await screen.findByRole('button', { name: 'bob' })
+    ).toBeInTheDocument();
+  });
+
+  it('does not turn back past the first person', async () => {
+    renderViewer();
+    swipe([200, 300], [600, 300]);
+    await pause(300);
+    expect(screen.getByRole('button', { name: 'ann' })).toBeInTheDocument();
+  });
+
+  it('fetches a Rev not ready yet ahead of the background, showing its poster and progress', async () => {
+    const slow = { name: 'ann', identifier: 'slow', created: NOW };
+    vi.mocked(prepareRev).mockImplementation((row, options) => {
+      if (row.identifier !== 'slow')
+        return Promise.resolve(revs[row.identifier]);
+      options?.onProgress?.(42);
+      return new Promise(() => {});
+    });
+    renderViewer({
+      people: [{ name: 'ann', revs: [slow, revs.a1.row, revs.a2.row] }],
+    });
+    expect(prepareRev).toHaveBeenCalledWith(
+      slow,
+      expect.objectContaining({ urgent: true })
+    );
+    expect(await screen.findByText('42%')).toBeInTheDocument();
+    const poster = document.querySelector<HTMLImageElement>(
+      '[data-testid="rev-viewer-stage"] img'
+    );
+    expect(poster?.src).toContain('slow_p');
+    // This person's next Revs come next, ahead of the background, but only
+    // the one on screen goes past the limit on downloads at once.
+    expect(prepareRev).toHaveBeenCalledWith(revs.a1.row, { soon: true });
+    expect(prepareRev).toHaveBeenCalledWith(revs.a2.row, { soon: true });
+  });
+
+  it('lets go of a Rev not ready yet once it moves past it', async () => {
+    const slow = { name: 'ann', identifier: 'slow', created: NOW };
+    vi.mocked(prepareRev).mockImplementation((row) =>
+      row.identifier === 'slow'
+        ? new Promise(() => {})
+        : Promise.resolve(revs[row.identifier])
+    );
+    const store = renderViewer({
+      people: [{ name: 'ann', revs: [slow, revs.a1.row] }],
+    });
+    expect(releaseRev).not.toHaveBeenCalled();
+    fireEvent.keyDown(window, { key: 'ArrowRight' });
+    await waitFor(() => expect(store.get(revSeenAtom).a1).toBeDefined());
+    expect(releaseRev).toHaveBeenCalledWith('slow');
+  });
+
+  it('says so over a video that stops loading, then moves on', async () => {
+    const clip = videoRev('a1');
+    vi.mocked(peekReadyRev).mockImplementation((identifier) =>
+      identifier === 'a1' ? clip : (revs[identifier] ?? null)
+    );
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+    vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
+    renderViewer();
+    fireEvent.error(document.querySelector('video')!);
+    expect(
+      await screen.findByText("This Rev isn't available right now.")
+    ).toBeInTheDocument();
+    expect(document.querySelector('video')).toBeInTheDocument();
+  });
+
+  it('plays muted at once when the device refuses sound without a tap', async () => {
+    vi.mocked(peekReadyRev).mockImplementation((identifier) =>
+      identifier === 'a1' || identifier === 'a2'
+        ? videoRev(identifier)
+        : (revs[identifier] ?? null)
+    );
+    // Like Android's WebView: sound needs a tap, muted video doesn't.
+    const play = vi
+      .spyOn(HTMLMediaElement.prototype, 'play')
+      .mockImplementation(function (this: HTMLMediaElement) {
+        return this.muted
+          ? Promise.resolve()
+          : Promise.reject(new DOMException('No tap', 'NotAllowedError'));
+      });
+    vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
+    renderViewer();
+    fireEvent.click(screen.getByRole('button', { name: 'Play sound' }));
+    expect(screen.getByRole('button', { name: 'Mute' })).toBeInTheDocument();
+
+    // The next video starts on its own, with no tap to allow sound.
+    play.mockClear();
+    fireEvent.keyDown(window, { key: 'ArrowRight' });
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Play sound' })).toBeVisible()
+    );
+    const video = document.querySelector('video')!;
+    expect(video.muted).toBe(true);
+    // Tried again muted, straight away: it doesn't sit frozen.
+    await waitFor(() => expect(play).toHaveBeenCalledTimes(2));
+  });
+
+  it('holds the Rev while a poll vote waits for Hub', async () => {
+    const polled = readyRev('ann', 'a1');
+    polled.document.layers = [
+      {
+        id: 'p',
+        type: 'poll',
+        question: 'Tea?',
+        options: [
+          { id: 'y', text: 'Yes' },
+          { id: 'n', text: 'No' },
+        ],
+        variant: 0,
+        z: 1,
+        x: 540,
+        y: 960,
+        scale: 1,
+        rotation: 0,
+      },
+    ];
+    vi.mocked(peekReadyRev).mockImplementation((identifier) =>
+      identifier === 'a1' ? polled : (revs[identifier] ?? null)
+    );
+    pollState.isVoting = true;
+    try {
+      renderViewer();
+      await pause(60);
+      const held = currentFill().style.transform;
+      await pause(200);
+      expect(currentFill().style.transform).toBe(held);
+    } finally {
+      pollState.isVoting = false;
+    }
+  });
+
+  it('holds the Rev while Hub asks to delete it', async () => {
+    let answer: (value: boolean) => void = () => undefined;
+    deleteResource.mockImplementationOnce(
+      () => new Promise<boolean>((resolve) => (answer = resolve))
+    );
+    const store = renderViewer(
+      { people: [{ name: 'ann', revs: [revs.a1.row] }] },
+      'ann'
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'More' }));
+    fireEvent.click(
+      await screen.findByRole('menuitem', { name: 'Delete Rev' })
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    await pause(60);
+    const held = currentFill().style.transform;
+    await pause(200);
+    expect(currentFill().style.transform).toBe(held);
+    // It can't be deleted twice meanwhile.
+    fireEvent.click(screen.getByRole('button', { name: 'More' }));
+    expect(
+      await screen.findByRole('menuitem', { name: 'Copy link' })
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: 'Delete Rev' })).toBeNull();
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+
+    await act(async () => answer(true));
+    await waitFor(() => expect(store.get(revViewerAtom)).toBeNull());
+  });
+
+  it('keeps the Rev its size while the keyboard is up', async () => {
+    renderViewer();
+    const layer = screen.getByTestId('rev-viewer-stage')
+      .firstElementChild as HTMLElement;
+    await waitFor(() => expect(layer.style.bottom).toBe('auto'));
+    expect(layer.style.height).toMatch(/px$/);
+  });
+
+  it('opens and closes on a phone without rounding its corners', async () => {
+    const restore = phoneInGo(['max-width: 1000px']);
+    const motion = recordMotion();
+    try {
+      const store = renderViewer({ ...request, origin: { x: 40, y: 60 } });
+      const stage = screen.getByTestId('rev-viewer-stage');
+      const [opening] = motion.on(stage);
+      // It fades in as it grows, so its square corners don't show small.
+      expect(opening.frames[0]).toMatchObject({ opacity: 0 });
+      const rounded = (frames: Keyframe[]) =>
+        frames.some((frame) => 'borderRadius' in frame);
+      expect(rounded(opening.frames)).toBe(false);
+
+      await swipeDownSlowly(stage);
+      expect(stage.style.borderRadius).toBe('');
+      await waitFor(() => expect(store.get(revViewerAtom)).toBeNull());
+      const closing = motion.on(stage);
+      expect(rounded(closing[closing.length - 1].frames)).toBe(false);
+    } finally {
+      motion.restore();
+      restore();
+    }
+  });
+
+  it('carries a swipe down on at the speed it was let go', async () => {
+    const motion = recordMotion();
+    try {
+      const store = renderViewer();
+      const stage = screen.getByTestId('rev-viewer-stage');
+      Object.defineProperty(stage, 'offsetHeight', { value: 800 });
+      await swipeDownSlowly(stage);
+      await waitFor(() => expect(store.get(revViewerAtom)).toBeNull());
+      const closing = motion.on(stage);
+      const { easing } = closing[closing.length - 1].options;
+      // Not an ease-in, which would stop it dead and speed up again: the
+      // curve leaves already moving.
+      const [x1, y1] = String(easing)
+        .slice('cubic-bezier('.length, -1)
+        .split(',')
+        .map(Number);
+      expect(x1).toBe(0.2);
+      expect(y1).toBeGreaterThan(0);
+    } finally {
+      motion.restore();
+    }
+  });
+
+  it('draws the photos stuck on a Rev from the node', async () => {
+    const withPhoto: ReadyRev = {
+      ...revs.a1,
+      document: {
+        ...revs.a1.document,
+        layers: [
+          {
+            id: 'p',
+            type: 'image',
+            identifier: 'a1_i0',
+            width: 1080,
+            height: 720,
+            z: 1,
+            x: 540,
+            y: 960,
+            scale: 0.6,
+            rotation: 0,
+          },
+        ],
+      },
+    };
+    vi.mocked(peekReadyRev).mockImplementation((identifier) =>
+      identifier === 'a1' ? withPhoto : (revs[identifier] ?? null)
+    );
+    renderViewer();
+    await waitFor(() =>
+      expect(document.querySelector('[data-rev-photo] img')).toHaveAttribute(
+        'src',
+        '/arbitrary/IMAGE/ann/a1_i0?async=true'
+      )
+    );
+  });
+});
+
+describe('RevViewer double taps', () => {
+  beforeEach(() => {
+    vi.mocked(peekReadyRev).mockImplementation(
+      (identifier) => revs[identifier] ?? null
+    );
+    likeState.count = 0;
+    likeState.hasLiked = false;
+    likeState.likers = [];
+    resetRevReplyCache();
+    vi.mocked(fetchRevReplies).mockResolvedValue([]);
+    vi.useFakeTimers({
+      toFake: [
+        'setTimeout',
+        'clearTimeout',
+        'performance',
+        'requestAnimationFrame',
+        'cancelAnimationFrame',
+      ],
+    });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function press(kind: 'pointerDown' | 'pointerUp', x = 280) {
+    fireEvent[kind](screen.getByTestId('rev-viewer-stage'), {
+      pointerId: 1,
+      clientX: x,
+      clientY: 300,
+    });
+  }
+
+  function wait(ms: number) {
+    act(() => {
+      vi.advanceTimersByTime(ms);
+    });
+  }
+
+  it('counts from the first lift to the second press, as Android does', () => {
+    const store = renderViewer();
+    screen.getByTestId('rev-viewer-stage').getBoundingClientRect = () =>
+      ({ left: 0, top: 0, width: 300, height: 600 }) as DOMRect;
+    // A relaxed double tap: 320 ms from lift to lift, which used to be
+    // two taps (two skips), and is a like.
+    press('pointerDown');
+    wait(90);
+    press('pointerUp');
+    wait(200);
+    press('pointerDown');
+    wait(120);
+    press('pointerUp');
+    expect(store.get(revPendingAtom).likes.a1).toMatchObject({ liked: true });
+    expect(screen.getAllByTestId('rev-heart-burst')).toHaveLength(1);
+
+    // A third tap straight after pops another heart instead of skipping.
+    wait(100);
+    press('pointerDown');
+    wait(80);
+    press('pointerUp');
+    expect(screen.getAllByTestId('rev-heart-burst')).toHaveLength(2);
+    wait(600);
+    expect(store.get(revSeenAtom).a2).toBeUndefined();
+
+    // A press after the window is a tap of its own: on the right, it skips.
+    press('pointerDown');
+    wait(80);
+    press('pointerUp');
+    wait(310);
+    press('pointerDown');
+    wait(80);
+    press('pointerUp');
+    wait(310);
+    expect(store.get(revSeenAtom).a2).toBeDefined();
+  });
+});
+
+describe('RevViewer likes', () => {
+  beforeEach(() => {
+    vi.mocked(peekReadyRev).mockImplementation(
+      (identifier) => revs[identifier] ?? null
+    );
+    qortalRequest.mockClear();
+    vi.mocked(showError).mockClear();
+    vi.mocked(likePost).mockClear();
+    vi.mocked(unlikePost).mockClear();
+    likeState.count = 0;
+    likeState.hasLiked = false;
+    likeState.likers = [];
+    resetRevReplyCache();
+    vi.mocked(fetchRevReplies).mockResolvedValue([]);
+  });
+
+  it('likes on a double tap, with a heart where it was tapped', async () => {
+    const store = renderViewer();
+    doubleTap();
+    expect(screen.getByTestId('rev-heart-burst')).toBeInTheDocument();
+    // The like waits with the others; Hub isn't asked while watching.
+    expect(store.get(revPendingAtom).likes.a1).toMatchObject({
+      revIdentifier: 'a1',
+      revName: 'ann',
+      liked: true,
+    });
+    expect(qortalRequest).not.toHaveBeenCalled();
+    // A double tap is a like, not two skips.
+    await pause(320);
+    expect(store.get(revSeenAtom).a2).toBeUndefined();
+  });
+
+  it('never takes a like back on a double tap', async () => {
+    likeState.hasLiked = true;
+    const store = renderViewer();
+    doubleTap();
+    expect(screen.getByTestId('rev-heart-burst')).toBeInTheDocument();
+    await pause(50);
+    expect(store.get(revPendingAtom).likes).toEqual({});
+  });
+
+  it('asks right away from the heart button, holding the Rev meanwhile', async () => {
+    let accept: (value: string) => void = () => undefined;
+    vi.mocked(likePost).mockImplementationOnce(
+      () => new Promise<string>((resolve) => (accept = resolve))
+    );
+    const store = renderViewer();
+    await pause(120);
+    const heart = screen.getByRole('button', { name: 'Like' });
+    fireEvent.click(heart);
+    expect(likePost).toHaveBeenCalledWith(
+      'a1',
+      expect.anything(),
+      'viewer',
+      undefined
+    );
+    // Nothing waits for later, and the Rev holds still while Qortal asks.
+    expect(store.get(revPendingAtom).likes).toEqual({});
+    expect(heart).toHaveAttribute('aria-busy', 'true');
+    const fill = document.querySelector(
+      '[data-testid="rev-progress"] > div > div'
+    ) as HTMLElement;
+    await pause(60);
+    const held = fill.style.transform;
+    await pause(300);
+    expect(fill.style.transform).toBe(held);
+
+    await act(async () => accept('like-id'));
+    expect(
+      await screen.findByRole('button', { name: 'Unlike' })
+    ).toHaveAttribute('aria-pressed', 'true');
+    // Nothing to ask for when it closes.
+    fireEvent.keyDown(document.activeElement ?? document.body, {
+      key: 'Escape',
+    });
+    await waitFor(() => expect(store.get(revViewerAtom)).toBeNull());
+    expect(store.get(revPendingSummaryAtom)).toBeNull();
+  });
+
+  it('takes a like back with the heart right away', async () => {
+    likeState.hasLiked = true;
+    renderViewer();
+    const heart = screen.getByRole('button', { name: 'Unlike' });
+    expect(heart).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(heart);
+    await waitFor(() =>
+      expect(unlikePost).toHaveBeenCalledWith(
+        'a1',
+        expect.anything(),
+        'viewer',
+        deleteResource
+      )
+    );
+    expect(await screen.findByRole('button', { name: 'Like' })).toHaveAttribute(
+      'aria-pressed',
+      'false'
+    );
+  });
+
+  it('puts the heart back when Qortal is declined', async () => {
+    likeState.hasLiked = true;
+    vi.mocked(unlikePost).mockRejectedValueOnce(
+      new Error('User declined request')
+    );
+    renderViewer();
+    fireEvent.click(screen.getByRole('button', { name: 'Unlike' }));
+    await waitFor(() =>
+      expect(showError).toHaveBeenCalledWith('User declined request')
+    );
+    expect(screen.getByRole('button', { name: 'Unlike' })).toBeEnabled();
+  });
+
+  it('takes back a double-tap like with the heart, without asking', async () => {
+    const store = renderViewer();
+    doubleTap();
+    const heart = await screen.findByRole('button', { name: 'Unlike' });
+    fireEvent.click(heart);
+    expect(store.get(revPendingAtom).likes).toEqual({});
+    expect(unlikePost).not.toHaveBeenCalled();
+    expect(likePost).not.toHaveBeenCalled();
+  });
+
+  it('asks for every like at once when it closes', async () => {
+    const store = renderViewer();
+    doubleTap();
+    expect(store.get(revPendingSummaryAtom)).toBeNull();
+    fireEvent.keyDown(document.activeElement ?? document.body, {
+      key: 'Escape',
+    });
+    await waitFor(() => expect(store.get(revViewerAtom)).toBeNull());
+    expect(store.get(revPendingSummaryAtom)).toEqual({ auto: true });
+  });
+
+  it('takes the whole screen in GO until it closes', async () => {
+    resetQortalFullScreen();
+    vi.spyOn(window, 'matchMedia').mockImplementation(
+      (query: string) =>
+        ({
+          matches: query.includes('coarse'),
+          media: query,
+          addEventListener() {},
+          removeEventListener() {},
+          addListener() {},
+          removeListener() {},
+        }) as unknown as MediaQueryList
+    );
+    try {
+      const store = renderViewer();
+      const fullScreen = () =>
+        (qortalRequest.mock.calls as unknown as [Record<string, unknown>][])
+          .map(([call]) => call)
+          .filter((call) => call.action === 'SET_FULL_SCREEN')
+          .map((call) => call.enabled);
+      expect(fullScreen()).toEqual([true]);
+      // Another Rev opened from a link keeps it full screen.
+      act(() => {
+        store.set(revViewerAtom, {
+          people: [{ name: 'bob', revs: [revs.b1.row] }],
+        });
+      });
+      await pause(0);
+      expect(fullScreen()).toEqual([true]);
+      fireEvent.keyDown(document.activeElement ?? document.body, {
+        key: 'Escape',
+      });
+      await waitFor(() => expect(store.get(revViewerAtom)).toBeNull());
+      await waitFor(() => expect(fullScreen()).toEqual([true, false]));
+    } finally {
+      vi.mocked(window.matchMedia).mockRestore();
+    }
+  });
+
+  it('closes on Android Back in GO, and closes the photo first', async () => {
+    const restore = phoneInGo(['max-width: 1000px']);
+    qortalRequest.mockClear();
+    try {
+      const store = renderViewer();
+      expect(fullScreenRequests(qortalRequest)).toEqual([true]);
+      fireEvent.click(screen.getByRole('button', { name: 'View ann avatar' }));
+      expect(await screen.findByAltText('Photo 1')).toBeInTheDocument();
+      // Back ends full screen in GO, which then tells the app.
+      goEndsFullScreen();
+      await waitFor(() => expect(screen.queryByAltText('Photo 1')).toBeNull());
+      expect(store.get(revViewerAtom)).not.toBeNull();
+      // The Rev under the photo has the whole screen again.
+      await waitFor(() =>
+        expect(fullScreenRequests(qortalRequest)).toEqual([true, true])
+      );
+      goEndsFullScreen();
+      await waitFor(() => expect(store.get(revViewerAtom)).toBeNull());
+      await pause(QORTAL_FULL_SCREEN_RELEASE_MS + 10);
+      expect(fullScreenRequests(qortalRequest)).toEqual([true, true]);
+    } finally {
+      restore();
+    }
+  });
+
+  it('puts the replies away on Android Back in GO, then closes', async () => {
+    const restore = phoneInGo(['max-width: 1000px']);
+    qortalRequest.mockClear();
+    try {
+      const store = renderViewer();
+      fireEvent.click(screen.getByRole('button', { name: 'Reply to ann' }));
+      await screen.findByTestId('rev-replies-sheet');
+      goEndsFullScreen();
+      await waitFor(() =>
+        expect(screen.queryByTestId('rev-replies-sheet')).toBeNull()
+      );
+      expect(store.get(revViewerAtom)).not.toBeNull();
+      // The Rev has the whole screen again, so the next Back comes here.
+      await waitFor(() =>
+        expect(fullScreenRequests(qortalRequest)).toEqual([true, true])
+      );
+      goEndsFullScreen();
+      await waitFor(() => expect(store.get(revViewerAtom)).toBeNull());
+    } finally {
+      restore();
+    }
+  });
+
+  it('closes the menu, then the delete question, on Android Back in GO', async () => {
+    const restore = phoneInGo(['max-width: 1000px']);
+    qortalRequest.mockClear();
+    try {
+      const store = renderViewer(
+        { people: [{ name: 'ann', revs: [revs.a1.row] }] },
+        'ann'
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'More' }));
+      await screen.findByRole('menuitem', { name: 'Delete Rev' });
+      goEndsFullScreen();
+      await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+      expect(store.get(revViewerAtom)).not.toBeNull();
+
+      fireEvent.click(screen.getByRole('button', { name: 'More' }));
+      fireEvent.click(
+        await screen.findByRole('menuitem', { name: 'Delete Rev' })
+      );
+      await screen.findByText('Delete this Rev?');
+      goEndsFullScreen();
+      await waitFor(() =>
+        expect(screen.queryByText('Delete this Rev?')).toBeNull()
+      );
+      expect(store.get(revViewerAtom)).not.toBeNull();
+      expect(deleteResource).not.toHaveBeenCalled();
+      await waitFor(() =>
+        expect(fullScreenRequests(qortalRequest)).toEqual([true, true, true])
+      );
+    } finally {
+      restore();
+    }
+  });
+
+  it('cancels deleting a reply on Android Back in GO, keeping the replies', async () => {
+    const restore = phoneInGo(['max-width: 1000px']);
+    vi.mocked(fetchRevReplies).mockResolvedValue([
+      reply('Oops', { name: 'viewer', identifier: 'mine' }),
+    ]);
+    try {
+      const store = renderViewer();
+      fireEvent.click(screen.getByRole('button', { name: 'Reply to ann' }));
+      fireEvent.click(
+        await screen.findByRole('button', { name: 'Delete reply' })
+      );
+      await screen.findByText('Delete this reply?');
+      goEndsFullScreen();
+      await waitFor(() =>
+        expect(screen.queryByText('Delete this reply?')).toBeNull()
+      );
+      expect(screen.getByTestId('rev-replies-sheet')).toBeInTheDocument();
+      expect(store.get(revViewerAtom)).not.toBeNull();
+      expect(deleteResource).not.toHaveBeenCalled();
+    } finally {
+      restore();
+    }
+  });
+
+  it('waits until it closes when a link opens another Rev', async () => {
+    const store = renderViewer();
+    doubleTap();
+    // A Hub notification opens bob's Rev while ann's is playing.
+    act(() => {
+      store.set(revViewerAtom, {
+        people: [{ name: 'bob', revs: [revs.b1.row] }],
+        fromLink: true,
+      });
+    });
+    await pause(0);
+    expect(store.get(revPendingSummaryAtom)).toBeNull();
+    fireEvent.keyDown(document.activeElement ?? document.body, {
+      key: 'Escape',
+    });
+    await waitFor(() => expect(store.get(revViewerAtom)).toBeNull());
+    expect(store.get(revPendingSummaryAtom)).toEqual({ auto: true });
+  });
+
+  it('asks for nothing when nothing was liked', async () => {
+    const store = renderViewer();
+    fireEvent.keyDown(document.activeElement ?? document.body, {
+      key: 'Escape',
+    });
+    await waitFor(() => expect(store.get(revViewerAtom)).toBeNull());
+    expect(store.get(revPendingSummaryAtom)).toBeNull();
+  });
+
+  it('needs someone signed in to like', async () => {
+    const store = renderViewer(request, '');
+    fireEvent.click(screen.getByRole('button', { name: 'Like' }));
+    expect(showError).toHaveBeenCalledWith(
+      'You must be logged in to like a Rev'
+    );
+    doubleTap();
+    expect(store.get(revPendingAtom).likes).toEqual({});
+    expect(likePost).not.toHaveBeenCalled();
+  });
+
+  it('likes with the emoji the Rev picked', async () => {
+    const fire = readyRev('ann', 'f1');
+    fire.document.likeEmoji = '🔥';
+    vi.mocked(peekReadyRev).mockImplementation((identifier) =>
+      identifier === 'f1' ? fire : (revs[identifier] ?? null)
+    );
+    const store = renderViewer({
+      people: [{ name: 'ann', revs: [fire.row] }],
+    });
+    const heart = screen.getByRole('button', { name: 'Like' });
+    expect(within(heart).getByTestId('like-emoji')).toHaveTextContent('🔥');
+    doubleTap();
+    expect(screen.getByTestId('rev-heart-burst')).toHaveTextContent('🔥');
+    // The summary shows it too.
+    expect(store.get(revPendingAtom).likes.f1).toMatchObject({
+      liked: true,
+      emoji: '🔥',
+    });
+  });
+
+  it('waits for the Rev to load before a double tap likes it', async () => {
+    const slow = { name: 'ann', identifier: 'slow', created: NOW };
+    vi.mocked(prepareRev).mockImplementation(() => new Promise(() => {}));
+    const store = renderViewer({ people: [{ name: 'ann', revs: [slow] }] });
+    doubleTap();
+    expect(screen.getByTestId('rev-heart-burst')).toBeInTheDocument();
+    expect(store.get(revPendingAtom).likes).toEqual({});
+  });
+
+  it('waits to know whether the Rev is liked before liking it', async () => {
+    likeState.loading = true;
+    try {
+      const store = renderViewer();
+      doubleTap();
+      // The heart still pops, but a like that may be saved already isn't
+      // queued again, and the heart can't flip a state it doesn't know.
+      expect(screen.getByTestId('rev-heart-burst')).toBeInTheDocument();
+      expect(store.get(revPendingAtom).likes).toEqual({});
+      expect(screen.getByRole('button', { name: 'Like' })).toBeDisabled();
+    } finally {
+      likeState.loading = false;
+    }
+  });
+
+  it('leaves the like to the heart while it is asking', async () => {
+    let accept: (value: string) => void = () => undefined;
+    vi.mocked(likePost).mockImplementationOnce(
+      () => new Promise<string>((resolve) => (accept = resolve))
+    );
+    const store = renderViewer();
+    fireEvent.click(screen.getByRole('button', { name: 'Like' }));
+    doubleTap();
+    expect(store.get(revPendingAtom).likes).toEqual({});
+    await act(async () => accept('like-id'));
+    expect(await screen.findByRole('button', { name: 'Unlike' })).toBeEnabled();
+    // Nothing is asked for again after watching.
+    fireEvent.keyDown(document.activeElement ?? document.body, {
+      key: 'Escape',
+    });
+    await waitFor(() => expect(store.get(revViewerAtom)).toBeNull());
+    expect(store.get(revPendingSummaryAtom)).toBeNull();
+  });
+
+  it('shows everyone how many people liked it', async () => {
+    likeState.count = 12;
+    renderViewer();
+    expect(screen.getByTestId('rev-viewer-bar')).toHaveTextContent('12');
+    await pause(0);
+  });
+
+  it('shows the author who liked their Rev instead of liking it', async () => {
+    likeState.count = 2;
+    likeState.likers = [
+      { userName: 'cat', timestamp: NOW },
+      { userName: 'dan', timestamp: NOW },
+    ];
+    const store = renderViewer(
+      { people: [{ name: 'ann', revs: [revs.a1.row] }] },
+      'ann'
+    );
+    // A heart still pops on your own Rev, but it isn't a like.
+    doubleTap();
+    expect(screen.getByTestId('rev-heart-burst')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Likes (2)' }));
+    const sheet = await screen.findByTestId('rev-replies-sheet');
+    expect(sheet).toHaveTextContent('cat');
+    expect(sheet).toHaveTextContent('dan');
+    expect(store.get(revPendingAtom).likes).toEqual({});
+  });
+});
+
+describe('RevViewer replies', () => {
+  beforeEach(() => {
+    vi.mocked(peekReadyRev).mockImplementation(
+      (identifier) => revs[identifier] ?? null
+    );
+    deleteResource.mockClear();
+    likeState.count = 0;
+    likeState.hasLiked = false;
+    likeState.likers = [];
+    resetRevReplyCache();
+    vi.mocked(fetchRevReplies).mockResolvedValue([]);
+    vi.mocked(publishRevReply).mockReset();
+  });
+
+  it('opens the replies when swiped up, and pauses the Rev', async () => {
+    vi.mocked(fetchRevReplies).mockResolvedValue([reply('Lovely!')]);
+    const store = renderViewer();
+    swipe([100, 500], [100, 300]);
+    const sheet = await screen.findByTestId('rev-replies-sheet');
+    expect(await screen.findByText('Lovely!')).toBeInTheDocument();
+    expect(sheet).toHaveTextContent('cat');
+    expect(fetchRevReplies).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      { name: 'ann', identifier: 'a1' },
+      expect.anything()
+    );
+    // Tapping the Rev now puts the sheet away instead of skipping.
+    tapRight();
+    await pause(320);
+    expect(store.get(revSeenAtom).a2).toBeUndefined();
+    expect(screen.queryByTestId('rev-replies-sheet')).toBeNull();
+  });
+
+  it('sends a reply and shows it straight away', async () => {
+    let finish: (value: RevReply) => void = () => undefined;
+    vi.mocked(publishRevReply).mockImplementation(
+      () => new Promise<RevReply>((resolve) => (finish = resolve))
+    );
+    renderViewer();
+    fireEvent.click(screen.getByRole('button', { name: 'Reply to ann' }));
+    const box = await screen.findByRole('textbox', { name: 'Reply' });
+    fireEvent.change(box, { target: { value: 'So good' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send reply' }));
+
+    expect(await screen.findByText('So good')).toBeInTheDocument();
+    expect(screen.getByText('Sending…')).toBeInTheDocument();
+    expect(publishRevReply).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userName: 'viewer',
+        rev: { name: 'ann', identifier: 'a1' },
+        text: 'So good',
+      })
+    );
+    await act(async () => {
+      finish(reply('So good', { name: 'viewer', identifier: 'r-1' }));
+    });
+    expect(screen.queryByText('Sending…')).toBeNull();
+    expect(box).toHaveValue('');
+  });
+
+  it('keeps the words when a reply fails', async () => {
+    vi.mocked(publishRevReply).mockRejectedValue(new Error('Declined'));
+    renderViewer();
+    fireEvent.click(screen.getByRole('button', { name: 'Reply to ann' }));
+    const box = await screen.findByRole('textbox', { name: 'Reply' });
+    fireEvent.change(box, { target: { value: 'Try me' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    await waitFor(() => expect(box).toHaveValue('Try me'));
+    expect(screen.queryByText('Sending…')).toBeNull();
+  });
+
+  it('keeps a quick reaction waiting with the likes', async () => {
+    const store = renderViewer();
+    fireEvent.click(screen.getByRole('button', { name: 'Reply to ann' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'React 🔥' }));
+    expect(store.get(revPendingAtom).reactions).toEqual([
+      expect.objectContaining({
+        revIdentifier: 'a1',
+        revName: 'ann',
+        emoji: '🔥',
+      }),
+    ]);
+    expect(publishRevReply).not.toHaveBeenCalled();
+    const sheet = screen.getByTestId('rev-replies-sheet');
+    const waiting = await within(sheet).findByText('Waiting for approval');
+    expect(waiting.closest('[data-pending]')).toHaveTextContent('viewer');
+    expect(waiting.closest('[data-pending]')).toHaveTextContent('🔥');
+
+    // It can be taken back before it is saved.
+    fireEvent.click(
+      within(sheet).getByRole('button', { name: 'Take back reaction' })
+    );
+    expect(store.get(revPendingAtom).reactions).toEqual([]);
+    await waitFor(() =>
+      expect(within(sheet).queryByText('Waiting for approval')).toBeNull()
+    );
+  });
+
+  it('opens with the replies showing from a reply alert', async () => {
+    renderViewer({
+      people: [{ name: 'ann', revs: [revs.a1.row] }],
+      startIdentifier: 'a1',
+      fromLink: true,
+      openReplies: true,
+    });
+    expect(await screen.findByTestId('rev-replies-sheet')).toBeInTheDocument();
+    expect(await screen.findByText('No replies yet')).toBeInTheDocument();
+  });
+
+  it('lets you delete your own reply', async () => {
+    vi.mocked(fetchRevReplies).mockResolvedValue([
+      reply('Oops', { name: 'viewer', identifier: 'mine' }),
+      reply('Not mine'),
+    ]);
+    renderViewer();
+    fireEvent.click(screen.getByRole('button', { name: 'Reply to ann' }));
+    expect(await screen.findByText('Oops')).toBeInTheDocument();
+    const deletes = screen.getAllByRole('button', { name: 'Delete reply' });
+    expect(deletes).toHaveLength(1);
+    fireEvent.click(deletes[0]);
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
+    await waitFor(() =>
+      expect(deleteResource).toHaveBeenCalledWith([
+        { name: 'viewer', service: 'DOCUMENT', identifier: 'mine' },
+      ])
+    );
+    await waitFor(() => expect(screen.queryByText('Oops')).toBeNull());
+    expect(screen.getByText('Not mine')).toBeInTheDocument();
+  });
+
+  it('opens on the likes from a tile’s heart', async () => {
+    likeState.count = 1;
+    likeState.likers = [{ userName: 'cat', timestamp: NOW }];
+    renderViewer({
+      people: [{ name: 'ann', revs: [revs.a1.row] }],
+      startIdentifier: 'a1',
+      openSheet: { tab: 'likes' },
+    });
+    const sheet = await screen.findByTestId('rev-replies-sheet');
+    expect(within(sheet).getByRole('tab', { name: /Likes/ })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    );
+    expect(sheet).toHaveTextContent('cat');
+  });
+
+  it('tells the author who will show in an empty Likes tab', async () => {
+    renderViewer({ people: [{ name: 'ann', revs: [revs.a1.row] }] }, 'ann');
+    fireEvent.click(screen.getByRole('button', { name: 'Likes' }));
+    const sheet = await screen.findByTestId('rev-replies-sheet');
+    expect(sheet).toHaveTextContent(
+      'When people like this Rev, they show here.'
+    );
+    expect(sheet).not.toHaveTextContent('Double-tap');
+  });
+
+  it('loads the replies after sending one when they had failed', async () => {
+    vi.mocked(fetchRevReplies).mockRejectedValueOnce(new Error('Offline'));
+    vi.mocked(publishRevReply).mockResolvedValue(
+      reply('Me too', { name: 'viewer', identifier: 'mine' })
+    );
+    renderViewer();
+    fireEvent.click(screen.getByRole('button', { name: 'Reply to ann' }));
+    expect(await screen.findByText("Replies didn't load")).toBeInTheDocument();
+
+    vi.mocked(fetchRevReplies).mockResolvedValue([reply('First!')]);
+    const box = screen.getByRole('textbox', { name: 'Reply' });
+    fireEvent.change(box, { target: { value: 'Me too' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send reply' }));
+    expect(await screen.findByText('First!')).toBeInTheDocument();
+    expect(screen.getByText('Me too')).toBeInTheDocument();
+  });
+
+  it('still says the others didn’t load when they fail again', async () => {
+    vi.mocked(fetchRevReplies).mockRejectedValue(new Error('Offline'));
+    vi.mocked(publishRevReply).mockResolvedValue(
+      reply('Me too', { name: 'viewer', identifier: 'mine' })
+    );
+    renderViewer();
+    fireEvent.click(screen.getByRole('button', { name: 'Reply to ann' }));
+    await screen.findByText("Replies didn't load");
+    const box = screen.getByRole('textbox', { name: 'Reply' });
+    fireEvent.change(box, { target: { value: 'Me too' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send reply' }));
+    expect(
+      await screen.findByText("Other replies didn't load")
+    ).toBeInTheDocument();
+    expect(screen.getByText('Me too')).toBeInTheDocument();
+    vi.mocked(fetchRevReplies).mockResolvedValue([reply('First!')]);
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('First!')).toBeInTheDocument();
+    expect(screen.queryByText("Other replies didn't load")).toBeNull();
+  });
+
+  it('puts the replies away with Escape before closing', async () => {
+    const store = renderViewer();
+    fireEvent.click(screen.getByRole('button', { name: 'Reply to ann' }));
+    const sheet = await screen.findByTestId('rev-replies-sheet');
+    fireEvent.keyDown(sheet, { key: 'Escape' });
+    await waitFor(() =>
+      expect(screen.queryByTestId('rev-replies-sheet')).toBeNull()
+    );
+    expect(store.get(revViewerAtom)).not.toBeNull();
+  });
+});
+
+describe('RevViewer off screen', () => {
+  let view: ReturnType<typeof fakeIntersectionObserver>;
+
+  beforeEach(() => {
+    vi.mocked(peekReadyRev).mockImplementation(
+      (identifier) => revs[identifier] ?? null
+    );
+    vi.mocked(prepareRev).mockImplementation(async (row) =>
+      revs[row.identifier] ? revs[row.identifier] : null
+    );
+    likeState.count = 0;
+    likeState.hasLiked = false;
+    likeState.likers = [];
+    resetRevReplyCache();
+    vi.mocked(fetchRevReplies).mockResolvedValue([]);
+    view = fakeIntersectionObserver();
+    vi.useFakeTimers({
+      toFake: [
+        'setTimeout',
+        'clearTimeout',
+        'performance',
+        'requestAnimationFrame',
+        'cancelAnimationFrame',
+      ],
+    });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    view.restore();
+    delete (document as { hidden?: boolean }).hidden;
+  });
+
+  function wait(ms: number) {
+    act(() => {
+      vi.advanceTimersByTime(ms);
+    });
+  }
+
+  /**
+   * Hub puts another tab in front, hiding Torq's with display:none, or
+   * brings it back. The page isn't told; only an IntersectionObserver is.
+   */
+  function hubShowsTorq(shown: boolean) {
+    view.report(screen.getByTestId('rev-viewer'), shown);
+  }
+
+  /** ann's two Revs; the first is a photo that shows for a second. */
+  function renderShortPhoto() {
+    const short = readyRev('ann', 'a1');
+    short.document.durationMs = 1000;
+    vi.mocked(peekReadyRev).mockImplementation((identifier) =>
+      identifier === 'a1' ? short : (revs[identifier] ?? null)
+    );
+    return renderViewer({
+      people: [{ name: 'ann', revs: [revs.a1.row, revs.a2.row] }],
+    });
+  }
+
+  function renderVideo() {
+    vi.mocked(peekReadyRev).mockImplementation((identifier) =>
+      identifier === 'a1' ? videoRev('a1') : (revs[identifier] ?? null)
+    );
+    const play = vi
+      .spyOn(HTMLMediaElement.prototype, 'play')
+      .mockResolvedValue(undefined);
+    const stop = vi
+      .spyOn(HTMLMediaElement.prototype, 'pause')
+      .mockImplementation(() => {});
+    renderViewer({
+      people: [{ name: 'ann', revs: [revs.a1.row, revs.a2.row] }],
+    });
+    return { play, stop };
+  }
+
+  it('watches the dialog, which stays put, not the Rev that turns and slides', () => {
+    renderViewer();
+    expect(view.watched(screen.getByTestId('rev-viewer'))).toBe(true);
+    expect(view.watched(screen.getByTestId('rev-viewer-stage'))).toBe(false);
+  });
+
+  it('holds a photo while Hub shows another tab, then plays on from where it was', () => {
+    const store = renderShortPhoto();
+    hubShowsTorq(true);
+    wait(400);
+    const held = currentFill().style.transform;
+    expect(held).toMatch(/^scaleX\(0\.[34]\d*\)$/);
+
+    hubShowsTorq(false);
+    wait(3000);
+    expect(currentFill().style.transform).toBe(held);
+    expect(store.get(revSeenAtom).a2).toBeUndefined();
+
+    // Back: it carries on, without making up for the time away.
+    hubShowsTorq(true);
+    wait(300);
+    expect(currentFill().style.transform).not.toBe(held);
+    expect(store.get(revSeenAtom).a2).toBeUndefined();
+    wait(400);
+    expect(store.get(revSeenAtom).a2).toBeDefined();
+  });
+
+  it('pauses a video while Hub shows another tab, and plays it on when back', () => {
+    const { play, stop } = renderVideo();
+    const plays = play.mock.calls.length;
+    expect(plays).toBeGreaterThan(0);
+    // The first report says it is in view, as it was taken to be.
+    hubShowsTorq(true);
+    expect(stop).not.toHaveBeenCalled();
+    expect(play).toHaveBeenCalledTimes(plays);
+
+    hubShowsTorq(false);
+    expect(stop).toHaveBeenCalled();
+    expect(play).toHaveBeenCalledTimes(plays);
+
+    hubShowsTorq(true);
+    expect(play.mock.calls.length).toBeGreaterThan(plays);
+  });
+
+  it('keeps a video you paused paused when Hub brings Torq back', () => {
+    const { play, stop } = renderVideo();
+    fireEvent.keyDown(window, { key: ' ' });
+    expect(stop).toHaveBeenCalled();
+    hubShowsTorq(false);
+    play.mockClear();
+    hubShowsTorq(true);
+    expect(play).not.toHaveBeenCalled();
+    fireEvent.keyDown(window, { key: ' ' });
+    expect(play).toHaveBeenCalled();
+  });
+
+  it('pauses a video while the app is in the background', () => {
+    const { play, stop } = renderVideo();
+    Object.defineProperty(document, 'hidden', {
+      configurable: true,
+      get: () => true,
+    });
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    expect(stop).toHaveBeenCalled();
+    play.mockClear();
+    delete (document as { hidden?: boolean }).hidden;
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    expect(play).toHaveBeenCalled();
+  });
+
+  it('counts a Rev that arrives off screen as watched only once back', async () => {
+    const slow = { name: 'ann', identifier: 'slow', created: NOW };
+    let arrive: (rev: ReadyRev) => void = () => undefined;
+    vi.mocked(prepareRev).mockImplementation((row) =>
+      row.identifier === 'slow'
+        ? new Promise<ReadyRev | null>((resolve) => (arrive = resolve))
+        : Promise.resolve(revs[row.identifier] ?? null)
+    );
+    const store = renderViewer({ people: [{ name: 'ann', revs: [slow] }] });
+    hubShowsTorq(false);
+    await act(async () => arrive(readyRev('ann', 'slow')));
+    expect(store.get(revSeenAtom).slow).toBeUndefined();
+    hubShowsTorq(true);
+    expect(store.get(revSeenAtom).slow).toBeTypeOf('number');
+  });
+
+  it('waits until back on screen to skip a Rev that will not load', async () => {
+    const missing = { name: 'ann', identifier: 'missing', created: NOW };
+    const store = renderViewer({
+      people: [{ name: 'ann', revs: [missing, revs.a1.row] }],
+    });
+    hubShowsTorq(false);
+    await act(async () => undefined);
+    expect(
+      screen.getByText("This Rev isn't available right now.")
+    ).toBeInTheDocument();
+    wait(10_000);
+    // Still on it: the next Rev hasn't started unseen.
+    expect(
+      screen.getByText("This Rev isn't available right now.")
+    ).toBeInTheDocument();
+    expect(store.get(revSeenAtom).a1).toBeUndefined();
+    hubShowsTorq(true);
+    wait(3000);
+    expect(store.get(revSeenAtom).a1).toBeDefined();
+  });
+});

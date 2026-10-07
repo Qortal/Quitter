@@ -284,9 +284,7 @@ describe('NewPostInput attachments', () => {
       await screen.findByLabelText('Edit attachment pyramids.pdf')
     ).toBeInTheDocument();
     expect(
-      screen
-        .getByLabelText('Edit attachment pyramids.pdf')
-        .querySelector('img')
+      screen.getByLabelText('Change thumbnail').querySelector('img')
     ).toBeTruthy();
 
     fireEvent.click(screen.getByLabelText('Edit attachment pyramids.pdf'));
@@ -294,5 +292,68 @@ describe('NewPostInput attachments', () => {
     expect(
       screen.getByLabelText('Add attachment thumbnail')
     ).toBeInTheDocument();
+  });
+
+  it('shows an attached audio file as the post player before publishing', async () => {
+    renderComposer();
+    fireEvent.click(screen.getByLabelText('Add attachment'));
+    fireEvent.click(screen.getByText('Publish Files'));
+    const input = (await waitFor(() =>
+      document.querySelector('input#torq-publish-files')
+    )) as HTMLInputElement;
+    fireEvent.change(input, {
+      target: {
+        files: [new File([new Uint8Array(32)], 'night-drive.m4a', { type: 'audio/mp4' })],
+      },
+    });
+    expect(await screen.findByText('Edit attachment')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    const cards = await screen.findByTestId('composer-attachments');
+    expect(cards.querySelector('[data-audio-player]')).toBeTruthy();
+    expect(screen.getByTestId('audio-title')).toHaveTextContent('Night Drive');
+    expect(screen.getByLabelText('Play')).toBeInTheDocument();
+    expect(screen.getByLabelText('Add thumbnail')).toBeInTheDocument();
+    expect(
+      screen.getByLabelText(/^Edit attachment .*\.m4a$/)
+    ).toBeInTheDocument();
+    // A local file plays from the device, never from QDN.
+    expect(cards.querySelector('audio')?.getAttribute('src')).toMatch(/^blob:/);
+  });
+
+  it('adds a thumbnail straight from the attachment cover', async () => {
+    const onPost = vi.fn();
+    renderComposer(onPost);
+    fireEvent.click(screen.getByLabelText('Add attachment'));
+    fireEvent.click(screen.getByText('Publish Files'));
+    const input = (await waitFor(() =>
+      document.querySelector('input#torq-publish-files')
+    )) as HTMLInputElement;
+    fireEvent.change(input, {
+      target: {
+        files: [new File(['%PDF'], 'notes.pdf', { type: 'application/pdf' })],
+      },
+    });
+    expect(await screen.findByText('Edit attachment')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => {
+      expect(screen.queryByText('Edit attachment')).not.toBeInTheDocument();
+    });
+
+    const thumbInput = screen.getByTestId(
+      'composer-attachment-thumb-input'
+    ) as HTMLInputElement;
+    const click = vi.spyOn(thumbInput, 'click').mockImplementation(() => undefined);
+    fireEvent.click(screen.getByLabelText('Add thumbnail'));
+    expect(click).toHaveBeenCalled();
+    fireEvent.change(thumbInput, {
+      target: { files: [new File(['img'], 'cover.png', { type: 'image/png' })] },
+    });
+
+    const cover = await screen.findByLabelText('Change thumbnail');
+    await waitFor(() => expect(cover.querySelector('img')).toBeTruthy());
+
+    fireEvent.click(screen.getByRole('button', { name: 'Post' }));
+    expect(onPost.mock.calls[0][0].media[0].thumbnailFile).toBeInstanceOf(File);
   });
 });

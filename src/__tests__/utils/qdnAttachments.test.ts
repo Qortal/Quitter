@@ -376,6 +376,25 @@ describe('waitForQdnResource', () => {
     });
   });
 
+  it('nudges the node with HEAD so a ready file is not downloaded', async () => {
+    const methods: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (String(input).includes('/resource/status/')) {
+          return { ok: true, json: async () => ({ status: 'READY' }) };
+        }
+        methods.push(init?.method || 'GET');
+        return { ok: true };
+      }
+    );
+
+    await expect(waitForQdnResource('alice', 'AUDIO', 'song')).resolves.toBe(
+      true
+    );
+    expect(methods).toEqual(['HEAD']);
+  });
+
   it('stops at a status the caller says will not change', async () => {
     const statusUrls: string[] = [];
     vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
@@ -392,5 +411,161 @@ describe('waitForQdnResource', () => {
       })
     ).resolves.toBe(false);
     expect(statusUrls).toHaveLength(1);
+  });
+
+  it('asks a caller’s test whether a status is final', async () => {
+    const statuses = ['NOT_PUBLISHED', 'BLOCKED'];
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+      if (String(input).includes('/resource/status/')) {
+        return { ok: true, json: async () => ({ status: statuses.shift() }) };
+      }
+      return { ok: true };
+    });
+    const seen: string[] = [];
+
+    await expect(
+      waitForQdnResource('alice', 'IMAGE', 'meme', {
+        giveUpOn: (status) => {
+          seen.push(status);
+          return status === 'BLOCKED';
+        },
+        pollDelayMs: () => 0,
+      })
+    ).resolves.toBe(false);
+    expect(seen).toEqual(['NOT_PUBLISHED', 'BLOCKED']);
+  });
+
+  it('checks again after the pause the caller asks for', async () => {
+    vi.useFakeTimers();
+    const checks: number[] = [];
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+      if (String(input).includes('/resource/status/')) {
+        checks.push(Date.now());
+        return { ok: true, json: async () => ({ status: 'DOWNLOADING' }) };
+      }
+      return { ok: true };
+    });
+
+    try {
+      void waitForQdnResource('alice', 'IMAGE', 'meme', {
+        pollDelayMs: (check) => (check + 1) * 1_000,
+        timeoutMs: 60_000,
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(checks).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(999);
+      expect(checks).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(checks).toHaveLength(2);
+      // The second pause is longer.
+      await vi.advanceTimersByTimeAsync(1_999);
+      expect(checks).toHaveLength(2);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(checks).toHaveLength(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('stops checking once its signal aborts', async () => {
+    vi.useFakeTimers();
+    let checks = 0;
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+      if (String(input).includes('/resource/status/')) {
+        checks += 1;
+        return { ok: true, json: async () => ({ status: 'DOWNLOADING' }) };
+      }
+      return { ok: true };
+    });
+    const controller = new AbortController();
+    const progress: string[] = [];
+
+    try {
+      const wait = waitForQdnResource('alice', 'IMAGE', 'meme', {
+        signal: controller.signal,
+        onProgress: (item) => progress.push(item.status),
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(checks).toBe(1);
+      controller.abort();
+      await expect(wait).resolves.toBe(false);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(checks).toBe(1);
+      // Called off, not timed out.
+      expect(progress).not.toContain('TIMEOUT');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('cuts a slow status check short when its signal aborts', async () => {
+    vi.useFakeTimers();
+    const signals: Array<AbortSignal | null | undefined> = [];
+    vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => {
+      signals.push(init?.signal);
+      if (!String(input).includes('/resource/status/')) {
+        return Promise.resolve({ ok: true });
+      }
+      // A node that never answers: only the abort ends the request.
+      return new Promise((_, reject) => {
+        init?.signal?.addEventListener('abort', () =>
+          reject(new DOMException('The user aborted a request.', 'AbortError'))
+        );
+      });
+    });
+    const controller = new AbortController();
+    const progress: string[] = [];
+
+    try {
+      let result: boolean | undefined;
+      void waitForQdnResource('alice', 'IMAGE', 'meme', {
+        signal: controller.signal,
+        onProgress: (item) => progress.push(item.status),
+      }).then((ready) => {
+        result = ready;
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      controller.abort();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(result).toBe(false);
+      // Both the HEAD nudge and the status check heard the abort.
+      expect(signals).toEqual([controller.signal, controller.signal]);
+      // An abort is the caller stopping, not a failure.
+      expect(progress).not.toContain('TIMEOUT');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('skips the pause when aborted while a check was answering', async () => {
+    vi.useFakeTimers();
+    let checks = 0;
+    // A slow answer that arrives even after the abort.
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+      if (String(input).includes('/resource/status/')) {
+        checks += 1;
+        await new Promise((resolve) => setTimeout(resolve, 1_000));
+        return { ok: true, json: async () => ({ status: 'DOWNLOADING' }) };
+      }
+      return { ok: true };
+    });
+    const controller = new AbortController();
+
+    try {
+      let result: boolean | undefined;
+      void waitForQdnResource('alice', 'IMAGE', 'meme', {
+        signal: controller.signal,
+        pollDelayMs: () => 8_000,
+      }).then((ready) => {
+        result = ready;
+      });
+      await vi.advanceTimersByTimeAsync(500);
+      controller.abort();
+      await vi.advanceTimersByTimeAsync(500);
+      expect(result).toBe(false);
+      expect(checks).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

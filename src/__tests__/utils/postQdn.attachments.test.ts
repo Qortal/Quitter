@@ -365,6 +365,140 @@ describe('updatePost removed media', () => {
   });
 });
 
+describe('updatePost attachment thumbnails', () => {
+  it('publishes a new cover for an attachment already on the post', async () => {
+    const publishMultipleResources = vi.fn(async () => undefined);
+    const audio = {
+      name: 'alice',
+      service: 'FILE',
+      identifier: 'qshare_file_song_abc123',
+      filename: 'song.m4a',
+      mimeType: 'audio/mp4',
+      title: 'Song',
+    };
+    const cover = new File([new Uint8Array(16)], 'cover.jpg', {
+      type: 'image/jpeg',
+    });
+
+    await updatePost(
+      'alice',
+      'POST_1',
+      'My vibe',
+      { hashString: async () => 'hash' },
+      vi.fn(),
+      {
+        qortalMetadata: {
+          name: 'alice',
+          identifier: 'POST_1',
+          service: 'DOCUMENT',
+        },
+        data: {
+          text: 'My vibe',
+          timestamp: 1,
+          name: 'alice',
+          attachments: [audio],
+        },
+      },
+      publishMultipleResources,
+      [
+        {
+          type: 'file',
+          file: new File([], 'song.m4a', { type: 'audio/mp4' }),
+          preview: 'blob:cover',
+          existingAttachment: audio,
+          attachmentTitle: 'Song',
+          attachmentFilename: 'song.m4a',
+          thumbnailFile: cover,
+          thumbnailPreview: 'blob:cover',
+        },
+      ]
+    );
+
+    const resources = publishMultipleResources.mock.calls[0][0];
+    // The audio itself is not uploaded again; only its new cover is.
+    expect(
+      resources.some(
+        (item: { service?: string }) => item.service === 'FILE'
+      )
+    ).toBe(false);
+    const thumb = resources.find(
+      (item: { service?: string }) => item.service === 'IMAGE'
+    );
+    expect(thumb).toEqual(
+      expect.objectContaining({
+        identifier: 'qshare_file_song_abc123_thumb',
+        name: 'alice',
+      })
+    );
+    const post = JSON.parse(
+      atob(
+        resources.find(
+          (item: { identifier?: string }) => item.identifier === 'POST_1'
+        ).data64
+      )
+    );
+    expect(post.attachments[0]).toEqual(
+      expect.objectContaining({
+        identifier: 'qshare_file_song_abc123',
+        thumbnail: {
+          name: 'alice',
+          service: 'IMAGE',
+          identifier: 'qshare_file_song_abc123_thumb',
+        },
+      })
+    );
+  });
+});
+
+describe('updatePost replaced attachment cover', () => {
+  it('gives a replaced cover a new identifier so feeds do not keep the old one', async () => {
+    const publishMultipleResources = vi.fn(async () => undefined);
+    const audio = {
+      name: 'alice',
+      service: 'FILE',
+      identifier: 'qshare_file_song_abc123',
+      filename: 'song.m4a',
+      mimeType: 'audio/mp4',
+      thumbnail: {
+        name: 'alice',
+        service: 'IMAGE' as const,
+        identifier: 'qshare_file_song_abc123_thumb',
+      },
+    };
+    await updatePost(
+      'alice',
+      'POST_1',
+      'My vibe',
+      { hashString: async () => 'hash' },
+      vi.fn(),
+      {
+        qortalMetadata: { name: 'alice', identifier: 'POST_1', service: 'DOCUMENT' },
+        data: { text: 'My vibe', timestamp: 1, name: 'alice', attachments: [audio] },
+      },
+      publishMultipleResources,
+      [
+        {
+          type: 'file',
+          file: new File([], 'song.m4a', { type: 'audio/mp4' }),
+          preview: 'blob:cover',
+          existingAttachment: audio,
+          thumbnailFile: new File([new Uint8Array(16)], 'cover.jpg', {
+            type: 'image/jpeg',
+          }),
+          thumbnailPreview: 'blob:cover',
+        },
+      ]
+    );
+    const resources = publishMultipleResources.mock.calls[0][0];
+    const thumb = resources.find(
+      (item: { service?: string }) => item.service === 'IMAGE'
+    );
+    expect(thumb.identifier).toMatch(/^qshare_file_song_abc123_t[a-z0-9]+$/);
+    expect(thumb.identifier).not.toBe('qshare_file_song_abc123_thumb');
+    expect(thumb.identifier.length).toBeLessThanOrEqual(64);
+  });
+});
+
 describe('formatting under a card embed', () => {
   const LINK = 'qortal://APP/Q-Tube/channel/Dane%20Wigington/videos';
   const text = `Above the card\n\n${LINK}\n\nUnder the card`;

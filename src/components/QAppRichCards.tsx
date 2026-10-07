@@ -472,6 +472,7 @@ function QBlogPostCard({
           title={value.title}
           byline={<Byline name={link.user} extra={[formatDate(value.date)]} />}
           description={value.description}
+          linkDescription
         />
       )}
     </MediaEmbedCard>
@@ -519,6 +520,7 @@ function QBlogBlogCard({
           title={value.title}
           byline={<Byline name={link.user} />}
           description={value.description}
+          linkDescription
         />
       )}
     </MediaEmbedCard>

@@ -4,7 +4,7 @@
  * Tests are kept purely at the store level — no React rendering needed.
  * createStore() gives us a fully isolated atom store per test.
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { createStore } from 'jotai';
 
 // --- follows atoms ---
@@ -42,9 +42,12 @@ import { pinnedPostsByUserAtom } from '../../state/global/pins';
 import { bookmarksStoreAtom } from '../../state/global/bookmarks';
 import { emptyBookmarkStore } from '../../utils/bookmarkHelpers';
 import {
+  colorModeAtom,
+  COLOR_MODE_STORAGE_KEY,
   expandNestedRepliesAtom,
   hiddenUsersAtom,
   hiddenWordsAtom,
+  normalizeColorMode,
   rightPanelNotificationsEnabledAtom,
   shouldHideRightPanel,
   sidePanelsHideOnScrollAtom,
@@ -279,6 +282,25 @@ describe('settings atoms', () => {
     expect(store.get(uiThemeAtom)).toBe(UI_THEME_HUB);
     store.set(uiThemeAtom, UI_THEME_QUITTER);
     expect(store.get(uiThemeAtom)).toBe(UI_THEME_QUITTER);
+  });
+
+  it('follows Hub for light or dark until this device picks one', async () => {
+    const store = createStore();
+    expect(store.get(colorModeAtom)).toBe('hub');
+    store.set(colorModeAtom, 'dark');
+    expect(store.get(colorModeAtom)).toBe('dark');
+    expect(localStorage.getItem(COLOR_MODE_STORAGE_KEY)).toBe('"dark"');
+
+    // Read when Torq loads, so the first render is already in it.
+    vi.resetModules();
+    const fresh = await import('../../state/global/settings');
+    expect(createStore().get(fresh.colorModeAtom)).toBe('dark');
+    localStorage.removeItem(COLOR_MODE_STORAGE_KEY);
+
+    expect(normalizeColorMode('light')).toBe('light');
+    expect(normalizeColorMode('dark')).toBe('dark');
+    expect(normalizeColorMode('dim')).toBe('hub');
+    expect(normalizeColorMode(undefined)).toBe('hub');
   });
 
   it('shows right-panel notifications by default and hides the panel only when both widgets are off', () => {

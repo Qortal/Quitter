@@ -64,7 +64,10 @@ describe('NotificationsPage likes', () => {
         }
       })
       .join('\n');
-    expect(css).toContain('11.5px');
+    // Phones scroll a row of full-size chips instead of squeezing labels.
+    expect(css).toContain('border-radius: 999px');
+    expect(css).toContain('min-height: 40px');
+    expect(css).not.toContain('11.5px');
     expect(css).toContain('flex-wrap: nowrap');
     expect(css).not.toContain('flex-wrap: wrap');
 

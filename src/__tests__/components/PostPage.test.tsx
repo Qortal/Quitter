@@ -11,8 +11,26 @@ vi.mock('qapp-core', () => ({
   usePublish: () => ({ fetchPublish: vi.fn() }),
 }));
 
+const rootState = vi.hoisted(() => ({
+  failed: false,
+  retry: (() => {}) as () => void,
+}));
+
 vi.mock('../../hooks/useConversationRoot', () => ({
-  useConversationRoot: (_postName: string, postId: string) => {
+  useConversationRoot: (postName: string, postId: string) => {
+    if (rootState.failed) {
+      return {
+        opened: null,
+        root: null,
+        rootId: postId,
+        rootName: postName,
+        focusId: null,
+        expandParentIds: [postId],
+        isLoading: false,
+        hasResource: null,
+        retry: rootState.retry,
+      };
+    }
     const root = {
       data: { text: 'Root post body', timestamp: 1, name: 'alice' },
       qortalMetadata: {
@@ -47,6 +65,7 @@ vi.mock('../../hooks/useConversationRoot', () => ({
       expandParentIds: ['POST_1'],
       isLoading: false,
       hasResource: true,
+      retry: rootState.retry,
     };
   },
 }));
@@ -150,6 +169,25 @@ describe('PostPage conversation', () => {
     vi.clearAllMocks();
     threadState.branches = {};
     threadState.isLoadingRoot = false;
+    rootState.failed = false;
+  });
+
+  it('offers to try again when the post could not be fetched', async () => {
+    const retry = vi.fn();
+    rootState.failed = true;
+    rootState.retry = retry;
+    const user = userEvent.setup();
+    render(
+      <Provider store={createStore()}>
+        <ThemeProvider theme={createTheme()}>
+          <PostPage postId="POST_1" postName="alice" />
+        </ThemeProvider>
+      </Provider>
+    );
+
+    expect(screen.getByText("Couldn't Fetch Post")).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(retry).toHaveBeenCalledTimes(1);
   });
 
   it('renders the opened reply and lists replies to that reply', () => {
@@ -228,7 +266,7 @@ describe('PostPage conversation', () => {
     expect(onPostClick).toHaveBeenCalledWith('PARENT_1', 'simon', undefined);
   });
 
-  it('dims the post while the first replies load, then clears it', () => {
+  it('keeps the page readable while the first replies load', () => {
     threadState.isLoadingRoot = true;
     threadState.branches = {
       POST_1: {
@@ -241,81 +279,19 @@ describe('PostPage conversation', () => {
       },
     };
     const store = createStore();
-    const view = () => (
+    const { container } = render(
       <Provider store={store}>
         <ThemeProvider theme={createTheme()}>
           <PostPage postId="POST_1" postName="alice" />
         </ThemeProvider>
       </Provider>
     );
-    const { rerender, container } = render(view());
 
-    expect(screen.getByTestId('replies-loading-pill')).toHaveTextContent(
-      'Loading replies'
-    );
-    expect(screen.getByTestId('replies-loading-progress')).toBeInTheDocument();
-    expect(
-      container.querySelector('[data-replies-loading]')
-    ).toBeInTheDocument();
-
-    threadState.isLoadingRoot = false;
-    threadState.branches = {
-      POST_1: {
-        loading: false,
-        loadingMore: false,
-        expanded: true,
-        bodiesLoaded: true,
-        metas: [],
-        posts: {},
-      },
-    };
-    rerender(view());
-
-    expect(
-      screen.queryByTestId('replies-loading-pill')
-    ).not.toBeInTheDocument();
+    // No dim, pill, or bar over the page: the thread shows its own ghosts.
+    expect(screen.queryByTestId('replies-loading-pill')).toBeNull();
+    expect(screen.queryByTestId('replies-loading-progress')).toBeNull();
     expect(container.querySelector('[data-replies-loading]')).toBeNull();
-  });
-
-  it('does not dim again when more replies load after the first load', () => {
-    threadState.branches = {
-      POST_1: {
-        loading: false,
-        loadingMore: false,
-        expanded: true,
-        bodiesLoaded: true,
-        metas: [],
-        posts: {},
-      },
-    };
-    const store = createStore();
-    const view = () => (
-      <Provider store={store}>
-        <ThemeProvider theme={createTheme()}>
-          <PostPage postId="POST_1" postName="alice" />
-        </ThemeProvider>
-      </Provider>
-    );
-    const { rerender } = render(view());
-    expect(
-      screen.queryByTestId('replies-loading-pill')
-    ).not.toBeInTheDocument();
-
-    threadState.branches = {
-      POST_1: {
-        loading: false,
-        loadingMore: true,
-        expanded: true,
-        bodiesLoaded: true,
-        metas: [],
-        posts: {},
-      },
-    };
-    rerender(view());
-
-    expect(
-      screen.queryByTestId('replies-loading-pill')
-    ).not.toBeInTheDocument();
+    expect(container.querySelector('[aria-busy]')).toBeNull();
   });
 
   it('keeps the desktop post title and leaves the phone back button off the top bar', () => {

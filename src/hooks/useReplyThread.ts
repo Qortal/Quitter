@@ -100,6 +100,7 @@ function bodyFields(body: ReplyBody) {
   if (body.missing) return { bodyState: 'unavailable' as const };
   return {
     text: body.text,
+    body: body.body,
     mediaLabel: body.mediaLabel,
     mediaKinds: body.mediaKinds,
     isEncrypted: body.isEncrypted,
@@ -131,6 +132,7 @@ function replyNode(
   return {
     ...listed,
     text: body.text,
+    ...(body.body ? { body: body.body } : {}),
     mediaLabel: body.mediaLabel,
     ...(body.mediaKinds ? { mediaKinds: body.mediaKinds } : {}),
     isEncrypted: body.isEncrypted,

@@ -1,20 +1,35 @@
 import { MAX_POLL_OPTION_LENGTH, MIN_POLL_OPTIONS } from '../constants/polls';
 import { isAnonVoteKey } from './anonPoll';
+import { postImageDisplayUrl } from './postImageUrl';
+
+/** A choice's picture, stored like a post photo: base64 without a data: prefix. */
+export interface PollImage {
+  src: string;
+}
 
 export interface PollOption {
   id: string;
   text: string;
+  image?: PollImage;
 }
 
 export interface PostPoll {
   options: PollOption[];
   anonymous?: boolean;
   voteKey?: string;
+  /** When voting closes, in ms since 1970. Votes published later don't count. */
+  endsAt?: number;
 }
 
 export interface PollDraftOption {
   id: string;
   text: string;
+  image?: PollImage;
+}
+
+function keptImage(image: PollImage | undefined): { image?: PollImage } {
+  const src = typeof image?.src === 'string' ? image.src.trim() : '';
+  return src ? { image: { src } } : {};
 }
 
 export function createPollOptionId(index: number) {
@@ -44,6 +59,7 @@ export function draftFromPoll(poll: PostPoll): PollDraftOption[] {
     .map((option, index) => ({
       id: option.id || createPollOptionId(index),
       text: option.text,
+      ...keptImage(option.image),
     }))
     .filter((option) => option.text.trim());
   while (options.length < MIN_POLL_OPTIONS) {
@@ -54,12 +70,17 @@ export function draftFromPoll(poll: PostPoll): PollDraftOption[] {
 
 export function normalizePoll(
   options: PollDraftOption[],
-  settings?: { anonymous?: boolean; voteKey?: string | null }
+  settings?: {
+    anonymous?: boolean;
+    voteKey?: string | null;
+    endsAt?: number | null;
+  }
 ): PostPoll | null {
   const cleaned = options
     .map((option, index) => ({
       id: option.id || createPollOptionId(index),
       text: option.text.trim().slice(0, MAX_POLL_OPTION_LENGTH),
+      ...keptImage(option.image),
     }))
     .filter((option) => option.text);
 
@@ -77,10 +98,72 @@ export function normalizePoll(
   }
 
   if (unique.length < MIN_POLL_OPTIONS) return null;
-  if (!settings?.anonymous) return { options: unique };
+  const endsAt = readEndsAt(settings?.endsAt);
+  const ending = endsAt ? { endsAt } : {};
+  if (!settings?.anonymous) return { options: unique, ...ending };
   const voteKey = settings.voteKey?.trim() || '';
   if (!isAnonVoteKey(voteKey)) return null;
-  return { options: unique, anonymous: true, voteKey };
+  return { options: unique, anonymous: true, voteKey, ...ending };
+}
+
+function readEndsAt(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0
+    ? Math.round(value)
+    : null;
+}
+
+/** When voting closes, or null for a poll that stays open. */
+export function pollEndsAt(poll: { endsAt?: unknown } | null | undefined) {
+  return readEndsAt(poll?.endsAt);
+}
+
+export function isPollClosed(
+  poll: { endsAt?: unknown } | null | undefined,
+  now = Date.now()
+): boolean {
+  const endsAt = pollEndsAt(poll);
+  return endsAt !== null && now >= endsAt;
+}
+
+const MINUTE_MS = 60_000;
+const HOUR_MS = 60 * MINUTE_MS;
+const DAY_MS = 24 * HOUR_MS;
+
+function countOf(value: number, unit: string) {
+  return `${value} ${unit}${value === 1 ? '' : 's'}`;
+}
+
+/** "2 days left", "5 hours left", "Final results" once voting has closed. */
+export function pollTimeLeftLabel(endsAt: number, now = Date.now()): string {
+  const left = endsAt - now;
+  if (left <= 0) return 'Final results';
+  if (left >= DAY_MS) return `${countOf(Math.floor(left / DAY_MS), 'day')} left`;
+  if (left >= HOUR_MS) {
+    return `${countOf(Math.floor(left / HOUR_MS), 'hour')} left`;
+  }
+  if (left >= MINUTE_MS) {
+    return `${countOf(Math.floor(left / MINUTE_MS), 'minute')} left`;
+  }
+  return 'Less than a minute left';
+}
+
+/** The picture a choice shows, ready for an img tag, or ''. */
+export function pollOptionImageUrl(option: { image?: unknown }): string {
+  return option.image ? postImageDisplayUrl(option.image) : '';
+}
+
+export function pollHasImages(poll: PostPoll | null | undefined): boolean {
+  return Boolean(poll?.options.some((option) => pollOptionImageUrl(option)));
+}
+
+/** Characters the choice pictures add to the post, taken from the photo budget. */
+export function pollImageChars(poll: PostPoll | null | undefined): number {
+  if (!poll) return 0;
+  return poll.options.reduce(
+    (sum, option) =>
+      sum + (typeof option.image?.src === 'string' ? option.image.src.length : 0),
+    0
+  );
 }
 
 export function isValidPoll(poll: unknown): poll is PostPoll {

@@ -23,6 +23,7 @@ import { useReplyPreviewVersion } from './useReplyPreviewVersion';
 import {
   CONVERSATION_AUTO_EXPAND_LIMIT,
   CONVERSATION_PAGE_SIZE,
+  REPLY_BODY_RETRY_MS,
   assignRepliesByLocation,
   excludeNestedSiblingMetas,
   isConversationChildOf,
@@ -31,7 +32,9 @@ import {
   mergeReplyMetas,
   overlayRecognizedReplies,
   postsForMetas,
+  isPendingReplyBody,
   isReplyPreviewBody,
+  pendingReplyBody,
   previewReplyBody,
   directPreviewIds,
   expandParentsForPreview,
@@ -201,6 +204,39 @@ function postFromMeta(
   };
 }
 
+/** Drop the temp ids of replies that have since published from every branch. */
+function withoutRetiredReplies(
+  branches: Record<string, ConversationBranch>,
+  retired: Set<string>
+): Record<string, ConversationBranch> {
+  if (retired.size === 0) return branches;
+  let next = branches;
+  for (const [id, branch] of Object.entries(branches)) {
+    const keep = (meta: ReplyResourceMeta) =>
+      !meta.identifier || !retired.has(meta.identifier);
+    const metas = branch.metas.filter(keep);
+    const rawMetas = branch.rawMetas.filter(keep);
+    const inheritedMetas = branch.inheritedMetas.filter(keep);
+    let posts = branch.posts;
+    for (const identifier of retired) {
+      if (!posts[identifier]) continue;
+      if (posts === branch.posts) posts = { ...posts };
+      delete posts[identifier];
+    }
+    if (
+      metas.length === branch.metas.length &&
+      rawMetas.length === branch.rawMetas.length &&
+      inheritedMetas.length === branch.inheritedMetas.length &&
+      posts === branch.posts
+    ) {
+      continue;
+    }
+    if (next === branches) next = { ...branches };
+    next[id] = { ...branch, metas, rawMetas, inheritedMetas, posts };
+  }
+  return next;
+}
+
 export interface UseConversationThreadResult {
   branches: Record<string, ConversationBranch>;
   displayPosts: (parentId: string) => PostData[];
@@ -263,6 +299,7 @@ export function useConversationThread(
   const childExpandQueueRef = useRef<string[]>([]);
   const childExpandPumpRef = useRef(0);
   const wasExpandNestedRef = useRef(expandNestedReplies);
+  const bodyRetriesRef = useRef(new Set<string>());
 
   useEffect(() => {
     branchesRef.current = branches;
@@ -271,34 +308,7 @@ export function useConversationThread(
   useEffect(() => {
     const retired = retiredOptimisticIds(optimisticReplies);
     if (retired.size === 0) return;
-    setBranches((current) => {
-      let changed = false;
-      const next: Record<string, ConversationBranch> = { ...current };
-      for (const [id, branch] of Object.entries(current)) {
-        const keep = (meta: ReplyResourceMeta) =>
-          !meta.identifier || !retired.has(meta.identifier);
-        const metas = branch.metas.filter(keep);
-        const rawMetas = branch.rawMetas.filter(keep);
-        const inheritedMetas = branch.inheritedMetas.filter(keep);
-        let posts = branch.posts;
-        for (const identifier of retired) {
-          if (!posts[identifier]) continue;
-          if (posts === branch.posts) posts = { ...posts };
-          delete posts[identifier];
-        }
-        if (
-          metas.length === branch.metas.length &&
-          rawMetas.length === branch.rawMetas.length &&
-          inheritedMetas.length === branch.inheritedMetas.length &&
-          posts === branch.posts
-        ) {
-          continue;
-        }
-        changed = true;
-        next[id] = { ...branch, metas, rawMetas, inheritedMetas, posts };
-      }
-      return changed ? next : current;
-    });
+    setBranches((current) => withoutRetiredReplies(current, retired));
   }, [optimisticReplies]);
 
   const previewVersion = useReplyPreviewVersion();
@@ -337,6 +347,7 @@ export function useConversationThread(
       paintTimerRef.current = 0;
     }
     pendingPaintRef.current = new Map();
+    bodyRetriesRef.current.clear();
     hiddenReplyIdsRef.current = new Set();
     setHiddenReplyIds(hiddenReplyIdsRef.current);
     inflightRef.current.clear();
@@ -418,7 +429,10 @@ export function useConversationThread(
               posts: { ...branch.posts, ...posts },
             };
           }
-          return next;
+          return withoutRetiredReplies(
+            next,
+            retiredOptimisticIds(optimisticRef.current)
+          );
         });
       }, 32);
     },
@@ -445,6 +459,8 @@ export function useConversationThread(
       await mapPool(valid, bodyConcurrency, async (meta) => {
         const previous = posts[meta.identifier];
         let post: PostData;
+        // Listed, but no body back yet: the node may still be fetching it.
+        let unread = false;
         try {
           const published = (await fetchPublish({
             name: meta.name,
@@ -452,9 +468,12 @@ export function useConversationThread(
             identifier: meta.identifier,
           })) as FetchPublishResult;
           post = postFromMeta(meta, published);
+          unread =
+            published?.hasResource !== false && !published?.resource?.data;
         } catch (error) {
           console.error('Error fetching conversation reply:', error);
           post = postFromMeta(meta);
+          unread = true;
         }
         if (
           !replyHasVisibleContent(post.data) &&
@@ -462,6 +481,15 @@ export function useConversationThread(
           replyHasVisibleContent(previous.data)
         ) {
           post = previous;
+        } else if (unread) {
+          // Stay a stand-in, so the thread shows a ghost and asks again.
+          post =
+            previous && isReplyPreviewBody(previous.data)
+              ? previous
+              : {
+                  ...post,
+                  data: pendingReplyBody() as unknown as PostData['data'],
+                };
         }
         posts[meta.identifier] = post;
         onPost?.(meta.identifier, post);
@@ -470,6 +498,76 @@ export function useConversationThread(
       return posts;
     },
     [fetchPublish]
+  );
+
+  // Replies whose body did not come back keep asking, a few times, while
+  // the thread shows a ghost post for them.
+  const retryReplyBody = useCallback(
+    async (parentId: string, identifier: string) => {
+      const generation = generationRef.current;
+      const waiting = () => {
+        if (generation !== generationRef.current) return null;
+        const post = branchesRef.current[parentId]?.posts[identifier];
+        return post && isPendingReplyBody(post.data) ? post : null;
+      };
+      for (const delay of REPLY_BODY_RETRY_MS) {
+        await new Promise((resolve) => window.setTimeout(resolve, delay));
+        const pending = waiting();
+        if (!pending) return;
+        const meta = {
+          identifier,
+          name: pending.qortalMetadata.name,
+          created: pending.qortalMetadata.created,
+          updated: pending.qortalMetadata.updated,
+        };
+        const fetched = (await fetchBodies([meta], { [identifier]: pending }))[
+          identifier
+        ];
+        if (generation !== generationRef.current) return;
+        if (fetched && !isPendingReplyBody(fetched.data)) {
+          paintReply(parentId, identifier, fetched);
+          return;
+        }
+      }
+      const pending = waiting();
+      if (!pending) return;
+      // Out of tries: an empty body drops the ghost.
+      paintReply(parentId, identifier, {
+        ...pending,
+        data: {} as PostData['data'],
+      });
+    },
+    [fetchBodies, paintReply]
+  );
+
+  useEffect(() => {
+    if (!enabled) return;
+    for (const [parentId, branch] of Object.entries(branches)) {
+      if (!branch.bodiesLoaded || branch.loading || branch.loadingMore) {
+        continue;
+      }
+      for (const [identifier, post] of Object.entries(branch.posts)) {
+        if (!post.qortalMetadata.name || !isPendingReplyBody(post.data)) {
+          continue;
+        }
+        if (bodyRetriesRef.current.has(identifier)) continue;
+        bodyRetriesRef.current.add(identifier);
+        const generation = generationRef.current;
+        void retryReplyBody(parentId, identifier).finally(() => {
+          if (generation === generationRef.current) {
+            bodyRetriesRef.current.delete(identifier);
+          }
+        });
+      }
+    }
+  }, [branches, enabled, retryReplyBody]);
+
+  useEffect(
+    () => () => {
+      // Stop retries for a thread that is gone.
+      generationRef.current += 1;
+    },
+    []
   );
 
   const foldFetchedReplies = useCallback(
@@ -576,7 +674,10 @@ export function useConversationThread(
           };
         }
 
-        return next;
+        // An expand that started before the publish confirmed still carries
+        // the reply's temp id. Folding it back made the parent count 2 replies
+        // and wait on a second one that never comes.
+        return withoutRetiredReplies(next, retired);
       });
     },
     []

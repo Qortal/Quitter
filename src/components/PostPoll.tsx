@@ -1,13 +1,34 @@
-import { alpha, Box, CircularProgress, Typography, useTheme } from '@mui/material';
+import {
+  alpha,
+  Box,
+  ButtonBase,
+  CircularProgress,
+  IconButton,
+  Typography,
+  useMediaQuery,
+  useTheme,
+} from '@mui/material';
 import CheckRoundedIcon from '@mui/icons-material/CheckRounded';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import ChevronLeftRoundedIcon from '@mui/icons-material/ChevronLeftRounded';
+import ChevronRightRoundedIcon from '@mui/icons-material/ChevronRightRounded';
+import ImageOutlinedIcon from '@mui/icons-material/ImageOutlined';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useSetAtom } from 'jotai';
 import { usePollVotes } from '../hooks/usePollVotes';
 import { publishedPollChoicesAtom } from '../state/global/polls';
 import { pollChoiceMap, samePollChoices } from '../utils/pollChoice';
 import { AnonPollVotes } from './AnonPollVotes';
+import { ImageViewer } from './ImageViewer';
 import { PollVoters } from './PollVoters';
-import { isAnonymousPoll, type PostPoll as PostPollData } from '../utils/polls';
+import {
+  isAnonymousPoll,
+  pollEndsAt,
+  pollHasImages,
+  pollOptionImageUrl,
+  pollTimeLeftLabel,
+  type PollOption,
+  type PostPoll as PostPollData,
+} from '../utils/polls';
 
 const WAVE_PERIOD = 32;
 
@@ -45,7 +66,9 @@ function PollFill({
     const measure = () => {
       const next = { height: node.clientHeight, width: node.clientWidth };
       setSize((current) =>
-        current.width === next.width && current.height === next.height ? current : next
+        current.width === next.width && current.height === next.height
+          ? current
+          : next
       );
     };
     measure();
@@ -116,6 +139,250 @@ function PollFill({
   );
 }
 
+/** setTimeout holds at most about 24.8 days. */
+const MAX_TIMER_MS = 2_147_483_647;
+
+/** The clock a poll shows its time left by: each minute, and at the close. */
+function usePollClock(endsAt: number | null) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (endsAt == null) return;
+    const left = endsAt - Date.now();
+    setNow(Date.now());
+    if (left <= 0) return;
+    const tick = window.setInterval(() => setNow(Date.now()), 60_000);
+    const close =
+      left < MAX_TIMER_MS
+        ? window.setTimeout(() => setNow(Date.now()), left + 50)
+        : 0;
+    return () => {
+      window.clearInterval(tick);
+      window.clearTimeout(close);
+    };
+  }, [endsAt]);
+  return now;
+}
+
+const CARD_GAP = 10;
+
+/**
+ * Before the reader votes, a poll with pictures shows its choices as big
+ * tiles in a row they can swipe: tap the picture to look closer, tap the
+ * button under it to vote.
+ */
+function ImageChoiceCarousel({
+  options,
+  disabled,
+  onVote,
+  onOpenImage,
+}: {
+  options: PollOption[];
+  disabled: boolean;
+  onVote: (optionId: string) => void;
+  onOpenImage: (optionId: string) => void;
+}) {
+  const trackRef = useRef<HTMLDivElement>(null);
+  const finePointer = useMediaQuery('(hover: hover) and (pointer: fine)');
+  const [edges, setEdges] = useState({ start: true, end: true });
+
+  useLayoutEffect(() => {
+    const track = trackRef.current;
+    if (!track) return;
+    const measure = () => {
+      const start = track.scrollLeft <= 4;
+      const end = track.scrollLeft + track.clientWidth >= track.scrollWidth - 4;
+      setEdges((current) =>
+        current.start === start && current.end === end
+          ? current
+          : { start, end }
+      );
+    };
+    measure();
+    track.addEventListener('scroll', measure, { passive: true });
+    if (typeof ResizeObserver === 'undefined') {
+      return () => track.removeEventListener('scroll', measure);
+    }
+    const observer = new ResizeObserver(measure);
+    observer.observe(track);
+    return () => {
+      track.removeEventListener('scroll', measure);
+      observer.disconnect();
+    };
+  }, [options.length]);
+
+  const page = (direction: 1 | -1) => {
+    const track = trackRef.current;
+    const card = track?.querySelector<HTMLElement>('[data-poll-card]');
+    if (!track || !card) return;
+    track.scrollBy({
+      left: direction * (card.offsetWidth + CARD_GAP),
+      behavior: 'smooth',
+    });
+  };
+
+  const arrow = (direction: 1 | -1) => (
+    <IconButton
+      aria-label={direction === 1 ? 'Next choices' : 'Previous choices'}
+      onClick={() => page(direction)}
+      size="small"
+      sx={(theme) => ({
+        [direction === 1 ? 'right' : 'left']: 6,
+        backgroundColor: alpha(theme.palette.background.paper, 0.92),
+        border: `1px solid ${theme.palette.divider}`,
+        boxShadow: '0 2px 8px rgba(0, 0, 0, 0.25)',
+        position: 'absolute',
+        top: 'calc(var(--poll-card) / 2)',
+        transform: 'translateY(-50%)',
+        zIndex: 2,
+        '&:hover': { backgroundColor: theme.palette.background.paper },
+      })}
+    >
+      {direction === 1 ? (
+        <ChevronRightRoundedIcon />
+      ) : (
+        <ChevronLeftRoundedIcon />
+      )}
+    </IconButton>
+  );
+
+  return (
+    <Box
+      sx={{
+        position: 'relative',
+        minWidth: 0,
+        '--poll-card': '200px',
+        '@media (max-width: 1000px)': { '--poll-card': 'min(58vw, 210px)' },
+      }}
+    >
+      <Box
+        ref={trackRef}
+        role="radiogroup"
+        aria-label="Poll options"
+        data-testid="poll-image-choices"
+        sx={{
+          display: 'flex',
+          gap: `${CARD_GAP}px`,
+          overflowX: 'auto',
+          overscrollBehaviorX: 'contain',
+          scrollSnapType: 'x mandatory',
+          scrollbarWidth: 'none',
+          pb: 0.25,
+          '&::-webkit-scrollbar': { display: 'none' },
+        }}
+      >
+        {options.map((option) => {
+          const imageUrl = pollOptionImageUrl(option);
+          return (
+            <Box
+              key={option.id}
+              data-poll-card=""
+              sx={{
+                display: 'flex',
+                flex: '0 0 auto',
+                flexDirection: 'column',
+                gap: 1,
+                scrollSnapAlign: 'start',
+                width: 'var(--poll-card)',
+              }}
+            >
+              {imageUrl ? (
+                <ButtonBase
+                  aria-label={`View the picture for ${option.text}`}
+                  onClick={() => onOpenImage(option.id)}
+                  sx={{
+                    aspectRatio: '1 / 1',
+                    border: '1px solid',
+                    borderColor: 'divider',
+                    borderRadius: '14px',
+                    overflow: 'hidden',
+                    width: '100%',
+                    '@media (hover: hover)': {
+                      '&:hover img': { transform: 'scale(1.03)' },
+                    },
+                  }}
+                >
+                  <Box
+                    component="img"
+                    src={imageUrl}
+                    alt={option.text}
+                    loading="lazy"
+                    draggable={false}
+                    sx={{
+                      display: 'block',
+                      height: '100%',
+                      objectFit: 'cover',
+                      transition: 'transform 240ms ease',
+                      width: '100%',
+                    }}
+                  />
+                </ButtonBase>
+              ) : (
+                <Box
+                  aria-hidden
+                  sx={{
+                    alignItems: 'center',
+                    aspectRatio: '1 / 1',
+                    bgcolor: 'action.hover',
+                    border: '1px solid',
+                    borderColor: 'divider',
+                    borderRadius: '14px',
+                    color: 'text.disabled',
+                    display: 'flex',
+                    justifyContent: 'center',
+                    width: '100%',
+                  }}
+                >
+                  <ImageOutlinedIcon sx={{ fontSize: 36 }} />
+                </Box>
+              )}
+              <ButtonBase
+                role="radio"
+                aria-checked={false}
+                aria-label={`Vote for ${option.text}`}
+                disabled={disabled}
+                onClick={() => onVote(option.id)}
+                sx={(theme) => ({
+                  border: `1px solid ${alpha(theme.palette.primary.main, 0.55)}`,
+                  borderRadius: '18px',
+                  color: 'primary.main',
+                  fontFamily: 'inherit',
+                  fontSize: 14,
+                  fontWeight: 700,
+                  lineHeight: 1.3,
+                  minHeight: 38,
+                  px: 1.5,
+                  py: 0.75,
+                  transition: 'background-color 160ms ease',
+                  width: '100%',
+                  '&:hover': {
+                    backgroundColor: alpha(theme.palette.primary.main, 0.1),
+                  },
+                })}
+              >
+                <Box
+                  component="span"
+                  sx={{
+                    display: '-webkit-box',
+                    overflow: 'hidden',
+                    overflowWrap: 'anywhere',
+                    textAlign: 'center',
+                    WebkitBoxOrient: 'vertical',
+                    WebkitLineClamp: 2,
+                  }}
+                >
+                  {option.text}
+                </Box>
+              </ButtonBase>
+            </Box>
+          );
+        })}
+      </Box>
+      {finePointer && !edges.start ? arrow(-1) : null}
+      {finePointer && !edges.end ? arrow(1) : null}
+    </Box>
+  );
+}
+
 export function PostPoll({
   postId,
   poll,
@@ -133,6 +400,10 @@ export function PostPoll({
 }) {
   const theme = useTheme();
   const anonymous = isAnonymousPoll(poll);
+  const endsAt = pollEndsAt(poll);
+  const now = usePollClock(endsAt);
+  const closed = endsAt !== null && now >= endsAt;
+  const imagePoll = pollHasImages(poll);
   const {
     counts,
     total,
@@ -146,9 +417,28 @@ export function PostPoll({
     postId,
     shouldFetch,
     anonymous ? poll.voteKey : undefined,
-    groupId
+    groupId,
+    endsAt
   );
-  const showResults = Boolean(myOptionId || (isAuthor && !isLoading) || total > 0);
+  // Picture choices stay large until the reader votes, as on X.
+  const showResults = imagePoll
+    ? Boolean(myOptionId || closed || (isAuthor && !isLoading))
+    : Boolean(myOptionId || (isAuthor && !isLoading) || total > 0 || closed);
+  const topCount = Math.max(0, ...poll.options.map((o) => counts[o.id] || 0));
+  const isWinner = (optionId: string) =>
+    closed && topCount > 0 && (counts[optionId] || 0) === topCount;
+  const pictures = useMemo(
+    () =>
+      poll.options
+        .map((option) => ({ id: option.id, url: pollOptionImageUrl(option) }))
+        .filter((picture) => picture.url),
+    [poll.options]
+  );
+  const [viewerIndex, setViewerIndex] = useState<number | null>(null);
+  const openPicture = (optionId: string) => {
+    const index = pictures.findIndex((picture) => picture.id === optionId);
+    if (index >= 0) setViewerIndex(index);
+  };
   const publishChoices = useSetAtom(publishedPollChoicesAtom);
   useEffect(() => {
     if (!postId || anonymous) return;
@@ -173,23 +463,37 @@ export function PostPoll({
         borderRadius: '16px',
         display: 'grid',
         gap: 1,
+        // Choice rows lift on hover; keep that from reaching past the poll.
+        isolation: 'isolate',
         minWidth: 0,
         mt: 1.5,
         p: { xs: 1, sm: 1.25 },
         width: '100%',
       }}
     >
-      {poll.options.map((option) => {
+      {imagePoll && !showResults ? (
+        <ImageChoiceCarousel
+          options={poll.options}
+          disabled={isVoting || closed}
+          onVote={(optionId) => void vote(optionId)}
+          onOpenImage={openPicture}
+        />
+      ) : null}
+      {(imagePoll && !showResults ? [] : poll.options).map((option) => {
         const count = counts[option.id] || 0;
         const percent = total > 0 ? Math.round((count / total) * 100) : 0;
         const selected = myOptionId === option.id;
+        const winner = isWinner(option.id);
+        const thumbnail = imagePoll ? pollOptionImageUrl(option) : '';
         const voters =
           votersByOption?.[option.id] ||
           votes.filter((vote) => vote.optionId === option.id);
-        return (
+        const row = (
           <Box
             key={option.id}
             sx={{
+              flex: thumbnail ? 1 : undefined,
+              minWidth: 0,
               bgcolor: 'transparent',
               border: '1px solid',
               borderColor: selected ? 'primary.main' : 'divider',
@@ -200,11 +504,17 @@ export function PostPoll({
                 '0%, 100%': { opacity: 1 },
                 '50%': { opacity: 0.58 },
               },
-              animation: isLoading ? 'torqPollPulse 1.2s ease-in-out infinite' : undefined,
+              animation: isLoading
+                ? 'torqPollPulse 1.2s ease-in-out infinite'
+                : undefined,
               transition: 'border-color 180ms ease, transform 180ms ease',
               zIndex: 1,
               '&:hover, &:focus-within': {
-                borderColor: 'primary.main',
+                borderColor: closed
+                  ? selected
+                    ? 'primary.main'
+                    : 'divider'
+                  : 'primary.main',
                 transform: showResults ? 'none' : 'translateY(-1px)',
                 zIndex: 5,
               },
@@ -217,13 +527,13 @@ export function PostPoll({
                   : `Vote for ${option.text}`
               }
               component="button"
-              disabled={isVoting}
+              disabled={isVoting || closed}
               onClick={() => void vote(option.id)}
               type="button"
               sx={{
                 bgcolor: 'transparent',
                 border: 0,
-                cursor: isVoting ? 'wait' : 'pointer',
+                cursor: closed ? 'default' : isVoting ? 'wait' : 'pointer',
                 inset: 0,
                 p: 0,
                 position: 'absolute',
@@ -236,7 +546,10 @@ export function PostPoll({
                 percent={percent}
                 color={
                   percent > 0
-                    ? alpha(theme.palette.primary.main, selected ? 0.46 : 0.32)
+                    ? alpha(
+                        theme.palette.primary.main,
+                        selected || winner ? 0.46 : closed ? 0.2 : 0.32
+                      )
                     : 'transparent'
                 }
               />
@@ -255,16 +568,28 @@ export function PostPoll({
                 zIndex: 1,
               }}
             >
-              <Box sx={{ alignItems: 'flex-start', display: 'flex', gap: 0.75, minWidth: 0 }}>
+              <Box
+                sx={{
+                  alignItems: 'flex-start',
+                  display: 'flex',
+                  gap: 0.75,
+                  minWidth: 0,
+                }}
+              >
                 {selected && (
                   <CheckRoundedIcon
-                    sx={{ color: 'primary.main', flexShrink: 0, fontSize: 18, mt: '2px' }}
+                    sx={{
+                      color: 'primary.main',
+                      flexShrink: 0,
+                      fontSize: 18,
+                      mt: '2px',
+                    }}
                   />
                 )}
                 <Typography
                   sx={{
                     fontSize: 14,
-                    fontWeight: selected ? 750 : 600,
+                    fontWeight: selected || winner ? 750 : 600,
                     overflowWrap: 'anywhere',
                     wordBreak: 'break-word',
                   }}
@@ -310,6 +635,37 @@ export function PostPoll({
             </Box>
           </Box>
         );
+        if (!thumbnail) return row;
+        return (
+          <Box
+            key={option.id}
+            sx={{ alignItems: 'stretch', display: 'flex', gap: 1, minWidth: 0 }}
+          >
+            <ButtonBase
+              aria-label={`View the picture for ${option.text}`}
+              onClick={() => openPicture(option.id)}
+              sx={{
+                alignSelf: 'center',
+                border: '1px solid',
+                borderColor: selected || winner ? 'primary.main' : 'divider',
+                borderRadius: '12px',
+                flexShrink: 0,
+                height: 48,
+                overflow: 'hidden',
+                width: 48,
+              }}
+            >
+              <Box
+                component="img"
+                src={thumbnail}
+                alt=""
+                loading="lazy"
+                sx={{ height: '100%', objectFit: 'cover', width: '100%' }}
+              />
+            </ButtonBase>
+            {row}
+          </Box>
+        );
       })}
       <Typography
         sx={{
@@ -335,10 +691,22 @@ export function PostPoll({
             {total === 0
               ? 'No votes yet'
               : `${total} ${total === 1 ? 'vote' : 'votes'}`}
-            {myOptionId ? ' · Tap another choice to change your vote' : ''}
+            {endsAt !== null ? ` · ${pollTimeLeftLabel(endsAt, now)}` : ''}
+            {myOptionId && !closed
+              ? ' · Tap another choice to change your vote'
+              : ''}
           </>
         )}
       </Typography>
+      {pictures.length > 0 ? (
+        <ImageViewer
+          open={viewerIndex !== null}
+          images={pictures.map((picture) => picture.url)}
+          index={viewerIndex ?? 0}
+          onClose={() => setViewerIndex(null)}
+          onIndexChange={setViewerIndex}
+        />
+      ) : null}
     </Box>
   );
 }

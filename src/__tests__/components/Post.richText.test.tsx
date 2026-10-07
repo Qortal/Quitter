@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { showSuccess } from 'qapp-core';
 import { ThemeProvider, createTheme } from '@mui/material/styles';
 import { releaseCopiedWebLink } from '../../utils/copiedLinkNotice';
+import { resetPostNavigationSuppress } from '../../utils/textSelection';
 
 vi.mock('qapp-core', () => ({
   useGlobal: vi.fn(),
@@ -191,6 +192,116 @@ describe('Post rich text', () => {
     tap(screen.getByText('https://example.com/guide'));
     expect(onClick).not.toHaveBeenCalled();
     expect(writeText).toHaveBeenCalledWith('https://example.com/guide');
+  });
+});
+
+describe('Post wrapped links', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    resetPostNavigationSuppress();
+    vi.mocked(useGlobal).mockReturnValue(
+      makeGlobalMock({ authName: 'alice' }) as ReturnType<typeof useGlobal>
+    );
+  });
+
+  const rect = (left: number, top: number, right: number, bottom: number) =>
+    ({
+      left,
+      top,
+      right,
+      bottom,
+      width: right - left,
+      height: bottom - top,
+      x: left,
+      y: top,
+      toJSON: () => ({}),
+    }) as DOMRect;
+
+  function renderWrapped(
+    text: string,
+    richText?: string,
+    plainLinks?: string[]
+  ) {
+    const onClick = vi.fn();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.assign(navigator, { clipboard: { writeText } });
+    const Wrapper = jotaiWrapper(
+      createTestStore([[bookmarksLoadedForAtom, 'alice']])
+    );
+    render(
+      <Wrapper>
+        <ThemeProvider theme={createTheme()}>
+          <Post
+            post={{
+              ...samplePost,
+              data: { ...samplePost.data, text, richText, plainLinks },
+            }}
+            onClick={onClick}
+          />
+        </ThemeProvider>
+      </Wrapper>
+    );
+    return { onClick, writeText };
+  }
+
+  // The link ends line one at x 100-300 and starts line two at x 0-150.
+  function wrapOverTwoLines(link: HTMLElement) {
+    link.getClientRects = () =>
+      [rect(100, 0, 300, 18), rect(0, 24, 150, 42)] as unknown as DOMRectList;
+  }
+
+  const tapAt = (target: HTMLElement, clientX: number, clientY: number) => {
+    fireEvent.pointerDown(target, { button: 0, clientX, clientY });
+    fireEvent.pointerUp(target, { button: 0, clientX, clientY });
+    fireEvent.click(target, { clientX, clientY });
+  };
+
+  it.each([
+    ['plain', undefined],
+    ['formatted', 'Read <b>this</b> https://example.com/a/very/long/path/that/wraps'],
+  ])('copies a %s web link pressed between its two lines', async (_kind, rich) => {
+    const url = 'https://example.com/a/very/long/path/that/wraps';
+    const { onClick, writeText } = renderWrapped(`Read this ${url}`, rich);
+    releaseCopiedWebLink();
+    const link = screen.getByText(url);
+    wrapOverTwoLines(link);
+
+    tapAt(link.parentElement!, 120, 21);
+
+    expect(onClick).not.toHaveBeenCalled();
+    expect(writeText).toHaveBeenCalledWith(url);
+  });
+
+  it('still opens the post from text away from the link', () => {
+    const url = 'https://example.com/a/very/long/path/that/wraps';
+    const { onClick, writeText } = renderWrapped(`Read this ${url}`);
+    const link = screen.getByText(url);
+    wrapOverTwoLines(link);
+
+    tapAt(link.parentElement!, 120, 80);
+
+    expect(onClick).toHaveBeenCalledTimes(1);
+    expect(writeText).not.toHaveBeenCalled();
+  });
+
+  it('keeps a formatted post closed when its qortal link is tapped', () => {
+    const qortalRequest = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('qortalRequest', qortalRequest);
+    const url = 'qortal://APP/Q-Tube/channel/Simon%20James/videos';
+    // Kept as a link by its author, so it shows as text, not a card.
+    const { onClick } = renderWrapped(`Watch ${url}`, `<b>Watch</b> ${url}`, [
+      url,
+    ]);
+    const link = screen.getByText(url);
+
+    tapAt(link, 8, 8);
+
+    expect(onClick).not.toHaveBeenCalled();
+    expect(qortalRequest).toHaveBeenCalledWith({
+      action: 'OPEN_NEW_TAB',
+      qortalLink: url,
+    });
+    vi.unstubAllGlobals();
   });
 });
 

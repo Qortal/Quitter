@@ -1,3 +1,4 @@
+import type React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
@@ -22,11 +23,11 @@ import {
   TORQ_HEADLINE_ROTATE_MS,
 } from '../../utils/torqHeadlines';
 
-function renderBrand() {
+function renderBrand(lead?: React.ReactNode) {
   return render(
     <MemoryRouter>
       <ThemeProvider theme={createTheme()}>
-        <TorqBrandMark />
+        <TorqBrandMark lead={lead} />
       </ThemeProvider>
     </MemoryRouter>
   );
@@ -44,6 +45,18 @@ describe('TorqBrandMark', () => {
 
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it('puts the Revs row where the logo and slogan were', () => {
+    renderBrand(<button type="button">New Rev</button>);
+
+    expect(screen.queryByRole('button', { name: 'Torq home' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'New Rev' })).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: DEFAULT_TORQ_HEADLINE })
+    ).toBeNull();
+    // Nothing keeps cycling slogans that aren't there.
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it('navigates home when the logo is clicked and does not open the manifesto', () => {

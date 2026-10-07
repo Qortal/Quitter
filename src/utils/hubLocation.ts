@@ -13,6 +13,8 @@ type QdnWindow = Window & {
 let historyPaths: string[] = [];
 let historyIndex = -1;
 let skipNextHistoryEntry = false;
+let hubBackIndex: number | null = null;
+let historyReported = false;
 
 function qdnWindow(): QdnWindow | undefined {
   if (typeof window === 'undefined') return undefined;
@@ -105,8 +107,24 @@ export function buildSharedPostLink(
   return buildPublishedPostLink(name, identifier);
 }
 
-export function markHubNavigationAsNonManual() {
+/**
+ * Hub's or GO's Back is about to show an earlier page. `currentIndex` is the
+ * entry it moved to, so Torq's next push or replace starts from there too.
+ */
+export function markHubNavigationAsNonManual(currentIndex?: unknown) {
   skipNextHistoryEntry = true;
+  hubBackIndex = Number.isInteger(currentIndex)
+    ? (currentIndex as number)
+    : null;
+}
+
+/**
+ * Back asked for the page already on screen. The router reports nothing
+ * then, and the mark would swallow the next new page instead.
+ */
+export function clearHubNonManualNavigation() {
+  skipNextHistoryEntry = false;
+  hubBackIndex = null;
 }
 
 function hubParentWindow(): Window | null {
@@ -126,9 +144,19 @@ export function resetHubLocationHistory() {
   historyPaths = [];
   historyIndex = -1;
   skipNextHistoryEntry = false;
+  hubBackIndex = null;
+  historyReported = false;
 }
 
-export function notifyHubDisplayedPath(path: string) {
+/**
+ * `replace` swaps the current Back entry instead of adding one, the way the
+ * router's own replace works. Profile tabs use it, so Back leaves the
+ * profile rather than stepping through every tab that was swiped past.
+ */
+export function notifyHubDisplayedPath(
+  path: string,
+  { replace = false }: { replace?: boolean } = {}
+) {
   const normalized = hubDisplayPath(path);
   const identifier = hubResourceIdentifier();
   postToHub({
@@ -141,21 +169,48 @@ export function notifyHubDisplayedPath(path: string) {
 
   if (skipNextHistoryEntry) {
     skipNextHistoryEntry = false;
+    // Follow Back to the entry Hub or GO shows now. Without its index (or
+    // when its list is longer after a reload), the nearest earlier entry
+    // with this path is the one.
+    const at = hubBackIndex;
+    hubBackIndex = null;
+    if (at !== null && historyPaths[at] === normalized) {
+      historyIndex = at;
+    } else if (historyIndex > 0) {
+      const found = historyPaths.lastIndexOf(normalized, historyIndex - 1);
+      if (found >= 0) historyIndex = found;
+    }
     return;
   }
 
   if (historyPaths[historyIndex] !== normalized) {
     historyPaths = historyPaths.slice(0, historyIndex + 1);
-    historyPaths.push(normalized);
+    if (
+      replace &&
+      historyIndex > 0 &&
+      historyPaths[historyIndex - 1] === normalized
+    ) {
+      // Replacing with the page Back would return to leaves that page, not
+      // two identical steps in a row.
+      historyPaths.pop();
+    } else if (replace && historyIndex >= 0) {
+      historyPaths[historyIndex] = normalized;
+    } else {
+      historyPaths.push(normalized);
+    }
     historyIndex = historyPaths.length - 1;
   }
 
+  // Hub and GO add the first report to their own list and take later ones
+  // as the whole list, so only the very first one is marked as a load.
+  const firstReport = !historyReported;
+  historyReported = true;
   postToHub({
     action: 'NAVIGATION_HISTORY',
     payload: {
       customQDNHistoryPaths: historyPaths,
       currentIndex: historyIndex,
-      isDOMContentLoaded: historyPaths.length === 1,
+      isDOMContentLoaded: firstReport,
     },
   });
 }

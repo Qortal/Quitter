@@ -9,6 +9,7 @@ export function EmbedDismissButton({ onDismiss }: { onDismiss: () => void }) {
     <Tooltip arrow placement="top" title={EMBED_DISMISS_NOTE}>
       <IconButton
         aria-label={EMBED_DISMISS_NOTE}
+        data-close-x="plain"
         data-post-control=""
         onClick={(event) => {
           event.stopPropagation();

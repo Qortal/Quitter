@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { PostData } from '../components/Post';
 import { useCachedFetchPublish } from './useCachedFetchPublish';
 import { includingHiddenPublishers } from '../utils/hiddenFeed';
@@ -62,6 +62,8 @@ export interface UseConversationRootResult {
   expandParentIds: string[];
   isLoading: boolean;
   hasResource: boolean | null;
+  /** Load the post again after a failed fetch. */
+  retry: () => void;
 }
 
 function openedPostFrom(
@@ -101,6 +103,8 @@ export function useConversationRoot(
   const [isLoading, setIsLoading] = useState(
     () => Boolean(postName && postId) && !peekOpenedAncestry(postName, postId)
   );
+  const [attempt, setAttempt] = useState(0);
+  const retry = useCallback(() => setAttempt((count) => count + 1), []);
 
   const ancestryRef = useRef(ancestry);
   ancestryRef.current = ancestry;
@@ -198,7 +202,7 @@ export function useConversationRoot(
     return () => {
       isMounted = false;
     };
-  }, [fetchPublish, postId, postName]);
+  }, [attempt, fetchPublish, postId, postName]);
 
   const root = ancestry ? (ancestryToPost(ancestry.root) as PostData) : null;
 
@@ -211,5 +215,6 @@ export function useConversationRoot(
     expandParentIds: ancestry?.expandParentIds || (postId ? [postId] : []),
     isLoading,
     hasResource,
+    retry,
   };
 }

@@ -84,6 +84,26 @@ describe('qdnMemoryCache', () => {
     expect(fetchPublish).toHaveBeenCalledTimes(1);
   });
 
+  it('asks again soon for a post whose body did not come back', async () => {
+    vi.useFakeTimers();
+    const fetchPublish = vi
+      .fn()
+      .mockResolvedValueOnce({ hasResource: true, resource: null })
+      .mockResolvedValueOnce({
+        hasResource: true,
+        resource: { data: { text: 'downloaded now' } },
+      });
+    const ref = { name: 'dan', service: 'DOCUMENT', identifier: 'POST_SLOW' };
+    await cachedFetchPublish(fetchPublish, ref);
+    vi.advanceTimersByTime(8_001);
+    const second = await cachedFetchPublish(fetchPublish, ref);
+    expect(fetchPublish).toHaveBeenCalledTimes(2);
+    expect(second).toEqual({
+      hasResource: true,
+      resource: { data: { text: 'downloaded now' } },
+    });
+  });
+
   it('remembers likes and poll votes for a post', () => {
     writeLikeSnapshot('POST_4', {
       identifier: 'like-POST_4',

@@ -1,9 +1,10 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   clearRememberedFeedScroll,
   composerKeyboardDelta,
   focusReplyOnPage,
   glideElementToViewportMiddle,
+  glidePageToTop,
   glideRevealIntoView,
   holdElementAboveKeyboard,
   placeElementAboveKeyboard,
@@ -11,8 +12,39 @@ import {
   rememberedFeedScrollTop,
   resetKeyboardPlacement,
   scrollElementToViewportMiddle,
+  scrollPageToTop,
   settleRememberedFeedScroll,
 } from '../../utils/pageScroll';
+
+describe('scrollPageToTop', () => {
+  it('puts #root back at the top as well, where Hub and GO frames scroll', () => {
+    const root = document.createElement('div');
+    root.id = 'root';
+    document.body.appendChild(root);
+    root.scrollTop = 2472;
+    const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+
+    scrollPageToTop('instant');
+
+    expect(root.scrollTop).toBe(0);
+    expect(scrollTo).toHaveBeenCalledWith({
+      top: 0,
+      left: 0,
+      behavior: 'instant',
+    });
+    scrollTo.mockRestore();
+    root.remove();
+  });
+
+  it('still works when requestAnimationFrame hands it a timestamp', () => {
+    const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+
+    (scrollPageToTop as (value: unknown) => void)(1912.824);
+
+    expect(scrollTo).toHaveBeenCalledWith(0, 0);
+    scrollTo.mockRestore();
+  });
+});
 
 describe('scrollElementToViewportMiddle', () => {
   it('keeps a centered element where it is', () => {
@@ -507,5 +539,102 @@ describe('glideRevealIntoView', () => {
     expect(scrollTo).not.toHaveBeenCalled();
     scrollTo.mockRestore();
     first.remove();
+  });
+});
+
+describe('glidePageToTop', () => {
+  let y = 0;
+  let now = 0;
+  let frames: FrameRequestCallback[] = [];
+  const writes: number[] = [];
+
+  const runFrames = (count: number, stepMs = 16, onFrame?: () => void) => {
+    for (let i = 0; i < count && frames.length; i += 1) {
+      now += stepMs;
+      const due = frames;
+      frames = [];
+      onFrame?.();
+      due.forEach((frame) => frame(now));
+    }
+  };
+
+  beforeEach(() => {
+    y = 0;
+    now = 0;
+    frames = [];
+    writes.length = 0;
+    Object.defineProperty(window, 'innerHeight', {
+      configurable: true,
+      value: 800,
+    });
+    Object.defineProperty(window, 'scrollY', {
+      configurable: true,
+      get: () => y,
+    });
+    vi.spyOn(window, 'scrollTo').mockImplementation(((
+      x: number,
+      top: number
+    ) => {
+      y = top;
+      writes.push(top);
+    }) as typeof window.scrollTo);
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((frame) => {
+      frames.push(frame);
+      return frames.length;
+    });
+    vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {
+      frames = [];
+    });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    Object.defineProperty(window, 'scrollY', { configurable: true, value: 0 });
+  });
+
+  it('jumps near the top first instead of passing every unfetched post', () => {
+    y = 40_000;
+    glidePageToTop();
+    // 1.5 screens from the top, before any animation frame.
+    expect(writes[0]).toBe(1200);
+    runFrames(80);
+    expect(y).toBe(0);
+  });
+
+  it('still reaches the top when posts above grow during the glide', () => {
+    y = 2_000;
+    glidePageToTop();
+    let grew = 0;
+    runFrames(80, 16, () => {
+      // Scroll anchoring pushes the page down as posts above load.
+      if (grew < 4 && y > 0) {
+        y += 350;
+        grew += 1;
+      }
+    });
+    expect(grew).toBe(4);
+    expect(y).toBe(0);
+  });
+
+  it('holds the top while late posts settle', () => {
+    y = 900;
+    glidePageToTop();
+    runFrames(30);
+    expect(y).toBe(0);
+    y = 220; // a late post shifted the page after the glide ended
+    runFrames(5);
+    expect(y).toBe(0);
+  });
+
+  it('stops when the reader touches the screen', () => {
+    y = 2_000;
+    glidePageToTop();
+    runFrames(3);
+    const stoppedAt = y;
+    expect(stoppedAt).toBeGreaterThan(0);
+    window.dispatchEvent(new Event('touchstart'));
+    runFrames(40);
+    expect(y).toBe(stoppedAt);
   });
 });

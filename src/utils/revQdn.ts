@@ -1,0 +1,745 @@
+/**
+ * Revs on QDN. Each Rev is these resources under the poster's name:
+ * - DOCUMENT `<id>`: the Rev's JSON (see revLayers.ts)
+ * - IMAGE or VIDEO `<id>_m`: the photo or video
+ * - IMAGE `<id>_p`: a small 9:16 poster for the grid, calendar, and top bar
+ * - IMAGE `<id>_d`, when it has a drawing, and `<id>_i0` to `<id>_i3`, one
+ *   for each photo stuck on it
+ *
+ * The document's description carries the media type, length, place in a set
+ * shared together, and @mention markers, so the top bar and a profile's
+ * archive list Revs with one search and no download per Rev.
+ */
+import { EnumCollisionStrength, objectToBase64 } from 'qapp-core';
+import type { usePublish } from 'qapp-core';
+import { ENTITY_REV, ENTITY_ROOT } from '../constants/qdn';
+import { REV_MAX_BATCH } from '../constants/revs';
+import { QDN_DESCRIPTION_MAX_BYTES } from './hashtagSearch';
+import { currentQortalAppName } from './hubLocation';
+import {
+  cachedHashString,
+  cachedSearchPrefix,
+  invalidateQdnSearchesForIdentifier,
+  searchQdnResources,
+  type QdnSearchParams,
+} from './qdnResourceSearch';
+import {
+  REV_DOCUMENT_VERSION,
+  extractRevMentions,
+  normalizeRevDocument,
+  revPhotoIdentifier,
+  type RevDocument,
+  type RevFrame,
+  type RevLayer,
+  type RevMediaType,
+} from './revLayers';
+import { REV_BATCH_ID_PATTERN, sortRevRows } from './revOrder';
+
+declare const qortalRequest: (
+  params: Record<string, unknown>
+) => Promise<unknown>;
+
+export const REV_TITLE = 'Rev';
+const REV_DESCRIPTION_TAG = 'rv1';
+export const REV_MEDIA_SUFFIX = '_m';
+export const REV_POSTER_SUFFIX = '_p';
+export const REV_DRAWING_SUFFIX = '_d';
+/** Rows a top-bar or archive search asks for when the caller does not say. */
+export const REV_SEARCH_LIMIT = 100;
+
+export type RevIdentifierOperations = {
+  buildIdentifier: (
+    entityType: string,
+    parentId: string | null
+  ) => Promise<string | null | undefined>;
+  buildSearchPrefix: (
+    entityType: string,
+    parentId: string | null
+  ) => Promise<string | null | undefined>;
+  hashString: (
+    value: string,
+    strength: EnumCollisionStrength
+  ) => Promise<string | null | undefined>;
+};
+
+type Lists = Parameters<typeof searchQdnResources>[0];
+type PublishMultipleResources = ReturnType<
+  typeof usePublish
+>['publishMultipleResources'];
+
+export async function buildRevIdentifier(
+  identifierOperations: Pick<RevIdentifierOperations, 'buildIdentifier'>
+): Promise<string> {
+  const identifier = await identifierOperations.buildIdentifier(
+    ENTITY_REV,
+    ENTITY_ROOT
+  );
+  if (!identifier) {
+    throw new Error('Failed to create a Rev identifier');
+  }
+  return identifier;
+}
+
+export function revMediaIdentifier(revIdentifier: string): string {
+  return `${revIdentifier}${REV_MEDIA_SUFFIX}`;
+}
+
+export function revPosterIdentifier(revIdentifier: string): string {
+  return `${revIdentifier}${REV_POSTER_SUFFIX}`;
+}
+
+export function revDrawingIdentifier(revIdentifier: string): string {
+  return `${revIdentifier}${REV_DRAWING_SUFFIX}`;
+}
+
+export async function revSearchPrefix(
+  identifierOperations: Pick<RevIdentifierOperations, 'buildSearchPrefix'>
+): Promise<string> {
+  const prefix = await cachedSearchPrefix(
+    identifierOperations,
+    ENTITY_REV,
+    ENTITY_ROOT
+  );
+  if (!prefix) {
+    throw new Error('Failed to build the Rev search prefix');
+  }
+  return prefix;
+}
+
+export interface RevListingInfo {
+  type: RevMediaType;
+  durationMs: number;
+}
+
+/** Where a Rev sits in a set shared together. */
+export interface RevBatchPlace {
+  batchId: string;
+  /** From 0, in the order the poster chose. */
+  batchIndex: number;
+}
+
+export { REV_BATCH_ID_PATTERN };
+/** `<set id>.<place>`, the fourth field of a Rev's description. */
+const REV_PLACE_PATTERN = /^([0-9a-z]{1,11})\.(\d{1,2})$/;
+
+/** A set's id: the time it was first shared, 8 characters until 2059. */
+export function newRevBatchId(now = Date.now()): string {
+  return Math.floor(now).toString(36);
+}
+
+/**
+ * `rv1;v;42000` for a 42 second video, then `;mgd3k2x1.2` for the third Rev
+ * of a set, then one `~@hash~` per mention while they fit in Qortal's 240
+ * bytes. Older Torq versions read only the first three fields, so they
+ * still list a set's Revs, in time order.
+ */
+export function buildRevDescription(
+  info: RevListingInfo,
+  mentionMarkers: string[] = [],
+  place?: RevBatchPlace | null
+): string {
+  const fields: (string | number)[] = [
+    REV_DESCRIPTION_TAG,
+    info.type === 'video' ? 'v' : 'i',
+    Math.max(0, Math.round(info.durationMs)),
+  ];
+  // Only a place readers will accept is written.
+  const placeText = place ? `${place.batchId}.${place.batchIndex}` : '';
+  if (REV_PLACE_PATTERN.test(placeText)) fields.push(placeText);
+  let description = fields.join(';');
+  const encoder = new TextEncoder();
+  for (const marker of mentionMarkers) {
+    if (!marker) continue;
+    const next = `${description},${marker}`;
+    if (encoder.encode(next).length > QDN_DESCRIPTION_MAX_BYTES) break;
+    description = next;
+  }
+  return description;
+}
+
+export type RevDescriptionInfo = Partial<RevListingInfo> &
+  Partial<RevBatchPlace>;
+
+export function parseRevDescription(description: unknown): RevDescriptionInfo {
+  if (typeof description !== 'string') return {};
+  const [tag, kind, duration, place] = description.split(',')[0].split(';');
+  if (tag !== REV_DESCRIPTION_TAG) return {};
+  const info: RevDescriptionInfo = {};
+  if (kind === 'v') info.type = 'video';
+  else if (kind === 'i') info.type = 'image';
+  const durationMs = Number(duration);
+  if (Number.isFinite(durationMs) && durationMs > 0) {
+    info.durationMs = durationMs;
+  }
+  const match = place?.match(REV_PLACE_PATTERN);
+  if (match) {
+    info.batchId = match[1];
+    info.batchIndex = Number(match[2]);
+  }
+  return info;
+}
+
+/** The `~@hash~` marker a mentioned person's notifications search for. */
+export async function revMentionMarkers(
+  identifierOperations: Pick<RevIdentifierOperations, 'hashString'>,
+  names: string[]
+): Promise<string[]> {
+  const markers: string[] = [];
+  for (const name of names) {
+    const hash = await cachedHashString(
+      identifierOperations as Parameters<typeof cachedHashString>[0],
+      name,
+      EnumCollisionStrength.HIGH
+    );
+    if (hash) markers.push(`~@${hash}~`);
+  }
+  return markers;
+}
+
+/** One Rev as a search lists it, before its document is fetched. */
+export interface RevRow {
+  name: string;
+  identifier: string;
+  created: number;
+  type?: RevMediaType;
+  durationMs?: number;
+  /** Shared as part of a set: which one, and its place in it. */
+  batchId?: string;
+  batchIndex?: number;
+}
+
+export function revRowFromResource(
+  resource: unknown,
+  prefix: string
+): RevRow | null {
+  if (!resource || typeof resource !== 'object') return null;
+  const source = resource as Record<string, unknown>;
+  const { name, identifier, created } = source;
+  if (typeof name !== 'string' || !name) return null;
+  if (typeof identifier !== 'string' || !identifier.startsWith(prefix)) {
+    return null;
+  }
+  if (typeof created !== 'number' || !Number.isFinite(created)) return null;
+  const metadata =
+    source.metadata && typeof source.metadata === 'object'
+      ? (source.metadata as Record<string, unknown>)
+      : null;
+  return {
+    name,
+    identifier,
+    created,
+    ...parseRevDescription(metadata?.description),
+  };
+}
+
+export interface RevSearchOptions {
+  /** One person's Revs. */
+  name?: string;
+  /** Several people's Revs, such as the people you follow. Keep it to 25. */
+  names?: string[];
+  /** Only Revs published after this time (ms). */
+  after?: number;
+  /** Only Revs published before this time (ms), for paging back. */
+  before?: number;
+  limit?: number;
+  fresh?: boolean;
+}
+
+/** Newest first, with a set in reverse of the order it plays in. */
+export async function searchRevRows(
+  lists: Lists,
+  identifierOperations: Pick<RevIdentifierOperations, 'buildSearchPrefix'>,
+  options: RevSearchOptions = {}
+): Promise<RevRow[]> {
+  const prefix = await revSearchPrefix(identifierOperations);
+  const params: QdnSearchParams = {
+    service: 'DOCUMENT',
+    identifier: prefix,
+    prefix: true,
+    // qapp-core pages back with `before`, which needs newest first.
+    reverse: true,
+    mode: 'ALL',
+    includeMetadata: true,
+    limit: options.limit ?? REV_SEARCH_LIMIT,
+  };
+  if (options.name) {
+    params.name = options.name;
+    params.exactMatchNames = true;
+  } else if (options.names?.length) {
+    params.names = options.names;
+    params.exactMatchNames = true;
+  }
+  if (options.after) params.after = Math.floor(options.after);
+  if (options.before) params.before = Math.floor(options.before);
+
+  const resources = await searchQdnResources(lists, params, {
+    fresh: options.fresh,
+  });
+  const rows: RevRow[] = [];
+  for (const resource of resources) {
+    const row = revRowFromResource(resource, prefix);
+    if (!row) continue;
+    // Core matches names loosely when it ignores exactMatchNames.
+    if (options.name && row.name !== options.name) continue;
+    rows.push(row);
+  }
+  return sortRevRows(rows, 'newest');
+}
+
+function decodeRevPayload(response: unknown): unknown {
+  if (!response) return null;
+  if (typeof response === 'object') return response;
+  if (typeof response !== 'string') return null;
+  const raw = response.trim();
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    // Base64 next.
+  }
+  try {
+    const bytes = Uint8Array.from(atob(raw), (char) => char.charCodeAt(0));
+    return JSON.parse(new TextDecoder().decode(bytes));
+  } catch {
+    return null;
+  }
+}
+
+/** The Rev's document, checked, or null when it is missing or not a Rev. */
+export async function fetchRevDocument(
+  name: string,
+  identifier: string
+): Promise<RevDocument | null> {
+  if (!name || !identifier) return null;
+  try {
+    const response = await qortalRequest({
+      action: 'FETCH_QDN_RESOURCE',
+      name,
+      service: 'DOCUMENT',
+      identifier,
+    });
+    return normalizeRevDocument(decodeRevPayload(response), name, identifier);
+  } catch {
+    return null;
+  }
+}
+
+const EXTENSIONS: Record<string, string> = {
+  'image/webp': 'webp',
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
+  'video/mp4': 'mp4',
+  'video/webm': 'webm',
+};
+
+export function revFilename(base: string, mimeType: string): string {
+  const extension =
+    EXTENSIONS[mimeType] ?? (mimeType.startsWith('video/') ? 'mp4' : 'jpg');
+  return `${base}.${extension}`;
+}
+
+function asFile(blob: Blob, filename: string, mimeType: string): File {
+  if (
+    blob instanceof File &&
+    blob.name === filename &&
+    blob.type === mimeType
+  ) {
+    return blob;
+  }
+  return new File([blob], filename, { type: mimeType });
+}
+
+/** A photo layer's picture, ready to publish. */
+export interface RevBatchPhoto {
+  /** The image layer it belongs to. */
+  layerId: string;
+  file: Blob;
+  width: number;
+  height: number;
+}
+
+/** One Rev of a set, ready to publish. */
+export interface RevBatchItem {
+  media: {
+    file: Blob;
+    type: RevMediaType;
+    mimeType: string;
+    width: number;
+    height: number;
+    /** Video only. */
+    durationMs?: number;
+  };
+  poster: { file: Blob; width: number; height: number };
+  /** The drawing, as a transparent PNG the size of the stage. */
+  drawing?: { file: Blob; width: number; height: number } | null;
+  frame: RevFrame;
+  /** Image layers among them have no identifier yet; Share names them. */
+  layers: RevLayer[];
+  /** A picture for each image layer; a layer without one is left off. */
+  photos?: RevBatchPhoto[];
+  /** How long a photo stays on screen. Videos use their own length. */
+  durationMs?: number;
+  /** The like button's emoji; the heart when left out. */
+  likeEmoji?: string | null;
+  /** From an earlier attempt: the retry overwrites rather than duplicates. */
+  identifier?: string;
+}
+
+export interface PublishRevBatchParams {
+  userName: string;
+  identifierOperations: RevIdentifierOperations;
+  publishMultipleResources: PublishMultipleResources;
+  /** 1 to REV_MAX_BATCH, in the order viewers should see them. */
+  items: RevBatchItem[];
+  /**
+   * Reuse from an earlier attempt. Made when there is more than one Rev and
+   * none is given; a single Rev never carries one.
+   */
+  batchId?: string;
+  /**
+   * Called once every identifier (and the set's id) is known, before Hub is
+   * asked to approve anything, so the caller can keep them for a retry.
+   */
+  onReserved?: (reserved: { identifiers: string[]; batchId?: string }) => void;
+  /** For tests. */
+  now?: number;
+}
+
+export interface PublishedRev {
+  identifier: string;
+  document: RevDocument;
+  batchId?: string;
+  batchIndex?: number;
+}
+
+/** One Rev of a set couldn't be made into a document. */
+export class RevBatchItemError extends Error {
+  /** Which Rev, from 0. */
+  readonly revIndex: number;
+
+  constructor(message: string, revIndex: number) {
+    super(message);
+    this.name = 'RevBatchItemError';
+    this.revIndex = revIndex;
+  }
+}
+
+/** The Rev's document, checked the same way every viewer will check it. */
+function buildRevDocument(
+  item: RevBatchItem,
+  identifier: string,
+  userName: string,
+  now: number
+): RevDocument | null {
+  const { media, poster, drawing, frame, durationMs, likeEmoji } = item;
+  const pictures = new Map(
+    (item.photos ?? []).map((photo) => [photo.layerId, photo])
+  );
+  // Each photo is named after the Rev and its place, from 0.
+  let place = 0;
+  const layers = item.layers.flatMap((layer): RevLayer[] => {
+    if (layer.type !== 'image') return [layer];
+    const picture = pictures.get(layer.id);
+    if (!picture) return [];
+    return [
+      {
+        ...layer,
+        identifier: revPhotoIdentifier(identifier, place++),
+        width: picture.width,
+        height: picture.height,
+      },
+    ];
+  });
+  return normalizeRevDocument(
+    {
+      version: REV_DOCUMENT_VERSION,
+      name: userName,
+      createdAt: now,
+      media: {
+        type: media.type,
+        service: media.type === 'video' ? 'VIDEO' : 'IMAGE',
+        identifier: revMediaIdentifier(identifier),
+        mimeType: media.mimeType,
+        width: media.width,
+        height: media.height,
+        ...(media.type === 'video' && { durationMs: media.durationMs }),
+      },
+      poster: {
+        service: 'IMAGE',
+        identifier: revPosterIdentifier(identifier),
+        width: poster.width,
+        height: poster.height,
+      },
+      frame,
+      ...(drawing && {
+        drawing: {
+          service: 'IMAGE',
+          identifier: revDrawingIdentifier(identifier),
+          width: drawing.width,
+          height: drawing.height,
+        },
+      }),
+      durationMs,
+      layers,
+      mentions: extractRevMentions(layers),
+      ...(likeEmoji && { likeEmoji }),
+    },
+    userName,
+    identifier
+  );
+}
+
+/**
+ * The photo or video, its poster, its drawing, and its photo layers' pictures,
+ * under the Rev's name.
+ */
+function revFileResources(
+  item: RevBatchItem,
+  document: RevDocument,
+  userName: string
+) {
+  const { media, poster, drawing } = item;
+  const pictures = new Map(
+    (item.photos ?? []).map((photo) => [photo.layerId, photo])
+  );
+  const photoResources = document.layers.flatMap((layer) => {
+    const picture = layer.type === 'image' && pictures.get(layer.id);
+    if (layer.type !== 'image' || !picture) return [];
+    const type = picture.file.type || 'image/jpeg';
+    const filename = revFilename('rev-photo', type);
+    return [
+      {
+        name: userName,
+        service: 'IMAGE' as const,
+        identifier: layer.identifier,
+        file: asFile(picture.file, filename, type),
+        title: REV_TITLE,
+        filename,
+      },
+    ];
+  });
+  const posterType = poster.file.type || 'image/jpeg';
+  const mediaFilename = revFilename('rev', media.mimeType);
+  const posterFilename = revFilename('rev-poster', posterType);
+  return [
+    {
+      name: userName,
+      service: document.media.service,
+      identifier: document.media.identifier,
+      file: asFile(media.file, mediaFilename, media.mimeType),
+      title: REV_TITLE,
+      filename: mediaFilename,
+    },
+    {
+      name: userName,
+      service: 'IMAGE' as const,
+      identifier: document.poster.identifier,
+      file: asFile(poster.file, posterFilename, posterType),
+      title: REV_TITLE,
+      filename: posterFilename,
+    },
+    ...(drawing && document.drawing
+      ? [
+          {
+            name: userName,
+            service: 'IMAGE' as const,
+            identifier: document.drawing.identifier,
+            file: asFile(drawing.file, 'rev-drawing.png', 'image/png'),
+            title: REV_TITLE,
+            filename: 'rev-drawing.png',
+          },
+        ]
+      : []),
+    ...photoResources,
+  ];
+}
+
+/**
+ * Publish one Rev, or a set of up to REV_MAX_BATCH, with a single approval.
+ * Every file goes before any document, so no viewer finds a Rev whose
+ * picture isn't there yet, and a set's documents go in the order it plays.
+ */
+export async function publishRevBatch({
+  userName,
+  identifierOperations,
+  publishMultipleResources,
+  items,
+  batchId: earlierBatchId,
+  onReserved,
+  now = Date.now(),
+}: PublishRevBatchParams): Promise<PublishedRev[]> {
+  if (!userName) {
+    throw new Error('A Qortal name is required to post a Rev');
+  }
+  if (!items.length) {
+    throw new Error('Choose a photo or video to post.');
+  }
+  if (items.length > REV_MAX_BATCH) {
+    throw new Error(`A set holds up to ${REV_MAX_BATCH} Revs.`);
+  }
+
+  const single = items.length === 1;
+  const batchId = single
+    ? undefined
+    : earlierBatchId && REV_BATCH_ID_PATTERN.test(earlierBatchId)
+      ? earlierBatchId
+      : newRevBatchId(now);
+  const identifiers: string[] = [];
+  for (const item of items) {
+    identifiers.push(
+      item.identifier || (await buildRevIdentifier(identifierOperations))
+    );
+  }
+
+  // Every document is made before Hub is asked for anything, so a Rev that
+  // can't be posted stops the whole set with nothing published.
+  const documents = items.map((item, index) => {
+    const document = buildRevDocument(item, identifiers[index], userName, now);
+    if (!document) {
+      throw new RevBatchItemError(
+        single
+          ? 'This Rev could not be prepared. Choose the photo or video again.'
+          : `Rev ${index + 1} could not be prepared. Choose its photo or video again.`,
+        index
+      );
+    }
+    return document;
+  });
+  onReserved?.({ identifiers, batchId });
+
+  const documentResources = [];
+  for (const [index, document] of documents.entries()) {
+    const description = buildRevDescription(
+      { type: document.media.type, durationMs: document.durationMs },
+      await revMentionMarkers(identifierOperations, document.mentions),
+      batchId ? { batchId, batchIndex: index } : null
+    );
+    documentResources.push({
+      name: userName,
+      service: 'DOCUMENT' as const,
+      identifier: identifiers[index],
+      base64: await objectToBase64(document),
+      title: REV_TITLE,
+      description,
+      filename: 'rev.json',
+    });
+  }
+
+  try {
+    // Hub takes the list in this order, but it can carry on past one that
+    // fails: it names the failures, qapp-core offers to retry just those,
+    // and rejects ("Canceled Publish") if that is closed instead. So after a
+    // photo or video fails, its Rev's document can already be live without
+    // it, and viewers can't play it. Holding the documents back for a
+    // request of their own would cost a second approval. Instead the
+    // identifiers reserved above make the next Share overwrite the same
+    // Revs, which mends them.
+    await publishMultipleResources([
+      ...items.flatMap((item, index) =>
+        revFileResources(item, documents[index], userName)
+      ),
+      ...documentResources,
+    ]);
+  } catch (error) {
+    // Hub's dialog has already said what went wrong.
+    throw Object.assign(
+      new Error(
+        single
+          ? "This Rev didn't finish posting. Share again to finish it."
+          : "These Revs didn't all finish posting. Share again to finish them; none will be posted twice."
+      ),
+      { cause: error }
+    );
+  } finally {
+    // Searches for Revs use the prefix as their identifier. Part of a set
+    // may be live even when the rest failed.
+    try {
+      invalidateQdnSearchesForIdentifier(
+        await revSearchPrefix(identifierOperations)
+      );
+    } catch {
+      // The next search after the cache expires finds it.
+    }
+  }
+
+  return documents.map((document, index) => ({
+    identifier: identifiers[index],
+    document,
+    ...(batchId && { batchId, batchIndex: index }),
+  }));
+}
+
+/** Link that opens this Rev in this copy of Torq (a test copy links to itself). */
+export function buildTorqRevLink(name: string, identifier: string): string {
+  return `qortal://APP/${currentQortalAppName()}/rev/${encodeURIComponent(name)}/${encodeURIComponent(identifier)}`;
+}
+
+export interface RevLinkPath {
+  /** `rev` opens a Rev; `rev-reply` opens the Rev a reply belongs to. */
+  kind: 'rev' | 'rev-reply';
+  name: string;
+  identifier: string;
+}
+
+/**
+ * Reads `/rev/<name>/<identifier>` (from a Rev link) or
+ * `/rev-reply/<name>/<identifier>` (from a reply alert) out of a path.
+ */
+export function parseRevLinkPath(pathname: string): RevLinkPath | null {
+  const match = pathname.match(/^\/(rev|rev-reply)\/([^/]+)\/([^/]+)\/?$/);
+  if (!match) return null;
+  try {
+    const name = decodeURIComponent(match[2]).trim();
+    const identifier = decodeURIComponent(match[3]).trim();
+    return name && identifier
+      ? { kind: match[1] as RevLinkPath['kind'], name, identifier }
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Everything a Rev published, for deleting it. */
+export function revResources(
+  document: Pick<
+    RevDocument,
+    'name' | 'media' | 'poster' | 'drawing' | 'layers'
+  >,
+  identifier: string
+): { name: string; service: string; identifier: string }[] {
+  const photos = document.layers.flatMap((layer) =>
+    layer.type === 'image'
+      ? [
+          {
+            name: document.name,
+            service: 'IMAGE',
+            identifier: layer.identifier,
+          },
+        ]
+      : []
+  );
+  const drawing = document.drawing
+    ? [
+        {
+          name: document.name,
+          service: 'IMAGE',
+          identifier: document.drawing.identifier,
+        },
+      ]
+    : [];
+  return [
+    { name: document.name, service: 'DOCUMENT', identifier },
+    {
+      name: document.name,
+      service: document.media.service,
+      identifier: document.media.identifier,
+    },
+    {
+      name: document.name,
+      service: 'IMAGE',
+      identifier: document.poster.identifier,
+    },
+    ...drawing,
+    ...photos,
+  ];
+}

@@ -1,3 +1,5 @@
+import { contentLinkTitle } from './contentLinks';
+
 export interface SubwireContentImage {
   src?: string;
 }
@@ -22,6 +24,16 @@ function safeLinkUrl(url: string): boolean {
   return /^(https?:\/\/|qortal:\/\/)/i.test(url);
 }
 
+/** Bare URLs in text, as Subwire's reader links them, plus `www.` hosts. */
+const BARE_URL_RE =
+  /(?<![\w/.@-])(?:qortal:\/\/|https?:\/\/|www\.)[^\s<>"'`\uE000]+/gi;
+/** Sentence punctuation and emphasis marks that end a sentence, not a URL. */
+const URL_TRAIL_RE = /[.,;:!?)\]'"…*_~]+$/;
+
+function linkHtml(href: string, label: string): string {
+  return `<a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(contentLinkTitle(href))}">${label}</a>`;
+}
+
 /** Turn Subwire image tokens back into data URLs, matching Subwire's reader. */
 export function restoreSubwireImages(
   content: string,
@@ -43,7 +55,7 @@ function inlineMarkdown(raw: string): string {
   const slots: string[] = [];
   const hold = (html: string) => {
     slots.push(html);
-    return `\u0000${slots.length - 1}\u0000`;
+    return `\uE000${slots.length - 1}\uE000`;
   };
 
   let value = raw.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (_, alt, url) => {
@@ -54,27 +66,48 @@ function inlineMarkdown(raw: string): string {
     );
   });
 
-  value = value.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_, label, url) => {
-    const href = String(url || '').trim();
-    const text = escapeHtml(String(label || href));
-    if (!safeLinkUrl(href)) return hold(text);
-    const attr = href.startsWith('qortal://')
-      ? `data-qortal-href="${escapeHtml(href)}"`
-      : `href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer"`;
-    return hold(`<a ${attr}>${text}</a>`);
-  });
+  value = value.replace(
+    /\[([^\]]+)\]\(\s*<?((?:[^()\s<>]|\([^()\s]*\))+)>?(?:\s+"[^"]*")?\s*\)/g,
+    (_, label, url) => {
+      const href = String(url || '').trim();
+      const text = escapeHtml(String(label || href));
+      return hold(safeLinkUrl(href) ? linkHtml(href, text) : text);
+    }
+  );
+
+  value = value.replace(
+    /<((?:https?|qortal):\/\/[^\s<>]+)>/gi,
+    (_, url: string) => hold(linkHtml(url, escapeHtml(url)))
+  );
 
   value = value.replace(/`([^`]+)`/g, (_, code) =>
     hold(`<code>${escapeHtml(code)}</code>`)
   );
 
-  value = escapeHtml(value).replace(
-    /\u0000(\d+)\u0000/g,
-    (_, index) => slots[Number(index)] || ''
-  );
+  value = value.replace(BARE_URL_RE, (match: string) => {
+    let trail = URL_TRAIL_RE.exec(match)?.[0] || '';
+    let url = match.slice(0, match.length - trail.length);
+    // Keep the closing bracket of a URL like /wiki/Qortal_(blockchain).
+    while (
+      trail.startsWith(')') &&
+      url.split('(').length > url.split(')').length
+    ) {
+      url += ')';
+      trail = trail.slice(1);
+    }
+    if (!/^(?:(?:https?|qortal):\/\/|www\.)[^/.]/i.test(url)) return match;
+    const href = /^www\./i.test(url) ? `https://${url}` : url;
+    return hold(linkHtml(href, escapeHtml(url))) + trail;
+  });
+
+  // Emphasis runs before the held pieces return, so it never reaches a link's href.
+  value = escapeHtml(value);
   value = value.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
   value = value.replace(/(^|[^*\s])\*([^*]+)\*/g, '$1<em>$2</em>');
-  return value;
+  return value.replace(
+    /\uE000(\d+)\uE000/g,
+    (_, index) => slots[Number(index)] || ''
+  );
 }
 
 function paragraph(text: string): string {

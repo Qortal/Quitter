@@ -192,4 +192,30 @@ describe('qdnResourceSearch', () => {
 
     expect(fetchResourcesResultsOnly).toHaveBeenCalledTimes(2);
   });
+
+  it('keeps searches over different time windows apart', async () => {
+    const fetchResourcesResultsOnly = vi.fn(async () => []);
+    const lists = { fetchResourcesResultsOnly };
+
+    await searchQdnResources(lists, {
+      service: 'DOCUMENT',
+      identifier: 'rev-',
+      after: 1000,
+    });
+    await searchQdnResources(lists, {
+      service: 'DOCUMENT',
+      identifier: 'rev-',
+      after: 2000,
+    });
+    await searchQdnResources(lists, {
+      service: 'DOCUMENT',
+      identifier: 'rev-',
+      after: 2000,
+    });
+
+    expect(fetchResourcesResultsOnly).toHaveBeenCalledTimes(2);
+    expect(fetchResourcesResultsOnly).toHaveBeenLastCalledWith(
+      expect.objectContaining({ after: 2000 })
+    );
+  });
 });

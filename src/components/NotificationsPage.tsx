@@ -1,9 +1,11 @@
 import { styled } from '@mui/system';
-import { accentWash, headerFill } from '../styles/theme/theme';
+import { alpha } from '@mui/material/styles';
+import { accentWash, pinnedHeaderFill } from '../styles/theme/theme';
+import { PHONE_LAYOUT_MEDIA, scrollAwayHeader } from '../styles/scrollAway';
+import { HOVER_MEDIA, pressable, pressOnKey } from '../styles/pressable';
 import {
   Typography,
   IconButton,
-  Divider,
   ToggleButton,
   ToggleButtonGroup,
   Box,
@@ -16,16 +18,19 @@ import AlternateEmailIcon from '@mui/icons-material/AlternateEmail';
 import FavoriteIcon from '@mui/icons-material/Favorite';
 import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutline';
 import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
-import { useState, useMemo, useEffect } from 'react';
-import { useAtom } from 'jotai';
+import { useState, useMemo, useEffect, useCallback, useRef } from 'react';
+import { useAtom, useStore } from 'jotai';
 import { useGlobal } from 'qapp-core';
 import {
-  notificationsAtom,
+  visibleNotificationsAtom,
   isLoadingNotificationsAtom,
 } from '../state/global/notifications';
 import { setLastViewedNotificationsTimestamp } from '../utils/notificationTimestamp';
 import { isPhoneWidth } from '../utils/notificationBell';
 import { scrollPageToTop } from '../utils/pageScroll';
+import { requestNotificationRefresh } from '../utils/homeFeedRefresh';
+import { prefersReducedMotion } from '../utils/revMotion';
+import { usePhoneLayout } from '../hooks/usePhoneLayout';
 import type { Notification } from '../state/global/notifications';
 import {
   formatNotificationTimestamp,
@@ -38,23 +43,26 @@ import {
   useSeenNotifications,
 } from '../hooks/useSeenNotifications';
 import { NotificationMessageText } from './NotificationMessageText';
+import { RevPendingNotice } from './revs/RevPendingNotice';
+import { PullToRefresh } from './PullToRefresh';
+import { ScrollAwayHeader } from './ScrollAwayHeader';
 
-const PageContainer = styled('div')(({ theme }) => ({
+const PageContainer = styled('div')({
   width: '100%',
   maxWidth: '600px',
   margin: '0 auto',
-  minHeight: 'var(--torq-app-height)',
+  minHeight: 'var(--torq-page-min-height)',
   position: 'relative',
   // Expand when right sidebar is hidden
   '@media (max-width: 1300px)': {
     maxWidth: '100%',
   },
-}));
+});
 
 const PageHeader = styled('div')(({ theme }) => ({
   position: 'sticky',
   top: 0,
-  background: headerFill(theme),
+  ...pinnedHeaderFill(theme),
   backdropFilter: 'blur(20px) saturate(180%)',
   WebkitBackdropFilter: 'blur(20px) saturate(180%)',
   borderBottom: `1px solid ${theme.palette.divider}`,
@@ -72,6 +80,9 @@ const PageHeader = styled('div')(({ theme }) => ({
     padding: theme.spacing(1.5),
     gap: theme.spacing(1.5),
   },
+  // Title and filters take a lot of a phone screen, so they make way while
+  // you read down the list.
+  ...scrollAwayHeader(PHONE_LAYOUT_MEDIA),
 }));
 
 const HeaderTop = styled('div')(({ theme }) => ({
@@ -87,13 +98,15 @@ const HeaderTop = styled('div')(({ theme }) => ({
 const BackButton = styled(IconButton)(({ theme }) => ({
   padding: theme.spacing(1),
   borderRadius: '50%',
-  transition: 'all 0.2s ease',
-  '&:hover': {
-    backgroundColor:
-      theme.palette.mode === 'dark'
-        ? 'rgba(29, 155, 240, 0.15)'
-        : 'rgba(29, 155, 240, 0.1)',
-    transform: 'scale(1.1)',
+  transition: 'background-color 160ms ease, transform 160ms ease',
+  [HOVER_MEDIA]: {
+    '&:hover': {
+      backgroundColor:
+        theme.palette.mode === 'dark'
+          ? 'rgba(29, 155, 240, 0.15)'
+          : 'rgba(29, 155, 240, 0.1)',
+      transform: 'scale(1.1)',
+    },
   },
 }));
 
@@ -110,16 +123,18 @@ const NotificationItem = styled('div', {
   padding: theme.spacing(2.5),
   borderBottom: `1px solid ${theme.palette.divider}`,
   cursor: 'pointer',
-  transition: 'background-color 0.2s ease',
   backgroundColor: $fresh ? accentWash(theme, 0.14) : 'transparent',
   boxShadow: $fresh ? `inset 3px 0 0 ${theme.palette.primary.main}` : 'none',
-  '&:hover': {
-    backgroundColor: $fresh
-      ? accentWash(theme, 0.22)
-      : theme.palette.mode === 'dark'
-        ? 'rgba(255, 255, 255, 0.04)'
-        : 'rgba(0, 0, 0, 0.03)',
-  },
+  ...pressable(theme, {
+    hover: {
+      backgroundColor: $fresh
+        ? accentWash(theme, 0.22)
+        : theme.palette.mode === 'dark'
+          ? 'rgba(255, 255, 255, 0.04)'
+          : 'rgba(0, 0, 0, 0.03)',
+    },
+    pressedTint: $fresh ? alpha(theme.palette.primary.main, 0.3) : undefined,
+  }),
 }));
 
 const NotificationIcon = styled('div', {
@@ -132,7 +147,9 @@ const NotificationIcon = styled('div', {
     follower: theme.palette.primary.main,
     unfollow: theme.palette.text.secondary,
     mention: theme.palette.warning.main,
+    'rev-mention': theme.palette.warning.main,
     reply: theme.palette.success.main,
+    'rev-reply': theme.palette.success.main,
     like: '#f91880',
     post: theme.palette.primary.main,
   };
@@ -217,9 +234,14 @@ const StyledToggleButtonGroup = styled(ToggleButtonGroup)(({ theme }) => ({
   '&::-webkit-scrollbar': {
     display: 'none',
   },
+  // Five joined buttons do not fit a phone, so it scrolls a row of chips
+  // that runs to the screen edges.
   [theme.breakpoints.down('sm')]: {
-    overflow: 'hidden',
-    flexWrap: 'nowrap',
+    width: 'auto',
+    gap: theme.spacing(1),
+    margin: theme.spacing(0, -1.5),
+    padding: theme.spacing(0, 1.5),
+    overscrollBehaviorX: 'contain',
   },
   '& .MuiToggleButton-root': {
     border: `1px solid ${theme.palette.divider}`,
@@ -235,26 +257,36 @@ const StyledToggleButtonGroup = styled(ToggleButtonGroup)(({ theme }) => ({
     '&.Mui-selected': {
       backgroundColor: theme.palette.primary.main,
       color: '#fff',
+      // Beats MUI's touch hover reset, which would fade the chosen chip.
       '&:hover': {
-        backgroundColor: theme.palette.primary.dark,
+        backgroundColor: theme.palette.primary.main,
+      },
+      [HOVER_MEDIA]: {
+        '&:hover': {
+          backgroundColor: theme.palette.primary.dark,
+        },
       },
     },
-    '&:hover': {
-      backgroundColor:
-        theme.palette.mode === 'dark'
-          ? 'rgba(29, 155, 240, 0.1)'
-          : 'rgba(29, 155, 240, 0.08)',
+    [HOVER_MEDIA]: {
+      '&:hover': {
+        backgroundColor:
+          theme.palette.mode === 'dark'
+            ? 'rgba(29, 155, 240, 0.1)'
+            : 'rgba(29, 155, 240, 0.08)',
+      },
     },
-    // Mobile adjustments
     [theme.breakpoints.down('sm')]: {
-      flex: '1 1 0',
-      minWidth: 0,
-      justifyContent: 'center',
-      padding: '6px 3px',
-      fontSize: '11.5px',
-      gap: '3px',
+      minHeight: 40,
+      marginLeft: 0,
+      padding: theme.spacing(0.75, 1.75),
+      borderRadius: 999,
+      fontSize: '13.5px',
+      gap: '6px',
       '& .MuiSvgIcon-root': {
-        fontSize: '15px',
+        fontSize: '17px',
+      },
+      '&.Mui-selected': {
+        borderColor: theme.palette.primary.main,
       },
     },
   },
@@ -292,11 +324,14 @@ export function NotificationsPage({
   onPostClick,
 }: NotificationsPageProps) {
   const { auth } = useGlobal();
-  const [notifications] = useAtom(notificationsAtom);
+  const [notifications] = useAtom(visibleNotificationsAtom);
   const [isLoading] = useAtom(isLoadingNotificationsAtom);
   const [activeTab, setActiveTab] = useState<NotificationTab>('all');
   const openNotification = useOpenNotification(onUserClick, onPostClick);
   const seen = useSeenNotifications(auth?.name);
+  const phone = usePhoneLayout();
+  const store = useStore();
+  const filterRef = useRef<HTMLDivElement>(null);
 
   // Update last viewed timestamp when page mounts
   useEffect(() => {
@@ -308,13 +343,41 @@ export function NotificationsPage({
   useEffect(() => {
     if (!isPhoneWidth()) return;
     scrollPageToTop();
-    const frame = window.requestAnimationFrame(scrollPageToTop);
+    const frame = window.requestAnimationFrame(() => scrollPageToTop());
     const later = window.setTimeout(scrollPageToTop, 250);
     return () => {
       window.cancelAnimationFrame(frame);
       window.clearTimeout(later);
     };
   }, []);
+
+  // Keep the chosen chip in view, centred so its neighbours show the row
+  // scrolls on.
+  useEffect(() => {
+    const row = filterRef.current;
+    const chip = row?.querySelector<HTMLElement>('.Mui-selected');
+    if (!row || !chip || row.scrollWidth <= row.clientWidth) return;
+    const rowBox = row.getBoundingClientRect();
+    const chipBox = chip.getBoundingClientRect();
+    row.scrollBy({
+      left: chipBox.left + chipBox.width / 2 - (rowBox.left + rowBox.width / 2),
+      behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+    });
+  }, [activeTab]);
+
+  const pullRefresh = useCallback(() => {
+    requestNotificationRefresh();
+    // Loading is only flagged while the list is empty; the spinner waits
+    // for that. A list already on screen updates in place.
+    if (!store.get(isLoadingNotificationsAtom)) return;
+    return new Promise<void>((resolve) => {
+      const stop = store.sub(isLoadingNotificationsAtom, () => {
+        if (store.get(isLoadingNotificationsAtom)) return;
+        stop();
+        resolve();
+      });
+    });
+  }, [store]);
 
   const handleTabChange = (
     _event: React.MouseEvent<HTMLElement>,
@@ -337,9 +400,14 @@ export function NotificationsPage({
               notification.type === 'unfollow'
             );
           case 'mentions':
-            return notification.type === 'mention';
+            return (
+              notification.type === 'mention' ||
+              notification.type === 'rev-mention'
+            );
           case 'replies':
-            return notification.type === 'reply';
+            return (
+              notification.type === 'reply' || notification.type === 'rev-reply'
+            );
           case 'likes':
             return notification.type === 'like';
           default:
@@ -360,8 +428,10 @@ export function NotificationsPage({
       case 'unfollow':
         return <PersonRemoveIcon />;
       case 'mention':
+      case 'rev-mention':
         return <AlternateEmailIcon />;
       case 'reply':
+      case 'rev-reply':
         return <ReplyIcon />;
       case 'like':
         return <FavoriteIcon />;
@@ -375,9 +445,9 @@ export function NotificationsPage({
       case 'followers':
         return "When someone follows or unfollows you, you'll see it here.";
       case 'mentions':
-        return "When someone mentions you in a post, you'll see it here.";
+        return "When someone mentions you in a post or a Rev, you'll see it here.";
       case 'replies':
-        return "When someone replies to your posts, you'll see it here.";
+        return "When someone replies to your posts or Revs, you'll see it here.";
       case 'likes':
         return "When someone likes your posts, you'll see it here.";
       default:
@@ -385,106 +455,115 @@ export function NotificationsPage({
     }
   };
 
+  const header = (
+    <ScrollAwayHeader header={PageHeader} data-testid="notifications-header">
+      <HeaderTop>
+        <BackButton onClick={onBack} size="small">
+          <ArrowBackIcon />
+        </BackButton>
+        <Typography variant="h6" fontWeight={700}>
+          Notifications
+        </Typography>
+      </HeaderTop>
+      <StyledToggleButtonGroup
+        ref={filterRef}
+        value={activeTab}
+        exclusive
+        onChange={handleTabChange}
+      >
+        <ToggleButton value="all">ALL</ToggleButton>
+        <ToggleButton value="followers">
+          <PersonAddIcon fontSize="small" />
+          <Box component="span" sx={{ display: { xs: 'none', sm: 'inline' } }}>
+            New Followers
+          </Box>
+          <Box component="span" sx={{ display: { xs: 'inline', sm: 'none' } }}>
+            Followers
+          </Box>
+        </ToggleButton>
+        <ToggleButton value="mentions">
+          <AlternateEmailIcon fontSize="small" />
+          Mentions
+        </ToggleButton>
+        <ToggleButton value="replies">
+          <ReplyIcon fontSize="small" />
+          Replies
+        </ToggleButton>
+        <ToggleButton value="likes">
+          <FavoriteIcon fontSize="small" />
+          Likes
+        </ToggleButton>
+      </StyledToggleButtonGroup>
+    </ScrollAwayHeader>
+  );
+
   return (
     <PageContainer>
-      <PageHeader>
-        <HeaderTop>
-          <BackButton onClick={onBack} size="small">
-            <ArrowBackIcon />
-          </BackButton>
-          <Typography variant="h6" fontWeight={700}>
-            Notifications
-          </Typography>
-        </HeaderTop>
-        <StyledToggleButtonGroup
-          value={activeTab}
-          exclusive
-          onChange={handleTabChange}
-        >
-          <ToggleButton value="all">ALL</ToggleButton>
-          <ToggleButton value="followers">
-            <PersonAddIcon fontSize="small" />
-            <Box
-              component="span"
-              sx={{ display: { xs: 'none', sm: 'inline' } }}
-            >
-              New Followers
-            </Box>
-            <Box
-              component="span"
-              sx={{ display: { xs: 'inline', sm: 'none' } }}
-            >
-              Followers
-            </Box>
-          </ToggleButton>
-          <ToggleButton value="mentions">
-            <AlternateEmailIcon fontSize="small" />
-            Mentions
-          </ToggleButton>
-          <ToggleButton value="replies">
-            <ReplyIcon fontSize="small" />
-            Replies
-          </ToggleButton>
-          <ToggleButton value="likes">
-            <FavoriteIcon fontSize="small" />
-            Likes
-          </ToggleButton>
-        </StyledToggleButtonGroup>
-      </PageHeader>
+      <PullToRefresh
+        enabled={phone}
+        onRefresh={pullRefresh}
+        header={header}
+        label="Refreshing notifications"
+      >
+        <RevPendingNotice />
 
-      {(activeTab === 'mentions' || activeTab === 'replies') && (
-        <InfoBanner>
-          <InfoOutlinedIcon
-            sx={{
-              color: 'primary.main',
-              fontSize: '20px',
-              flexShrink: 0,
-            }}
-          />
-          <Typography
-            variant="body2"
-            sx={{
-              fontSize: '13px',
-              lineHeight: 1.5,
-              color: 'text.secondary',
-            }}
-          >
-            Only notifications from users you are following will appear here.
-          </Typography>
-        </InfoBanner>
-      )}
+        {(activeTab === 'mentions' || activeTab === 'replies') && (
+          <InfoBanner>
+            <InfoOutlinedIcon
+              sx={{
+                color: 'primary.main',
+                fontSize: '20px',
+                flexShrink: 0,
+              }}
+            />
+            <Typography
+              variant="body2"
+              sx={{
+                fontSize: '13px',
+                lineHeight: 1.5,
+                color: 'text.secondary',
+              }}
+            >
+              Only notifications from users you are following will appear here.
+            </Typography>
+          </InfoBanner>
+        )}
 
-      {isLoading && filteredNotifications.length === 0 ? (
-        <EmptyState>
-          <EmptyIcon>⏳</EmptyIcon>
-          <Typography variant="h5" fontWeight={700} sx={{ mb: 1 }}>
-            Loading notifications...
-          </Typography>
-        </EmptyState>
-      ) : filteredNotifications.length === 0 ? (
-        <EmptyState>
-          <EmptyIcon>🔔</EmptyIcon>
-          <Typography variant="h5" fontWeight={700} sx={{ mb: 1 }}>
-            No notifications yet
-          </Typography>
-          <Typography
-            variant="body1"
-            color="text.secondary"
-            sx={{ lineHeight: 1.6 }}
-          >
-            {emptyMessage(activeTab)}
-          </Typography>
-        </EmptyState>
-      ) : (
-        <NotificationsList>
-          {filteredNotifications.map((notification, index) => {
-            const fresh = notificationIsFresh(notification, seen);
-            return (
-              <div key={notification.id}>
+        {isLoading && filteredNotifications.length === 0 ? (
+          <EmptyState>
+            <EmptyIcon>⏳</EmptyIcon>
+            <Typography variant="h5" fontWeight={700} sx={{ mb: 1 }}>
+              Loading notifications...
+            </Typography>
+          </EmptyState>
+        ) : filteredNotifications.length === 0 ? (
+          <EmptyState>
+            <EmptyIcon>🔔</EmptyIcon>
+            <Typography variant="h5" fontWeight={700} sx={{ mb: 1 }}>
+              No notifications yet
+            </Typography>
+            <Typography
+              variant="body1"
+              color="text.secondary"
+              sx={{ lineHeight: 1.6 }}
+            >
+              {emptyMessage(activeTab)}
+            </Typography>
+          </EmptyState>
+        ) : (
+          <NotificationsList>
+            {filteredNotifications.map((notification) => {
+              const fresh = notificationIsFresh(notification, seen);
+              const open = () => openNotification(notification);
+              return (
                 <NotificationItem
+                  key={notification.id}
+                  role="button"
+                  tabIndex={0}
                   $fresh={fresh}
                   data-seen={fresh ? 'false' : 'true'}
-                  onClick={() => openNotification(notification)}
+                  onClick={open}
+                  onKeyDown={pressOnKey(open)}
                 >
                   <NotificationIcon type={notification.type} $fresh={fresh}>
                     {getNotificationIcon(notification.type)}
@@ -498,12 +577,11 @@ export function NotificationsPage({
                     </NotificationTime>
                   </NotificationContent>
                 </NotificationItem>
-                {index < filteredNotifications.length - 1 && <Divider />}
-              </div>
-            );
-          })}
-        </NotificationsList>
-      )}
+              );
+            })}
+          </NotificationsList>
+        )}
+      </PullToRefresh>
     </PageContainer>
   );
 }

@@ -1,7 +1,7 @@
 import { Box, CircularProgress } from '@mui/material';
-import { styled } from '@mui/system';
+import { keyframes, styled } from '@mui/system';
 import { LoaderListStatus } from 'qapp-core';
-import { memo } from 'react';
+import { memo, type ReactNode } from 'react';
 import { HiddenPostRow } from './HiddenPostRow';
 
 interface LoaderStateProps {
@@ -9,6 +9,8 @@ interface LoaderStateProps {
   emptyIcon?: string;
   emptyTitle?: string;
   emptyMessage?: string;
+  /** Shown under the message when there are no results, e.g. a button. */
+  action?: ReactNode;
 }
 
 export function LoaderState({
@@ -16,6 +18,7 @@ export function LoaderState({
   emptyIcon = '📭',
   emptyTitle = 'No results',
   emptyMessage = 'Check back later for new content.',
+  action,
 }: LoaderStateProps) {
   if (status === 'NO_RESULTS') {
     return (
@@ -72,6 +75,7 @@ export function LoaderState({
             {emptyMessage}
           </Box>
         </Box>
+        {action}
       </Box>
     );
   }
@@ -90,6 +94,12 @@ export function LoaderState({
   );
 }
 
+// A generated name, so another 'pulse' elsewhere cannot replace it.
+const skeletonPulse = keyframes({
+  '0%, 100%': { opacity: 1 },
+  '50%': { opacity: 0.7 },
+});
+
 const SkeletonPostContainer = styled(Box)(({ theme }) => ({
   display: 'flex',
   padding: theme.spacing(2.5),
@@ -100,15 +110,7 @@ const SkeletonPostContainer = styled(Box)(({ theme }) => ({
   // Performance optimizations
   contain: 'layout style paint', // Isolate rendering
   willChange: 'opacity', // Hint browser for animation optimization
-  animation: 'pulse 2s ease-in-out infinite', // Slower animation for smoother performance
-  '@keyframes pulse': {
-    '0%, 100%': {
-      opacity: 1,
-    },
-    '50%': {
-      opacity: 0.7,
-    },
-  },
+  animation: `${skeletonPulse} 2s ease-in-out infinite`, // Slower animation for smoother performance
 }));
 
 // Optimized skeleton bar component - uses pure CSS instead of MUI Skeleton for better performance

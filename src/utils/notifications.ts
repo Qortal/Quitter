@@ -1,10 +1,18 @@
 import type { Notification } from '../state/global/notifications';
+import { isHiddenUser } from './contentFilters';
 
 export const NOTIFICATION_PREVIEW_LIMIT = 40;
 
 export type NotificationTarget =
   | { type: 'user'; userName: string }
-  | { type: 'post'; postId: string; postName: string };
+  | { type: 'post'; postId: string; postName: string }
+  | {
+      type: 'rev';
+      name: string;
+      identifier: string;
+      /** Open the Rev with its replies showing. */
+      replies?: boolean;
+    };
 
 export function formatNotificationTimestamp(timestamp: number): string {
   const diff = Date.now() - timestamp;
@@ -25,6 +33,24 @@ export function sortNotificationsNewestFirst(
   notifications: Notification[]
 ): Notification[] {
   return [...notifications].sort((a, b) => b.timestamp - a.timestamp);
+}
+
+/**
+ * What Settings lets through. A Rev from someone you hid stays out, so their
+ * mention of you in one does too; their replies under your Revs still show.
+ * With Revs off, no Rev notification shows.
+ */
+export function notificationsToShow(
+  notifications: Notification[],
+  hiddenUsers: string[],
+  revsHidden: boolean
+): Notification[] {
+  if (!revsHidden && !hiddenUsers.length) return notifications;
+  return notifications.filter((notification) => {
+    if (notification.type === 'rev-reply') return !revsHidden;
+    if (notification.type !== 'rev-mention') return true;
+    return !revsHidden && !isHiddenUser(notification.userName, hiddenUsers);
+  });
 }
 
 export function previewNotifications(
@@ -148,6 +174,16 @@ export function resolveNotificationTarget(
 ): NotificationTarget | null {
   if (notification.type === 'follower' || notification.type === 'unfollow') {
     return { type: 'user', userName: notification.userName };
+  }
+  if (
+    notification.type === 'rev-mention' ||
+    notification.type === 'rev-reply'
+  ) {
+    const { revName, revIdentifier } = notification;
+    if (!revName || !revIdentifier) return null;
+    return notification.type === 'rev-reply'
+      ? { type: 'rev', name: revName, identifier: revIdentifier, replies: true }
+      : { type: 'rev', name: revName, identifier: revIdentifier };
   }
   if (notification.postId && notification.postName) {
     return {

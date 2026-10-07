@@ -11,15 +11,33 @@ export function getLastViewedTimestamp(userName: string): number {
   }
 }
 
-export function setLastViewedNotificationsTimestamp(userName: string): void {
+/**
+ * Pass the newest notification time when the list is on screen, so a phone
+ * clock that runs behind the node cannot leave that notification unread.
+ */
+export function setLastViewedNotificationsTimestamp(
+  userName: string,
+  newestShown = 0
+): void {
   const key = `${LAST_VIEWED_KEY}_${userName}`;
-  localStorage.setItem(key, Date.now().toString());
+  const viewedAt = Math.max(Date.now(), notificationTimeMs(newestShown));
+  localStorage.setItem(key, viewedAt.toString());
 }
 
 const SEEN_KEY = 'torq_notifications_seen';
 const SEEN_LIMIT = 400;
 
 export type SeenNotificationMap = Record<string, number>;
+
+const seenListeners = new Set<() => void>();
+
+/** The bell re-checks when notifications are marked seen. */
+export function subscribeSeenNotifications(listener: () => void): () => void {
+  seenListeners.add(listener);
+  return () => {
+    seenListeners.delete(listener);
+  };
+}
 
 function seenStorageKey(userName: string) {
   return `${SEEN_KEY}_${userName}`;
@@ -71,6 +89,7 @@ export function rememberSeenNotifications(
   } catch {
     // A full browser store should not block the notification list.
   }
+  seenListeners.forEach((listener) => listener());
 }
 
 /** Qortal sometimes reports seconds and sometimes milliseconds. */

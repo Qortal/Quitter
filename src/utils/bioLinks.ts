@@ -4,7 +4,7 @@ export type BioSegment =
   | { type: 'https'; value: string };
 
 const BIO_LINK_RE = /(https?:\/\/[^\s]+|qortal:\/\/[^\s]+)/g;
-const TRAILING_PUNCT_RE = /[.,;:!?)\]'"]+$/;
+const TRAILING_PUNCT_RE = /[.,;:!?)\]'"…]+$/;
 
 export function peelTrailingPunctuation(raw: string): {
   url: string;

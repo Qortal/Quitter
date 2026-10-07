@@ -1,9 +1,19 @@
 import { atom } from 'jotai';
 import { atomWithStorage } from 'jotai/utils';
+import { notificationsToShow } from '../../utils/notifications';
+import { hiddenUsersAtom, revsHiddenAtom } from './settings';
 
 export interface Notification {
   id: string;
-  type: 'follower' | 'unfollow' | 'mention' | 'reply' | 'like' | 'post';
+  type:
+    | 'follower'
+    | 'unfollow'
+    | 'mention'
+    | 'rev-mention'
+    | 'reply'
+    | 'rev-reply'
+    | 'like'
+    | 'post';
   userName: string;
   /** People included in a combined like notification, newest first. */
   actorNames?: string[];
@@ -13,10 +23,25 @@ export interface Notification {
   unread: boolean;
   postId?: string;
   postName?: string;
+  /** The Rev a rev-mention or rev-reply opens. */
+  revName?: string;
+  revIdentifier?: string;
 }
 
 // Atom to store all notifications
 export const notificationsAtom = atom<Notification[]>([]);
+
+/**
+ * The notifications to show and count, without what Settings hides, so
+ * hiding someone or turning Revs off takes effect at once.
+ */
+export const visibleNotificationsAtom = atom((get) =>
+  notificationsToShow(
+    get(notificationsAtom),
+    get(hiddenUsersAtom),
+    get(revsHiddenAtom)
+  )
+);
 
 // Atom to track which name the current notifications are for
 // This prevents showing stale notifications when name changes

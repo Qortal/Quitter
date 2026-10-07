@@ -13,6 +13,8 @@ import { useFetchProfile } from '../../hooks/useFetchProfile';
 import { useIntersectionObserver } from '../../hooks/useIntersectionObserver';
 import { useGlobal } from 'qapp-core';
 import { BioText } from '../BioText';
+import { WithRevRing } from '../WithRevRing';
+import { pressable, pressOnKey } from '../../styles/pressable';
 
 const ResultsContainer = styled('div')(({ theme }) => ({
   display: 'flex',
@@ -27,20 +29,21 @@ const UserResultItem = styled('div')(({ theme }) => ({
   padding: theme.spacing(2),
   borderRadius: '12px',
   cursor: 'pointer',
-  transition: 'all 0.2s ease',
   border: `1px solid ${theme.palette.divider}`,
   backgroundColor:
     theme.palette.mode === 'dark'
       ? 'rgba(255, 255, 255, 0.05)'
       : 'rgba(0, 0, 0, 0.02)',
-  '&:hover': {
-    backgroundColor:
-      theme.palette.mode === 'dark'
-        ? 'rgba(29, 155, 240, 0.1)'
-        : 'rgba(29, 155, 240, 0.05)',
-    borderColor: theme.palette.primary.main,
-    transform: 'translateX(4px)',
-  },
+  ...pressable(theme, {
+    hover: {
+      backgroundColor:
+        theme.palette.mode === 'dark'
+          ? 'rgba(29, 155, 240, 0.1)'
+          : 'rgba(29, 155, 240, 0.05)',
+      borderColor: theme.palette.primary.main,
+      transform: 'translateX(4px)',
+    },
+  }),
 }));
 
 const UserInfo = styled('div')({
@@ -162,18 +165,26 @@ function UserResultCard({
   const { profile } = useFetchProfile(userName, { fetchOnMount: isVisible });
 
   return (
-    <UserResultItem ref={rowRef} onClick={onClick}>
+    <UserResultItem
+      ref={rowRef}
+      role="button"
+      tabIndex={0}
+      onClick={onClick}
+      onKeyDown={pressOnKey(onClick)}
+    >
       <UserInfo>
-        <Avatar
-          src={
-            profile?.avatar
-              ? `qortal://THUMBNAIL/${profile.avatar}/tiny`
-              : undefined
-          }
-          sx={{ width: 48, height: 48 }}
-        >
-          {userName[0].toUpperCase()}
-        </Avatar>
+        <WithRevRing name={userName}>
+          <Avatar
+            src={
+              profile?.avatar
+                ? `qortal://THUMBNAIL/${profile.avatar}/tiny`
+                : undefined
+            }
+            sx={{ width: 48, height: 48 }}
+          >
+            {userName[0].toUpperCase()}
+          </Avatar>
+        </WithRevRing>
         <div>
           <Typography variant="body1" fontWeight={700}>
             {userName}

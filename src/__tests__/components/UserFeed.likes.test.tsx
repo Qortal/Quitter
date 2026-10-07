@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { ThemeProvider, createTheme } from '@mui/material/styles';
 import { MemoryRouter } from 'react-router-dom';
 import { createStore, Provider } from 'jotai';
@@ -7,7 +7,6 @@ import { checkGroupHasSubscription } from 'qapp-core';
 import { UserFeed } from '../../components/UserFeed';
 import { subscriptionsEnabledAtom } from '../../state/global/settings';
 import { resetGroupMetadataCache } from '../../utils/groupMetadata';
-import { resetProfileSubscriptionCache } from '../../utils/profileSubscriptions';
 import { resetProfileSubscriptionCache } from '../../utils/profileSubscriptions';
 
 const { EMPTY_LIKES } = vi.hoisted(() => ({
@@ -147,6 +146,12 @@ vi.mock('../../components/UserFollowingList', () => ({
   UserFollowingList: () => null,
 }));
 
+vi.mock('../../components/revs/ProfileRevs', () => ({
+  ProfileRevs: ({ userName }: { userName: string }) => (
+    <div data-testid="profile-revs-stub">{userName}</div>
+  ),
+}));
+
 describe('UserFeed likes tab', () => {
   it('places Likes to the right of Replies and opens that list', async () => {
     render(
@@ -164,21 +169,17 @@ describe('UserFeed likes tab', () => {
     expect(replies.nextElementSibling).toBe(likes);
     expect(likes.nextElementSibling).toBe(followers);
 
-    const css = [...document.styleSheets]
-      .flatMap((sheet) => {
-        try {
-          return [...sheet.cssRules].map((rule) => rule.cssText);
-        } catch {
-          return [];
-        }
-      })
-      .join('\n');
-    expect(css).toContain('flex-wrap: nowrap');
-    expect(css).toContain('overflow-x: auto');
-    expect(css).toContain('max-width: 1000px');
-    expect(css).toContain('flex: 0 0 auto');
+    // One row of tabs that scrolls sideways when they don't all fit.
+    const strip = screen.getByTestId('profile-tabs');
+    expect(strip).toHaveAttribute('role', 'tablist');
+    expect(likes).toHaveAttribute('role', 'tab');
+    expect(likes).toHaveAttribute('aria-selected', 'false');
+    const style = window.getComputedStyle(strip);
+    expect(style.flexWrap).toBe('nowrap');
+    expect(style.overflowX).toBe('auto');
 
     fireEvent.click(likes);
+    expect(likes).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByTestId('profile-likes-empty')).toBeTruthy();
     expect(screen.getByText("alice hasn't liked any posts yet.")).toBeTruthy();
   });
@@ -198,8 +199,72 @@ describe('UserFeed likes tab', () => {
     );
     expect(screen.queryByTestId('profile-tab-sub-posts')).not.toBeInTheDocument();
     expect(screen.getByTestId('profile-tab-posts').nextElementSibling).toBe(
+      screen.getByTestId('profile-tab-revs')
+    );
+    expect(screen.getByTestId('profile-tab-revs').nextElementSibling).toBe(
       screen.getByTestId('profile-tab-replies')
     );
+  });
+
+  it('places Revs right after Posts and opens the Revs tab', async () => {
+    render(
+      <Provider>
+        <MemoryRouter initialEntries={['/user/alice']}>
+          <ThemeProvider theme={createTheme()}>
+            <UserFeed userName="alice" />
+          </ThemeProvider>
+        </MemoryRouter>
+      </Provider>
+    );
+    const posts = screen.getByTestId('profile-tab-posts');
+    const revs = screen.getByTestId('profile-tab-revs');
+    expect(posts.nextElementSibling).toBe(revs);
+    expect(revs).toHaveTextContent('Revs');
+    expect(revs).not.toHaveAttribute('data-active');
+
+    fireEvent.click(revs);
+    expect(screen.getByTestId('profile-tab-revs')).toHaveAttribute(
+      'data-active',
+      'true'
+    );
+    expect(await screen.findByTestId('profile-revs-stub')).toHaveTextContent(
+      'alice'
+    );
+  });
+
+  it('opens on the Revs tab from its own address', async () => {
+    render(
+      <Provider>
+        <MemoryRouter initialEntries={['/user/alice/revs']}>
+          <ThemeProvider theme={createTheme()}>
+            <UserFeed userName="alice" />
+          </ThemeProvider>
+        </MemoryRouter>
+      </Provider>
+    );
+    expect(screen.getByTestId('profile-tab-revs')).toHaveAttribute(
+      'data-active',
+      'true'
+    );
+    expect(await screen.findByTestId('profile-revs-stub')).toBeInTheDocument();
+  });
+
+  it('keeps the profile of someone named revs on Posts', async () => {
+    render(
+      <Provider>
+        <MemoryRouter initialEntries={['/user/revs']}>
+          <ThemeProvider theme={createTheme()}>
+            <UserFeed userName="revs" />
+          </ThemeProvider>
+        </MemoryRouter>
+      </Provider>
+    );
+    expect(screen.getByTestId('profile-tab-posts')).toHaveAttribute(
+      'data-active',
+      'true'
+    );
+    expect(screen.queryByTestId('profile-revs-stub')).not.toBeInTheDocument();
+    await act(async () => {});
   });
 
   it('places Sub Posts immediately to the right of Posts when a subscription is active', async () => {
@@ -259,9 +324,11 @@ describe('UserFeed likes tab', () => {
     );
     const subPosts = await screen.findByTestId('profile-tab-sub-posts');
     const posts = screen.getByTestId('profile-tab-posts');
+    const revs = screen.getByTestId('profile-tab-revs');
     const replies = screen.getByTestId('profile-tab-replies');
     expect(posts.nextElementSibling).toBe(subPosts);
-    expect(subPosts.nextElementSibling).toBe(replies);
+    expect(subPosts.nextElementSibling).toBe(revs);
+    expect(revs.nextElementSibling).toBe(replies);
   });
 
   it('places the bio across the profile, under the action buttons', () => {
@@ -391,4 +458,87 @@ afterEach(() => {
   resetProfileSubscriptionCache();
   vi.unstubAllGlobals();
   localStorage.removeItem('torq-subscriptions-enabled');
+});
+
+/** Every rule styling this element, each with the media query it sits in. */
+function rulesFor(element: Element): string[] {
+  const classes = [...element.classList].filter((name) =>
+    name.startsWith('css-')
+  );
+  const found: string[] = [];
+  const visit = (rules: CSSRuleList, media: string) => {
+    for (const rule of [...rules]) {
+      if ('media' in rule && 'cssRules' in rule) {
+        visit(
+          (rule as CSSMediaRule).cssRules,
+          (rule as CSSMediaRule).media.mediaText
+        );
+      } else if (
+        'selectorText' in rule &&
+        classes.some((name) =>
+          (rule as CSSStyleRule).selectorText.includes(name)
+        )
+      ) {
+        found.push(`${media} | ${rule.cssText}`);
+      }
+    }
+  };
+  for (const sheet of [...document.styleSheets]) {
+    try {
+      visit(sheet.cssRules, '');
+    } catch {
+      // A sheet from elsewhere cannot be read.
+    }
+  }
+  return found;
+}
+
+const MOUSE_ONLY = '(hover: hover) and (pointer: fine)';
+
+function renderProfileOf(userName: string) {
+  render(
+    <Provider>
+      <MemoryRouter initialEntries={[`/user/${encodeURIComponent(userName)}`]}>
+        <ThemeProvider theme={createTheme()}>
+          <UserFeed userName={userName} />
+        </ThemeProvider>
+      </MemoryRouter>
+    </Provider>
+  );
+}
+
+describe('UserFeed buttons on a touch screen', () => {
+  it('grows Back, Follow, and Block on hover for a mouse only', () => {
+    authState.current = { name: 'bob', address: 'Qbob' };
+    renderProfileOf('alice');
+    const buttons = [
+      screen.getByTestId('ArrowBackIcon').closest('button') as Element,
+      screen.getByRole('button', { name: 'Follow' }),
+      screen.getByRole('button', { name: 'Block' }),
+    ];
+
+    for (const button of buttons) {
+      const hover = rulesFor(button).filter((rule) => rule.includes(':hover'));
+      const grows = hover.filter((rule) => rule.includes('scale('));
+      expect(grows.length, button.textContent ?? '').toBeGreaterThan(0);
+      for (const rule of grows) {
+        expect(rule.startsWith(`${MOUSE_ONLY} |`), rule).toBe(true);
+      }
+      // A tap leaves :hover behind on Android, so no tint outside it either.
+      for (const rule of hover.filter((rule) => !rule.startsWith(MOUSE_ONLY))) {
+        expect(rule).not.toMatch(/rgba\((29, 155, 240|211, 47, 47)/);
+      }
+    }
+  });
+
+  it('gives the Edit button a fingertip-sized target without changing its look', () => {
+    authState.current = { name: 'alice', address: 'Qalice' };
+    renderProfileOf('alice');
+
+    expect(rulesFor(screen.getByTestId('profile-edit-bio'))).toContainEqual(
+      expect.stringMatching(
+        /^\(pointer: coarse\) \| .*::after \{.*content: "";.*position: absolute;.*inset: -7px;/
+      )
+    );
+  });
 });

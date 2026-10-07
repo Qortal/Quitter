@@ -4,6 +4,8 @@ import {
   isOwnReply,
   mentionNotificationSearch,
   replyNotificationSearch,
+  revMentionNotificationSearch,
+  revReplyNotificationSearch,
 } from '../../utils/notificationQueries';
 
 describe('notification searches', () => {
@@ -33,6 +35,40 @@ describe('notification searches', () => {
     expect(replyNotificationSearch('reply-prefix', 'HASH')).not.toHaveProperty(
       'names'
     );
+  });
+
+  it('finds Revs that mention you by the same marker as posts', () => {
+    expect(revMentionNotificationSearch('rev-prefix', 'HASH')).toEqual({
+      service: 'DOCUMENT',
+      identifier: 'rev-prefix',
+      prefix: true,
+      description: encodeURIComponent('~@HASH~'),
+      limit: 20,
+      reverse: true,
+      mode: 'ALL',
+    });
+    expect(revMentionNotificationSearch('rev-prefix', 'HASH')).toEqual({
+      ...mentionNotificationSearch('post-prefix', 'HASH'),
+      identifier: 'rev-prefix',
+    });
+  });
+
+  it('finds replies to your Revs with the Rev each one belongs to', () => {
+    expect(revReplyNotificationSearch('rev-reply-prefix', 'HASH')).toEqual({
+      service: 'DOCUMENT',
+      identifier: 'rev-reply-prefix',
+      prefix: true,
+      description: encodeURIComponent('~rplyHASH~'),
+      includeMetadata: true,
+      limit: 20,
+      reverse: true,
+      mode: 'ALL',
+    });
+    expect(revReplyNotificationSearch('rev-reply-prefix', 'HASH')).toEqual({
+      ...replyNotificationSearch('reply-prefix', 'HASH'),
+      identifier: 'rev-reply-prefix',
+      includeMetadata: true,
+    });
   });
 
   it('drops a reply you wrote on your own post', () => {

@@ -30,11 +30,28 @@ const router = createBrowserRouter(
           ...appRoute,
         },
         {
+          // Opens the Rev editor over Home (GO's "Rev" button).
+          path: 'rev/new',
+          ...appRoute,
+        },
+        {
+          path: 'rev/:name/:identifier',
+          ...appRoute,
+        },
+        {
+          path: 'rev-reply/:name/:identifier',
+          ...appRoute,
+        },
+        {
           path: 'user/:userName/replies',
           ...appRoute,
         },
         {
           path: 'user/:userName/likes',
+          ...appRoute,
+        },
+        {
+          path: 'user/:userName/revs',
           ...appRoute,
         },
         {

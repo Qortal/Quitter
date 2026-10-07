@@ -43,11 +43,15 @@ describe('NewPostInput emoji picker download', () => {
 
     expect(
       await screen.findByText(
-        'Emojis could not load. Try again later.',
+        "The full emoji list couldn't load.",
         {},
         { timeout: 5000 }
       )
     ).toBeInTheDocument();
     expect(screen.getByTestId('new-post-composer')).toBeInTheDocument();
+
+    // Common emoji are still on offer.
+    fireEvent.click(screen.getByRole('button', { name: '👍' }));
+    expect(screen.getByTestId('new-post-composer')).toHaveTextContent('👍');
   });
 });

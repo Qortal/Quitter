@@ -224,6 +224,16 @@ function downloadBlob(blob: Blob, filename: string) {
   window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
 }
 
+/** A photo shown on the page as a file, named the way a save would name it. */
+export async function imageFileFrom(
+  source: string,
+  filename: string
+): Promise<File> {
+  const blob = await bytesForImage(source);
+  const mime = blob.type || 'image/jpeg';
+  return new File([blob], alignFilename(filename, mime), { type: mime });
+}
+
 export async function saveImageFromDataUrl(
   dataUrl: string,
   filename: string

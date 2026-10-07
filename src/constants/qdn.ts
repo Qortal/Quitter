@@ -8,6 +8,10 @@ export const ENTITY_REPOST = 'REPOST';
 export const ENTITY_VOTE = 'vote';
 export const GROUP_PRIVATE = 'GROUP_PRIVATE';
 export const GROUP_VIDEO_PRIVATE = 'GROUP_VIDEO_PRIVATE';
+// Revs (Torq stories). Quitter never searches this entity, so they stay Torq-only.
+export const ENTITY_REV = 'REV';
+// Replies to a Rev, kept apart from post replies so Quitter never lists them.
+export const ENTITY_REV_REPLY = 'REV_REPLY';
 // Video publishing constants
 export const useTestIdentifiers = false;
 export const QTUBE_VIDEO_BASE = useTestIdentifiers

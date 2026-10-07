@@ -1,5 +1,13 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  createEvent,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import { ThemeProvider, createTheme } from '@mui/material/styles';
 
 vi.mock('qapp-core', () => ({
@@ -17,11 +25,17 @@ vi.mock('../../components/NameSwitcher', () => ({
   NameSwitcher: () => <div data-testid="name-switcher" />,
 }));
 
+vi.mock('../../utils/notificationSound', () => ({
+  testNotificationSound: vi.fn(),
+}));
+
 import { showError, showSuccess, useGlobal } from 'qapp-core';
 import { makeGlobalMock } from '../../test/qappCoreMock';
 import { createTestStore, jotaiWrapper } from '../../test/jotaiTestHelpers';
 import { SettingsPage } from '../../components/SettingsPage';
 import {
+  colorModeAtom,
+  COLOR_MODE_STORAGE_KEY,
   expandNestedRepliesAtom,
   hiddenUsersAtom,
   hiddenWordsAtom,
@@ -30,6 +44,7 @@ import {
   sidePanelsHideOnScrollAtom,
   subscriptionsEnabledAtom,
   editHistoryEnabledAtom,
+  revsHiddenAtom,
   trendingEnabledAtom,
   uiThemeAtom,
   UI_THEME_HUB,
@@ -47,6 +62,7 @@ import {
   fetchSettingsFromQdn,
   publishSettingsToQdn,
 } from '../../utils/settingsQdn';
+import { testNotificationSound } from '../../utils/notificationSound';
 
 const qortalRequestMock = vi.fn();
 
@@ -122,22 +138,24 @@ describe('SettingsPage', () => {
     localStorage.removeItem('torq-subscriptions-enabled');
     localStorage.removeItem('torq-edit-history-enabled');
     localStorage.removeItem('torq-name-switcher-on-home');
+    localStorage.removeItem(COLOR_MODE_STORAGE_KEY);
   });
 
   it('opens the changelog from the version button', () => {
     renderSettings();
 
     expect(screen.queryByText('First Torq')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Torq 1.2.0' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Torq 1.4.0' }));
     const dialog = screen.getByRole('dialog', { name: /What's new in Torq/ });
-    expect(dialog).toHaveTextContent('You are on Torq 1.2.0');
-    expect(screen.getAllByTestId('changelog-release')).toHaveLength(4);
+    expect(dialog).toHaveTextContent('You are on Torq 1.4.0');
+    expect(screen.getAllByTestId('changelog-release')).toHaveLength(7);
+    expect(screen.getByText('Revs')).toBeInTheDocument();
     expect(
       screen.getByText('Cards, side panel, and replies')
     ).toBeInTheDocument();
-    expect(screen.getByText('Latest · 1.2.0')).toBeInTheDocument();
-    // The newest release is open, grouped under headings.
-    expect(screen.getByText('Side panel')).toBeInTheDocument();
+    expect(screen.getByText('Latest · 1.4.0')).toBeInTheDocument();
+    // The newest release is open.
+    expect(screen.getByText('Several Revs at once')).toBeInTheDocument();
     expect(screen.getByText('Edits, photos, and replies')).toBeInTheDocument();
     expect(screen.getByText('First Torq')).toBeInTheDocument();
     expect(screen.getByText(/20 September 2026/)).toBeInTheDocument();
@@ -145,7 +163,7 @@ describe('SettingsPage', () => {
 
   it('keeps older releases short until you open them', () => {
     renderSettings();
-    fireEvent.click(screen.getByRole('button', { name: 'Torq 1.2.0' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Torq 1.4.0' }));
 
     const note = /Photos that showed in Quitter now load in Torq/;
     expect(screen.queryByText(note)).not.toBeInTheDocument();
@@ -181,6 +199,20 @@ describe('SettingsPage', () => {
     expect(toggle).toBeChecked();
   });
 
+  it('keeps Revs in the top bar until the viewer hides them', () => {
+    const { store } = renderSettings();
+    const toggle = screen.getByLabelText('Toggle hide Revs');
+
+    expect(screen.getByText('Hide Revs')).toBeInTheDocument();
+    expect(toggle).not.toBeChecked();
+    expect(store.get(revsHiddenAtom)).toBe(false);
+
+    fireEvent.click(toggle);
+
+    expect(store.get(revsHiddenAtom)).toBe(true);
+    expect(toggle).toBeChecked();
+  });
+
   it('keeps subscriptions off until the viewer turns them on', () => {
     const { store } = renderSettings();
     const toggle = screen.getByLabelText('Toggle subscriptions');
@@ -205,6 +237,119 @@ describe('SettingsPage', () => {
     expect(store.get(uiThemeAtom)).toBe(UI_THEME_X);
     fireEvent.click(screen.getByRole('button', { name: 'White Theme' }));
     expect(store.get(uiThemeAtom)).toBe(UI_THEME_WHITE);
+  });
+
+  it('follows Hub for light or dark until one is picked', () => {
+    const { store } = renderSettings();
+    const choices = screen.getByRole('radiogroup', { name: 'Light or dark' });
+    const matchHub = within(choices).getByRole('radio', { name: 'Match Hub' });
+
+    expect(matchHub).toBeChecked();
+    expect(store.get(colorModeAtom)).toBe('hub');
+
+    fireEvent.click(within(choices).getByRole('radio', { name: 'Dark' }));
+    expect(store.get(colorModeAtom)).toBe('dark');
+    expect(within(choices).getByRole('radio', { name: 'Dark' })).toBeChecked();
+    expect(localStorage.getItem(COLOR_MODE_STORAGE_KEY)).toBe('"dark"');
+
+    fireEvent.click(within(choices).getByRole('radio', { name: 'Light' }));
+    expect(store.get(colorModeAtom)).toBe('light');
+
+    fireEvent.click(matchHub);
+    expect(store.get(colorModeAtom)).toBe('hub');
+  });
+
+  it('locks light or dark while the White Theme is on, and says why', () => {
+    renderSettings(undefined, [[uiThemeAtom, UI_THEME_WHITE]]);
+    const note = 'The White Theme is always light.';
+
+    for (const name of ['Match Hub', 'Dark', 'Light']) {
+      expect(screen.getByRole('radio', { name })).toBeDisabled();
+    }
+    expect(screen.getByText(note)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Quitter Theme' }));
+
+    expect(screen.getByRole('radio', { name: 'Dark' })).toBeEnabled();
+    expect(screen.queryByText(note)).not.toBeInTheDocument();
+  });
+
+  it('keeps light or dark on this device when settings go to or come from QDN', async () => {
+    vi.mocked(publishSettingsToQdn).mockResolvedValueOnce('SETTINGS_HASH');
+    vi.mocked(fetchSettingsFromQdn).mockResolvedValueOnce({
+      version: 1,
+      uiTheme: UI_THEME_HUB,
+      trendingEnabled: false,
+      expandNestedReplies: true,
+      sidePanelsHideOnScroll: true,
+      nameSwitcherOnHome: false,
+      rightPanelNotificationsEnabled: true,
+      notificationAlerts: true,
+      notificationSound: true,
+      subscriptionsEnabled: false,
+      editHistoryEnabled: false,
+      revsHidden: false,
+      hiddenWords: [],
+      hiddenUsers: [],
+      updatedAt: 99,
+    });
+    const { store } = renderSettings(undefined, [[colorModeAtom, 'light']]);
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Save Settings to QDN' })
+    );
+    await waitFor(() => {
+      expect(showSuccess).toHaveBeenCalledWith('Settings saved to QDN');
+    });
+    expect(vi.mocked(publishSettingsToQdn).mock.calls[0][1]).not.toHaveProperty(
+      'colorMode'
+    );
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Fetch Settings from QDN' })
+    );
+    await waitFor(() => {
+      expect(showSuccess).toHaveBeenCalledWith('Settings restored from QDN');
+    });
+    expect(store.get(colorModeAtom)).toBe('light');
+  });
+
+  it('flips a switch from anywhere on its row', () => {
+    const { store } = renderSettings();
+
+    fireEvent.click(screen.getByText('Trending'));
+    expect(store.get(trendingEnabledAtom)).toBe(true);
+
+    fireEvent.click(screen.getByText(/Show trending hashtags/));
+    expect(store.get(trendingEnabledAtom)).toBe(false);
+
+    fireEvent.click(screen.getByText('Notification Alerts'));
+    expect(store.get(notificationSnackbarEnabledAtom)).toBe(false);
+  });
+
+  it('plays the test sound without flipping the sound switch', () => {
+    const { store } = renderSettings();
+    const testSound = screen.getByRole('button', { name: '(test sound)' });
+    const click = createEvent.click(testSound);
+
+    fireEvent(testSound, click);
+    expect(testNotificationSound).toHaveBeenCalledTimes(1);
+    expect(store.get(notificationSoundEnabledAtom)).toBe(true);
+    // Chrome passes a click on it to the row's switch unless it is cancelled.
+    expect(click.defaultPrevented).toBe(true);
+
+    fireEvent.keyDown(testSound, { key: 'Enter' });
+    expect(testNotificationSound).toHaveBeenCalledTimes(2);
+    expect(store.get(notificationSoundEnabledAtom)).toBe(true);
+  });
+
+  it('keeps rows with fields and buttons from acting as a switch', () => {
+    renderSettings();
+
+    expect(screen.getByText('Trending').closest('label')).not.toBeNull();
+    expect(screen.getByText('Hidden words').closest('label')).toBeNull();
+    expect(screen.getByText('Hidden users').closest('label')).toBeNull();
+    expect(screen.getByText('Light or dark').closest('label')).toBeNull();
   });
 
   it('leaves trending off until it is turned on', () => {
@@ -393,6 +538,7 @@ describe('SettingsPage', () => {
       notificationSound: false,
       subscriptionsEnabled: true,
       editHistoryEnabled: false,
+      revsHidden: true,
       hiddenWords: ['scam'],
       hiddenUsers: ['carol'],
       updatedAt: 99,
@@ -415,6 +561,7 @@ describe('SettingsPage', () => {
     expect(store.get(trendingEnabledAtom)).toBe(false);
     expect(store.get(expandNestedRepliesAtom)).toBe(false);
     expect(store.get(subscriptionsEnabledAtom)).toBe(true);
+    expect(store.get(revsHiddenAtom)).toBe(true);
     expect(store.get(sidePanelsHideOnScrollAtom)).toBe(false);
     expect(store.get(nameSwitcherOnHomeAtom)).toBe(true);
     expect(store.get(rightPanelNotificationsEnabledAtom)).toBe(false);

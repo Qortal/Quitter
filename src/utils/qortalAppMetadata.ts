@@ -1,5 +1,8 @@
 import { qortalAvatarUrl } from './mentionSearch';
-import type { QortalPublishedService } from './qortalAppLinks';
+import {
+  openableQortalLink,
+  type QortalPublishedService,
+} from './qortalAppLinks';
 
 declare const qortalRequest: (params: {
   action: string;
@@ -39,13 +42,14 @@ function readText(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';
 }
 
-function fromResource(value: unknown, fallback: QortalAppMetadata): QortalAppMetadata {
+function fromResource(
+  value: unknown,
+  fallback: QortalAppMetadata
+): QortalAppMetadata {
   const resource = asRecord(value);
   const metadata = asRecord(resource?.metadata) || asRecord(value);
   const title =
-    readText(metadata?.title) ||
-    readText(resource?.title) ||
-    fallback.title;
+    readText(metadata?.title) || readText(resource?.title) || fallback.title;
   const description =
     readText(metadata?.description) ||
     readText(resource?.description) ||
@@ -175,7 +179,7 @@ export async function fetchQortalAppMetadata(
 export async function openQortalAppOrWebsite(url: string) {
   await qortalRequest({
     action: 'OPEN_NEW_TAB',
-    qortalLink: url,
+    qortalLink: openableQortalLink(url),
   });
 }
 

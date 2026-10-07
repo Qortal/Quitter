@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 
 vi.mock('qapp-core', () => ({
   usePublish: vi.fn(),
@@ -237,5 +237,39 @@ describe('useConversationRoot', () => {
         (call) => (call[0] as { identifier: string }).identifier === 'POST_1'
       )
     ).toBe(true);
+  });
+
+  it('loads the post again when asked after a failed fetch', async () => {
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+    fetchPublish.mockRejectedValueOnce(new Error('node busy'));
+    fetchPublish.mockResolvedValue({
+      hasResource: true,
+      resource: {
+        data: { text: 'Back again' },
+        qortalMetadata: {
+          name: 'alice',
+          identifier: 'RETRY_1',
+          service: 'DOCUMENT',
+        },
+      },
+    });
+
+    const { result } = renderHook(() =>
+      useConversationRoot('alice', 'RETRY_1')
+    );
+
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(result.current.hasResource).toBeNull();
+    expect(result.current.opened).toBeNull();
+
+    act(() => result.current.retry());
+    expect(result.current.isLoading).toBe(true);
+
+    await waitFor(() =>
+      expect(result.current.opened?.data.text).toBe('Back again')
+    );
+    expect(result.current.hasResource).toBe(true);
+    expect(result.current.isLoading).toBe(false);
+    quiet.mockRestore();
   });
 });

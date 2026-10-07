@@ -1,12 +1,7 @@
 import { styled } from '@mui/system';
 import { headerFill } from '../styles/theme/theme';
-import {
-  CircularProgress,
-  Divider,
-  IconButton,
-  LinearProgress,
-  Typography,
-} from '@mui/material';
+import { HOVER_MEDIA } from '../styles/pressable';
+import { Button, Divider, IconButton, Typography } from '@mui/material';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import { PostData } from './Post';
 import { PostWrapper } from './PostWrapper';
@@ -22,13 +17,7 @@ import { useConversationRoot } from '../hooks/useConversationRoot';
 import { useConversationThread } from '../hooks/useConversationThread';
 import { ReplyThread } from './ReplyThread';
 import { PollChoicePost } from './PollChoiceMark';
-import {
-  expandParentsForPreview,
-  repliesStillArriving,
-} from '../hooks/replyThread';
-
-/** Stop dimming the page if the node never finishes the first reply load. */
-const REPLIES_DIM_MAX_MS = 10_000;
+import { expandParentsForPreview } from '../hooks/replyThread';
 
 function hashReplyId(): string | null {
   if (typeof window === 'undefined') return null;
@@ -45,7 +34,7 @@ const PageContainer = styled('div')({
   width: '100%',
   maxWidth: 'var(--torq-center-max, 650px)',
   margin: '0 auto',
-  minHeight: 'var(--torq-app-height)',
+  minHeight: 'var(--torq-page-min-height)',
   position: 'relative',
   '@media (max-width: 1300px)': {
     maxWidth: '100%',
@@ -77,80 +66,20 @@ const BackButton = styled(IconButton)(({ theme }) => ({
   padding: theme.spacing(1),
   borderRadius: '50%',
   transition: 'all 0.2s ease',
-  '&:hover': {
-    backgroundColor:
-      theme.palette.mode === 'dark'
-        ? 'rgba(29, 155, 240, 0.15)'
-        : 'rgba(29, 155, 240, 0.1)',
-    transform: 'scale(1.1)',
+  [HOVER_MEDIA]: {
+    '&:hover': {
+      backgroundColor:
+        theme.palette.mode === 'dark'
+          ? 'rgba(29, 155, 240, 0.15)'
+          : 'rgba(29, 155, 240, 0.1)',
+      transform: 'scale(1.1)',
+    },
   },
 }));
 
-const HeaderProgress = styled(LinearProgress)({
-  position: 'absolute',
-  left: 0,
-  right: 0,
-  bottom: -1,
-  height: 2,
-  backgroundColor: 'transparent',
-});
-
-/**
- * The post, the reply box and the replies dim while the first replies load,
- * so the page reads as still loading. The dim waits a moment before showing:
- * a thread that is already cached never flickers.
- */
 const PageBody = styled('div')({
   position: 'relative',
-  transition: 'opacity 260ms ease',
-  '&[data-replies-loading]': {
-    opacity: 0.5,
-    transition: 'opacity 240ms ease 140ms',
-  },
-  '@media (prefers-reduced-motion: reduce)': {
-    transition: 'none',
-    '&[data-replies-loading]': { transition: 'none' },
-  },
 });
-
-const LoadingPillRow = styled('div')({
-  position: 'sticky',
-  top: 84,
-  height: 0,
-  zIndex: 11,
-  display: 'flex',
-  justifyContent: 'center',
-  pointerEvents: 'none',
-  '@media (max-width: 1000px)': {
-    top: 12,
-  },
-});
-
-const LoadingPill = styled('div')(({ theme }) => ({
-  display: 'inline-flex',
-  alignItems: 'center',
-  gap: theme.spacing(1),
-  marginTop: theme.spacing(1.5),
-  padding: theme.spacing(0.875, 1.75),
-  borderRadius: 999,
-  border: `1px solid ${theme.palette.divider}`,
-  background: theme.palette.background.paper,
-  color: theme.palette.text.primary,
-  fontSize: 13,
-  fontWeight: 650,
-  boxShadow:
-    theme.palette.mode === 'dark'
-      ? '0 8px 24px rgba(0, 0, 0, 0.45)'
-      : '0 8px 24px rgba(0, 0, 0, 0.12)',
-  animation: 'torqRepliesPillIn 220ms ease 140ms both',
-  '@keyframes torqRepliesPillIn': {
-    from: { opacity: 0, transform: 'translateY(-6px)' },
-    to: { opacity: 1, transform: 'translateY(0)' },
-  },
-  '@media (prefers-reduced-motion: reduce)': {
-    animation: 'none',
-  },
-}));
 
 const MainPostContainer = styled('div')(({ theme }) => ({
   padding: theme.spacing(3),
@@ -362,31 +291,6 @@ export function PostPage({
     expandParentIds,
   });
 
-  const heroShown = Boolean(heroPost && !heroRemoved);
-  const rootBranch = thread.branches[heroId];
-  const repliesFetching =
-    heroShown &&
-    (thread.isLoadingRoot ||
-      !rootBranch?.bodiesLoaded ||
-      repliesStillArriving(thread.branches));
-  // Only the first load dims the page. Load more, or a reply arriving later,
-  // keeps the thread readable.
-  const [repliesSettledFor, setRepliesSettledFor] = useState<string | null>(
-    null
-  );
-  useEffect(() => {
-    if (heroShown && !repliesFetching) setRepliesSettledFor(heroId);
-  }, [heroId, heroShown, repliesFetching]);
-  useEffect(() => {
-    if (!heroShown) return;
-    const timer = window.setTimeout(
-      () => setRepliesSettledFor(heroId),
-      REPLIES_DIM_MAX_MS
-    );
-    return () => window.clearTimeout(timer);
-  }, [heroId, heroShown]);
-  const dimForReplies = repliesFetching && repliesSettledFor !== heroId;
-
   const handleReplySubmit = useCallback(
     async (content: PostContent) => {
       if (!heroPost) {
@@ -434,9 +338,6 @@ export function PostPage({
       <Typography variant="h6" fontWeight={700}>
         Post
       </Typography>
-      {dimForReplies ? (
-        <HeaderProgress aria-hidden data-testid="replies-loading-progress" />
-      ) : null}
     </PageHeader>
   );
 
@@ -444,19 +345,8 @@ export function PostPage({
     <PageContainer>
       {header}
 
-      {dimForReplies ? (
-        <LoadingPillRow>
-          <LoadingPill role="status" data-testid="replies-loading-pill">
-            <CircularProgress size={14} thickness={5} />
-            Loading replies…
-          </LoadingPill>
-        </LoadingPillRow>
-      ) : null}
-
-      <PageBody
-        data-replies-loading={dimForReplies ? '' : undefined}
-        aria-busy={dimForReplies || undefined}
-      >
+      {/* Loading shows where it happens: ghost replies in the thread. */}
+      <PageBody>
         <MainPostContainer data-post-hero>
           {heroPost && !heroRemoved ? (
             <PostWrapper
@@ -529,6 +419,13 @@ export function PostPage({
                   We're having trouble loading this post. Please try again later
                   or check your connection.
                 </Typography>
+                <Button
+                  variant="outlined"
+                  onClick={conversation.retry}
+                  sx={{ mt: 2, minHeight: 44 }}
+                >
+                  Try again
+                </Button>
               </NotFoundContent>
             </PostNotFoundContainer>
           )}

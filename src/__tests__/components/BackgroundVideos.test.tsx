@@ -253,7 +253,7 @@ describe('background video stack', () => {
     render(
       <Provider store={store}>
         <ThemeProvider theme={createTheme()}>
-          <BackgroundVideoHost chromeVisible={false} />
+          <BackgroundVideoHost />
         </ThemeProvider>
       </Provider>
     );
@@ -276,9 +276,9 @@ describe('background video stack', () => {
       })
       .join('\n');
     expect(css).toContain('@media (max-width: 1000px)');
-    expect(css).toContain(
-      'transform: translateY(calc(var(--torq-mobile-nav-height) + 12px))'
-    );
+    // Level with the menu button; there's no bottom bar to sit above.
+    expect(css).toContain('bottom: calc(20px + var(--torq-safe-bottom))');
+    expect(css).not.toContain('--torq-mobile-nav-height');
     expect(css).toContain('flex-direction: row');
     expect(css).toContain('overflow-x: auto');
     expect(css).toContain('scroll-snap-type: x mandatory');

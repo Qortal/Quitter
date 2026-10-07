@@ -20,11 +20,12 @@ import {
   MAX_POST_VIDEOS,
 } from '../constants/media';
 import { PostData } from '../components/Post';
-import type { PostPoll } from './polls';
+import { pollImageChars, type PostPoll } from './polls';
 import {
   collectLibraryGifsFromMedia,
   type PostLibraryGif,
 } from './libraryGifs';
+import type { QdnImageEmbed } from './qdnImageEmbeds';
 import {
   applyQuitterCompatText,
   buildTorqPostLink,
@@ -143,6 +144,8 @@ export interface MediaAttachment {
   // Original Q-Tube / Subscreen URL so Quitter can still show a link
   sourceUrl?: string;
   libraryGif?: PostLibraryGif;
+  /** A linked QDN picture (e.g. a Q-MEME meme); published as its link only. */
+  qdnImage?: QdnImageEmbed;
   existingAttachment?: PostAttachment;
   attachmentTitle?: string;
   attachmentFilename?: string;
@@ -279,23 +282,79 @@ export async function fileToBase64(file: File | Blob): Promise<string> {
 }
 
 /**
+ * qapp-core lists skip any QDN resource of 5 MiB or more. Quitter builds its
+ * feed, profiles, and replies from those lists, so a bigger post never shows.
+ */
+export const QUITTER_MAX_POST_BYTES = 5 * 1024 * 1024;
+/** Room kept for the text, links, poll, and other fields beside the photos. */
+const POST_NON_IMAGE_RESERVE_BYTES = 256 * 1024;
+/** Stronger settings, tried in turn, when a post's photos are too big. */
+const IMAGE_FIT_STEPS = [
+  { quality: 0.7, maxSide: 1600 },
+  { quality: 0.6, maxSide: 1280 },
+  { quality: 0.5, maxSide: 1024 },
+  { quality: 0.4, maxSide: 800 },
+];
+
+// iOS WebKit cannot encode WebP: its canvas hands back a full-size PNG, which
+// once pushed a post of six screenshots past Quitter's size limit.
+let webpEncodes = true;
+
+/** Test hook: forget what was learned about WebP support. */
+export function resetImageEncoderSupport() {
+  webpEncodes = true;
+}
+
+/**
  * Compress an image file before converting to base64
  *
  * @param image - The image file to compress
- * @param quality - Compression quality (0-1), default 0.8
+ * @param quality - Compression quality (0-1), default 0.75
  * @param maxWidth - Maximum width in pixels, default 1920
+ * @param maxHeight - Maximum height in pixels, default unlimited
  * @returns Compressed image as Blob
  */
 export async function compressImage(
-  image: File,
+  image: File | Blob,
   quality: number = 0.75,
-  maxWidth: number = 1920
+  maxWidth: number = 1920,
+  maxHeight: number = Infinity
+): Promise<Blob> {
+  const mimeType = webpEncodes ? 'image/webp' : 'image/jpeg';
+  const result = await compressAs(image, {
+    quality,
+    maxWidth,
+    maxHeight,
+    mimeType,
+  });
+  if (
+    mimeType === 'image/webp' &&
+    result !== image &&
+    result.type !== mimeType
+  ) {
+    webpEncodes = false;
+    return compressAs(image, {
+      quality,
+      maxWidth,
+      maxHeight,
+      mimeType: 'image/jpeg',
+    });
+  }
+  return result;
+}
+
+function compressAs(
+  image: File | Blob,
+  options: {
+    quality: number;
+    maxWidth: number;
+    maxHeight: number;
+    mimeType: string;
+  }
 ): Promise<Blob> {
   const work = new Promise<Blob>((resolve, reject) => {
     new Compressor(image, {
-      quality,
-      maxWidth,
-      mimeType: 'image/webp',
+      ...options,
       success(result) {
         resolve(result);
       },
@@ -312,6 +371,61 @@ export async function compressImage(
     console.warn('Compression failed, using original image:', error);
     return image;
   });
+}
+
+/**
+ * Base64 characters the photos may use so the post stays visible in Quitter.
+ * Pictures on poll choices come out of the same room.
+ */
+export function postImageBudget(
+  groupId?: number,
+  poll?: PostPoll | null
+): number {
+  const room = QUITTER_MAX_POST_BYTES - POST_NON_IMAGE_RESERVE_BYTES;
+  // Encrypted content is stored as base64 again, a third larger.
+  const photos = groupId ? Math.floor((room * 3) / 4) : room;
+  return Math.max(0, photos - pollImageChars(poll));
+}
+
+/**
+ * Compress a post's photos, then shrink the largest ones further until they
+ * fit `budget` base64 characters together.
+ */
+export async function compressPostImages(
+  files: Array<File | Blob>,
+  budget: number
+): Promise<PostImage[]> {
+  const encoded: string[] = [];
+  for (const file of files) {
+    encoded.push(await fileToBase64(await compressImage(file)));
+  }
+  const total = () => encoded.reduce((sum, src) => sum + src.length, 0);
+  for (const step of IMAGE_FIT_STEPS) {
+    if (total() <= budget) break;
+    const share = budget / files.length;
+    for (let i = 0; i < files.length; i++) {
+      if (encoded[i].length <= share) continue;
+      encoded[i] = await fileToBase64(
+        await compressImage(files[i], step.quality, step.maxSide, step.maxSide)
+      );
+    }
+  }
+  if (total() > budget) {
+    throw new Error(
+      'These photos are too large to post together. Remove a photo and try again.'
+    );
+  }
+  return encoded.map((src) => ({ src }));
+}
+
+/** Refuse a post that Quitter would silently leave out of its feed. */
+function assertQuitterPostSize(postBase64: string) {
+  const bytes = Math.ceil((postBase64.length * 3) / 4);
+  if (bytes >= QUITTER_MAX_POST_BYTES) {
+    throw new Error(
+      'This post is over 5 MB, so Quitter would not show it. Shorten it or remove a photo.'
+    );
+  }
 }
 
 /**
@@ -419,9 +533,16 @@ async function preparePublishedAttachments(
       console.warn('Attachment thumbnail skipped:', error);
       return item.existingAttachment?.thumbnail;
     }
-    const thumbId = item.sharedThumbnailId
+    const defaultThumbId = item.sharedThumbnailId
       ? `torq_thumb_${item.sharedThumbnailId}`
       : `${fallbackId}_thumb`;
+    const previous = item.existingAttachment?.thumbnail;
+    // Reusing the old cover's identifier on an edit leaves feeds showing the
+    // cached old picture, so a replaced cover gets an identifier of its own.
+    const thumbId =
+      previous?.identifier === defaultThumbId && previous.name === userName
+        ? `${fallbackId.slice(0, 50)}_t${Date.now().toString(36)}`
+        : defaultThumbId;
     resources.push({
       identifier: thumbId,
       service: 'IMAGE',
@@ -631,11 +752,12 @@ export async function publishPost({
     );
 
     // Compress and convert images to base64 and store in post
-    for (const attachment of imageMedia) {
-      const compressedImage = await compressImage(attachment.file);
-      const base64 = await fileToBase64(compressedImage);
-      images.push({ src: base64 });
-    }
+    images.push(
+      ...(await compressPostImages(
+        imageMedia.map((attachment) => attachment.file),
+        postImageBudget(groupId, poll)
+      ))
+    );
 
     videos.push(...referencedVideos);
 
@@ -857,6 +979,9 @@ export async function publishPost({
       name: userName,
       identifier: postIdentifier,
       poll,
+      imageCount: images.length,
+      gifCount: gifs.length,
+      attachmentCount: attachments.length,
       sourceUrls: publishedEmbedSourceUrls(media, attachments),
     });
     const publishedRichText = resolveCompatPublishedRichText(richText, {
@@ -866,6 +991,7 @@ export async function publishPost({
       hasEmbeddedVideo: videos.length > 0,
       hasEmbeddedGif: gifs.length > 0,
       hasEmbeddedAttachment: attachments.length > 0,
+      imageCount: images.length,
       plainLinks,
     });
     // The continuation keeps its own HTML so it can render under the card.
@@ -878,6 +1004,7 @@ export async function publishPost({
         hasEmbeddedVideo: videos.length > 0,
         hasEmbeddedGif: gifs.length > 0,
         hasEmbeddedAttachment: attachments.length > 0,
+        imageCount: images.length,
         plainLinks,
       }
     );
@@ -1001,6 +1128,7 @@ export async function publishPost({
 
     // Convert post metadata to base64
     const postBase64 = await objectToBase64(post);
+    assertQuitterPostSize(postBase64);
 
     // Add post metadata resource
     const postResource: any = {
@@ -1143,11 +1271,12 @@ export async function publishReply({
     );
 
     // Compress and convert images to base64 and store in reply
-    for (const attachment of imageMedia) {
-      const compressedImage = await compressImage(attachment.file);
-      const base64 = await fileToBase64(compressedImage);
-      images.push({ src: base64 });
-    }
+    images.push(
+      ...(await compressPostImages(
+        imageMedia.map((attachment) => attachment.file),
+        postImageBudget(groupId, poll)
+      ))
+    );
 
     videos.push(...referencedVideos);
 
@@ -1288,6 +1417,9 @@ export async function publishReply({
       name: userName,
       identifier: replyIdentifier,
       poll,
+      imageCount: images.length,
+      gifCount: gifs.length,
+      attachmentCount: attachments.length,
       sourceUrls: publishedEmbedSourceUrls(media, attachments),
     });
     const publishedRichText = resolveCompatPublishedRichText(richText, {
@@ -1297,6 +1429,7 @@ export async function publishReply({
       hasEmbeddedVideo: videos.length > 0,
       hasEmbeddedGif: gifs.length > 0,
       hasEmbeddedAttachment: attachments.length > 0,
+      imageCount: images.length,
       plainLinks,
     });
     // The continuation keeps its own HTML so it can render under the card.
@@ -1309,6 +1442,7 @@ export async function publishReply({
         hasEmbeddedVideo: videos.length > 0,
         hasEmbeddedGif: gifs.length > 0,
         hasEmbeddedAttachment: attachments.length > 0,
+        imageCount: images.length,
         plainLinks,
       }
     );
@@ -1489,6 +1623,7 @@ export async function publishReply({
 
     // Convert reply metadata to base64
     const replyBase64 = await objectToBase64(reply);
+    assertQuitterPostSize(replyBase64);
 
     // Add reply metadata resource
     const replyResource: any = {
@@ -2049,12 +2184,13 @@ export async function updatePost(
 
       // Compress and convert images to base64
       if (imageMedia.length > 0) {
-        images = [];
-        for (const attachment of imageMedia) {
-          const compressedImage = await compressImage(attachment.file);
-          const base64 = await fileToBase64(compressedImage);
-          images.push({ src: base64 });
-        }
+        images = await compressPostImages(
+          imageMedia.map((attachment) => attachment.file),
+          postImageBudget(
+            post.data.groupId,
+            poll === undefined ? decryptedContent?.poll || post.data.poll : poll
+          )
+        );
       } else {
         images = undefined;
       }
@@ -2330,6 +2466,9 @@ export async function updatePost(
       name: userName,
       identifier,
       poll: nextPoll,
+      imageCount: images?.length ?? 0,
+      gifCount: resolvedGifs.length,
+      attachmentCount: resolvedAttachments.length,
       sourceUrls: publishedEmbedSourceUrls(newMedia, resolvedAttachments),
     });
     const publishedRichText = resolveCompatPublishedRichText(
@@ -2341,6 +2480,7 @@ export async function updatePost(
         hasEmbeddedVideo: Boolean(videos?.length),
         hasEmbeddedGif: resolvedGifs.length > 0,
         hasEmbeddedAttachment: resolvedAttachments.length > 0,
+        imageCount: images?.length ?? 0,
         plainLinks,
       }
     );
@@ -2356,6 +2496,7 @@ export async function updatePost(
         hasEmbeddedVideo: Boolean(videos?.length),
         hasEmbeddedGif: resolvedGifs.length > 0,
         hasEmbeddedAttachment: resolvedAttachments.length > 0,
+        imageCount: images?.length ?? 0,
         plainLinks,
       }
     );
@@ -2550,6 +2691,7 @@ export async function updatePost(
 
     // Convert updated post to base64
     const postBase64 = await objectToBase64(updatedPost);
+    assertQuitterPostSize(postBase64);
 
     // Build description with hashtags and @ mention
     const descriptionParts: string[] = [];

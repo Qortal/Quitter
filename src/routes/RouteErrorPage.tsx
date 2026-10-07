@@ -1,4 +1,5 @@
 import { Link, useRouteError } from 'react-router-dom';
+import { reloadTorq } from '../utils/staleChunks';
 
 export function RouteErrorPage() {
   const error = useRouteError();
@@ -41,7 +42,7 @@ export function RouteErrorPage() {
         </Link>
         <button
           type="button"
-          onClick={() => window.location.reload()}
+          onClick={reloadTorq}
           style={{
             color: '#e7e9ea',
             background: 'transparent',

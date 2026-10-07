@@ -48,6 +48,29 @@ describe('useIframe', () => {
     vi.restoreAllMocks();
   });
 
+  function lastHistory() {
+    const reports = parent.postMessage.mock.calls
+      .map(([message]) => message)
+      .filter((message) => message.action === 'NAVIGATION_HISTORY');
+    return reports[reports.length - 1]?.payload;
+  }
+
+  /** Hub's or GO's Back: it names the entry, then asks for its path. */
+  function hubBack(currentIndex: number, path: string) {
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          data: { action: 'PERFORMING_NON_MANUAL', currentIndex },
+        })
+      );
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          data: { action: 'NAVIGATE_TO_PATH', path },
+        })
+      );
+    });
+  }
+
   it('does not report Hub iframe chrome query params as the app path', () => {
     function wrapperWithHubSearch({ children }: { children: ReactNode }) {
       return (
@@ -111,5 +134,72 @@ describe('useIframe', () => {
     });
 
     expect(result.current.location.pathname).toBe('/post/bob/POST_1');
+  });
+
+  it('swaps the Back step for a replace instead of adding one', () => {
+    const { result } = renderHook(() => useIframe(), { wrapper });
+
+    act(() => {
+      result.current.navigate('/user/alice');
+    });
+    act(() => {
+      // Swiping to the next profile tab.
+      result.current.navigate('/user/alice/replies', { replace: true });
+    });
+
+    expect(lastHistory()).toMatchObject({
+      customQDNHistoryPaths: ['', '/user/alice/replies'],
+      currentIndex: 1,
+    });
+
+    act(() => {
+      result.current.navigate('/post/alice/POST_9');
+    });
+    expect(lastHistory()).toMatchObject({
+      customQDNHistoryPaths: ['', '/user/alice/replies', '/post/alice/POST_9'],
+      currentIndex: 2,
+    });
+  });
+
+  it('continues from the entry Hub or GO went Back to', () => {
+    const { result } = renderHook(() => useIframe(), { wrapper });
+
+    // A Rev from a notification, left through its author.
+    act(() => {
+      result.current.navigate('/notifications');
+    });
+    act(() => {
+      result.current.navigate('/rev/alice/REV_1');
+    });
+    act(() => {
+      result.current.navigate('/user/alice');
+    });
+    hubBack(2, '/rev/alice/REV_1');
+    act(() => {
+      // The Rev closes.
+      result.current.navigate('/', { replace: true });
+    });
+
+    expect(lastHistory()).toMatchObject({
+      customQDNHistoryPaths: ['', '/notifications', ''],
+      currentIndex: 2,
+    });
+  });
+
+  it('still records the next page after Back to the page on screen', () => {
+    const { result } = renderHook(() => useIframe(), { wrapper });
+
+    act(() => {
+      result.current.navigate('/user/alice');
+    });
+    hubBack(1, '/user/alice');
+    act(() => {
+      result.current.navigate('/post/alice/POST_9');
+    });
+
+    expect(lastHistory()).toMatchObject({
+      customQDNHistoryPaths: ['', '/user/alice', '/post/alice/POST_9'],
+      currentIndex: 2,
+    });
   });
 });

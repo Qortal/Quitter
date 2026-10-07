@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   findQortalAppOrWebsiteLinks,
   isQortalAppOrWebsiteLink,
+  openableQortalLink,
   parseQortalAppOrWebsiteLink,
 } from '../../utils/qortalAppLinks';
 
@@ -56,10 +57,37 @@ describe('qortalAppLinks', () => {
       )
     ).toBeNull();
     expect(
-      parseQortalAppOrWebsiteLink(
-        'qortal://use-group/action-join/groupid-1143'
-      )
+      parseQortalAppOrWebsiteLink('qortal://use-group/action-join/groupid-1143')
     ).toBeNull();
+  });
+
+  it('reads a bare qortal://Name link as that name’s website, like Hub', () => {
+    expect(parseQortalAppOrWebsiteLink('qortal://igorcoin')).toEqual({
+      url: 'qortal://igorcoin',
+      name: 'igorcoin',
+      service: 'WEBSITE',
+    });
+    expect(parseQortalAppOrWebsiteLink('qortal://Simon%20James.')).toEqual({
+      url: 'qortal://Simon%20James',
+      name: 'Simon James',
+      service: 'WEBSITE',
+    });
+    expect(
+      findQortalAppOrWebsiteLinks('qortal://igorcoin\n\nqortal://app/igorcoin')
+    ).toEqual([
+      { url: 'qortal://igorcoin', name: 'igorcoin', service: 'WEBSITE' },
+      { url: 'qortal://app/igorcoin', name: 'igorcoin', service: 'APP' },
+    ]);
+    expect(parseQortalAppOrWebsiteLink('qortal://use-group')).toBeNull();
+    expect(parseQortalAppOrWebsiteLink('qortal://igorcoin?tab=1')).toBeNull();
+    expect(parseQortalAppOrWebsiteLink('qortal://')).toBeNull();
+    expect(openableQortalLink('qortal://igorcoin')).toBe(
+      'qortal://WEBSITE/igorcoin'
+    );
+    expect(openableQortalLink('qortal://Simon%20James')).toBe(
+      'qortal://WEBSITE/Simon%20James'
+    );
+    expect(openableQortalLink('qortal://APP/Torq')).toBe('qortal://APP/Torq');
   });
 
   it('finds unique app and website cards in post text', () => {

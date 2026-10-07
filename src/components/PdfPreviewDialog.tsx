@@ -3,16 +3,9 @@ import {
   Box,
   Button,
   CircularProgress,
-  Dialog,
-  DialogActions,
-  DialogContent,
-  DialogTitle,
-  IconButton,
   LinearProgress,
   Typography,
-  useMediaQuery,
 } from '@mui/material';
-import CloseIcon from '@mui/icons-material/Close';
 import {
   defaultAttachmentTitle,
   fetchQdnBlob,
@@ -22,6 +15,8 @@ import {
 import { prefetchPdfJsWorker } from '../utils/pdfJsHub';
 import { saveQdnFile } from '../utils/saveQdnFile';
 import { showError, showSuccess } from 'qapp-core';
+import { useReadingMode } from '../hooks/useReadingMode';
+import { DocumentPreviewDialog } from './DocumentPreviewDialog';
 import { PdfJsCanvasViewer } from './PdfJsCanvasViewer';
 import { ParkButton, useParkAttachment } from './ParkButton';
 
@@ -86,83 +81,29 @@ export function PdfPreviewDialog({
   const title = attachment
     ? defaultAttachmentTitle(attachment.title || attachment.filename)
     : 'PDF';
-  const fullScreen = useMediaQuery('(max-width:600px)');
+  const { reading, exitReading, toggleReading } = useReadingMode(open);
+
+  const save = async () => {
+    if (!attachment) return;
+    try {
+      await saveQdnFile(attachment);
+      showSuccess('Saved');
+    } catch (err) {
+      showError(err instanceof Error ? err.message : 'Could not save');
+    }
+  };
 
   return (
-    <Dialog
+    <DocumentPreviewDialog
       open={open}
+      title={title}
       onClose={onClose}
-      fullWidth
-      maxWidth="md"
-      fullScreen={fullScreen}
-    >
-      <DialogTitle
-        sx={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: 1,
-          pr: fullScreen ? 1 : undefined,
-        }}
-      >
-        <Typography component="span" noWrap fontWeight={700}>
-          {title}
-        </Typography>
-        {fullScreen ? (
-          <IconButton aria-label="Close PDF" onClick={onClose} size="small">
-            <CloseIcon />
-          </IconButton>
-        ) : null}
-      </DialogTitle>
-      <DialogContent
-        sx={{
-          minHeight: { xs: 0, sm: 420 },
-          flex: 1,
-        }}
-      >
-        {loading ? (
-          <Box
-            sx={{
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-              gap: 1.5,
-              py: 8,
-            }}
-          >
-            <CircularProgress />
-            <Typography color="text.secondary">
-              {percent > 0 && percent < 100
-                ? `Fetching from QDN… ${percent}%`
-                : 'Loading PDF…'}
-            </Typography>
-            {percent > 0 && percent < 100 ? (
-              <LinearProgress
-                variant="determinate"
-                value={percent}
-                aria-label="Fetching PDF from QDN"
-                sx={{ width: '100%', maxWidth: 320 }}
-              />
-            ) : null}
-          </Box>
-        ) : error ? (
-          <Box>
-            <Typography color="error" sx={{ mb: 2 }}>
-              {error}
-            </Typography>
-            <Button
-              variant="outlined"
-              onClick={() => setRetryKey((key) => key + 1)}
-            >
-              Retry
-            </Button>
-          </Box>
-        ) : data ? (
-          <PdfJsCanvasViewer data={data} title={attachment?.filename || title} />
-        ) : null}
-      </DialogContent>
-      <DialogActions>
-        {parkable && loading && attachment ? (
+      onSave={() => void save()}
+      reading={reading}
+      onExitReading={exitReading}
+      fill
+      park={
+        parkable && loading && attachment ? (
           <ParkButton
             variant="text"
             onClick={() => {
@@ -170,24 +111,54 @@ export function PdfPreviewDialog({
               onClose();
             }}
           />
-        ) : null}
-        <Button
-          onClick={async () => {
-            if (!attachment) return;
-            try {
-              await saveQdnFile(attachment);
-              showSuccess('Saved');
-            } catch (err) {
-              showError(err instanceof Error ? err.message : 'Could not save');
-            }
+        ) : null
+      }
+    >
+      {loading ? (
+        <Box
+          sx={{
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            gap: 1.5,
+            py: 8,
           }}
         >
-          Save
-        </Button>
-        <Button variant="contained" onClick={onClose}>
-          Close
-        </Button>
-      </DialogActions>
-    </Dialog>
+          <CircularProgress />
+          <Typography color="text.secondary">
+            {percent > 0 && percent < 100
+              ? `Fetching from QDN… ${percent}%`
+              : 'Loading PDF…'}
+          </Typography>
+          {percent > 0 && percent < 100 ? (
+            <LinearProgress
+              variant="determinate"
+              value={percent}
+              aria-label="Fetching PDF from QDN"
+              sx={{ width: '100%', maxWidth: 320 }}
+            />
+          ) : null}
+        </Box>
+      ) : error ? (
+        <Box>
+          <Typography color="error" sx={{ mb: 2 }}>
+            {error}
+          </Typography>
+          <Button
+            variant="outlined"
+            onClick={() => setRetryKey((key) => key + 1)}
+          >
+            Retry
+          </Button>
+        </Box>
+      ) : data ? (
+        <PdfJsCanvasViewer
+          data={data}
+          title={attachment?.filename || title}
+          reading={reading}
+          onToggleReading={toggleReading}
+        />
+      ) : null}
+    </DocumentPreviewDialog>
   );
 }

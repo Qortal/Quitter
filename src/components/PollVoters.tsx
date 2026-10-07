@@ -72,6 +72,7 @@ function VoterRow({
       <QortalAvatar
         name={vote.userName}
         alt={`${vote.userName} avatar`}
+        revRingTap
         sx={{
           border: '1px solid',
           borderColor: 'divider',
@@ -393,6 +394,8 @@ export function PollVoters({
             key={vote.userName}
             name={vote.userName}
             alt=""
+            // Overlapping faces: rings would run into each other.
+            revRing={false}
             sx={{
               border: '2px solid',
               borderColor: 'background.paper',

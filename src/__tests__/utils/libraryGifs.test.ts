@@ -72,4 +72,11 @@ describe('libraryGifs', () => {
       })
     ).toHaveLength(1);
   });
+
+  it('finds a GIF that is only linked in the text, for editing', () => {
+    const embed = buildLibraryGifEmbed(dance);
+    expect(gifsFromPostSources({ text: `Quitter post ${embed}` })).toEqual([
+      expect.objectContaining({ identifier: 'gif-dance1', name: 'Alice' }),
+    ]);
+  });
 });

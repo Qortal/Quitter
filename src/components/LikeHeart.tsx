@@ -15,9 +15,15 @@ function prefersReducedMotion() {
 export function LikeHeart({
   liked,
   burst,
+  emoji,
 }: {
   liked: boolean;
   burst: number;
+  /**
+   * Shown instead of the heart (a Rev can pick its own): in colour once
+   * liked, greyed out before. Size it with `.like-emoji`.
+   */
+  emoji?: string;
 }) {
   const seen = useRef(burst);
   const wasLiked = useRef(liked);
@@ -82,6 +88,19 @@ export function LikeHeart({
               },
             }
           : {}),
+        '& .like-emoji': {
+          fontSize: 20,
+          lineHeight: 1,
+          transition: 'filter 0.2s ease, opacity 0.2s ease',
+        },
+        '& .like-emoji[data-liked="false"]': {
+          filter: 'grayscale(1) brightness(1.5)',
+          opacity: 0.75,
+        },
+        '& .like-emoji[data-release]': {
+          position: 'absolute',
+          animation: 'torqLikeRelease 280ms ease forwards',
+        },
         '@media (prefers-reduced-motion: reduce)': {
           animation: 'none',
           '&::before': {
@@ -91,19 +110,33 @@ export function LikeHeart({
         },
       }}
     >
-      {liked ? (
+      {emoji ? (
+        <span
+          className="like-emoji"
+          data-liked={liked ? 'true' : 'false'}
+          data-testid="like-emoji"
+        >
+          {emoji}
+        </span>
+      ) : liked ? (
         <FavoriteIcon fontSize="small" />
       ) : (
         <FavoriteBorderIcon fontSize="small" />
       )}
       {release ? (
-        <FavoriteIcon
-          fontSize="small"
-          sx={{
-            position: 'absolute',
-            animation: 'torqLikeRelease 280ms ease forwards',
-          }}
-        />
+        emoji ? (
+          <span className="like-emoji" data-release="" aria-hidden>
+            {emoji}
+          </span>
+        ) : (
+          <FavoriteIcon
+            fontSize="small"
+            sx={{
+              position: 'absolute',
+              animation: 'torqLikeRelease 280ms ease forwards',
+            }}
+          />
+        )
       ) : null}
     </Box>
   );

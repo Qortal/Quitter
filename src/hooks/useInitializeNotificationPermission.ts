@@ -55,8 +55,21 @@ export const useInitializeNotificationPermission = () => {
         declined: Boolean(declinedRef.current[address]),
         allowPrompt,
       });
-      if (next.granted !== null) setNotificationPermission(next.granted);
       if (next.granted === true) {
+        // Hub saves the permission, but NOTIFICATION_ADD also needs this
+        // session's grant, which only NOTIFICATION_PERMISSION gives. With the
+        // permission saved, Hub grants it without asking again.
+        try {
+          await qortalRequest({ action: 'NOTIFICATION_PERMISSION' });
+        } catch (error) {
+          // Not a decline, so nothing is saved; coming back to Torq retries.
+          if (!cancelled) {
+            console.error('Could not resume notification permission:', error);
+          }
+          return;
+        }
+        if (cancelled) return;
+        setNotificationPermission(true);
         setDeclinedMap((prev) => {
           if (!prev[address]) return prev;
           const copy = { ...prev };
@@ -65,6 +78,7 @@ export const useInitializeNotificationPermission = () => {
         });
         return;
       }
+      if (next.granted !== null) setNotificationPermission(next.granted);
       if (!next.prompt || !supported) return;
 
       try {

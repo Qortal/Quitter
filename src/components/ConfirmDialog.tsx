@@ -69,16 +69,18 @@ const CancelButton = styled(Button)(({ theme }) => ({
   },
 }));
 
-const ConfirmButton = styled(Button)(({ theme }) => ({
+const ConfirmButton = styled(Button, {
+  shouldForwardProp: (prop) => prop !== 'tone',
+})<{ tone: 'error' | 'primary' }>(({ theme, tone }) => ({
   borderRadius: '24px',
   textTransform: 'none',
   fontWeight: 700,
   fontSize: '0.95rem',
   padding: theme.spacing(1.25, 3),
-  backgroundColor: theme.palette.error.main,
-  color: '#fff',
+  backgroundColor: theme.palette[tone].main,
+  color: tone === 'error' ? '#fff' : theme.palette[tone].contrastText,
   '&:hover': {
-    backgroundColor: theme.palette.error.dark,
+    backgroundColor: theme.palette[tone].dark,
   },
 }));
 
@@ -88,6 +90,13 @@ interface ConfirmDialogProps {
   message: string;
   confirmText?: string;
   cancelText?: string;
+  /** Red for losing something (the default); primary for going ahead. */
+  confirmColor?: 'error' | 'primary';
+  /**
+   * The button focused when it opens. Cancel where a stray Enter or Space
+   * mustn't lose something for good.
+   */
+  initialFocus?: 'confirm' | 'cancel';
   onConfirm: () => void;
   onCancel: () => void;
 }
@@ -98,6 +107,8 @@ export function ConfirmDialog({
   message,
   confirmText = 'Confirm',
   cancelText = 'Cancel',
+  confirmColor = 'error',
+  initialFocus = 'confirm',
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) {
@@ -115,10 +126,19 @@ export function ConfirmDialog({
         </StyledDialogContentText>
       </StyledDialogContent>
       <StyledDialogActions>
-        <CancelButton onClick={onCancel} variant="outlined">
+        <CancelButton
+          onClick={onCancel}
+          variant="outlined"
+          autoFocus={initialFocus === 'cancel'}
+        >
           {cancelText}
         </CancelButton>
-        <ConfirmButton onClick={onConfirm} variant="contained" autoFocus>
+        <ConfirmButton
+          onClick={onConfirm}
+          variant="contained"
+          tone={confirmColor}
+          autoFocus={initialFocus === 'confirm'}
+        >
           {confirmText}
         </ConfirmButton>
       </StyledDialogActions>

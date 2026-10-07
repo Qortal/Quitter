@@ -48,7 +48,9 @@ export function usePollVotes(
   postIdentifier: string,
   shouldFetch: boolean = true,
   voteKey?: string,
-  groupId?: number
+  groupId?: number,
+  /** When voting closed. Votes published after it are not counted. */
+  endsAt?: number | null
 ) {
   const { identifierOperations, auth, lists } = useGlobal();
   const cachedVotes = peekPollVotes(postIdentifier);
@@ -159,11 +161,15 @@ export function usePollVotes(
       ? readStoredPollVote(auth.name, postIdentifier)
       : null;
 
+  const closed = endsAt != null && Date.now() >= endsAt;
   const votes = useMemo(() => {
     const byName = new Map<string, PollVote>();
     for (const vote of remoteVotes) {
+      if (endsAt != null && vote.timestamp > endsAt) continue;
       byName.set(vote.userName, vote);
     }
+    // After the close only published votes count, not a choice kept locally.
+    if (closed) return Array.from(byName.values());
     if (auth?.name && storedOption) {
       const existing = byName.get(auth.name);
       byName.set(auth.name, {
@@ -180,7 +186,7 @@ export function usePollVotes(
       });
     }
     return Array.from(byName.values());
-  }, [auth?.name, optimistic, remoteVotes, storedOption]);
+  }, [auth?.name, closed, endsAt, optimistic, remoteVotes, storedOption]);
 
   const counts = useMemo(() => {
     const next: Record<string, number> = {};
@@ -211,6 +217,10 @@ export function usePollVotes(
         return;
       }
       if (!postIdentifier || isVoting || myOptionId === optionId) {
+        return;
+      }
+      if (endsAt != null && Date.now() >= endsAt) {
+        showError('This poll has closed');
         return;
       }
       setOptimisticVotes((current) =>
@@ -285,6 +295,7 @@ export function usePollVotes(
     },
     [
       auth?.name,
+      endsAt,
       identifierOperations,
       isVoting,
       lists.addNewResources,
@@ -304,6 +315,7 @@ export function usePollVotes(
     myOptionId,
     isLoading: Boolean(shouldFetch && isLoading),
     isVoting,
+    closed,
     vote,
   };
 }

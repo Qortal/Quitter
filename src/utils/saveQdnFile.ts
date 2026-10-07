@@ -3,6 +3,7 @@ import {
   fetchQdnBlob,
   guessMimeFromFilename,
   humanizeAttachmentFilename,
+  rememberedQdnBlob,
   type PostAttachment,
 } from './qdnAttachments';
 import { imageAuthorToken } from './saveImage';
@@ -47,7 +48,19 @@ function declineMessage(error: unknown) {
   return '';
 }
 
-export async function saveQdnFile(attachment: PostAttachment): Promise<void> {
+// One save per resource at a time: a double tap must not send SAVE_FILE twice.
+const savesInFlight = new Map<string, Promise<void>>();
+
+export function saveQdnFile(attachment: PostAttachment): Promise<void> {
+  const key = `${attachment.service}/${attachment.name}/${attachment.identifier}`;
+  const running = savesInFlight.get(key);
+  if (running) return running;
+  const save = saveOnce(attachment).finally(() => savesInFlight.delete(key));
+  savesInFlight.set(key, save);
+  return save;
+}
+
+async function saveOnce(attachment: PostAttachment): Promise<void> {
   const filename = filenameForAttachment(attachment);
   const location = {
     service: attachment.service,
@@ -64,16 +77,22 @@ export async function saveQdnFile(attachment: PostAttachment): Promise<void> {
         }
       : undefined;
 
-  const fetched = await fetchQdnBlob(
-    attachment.name,
-    attachment.service,
-    attachment.identifier,
-    attachment
-  );
-  const mime =
-    attachment.mimeType || fetched.type || guessMimeFromFilename(filename);
+  // Reuse what playback already downloaded, and pass it on untouched: Qortal
+  // GO pairs SAVE_FILE with the download whose size equals blob.size.
   const blob =
-    mime && fetched.type !== mime ? new Blob([fetched], { type: mime }) : fetched;
+    rememberedQdnBlob(
+      attachment.name,
+      attachment.service,
+      attachment.identifier
+    ) ||
+    (await fetchQdnBlob(
+      attachment.name,
+      attachment.service,
+      attachment.identifier,
+      attachment
+    ));
+  const mime =
+    attachment.mimeType || blob.type || guessMimeFromFilename(filename);
 
   if (typeof qortalRequest === 'function') {
     try {
@@ -81,7 +100,7 @@ export async function saveQdnFile(attachment: PostAttachment): Promise<void> {
         action: 'SAVE_FILE',
         filename,
         blob,
-        mimeType: blob.type || mime || 'application/octet-stream',
+        mimeType: mime || 'application/octet-stream',
         location,
         ...(encryption ? { encryption } : {}),
       });

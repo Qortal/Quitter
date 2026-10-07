@@ -17,7 +17,9 @@ export interface QortalAppOrWebsiteLink {
 }
 
 const APP_OR_SITE_RE = /^qortal:\/\/(APP|WEBSITE)\/([^/\s?#]+)(?:[/?#].*)?$/i;
-const APP_OR_SITE_FIND_RE = /qortal:\/\/(?:APP|WEBSITE)\/[^\s<>"']+/gi;
+/** Hub opens `qortal://Name`, with no service, as that name's website. */
+const BARE_SITE_RE = /^qortal:\/\/(?!use-)([^/\s?#]+)$/i;
+const APP_OR_SITE_FIND_RE = /qortal:\/\/[^\s<>"']+/gi;
 const QORTAL_POST_RE = /^qortal:\/\/APP\/(?:Torq|Quitter)\/post\//i;
 const EMBED_RESOURCE_RE =
   /^qortal:\/\/(?:use-embed\/)?(?:VIDEO|DOCUMENT|IMAGE|AUDIO|FILE|ATTACHMENT)(?:\/|\?)/i;
@@ -49,7 +51,9 @@ export function parseQortalAppOrWebsiteLink(
 
   const match = url.match(APP_OR_SITE_RE);
   if (!match) {
-    return null;
+    const bare = url.match(BARE_SITE_RE);
+    const name = bare ? decodeLinkPart(bare[1]).trim() : '';
+    return name ? { url, name, service: 'WEBSITE' } : null;
   }
 
   const service = match[1].toUpperCase() as QortalPublishedService;
@@ -59,6 +63,17 @@ export function parseQortalAppOrWebsiteLink(
   }
 
   return { url, name, service };
+}
+
+/**
+ * The link to open. A bare `qortal://Name` becomes `qortal://WEBSITE/Name`,
+ * which every Qortal client opens, not only Hub.
+ */
+export function openableQortalLink(url: string): string {
+  const trimmed = stripTrailingPunctuation(String(url || '').trim());
+  if (APP_OR_SITE_RE.test(trimmed)) return trimmed;
+  const bare = trimmed.match(BARE_SITE_RE);
+  return bare ? `qortal://WEBSITE/${bare[1]}` : trimmed;
 }
 
 export function findQortalAppOrWebsiteLinks(

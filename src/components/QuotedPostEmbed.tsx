@@ -117,6 +117,7 @@ export function QuotedPostCard({
       {onRemove && (
         <IconButton
           aria-label="Remove quoted post"
+          data-close-x="plain"
           onClick={(event) => {
             event.stopPropagation();
             onRemove();
@@ -128,7 +129,11 @@ export function QuotedPostCard({
         </IconButton>
       )}
       <Box sx={{ display: 'flex', gap: 1.25, p: 1.5, pt: 1.25 }}>
-        <QortalAvatar name={link.name} sx={{ height: 40, width: 40 }} />
+        <QortalAvatar
+          name={link.name}
+          revRingTap
+          sx={{ height: 40, width: 40 }}
+        />
         <Box sx={{ minWidth: 0, flex: 1 }}>
           <Typography
             sx={{ fontSize: 14, fontWeight: 700, lineHeight: 1.3 }}

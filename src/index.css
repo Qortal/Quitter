@@ -30,16 +30,36 @@
   margin: 0px;
   box-sizing: border-box;
   font-family: 'Inter';
-  --torq-mobile-nav-height: 60px;
+  /* Phones have no bottom bar now; the pages are in the side bar. */
+  --torq-mobile-nav-height: 0px;
   --torq-safe-bottom: env(safe-area-inset-bottom, 0px);
   /* Standalone. GO 3.0's iframe is shorter than the device, so boot swaps this to 100%. */
   --torq-app-height: 100dvh;
+  /* The least a page fills: the screen, less what sits under it (below). */
+  --torq-page-min-height: var(--torq-app-height);
+}
+
+/* On a phone the centre column pads 70px under each page for the bottom
+   nav, so a page one screen tall would always scroll by that much. */
+@media (max-width: 1000px) {
+  :root {
+    --torq-page-min-height: calc(
+      var(--torq-app-height) - 70px - var(--torq-safe-bottom)
+    );
+  }
 }
 
 html,
 body,
 #root {
   min-height: var(--torq-app-height);
+}
+
+/* Fallbacks only: the boot script and applyDocumentChrome paint html and body
+   in the chosen theme's colour. #root has no background, so that colour shows
+   until React mounts instead of Hub 3.0's; the app then paints its own. */
+html,
+body {
   background: #0E0F14;
 }
 
@@ -50,12 +70,8 @@ html.torq-framed #root {
   min-height: 100%;
 }
 
-html[data-theme='light'] {
-  background: #EEE7DC;
-}
-
-html[data-theme='light'] body,
-html[data-theme='light'] #root {
+html[data-theme='light'],
+html[data-theme='light'] body {
   background: #EEE7DC;
 }
 
@@ -124,10 +140,16 @@ video {
   }
 
   * {
-    -webkit-tap-highlight-color: transparent;
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
   }
+}
+
+/* Touch screens tint whatever was tapped, even on laptops and tablets whose
+ * main pointer is a mouse or trackpad (Hub on a touch screen). Torq shows its
+ * own feedback instead. */
+* {
+  -webkit-tap-highlight-color: transparent;
 }
 
 /* Prevent horizontal scroll on mobile only */

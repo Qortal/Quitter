@@ -1,4 +1,7 @@
-import { Component, type ReactNode } from 'react';
+import { Component, type CSSProperties, type ReactNode } from 'react';
+import { IconButton } from '@mui/material';
+import CloseIcon from '@mui/icons-material/Close';
+import { isStaleChunkError, reloadTorq } from '../utils/staleChunks';
 
 type RenderBoundaryProps = {
   children: ReactNode;
@@ -7,10 +10,44 @@ type RenderBoundaryProps = {
   quiet?: boolean;
   /** Changing this clears a previous error, for example after navigation. */
   resetKey?: string;
+  /** Called for every error caught here, stale-version ones included. */
+  onError?: (error: Error) => void;
+  /** Lets the quiet "Torq was updated" notice be closed without reloading. */
+  onDismiss?: () => void;
 };
 
 type RenderBoundaryState = {
   error: Error | null;
+};
+
+// Quiet parts (a Rev opening, say) have no place of their own to explain.
+const STALE_NOTICE: CSSProperties = {
+  position: 'fixed',
+  left: '50%',
+  bottom: 'calc(84px + var(--torq-safe-bottom, 0px))',
+  transform: 'translateX(-50%)',
+  zIndex: 1700,
+  display: 'flex',
+  alignItems: 'center',
+  gap: 12,
+  maxWidth: 'calc(100vw - 32px)',
+  padding: '8px 8px 8px 16px',
+  borderRadius: 999,
+  background: '#1f2229',
+  color: '#fff',
+  fontSize: 14,
+  boxShadow: '0 8px 24px rgba(0, 0, 0, 0.35)',
+};
+
+const RELOAD_BUTTON: CSSProperties = {
+  flexShrink: 0,
+  border: 'none',
+  borderRadius: 999,
+  padding: '6px 14px',
+  background: '#fff',
+  color: '#111',
+  fontWeight: 700,
+  cursor: 'pointer',
 };
 
 export class RenderBoundary extends Component<
@@ -25,6 +62,7 @@ export class RenderBoundary extends Component<
 
   componentDidCatch(error: Error) {
     console.error(error);
+    this.props.onError?.(error);
   }
 
   componentDidUpdate(prev: RenderBoundaryProps) {
@@ -33,8 +71,54 @@ export class RenderBoundary extends Component<
     }
   }
 
+  // Hide the notice even where the parent keeps this boundary on screen.
+  dismiss = () => {
+    this.setState({ error: null });
+    this.props.onDismiss?.();
+  };
+
   render() {
-    if (!this.state.error) return this.props.children;
+    const { error } = this.state;
+    if (!error) return this.props.children;
+    // Torq was published again while this one stayed open, and the part
+    // asked for is gone: trying again can't help, loading Torq again does.
+    if (isStaleChunkError(error)) {
+      if (this.props.quiet) {
+        return (
+          <div role="alert" style={STALE_NOTICE}>
+            <span>Torq was updated. Reload to open this.</span>
+            <button type="button" style={RELOAD_BUTTON} onClick={reloadTorq}>
+              Reload
+            </button>
+            {this.props.onDismiss && (
+              <IconButton
+                aria-label="Dismiss"
+                color="inherit"
+                size="small"
+                data-close-x="plain"
+                onClick={this.dismiss}
+                sx={{ ml: -0.5 }}
+              >
+                <CloseIcon fontSize="small" />
+              </IconButton>
+            )}
+          </div>
+        );
+      }
+      return (
+        <div role="alert" style={{ padding: '16px 12px', textAlign: 'center' }}>
+          <p style={{ margin: 0, opacity: 0.75 }}>
+            {this.props.label || 'This part couldn’t be shown.'}
+          </p>
+          <p style={{ margin: '4px 0 0', opacity: 0.75 }}>
+            Torq was updated while it was open.
+          </p>
+          <button type="button" style={{ marginTop: 8 }} onClick={reloadTorq}>
+            Reload
+          </button>
+        </div>
+      );
+    }
     if (this.props.quiet) return null;
     return (
       <div role="alert" style={{ padding: '16px 12px', textAlign: 'center' }}>

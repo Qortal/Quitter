@@ -261,6 +261,38 @@ describe('LikedBy', () => {
     });
   });
 
+  it('shows each paragraph of a comment on its own line', async () => {
+    useMediaQuery.mockReturnValue(false);
+    render(
+      <ThemeProvider theme={createTheme()}>
+        <ReactionUsers
+          kind="reply"
+          count={1}
+          users={[{ userName: 'alice', timestamp: 1 }]}
+          comments={[
+            {
+              identifier: 'reply-a',
+              userName: 'alice',
+              timestamp: 10,
+              text: 'First idea, @Simon James. Second idea.',
+              body: 'First idea, @{Simon James}.\n\nSecond idea.',
+              isEncrypted: false,
+              replies: [],
+            },
+          ]}
+        />
+      </ThemeProvider>
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '1 comment' }));
+    const preview = await screen.findByText(
+      (_content, node) =>
+        node?.textContent === 'First idea, @Simon James.\nSecond idea.' &&
+        node.tagName === 'P'
+    );
+    expect(getComputedStyle(preview).whiteSpace).toBe('pre-line');
+  });
+
   it('closes the mobile comments sheet when dragged down', async () => {
     useMediaQuery.mockReturnValue(false);
     render(

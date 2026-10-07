@@ -1,18 +1,30 @@
-import { styled } from '@mui/system';
+import { keyframes, styled } from '@mui/system';
 import { headerFill } from '../styles/theme/theme';
+import { HOVER_MEDIA } from '../styles/pressable';
 import {
   Typography,
   IconButton,
   Avatar,
   Button,
   CircularProgress,
+  alpha,
 } from '@mui/material';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import PersonAddIcon from '@mui/icons-material/PersonAdd';
 import PersonRemoveIcon from '@mui/icons-material/PersonRemove';
 import BlockIcon from '@mui/icons-material/Block';
 import LockOpenIcon from '@mui/icons-material/LockOpen';
-import { useCallback, useMemo, useState, useEffect, useLayoutEffect } from 'react';
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useMemo,
+  useState,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import {
   QortalMetadata,
@@ -51,6 +63,7 @@ import { userNamesAtom } from '../state/global/userNames';
 import { isPublicNodeAtom } from '../state/global/system';
 import {
   hiddenUsersAtom,
+  revsHiddenAtom,
   subscriptionsEnabledAtom,
 } from '../state/global/settings';
 import { ProfileSubscribeButtons } from './ProfileSubscribeButtons';
@@ -63,23 +76,37 @@ import { usePinnedPost } from '../hooks/usePinnedPost';
 import { BioText } from './BioText';
 import { ProfileAvatarButton } from './ProfileAvatarButton';
 import { ProfileLikes } from './ProfileLikes';
+import { RenderBoundary } from './RenderBoundary';
 import { qortalAvatarUrl } from '../utils/mentionSearch';
 import { useLoadedAvatar } from '../utils/loadedAvatar';
+import { useTabSwipe } from '../hooks/useTabSwipe';
+import { pageScrollTop, setPageScrollTop } from '../utils/pageScroll';
+import { prefersReducedMotion, REV_EASE_OUT } from '../utils/revMotion';
+import {
+  centredScrollLeft,
+  profileTabFromPath,
+  profileTabPath,
+  tabsFit,
+  visibleProfileTabs,
+  type ProfileTabId,
+} from '../utils/profileTabs';
 
-function profileTabLabel(activeTab: string): string {
-  if (activeTab === 'replies') return 'Replies';
-  if (activeTab === 'likes') return 'Likes';
-  if (activeTab === 'followers') return 'Followers';
-  if (activeTab === 'following') return 'Following';
-  if (activeTab === 'group-posts') return 'Sub Posts';
-  return 'Posts';
-}
+const loadProfileRevs = () => import('./revs/ProfileRevs');
+
+// The Revs tab loads the first time someone opens it.
+const ProfileRevs = lazy(() =>
+  loadProfileRevs().then((module) => ({
+    default: module.ProfileRevs,
+  }))
+);
+
+const PHONE_QUERY = '(max-width: 1000px)';
 
 const PageContainer = styled('div')(({ theme }) => ({
   width: '100%',
   maxWidth: 'var(--torq-center-max, 650px)',
   margin: '0 auto',
-  minHeight: 'var(--torq-app-height)',
+  minHeight: 'var(--torq-page-min-height)',
   position: 'relative',
   // Expand when right sidebar is hidden
   '@media (max-width: 1300px)': {
@@ -108,18 +135,25 @@ const PageHeader = styled('div')(({ theme }) => ({
     padding: theme.spacing(1.5),
     gap: theme.spacing(1.5),
   },
+  // Phones have the floating Back button, so only the tabs stay pinned.
+  '@media (max-width: 1000px)': {
+    position: 'relative',
+  },
 }));
 
 const BackButton = styled(IconButton)(({ theme }) => ({
   padding: theme.spacing(1),
   borderRadius: '50%',
   transition: 'all 0.2s ease',
-  '&:hover': {
-    backgroundColor:
-      theme.palette.mode === 'dark'
-        ? 'rgba(29, 155, 240, 0.15)'
-        : 'rgba(29, 155, 240, 0.1)',
-    transform: 'scale(1.1)',
+  // A tap would leave the tint and the grown size behind.
+  [HOVER_MEDIA]: {
+    '&:hover': {
+      backgroundColor: alpha(
+        theme.palette.primary.main,
+        theme.palette.mode === 'dark' ? 0.15 : 0.1
+      ),
+      transform: 'scale(1.1)',
+    },
   },
 }));
 
@@ -249,8 +283,10 @@ const FollowButton = styled(Button)(({ theme }) => ({
   padding: theme.spacing(1, 2.5),
   minWidth: '120px',
   transition: 'all 0.2s ease',
-  '&:hover': {
-    transform: 'scale(1.05)',
+  [HOVER_MEDIA]: {
+    '&:hover': {
+      transform: 'scale(1.05)',
+    },
   },
   // Mobile adjustments
   [theme.breakpoints.down('sm')]: {
@@ -260,18 +296,20 @@ const FollowButton = styled(Button)(({ theme }) => ({
   },
 }));
 
-const BlockButton = styled(Button)<{ isBlocked?: boolean }>(
-  ({ theme, isBlocked }) => ({
-    borderRadius: '20px',
-    textTransform: 'none',
-    fontWeight: 700,
-    padding: theme.spacing(1, 2.5),
-    minWidth: '120px',
-    transition: 'all 0.2s ease',
-    borderColor: isBlocked
-      ? theme.palette.success.main
-      : theme.palette.error.main,
-    color: isBlocked ? theme.palette.success.main : theme.palette.error.main,
+const BlockButton = styled(Button, {
+  shouldForwardProp: (prop) => prop !== 'isBlocked',
+})<{ isBlocked?: boolean }>(({ theme, isBlocked }) => ({
+  borderRadius: '20px',
+  textTransform: 'none',
+  fontWeight: 700,
+  padding: theme.spacing(1, 2.5),
+  minWidth: '120px',
+  transition: 'all 0.2s ease',
+  borderColor: isBlocked
+    ? theme.palette.success.main
+    : theme.palette.error.main,
+  color: isBlocked ? theme.palette.success.main : theme.palette.error.main,
+  [HOVER_MEDIA]: {
     '&:hover': {
       transform: 'scale(1.05)',
       borderColor: isBlocked
@@ -285,24 +323,45 @@ const BlockButton = styled(Button)<{ isBlocked?: boolean }>(
           ? 'rgba(211, 47, 47, 0.1)'
           : 'rgba(211, 47, 47, 0.05)',
     },
-    // Mobile adjustments
-    [theme.breakpoints.down('sm')]: {
-      minWidth: 'auto',
-      padding: theme.spacing(0.875, 2),
-      fontSize: '0.875rem',
-    },
-  })
-);
+  },
+  // Mobile adjustments
+  [theme.breakpoints.down('sm')]: {
+    minWidth: 'auto',
+    padding: theme.spacing(0.875, 2),
+    fontSize: '0.875rem',
+  },
+}));
 
-const TabsContainer = styled('div')(({ theme }) => ({
+const TabsBar = styled('div')(({ theme }) => {
+  const fill = headerFill(theme);
+  return {
+    position: 'sticky',
+    // Right under the header, measured as it renders.
+    top: 'var(--profile-header-h, 69px)',
+    zIndex: 9,
+    background: fill,
+    backdropFilter: 'blur(20px) saturate(180%)',
+    WebkitBackdropFilter: 'blur(20px) saturate(180%)',
+    borderBottom: `1px solid ${theme.palette.divider}`,
+    '@media (max-width: 1000px)': {
+      top: 0,
+    },
+    // Touch screens get no blur (index.css): the fill sits on the page
+    // colour, so posts don't show through as they pass under.
+    '@media (pointer: coarse)': {
+      background: `linear-gradient(${fill}, ${fill}) ${theme.palette.background.default}`,
+    },
+  };
+});
+
+// The sides fade only where more tabs wait. The fade sits here, not on the
+// bar, so the bar's own fill stays solid.
+const TABS_FADE =
+  'linear-gradient(to right, transparent 0, #000 var(--tabs-fade-start, 0px), #000 calc(100% - var(--tabs-fade-end, 0px)), transparent 100%)';
+
+const TabsScroller = styled('div')({
+  position: 'relative',
   display: 'flex',
-  borderBottom: `1px solid ${theme.palette.divider}`,
-  position: 'sticky',
-  top: 69,
-  background: headerFill(theme),
-  backdropFilter: 'blur(20px) saturate(180%)',
-  WebkitBackdropFilter: 'blur(20px) saturate(180%)',
-  zIndex: 9,
   flexWrap: 'nowrap',
   overflowX: 'auto',
   overflowY: 'hidden',
@@ -312,10 +371,19 @@ const TabsContainer = styled('div')(({ theme }) => ({
   '&::-webkit-scrollbar': {
     display: 'none',
   },
-  [theme.breakpoints.down('sm')]: {
-    top: 57,
+  // More tabs than fit: they keep their size and the row scrolls.
+  '&[data-mode="scroll"]': {
+    paddingInline: 6,
+    maskImage: TABS_FADE,
+    WebkitMaskImage: TABS_FADE,
   },
-}));
+  '&[data-fade-start]': {
+    '--tabs-fade-start': '28px',
+  },
+  '&[data-fade-end]': {
+    '--tabs-fade-end': '28px',
+  },
+});
 
 const Tab = styled('button')<{ active?: boolean }>(({ theme, active }) => ({
   flex: 1,
@@ -323,36 +391,82 @@ const Tab = styled('button')<{ active?: boolean }>(({ theme, active }) => ({
   border: 'none',
   background: 'transparent',
   cursor: 'pointer',
+  font: 'inherit',
   fontSize: '15px',
+  lineHeight: 1.2,
   fontWeight: active ? 700 : 400,
   color: active ? theme.palette.text.primary : theme.palette.text.secondary,
-  position: 'relative',
-  transition: 'all 0.2s ease',
+  transition: 'color 160ms ease, background-color 160ms ease',
   whiteSpace: 'nowrap',
-  '&:hover': {
-    backgroundColor:
-      theme.palette.mode === 'dark'
-        ? 'rgba(255, 255, 255, 0.03)'
-        : 'rgba(0, 0, 0, 0.03)',
+  // A tap on a phone would leave the hover tint behind.
+  '@media (hover: hover)': {
+    '&:hover': {
+      backgroundColor:
+        theme.palette.mode === 'dark'
+          ? 'rgba(255, 255, 255, 0.03)'
+          : 'rgba(0, 0, 0, 0.03)',
+    },
   },
+  '&:focus-visible': {
+    outline: `2px solid ${theme.palette.primary.main}`,
+    outlineOffset: -2,
+    borderRadius: 8,
+  },
+  '[data-mode="scroll"] > &': {
+    flex: '0 0 auto',
+  },
+  // Phones: tabs share the width when they all fit, never squeezing a word;
+  // otherwise they scroll with room around each one.
+  '@media (max-width: 1000px)': {
+    flex: '1 1 0',
+    minWidth: 'max-content',
+    minHeight: 44,
+    padding: theme.spacing(1.5, 1),
+    fontSize: '14px',
+    fontWeight: active ? 700 : 500,
+    '[data-mode="scroll"] > &': {
+      flex: '0 0 auto',
+      padding: theme.spacing(1.5, 1.75),
+    },
+  },
+}));
+
+// Keeps the width of its bold self, so opening a tab never nudges the others.
+const TabLabel = styled('span')({
+  display: 'inline-flex',
+  flexDirection: 'column',
+  alignItems: 'center',
   '&::after': {
-    content: '""',
-    position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
-    height: '4px',
-    background: active
-      ? `linear-gradient(135deg, ${theme.palette.primary.main}, ${theme.palette.secondary.main})`
-      : 'transparent',
-    borderRadius: '4px 4px 0 0',
-    transition: 'all 0.2s ease',
+    content: 'attr(data-text)',
+    height: 0,
+    overflow: 'hidden',
+    visibility: 'hidden',
+    fontWeight: 700,
+    userSelect: 'none',
+    pointerEvents: 'none',
+  },
+});
+
+// One bar that slides to the open tab.
+const TabIndicator = styled('span')(({ theme }) => ({
+  position: 'absolute',
+  left: 0,
+  bottom: 0,
+  width: 0,
+  height: 4,
+  borderRadius: '4px 4px 0 0',
+  background: `linear-gradient(135deg, ${theme.palette.primary.main}, ${theme.palette.secondary.main})`,
+  pointerEvents: 'none',
+  transition: `transform 260ms ${REV_EASE_OUT}, width 260ms ${REV_EASE_OUT}`,
+  '&[data-instant]': {
+    transition: 'none',
+  },
+  '@media (prefers-reduced-motion: reduce)': {
+    transition: 'none',
   },
   '@media (max-width: 1000px)': {
-    flex: '0 0 auto',
-    minWidth: 'fit-content',
-    padding: theme.spacing(1.5, 1.5),
-    fontSize: '14px',
+    height: 3,
+    borderRadius: 3,
   },
 }));
 
@@ -378,7 +492,42 @@ const PostsContainer = styled('div')(({ theme }) => ({
   flexDirection: 'column',
   padding: theme.spacing(2, 0),
   overflowAnchor: 'auto', // CSS scroll anchoring to prevent jumps during content loading
+  // Sideways swipes change tab; the page still scrolls up and down.
+  touchAction: 'pan-y pinch-zoom',
+  // A short or empty tab still fills the screen under the tabs, so it can be
+  // swiped and the tabs can rest at the top.
+  '@media (max-width: 1000px)': {
+    minHeight: 'calc(var(--torq-page-min-height) - 44px)',
+  },
 }));
+
+const tabEnterNext = keyframes({
+  from: { opacity: 0, transform: 'translate3d(32px, 0, 0)' },
+  to: { opacity: 1, transform: 'none' },
+});
+
+const tabEnterPrev = keyframes({
+  from: { opacity: 0, transform: 'translate3d(-32px, 0, 0)' },
+  to: { opacity: 1, transform: 'none' },
+});
+
+// The new tab comes in from the side it was swiped or tapped from. No fill
+// mode: a transform left behind would trap position: fixed children.
+const TabPanelBody = styled('div')({
+  display: 'flex',
+  flexDirection: 'column',
+  '&[data-enter="next"]': {
+    animation: `${tabEnterNext} 220ms ${REV_EASE_OUT}`,
+  },
+  '&[data-enter="prev"]': {
+    animation: `${tabEnterPrev} 220ms ${REV_EASE_OUT}`,
+  },
+  '@media (prefers-reduced-motion: reduce)': {
+    '&[data-enter]': {
+      animation: 'none',
+    },
+  },
+});
 
 const LoadingContainer = styled('div')(({ theme }) => ({
   display: 'flex',
@@ -417,6 +566,77 @@ const HiddenVisitBanner = styled('div')(({ theme }) => ({
       ? 'rgba(29, 155, 240, 0.08)'
       : 'rgba(29, 155, 240, 0.06)',
 }));
+
+function updateTabFades(strip: HTMLElement) {
+  const max = strip.scrollWidth - strip.clientWidth;
+  strip.toggleAttribute('data-fade-start', max > 1 && strip.scrollLeft > 1);
+  strip.toggleAttribute('data-fade-end', max > 1 && strip.scrollLeft < max - 1);
+}
+
+/** What the strip's layout depends on: its width and each label's width. */
+function tabStripSize(strip: HTMLElement): string {
+  const labels = Array.from(
+    strip.querySelectorAll<HTMLElement>('[data-tab-label]'),
+    (label) => label.offsetWidth
+  );
+  return `${strip.clientWidth}:${labels.join(',')}`;
+}
+
+/**
+ * Fits the tabs side by side or lets them scroll, slides the indicator under
+ * the open tab, brings that tab to the middle, and sets the fades. Written
+ * straight to the DOM so the profile doesn't render again for it.
+ */
+function layoutTabStrip(
+  strip: HTMLElement,
+  indicator: HTMLElement | null,
+  instant: boolean
+) {
+  const phone =
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia(PHONE_QUERY).matches;
+  const labels = Array.from(
+    strip.querySelectorAll<HTMLElement>('[data-tab-label]'),
+    (label) => label.offsetWidth
+  );
+  // Labels keep their width in either mode, so this can't flip back and forth.
+  if (tabsFit(labels, phone ? 16 : 32, strip.clientWidth)) {
+    strip.removeAttribute('data-mode');
+  } else {
+    strip.setAttribute('data-mode', 'scroll');
+  }
+  const tab = strip.querySelector<HTMLElement>('[data-active="true"]');
+  if (tab && indicator) {
+    const label = tab.querySelector<HTMLElement>('[data-tab-label]');
+    const width = phone && label ? label.offsetWidth + 12 : tab.offsetWidth;
+    const left = tab.offsetLeft + (tab.offsetWidth - width) / 2;
+    if (instant) indicator.setAttribute('data-instant', '');
+    indicator.style.width = `${width}px`;
+    indicator.style.transform = `translateX(${left}px)`;
+    if (instant) {
+      // Lay out the jump before the transition comes back.
+      indicator.getBoundingClientRect();
+      indicator.removeAttribute('data-instant');
+    }
+  }
+  if (tab) {
+    const left = centredScrollLeft(
+      tab.offsetLeft,
+      tab.offsetWidth,
+      strip.clientWidth,
+      strip.scrollWidth
+    );
+    if (Math.abs(strip.scrollLeft - left) > 1) {
+      const behavior = instant || prefersReducedMotion() ? 'auto' : 'smooth';
+      if (typeof strip.scrollTo === 'function') {
+        strip.scrollTo({ left, behavior });
+      } else {
+        strip.scrollLeft = left;
+      }
+    }
+  }
+  updateTabFades(strip);
+}
 
 interface UserFeedProps {
   userName: string;
@@ -474,6 +694,7 @@ export function UserFeed({
   const isPublicNode = useAtomValue(isPublicNodeAtom);
   const [hiddenUsers, setHiddenUsers] = useAtom(hiddenUsersAtom);
   const subscriptionsEnabled = useAtomValue(subscriptionsEnabledAtom);
+  const revsHidden = useAtomValue(revsHiddenAtom);
   const [viewHiddenFeed, setViewHiddenFeed] = useState(false);
   const isBlocked = blockedNames.has(userName);
   const isHidden = isHiddenUser(userName, hiddenUsers);
@@ -552,19 +773,160 @@ export function UserFeed({
     }
   };
 
-  // Determine active tab from route
-  const getActiveTab = () => {
-    if (location.pathname.endsWith('/replies')) return 'replies';
-    if (location.pathname.endsWith('/likes')) return 'likes';
-    if (showSubPosts && location.pathname.endsWith('/group-posts')) {
-      return 'group-posts';
-    }
-    if (location.pathname.endsWith('/followers')) return 'followers';
-    if (location.pathname.endsWith('/following')) return 'following';
-    return 'posts';
+  // With Revs off there is no Revs tab, and its address opens Posts.
+  const visibleTabs = visibleProfileTabs(showSubPosts, !revsHidden);
+  const activeTab = profileTabFromPath(
+    location.pathname,
+    showSubPosts,
+    !revsHidden
+  );
+  const activeIndex = visibleTabs.findIndex((tab) => tab.id === activeTab);
+
+  // Tabs replace one another, so Back leaves the profile.
+  const goToTab = useCallback(
+    (id: ProfileTabId) => {
+      navigate(profileTabPath(userName, id), { replace: true });
+    },
+    [navigate, userName]
+  );
+
+  // Arrow keys, Home and End move between the tabs.
+  const onTabKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const last = visibleTabs.length - 1;
+    const index =
+      event.key === 'ArrowRight'
+        ? Math.min(last, activeIndex + 1)
+        : event.key === 'ArrowLeft'
+          ? Math.max(0, activeIndex - 1)
+          : event.key === 'Home'
+            ? 0
+            : event.key === 'End'
+              ? last
+              : null;
+    if (index == null) return;
+    event.preventDefault();
+    const tab = visibleTabs[index];
+    if (index !== activeIndex) goToTab(tab.id);
+    event.currentTarget
+      .querySelector<HTMLElement>(`#profile-tab-${tab.id}`)
+      ?.focus({ preventScroll: true });
   };
 
-  const activeTab = getActiveTab();
+  // A swipe made before the last one's tab has shown moves on from that tab.
+  const pendingTabRef = useRef<number | null>(null);
+  const [panel, setPanel] = useState<HTMLDivElement | null>(null);
+  const { settle } = useTabSwipe(panel, {
+    canGo: (direction) =>
+      visibleTabs[(pendingTabRef.current ?? activeIndex) + direction] != null,
+    onCommit: (direction) => {
+      const index = (pendingTabRef.current ?? activeIndex) + direction;
+      const tab = visibleTabs[index];
+      if (!tab) return;
+      pendingTabRef.current = index;
+      goToTab(tab.id);
+    },
+  });
+
+  // Which side the new tab comes in from, for swipes and taps alike.
+  const [slide, setSlide] = useState({ tab: activeTab, direction: 0 });
+  if (slide.tab !== activeTab) {
+    const from = visibleTabs.findIndex((tab) => tab.id === slide.tab);
+    setSlide({
+      tab: activeTab,
+      direction: from < 0 ? 0 : Math.sign(activeIndex - from),
+    });
+  }
+
+  const headerRef = useRef<HTMLDivElement>(null);
+  const userInfoRef = useRef<HTMLDivElement>(null);
+  const [page, setPage] = useState<HTMLDivElement | null>(null);
+  // The tabs stick right under the header, however tall the theme makes it.
+  useLayoutEffect(() => {
+    const header = headerRef.current;
+    if (!page || !header) return;
+    const measure = () =>
+      page.style.setProperty('--profile-header-h', `${header.offsetHeight}px`);
+    measure();
+    if (typeof ResizeObserver !== 'function') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(header);
+    return () => observer.disconnect();
+  }, [page]);
+
+  const shownTabRef = useRef(activeTab);
+  useLayoutEffect(() => {
+    settle();
+    pendingTabRef.current = null;
+    if (shownTabRef.current === activeTab) return;
+    shownTabRef.current = activeTab;
+    // A new tab starts at its first item: if the page had scrolled past the
+    // tabs, they go back to the top (under the header where it sticks).
+    const info = userInfoRef.current;
+    if (!info) return;
+    const header = headerRef.current;
+    const pinned =
+      header && window.getComputedStyle(header).position === 'sticky'
+        ? header.offsetHeight
+        : 0;
+    const scrollTop = pageScrollTop();
+    const tabsTop = Math.round(
+      info.getBoundingClientRect().bottom + scrollTop - pinned
+    );
+    if (scrollTop > tabsTop) setPageScrollTop(tabsTop);
+  }, [activeTab, visibleTabs, settle]);
+
+  // A callback ref, so this also runs when the tabs first appear after the
+  // name check.
+  const [strip, setStrip] = useState<HTMLDivElement | null>(null);
+  const indicatorRef = useRef<HTMLSpanElement>(null);
+  const placedTabsRef = useRef<typeof visibleTabs | null>(null);
+  useLayoutEffect(() => {
+    if (!strip) {
+      placedTabsRef.current = null;
+      return;
+    }
+    // Moves on the first layout, or when Sub Posts appears, are instant.
+    const instant = placedTabsRef.current !== visibleTabs;
+    placedTabsRef.current = visibleTabs;
+    layoutTabStrip(strip, indicatorRef.current, instant);
+    const onScroll = () => updateTabFades(strip);
+    strip.addEventListener('scroll', onScroll, { passive: true });
+    // A real size change (the font arriving, a turned phone) lays the strip
+    // out again. Observing reports every size once at the start too.
+    let size = tabStripSize(strip);
+    const observer =
+      typeof ResizeObserver === 'function'
+        ? new ResizeObserver(() => {
+            const next = tabStripSize(strip);
+            if (next === size) return;
+            size = next;
+            layoutTabStrip(strip, indicatorRef.current, true);
+          })
+        : null;
+    observer?.observe(strip);
+    strip
+      .querySelectorAll('[data-tab-label]')
+      .forEach((label) => observer?.observe(label));
+    return () => {
+      strip.removeEventListener('scroll', onScroll);
+      observer?.disconnect();
+    };
+  }, [strip, activeTab, visibleTabs]);
+
+  // Load the Revs tab's code once the profile is idle, so swiping to it
+  // doesn't wait. Not while Revs are off: there is no tab to swipe to.
+  useEffect(() => {
+    if (revsHidden) return;
+    const load = () => {
+      loadProfileRevs().catch(() => undefined);
+    };
+    if (typeof window.requestIdleCallback === 'function') {
+      const id = window.requestIdleCallback(load, { timeout: 3000 });
+      return () => window.cancelIdleCallback(id);
+    }
+    const timer = window.setTimeout(load, 1500);
+    return () => window.clearTimeout(timer);
+  }, [revsHidden]);
 
   // Build the reply identifier prefix
   useEffect(() => {
@@ -837,8 +1199,8 @@ export function UserFeed({
   }
 
   return (
-    <PageContainer>
-      <PageHeader>
+    <PageContainer ref={setPage}>
+      <PageHeader ref={headerRef}>
         <BackButton onClick={onBack} size="small">
           <ArrowBackIcon />
         </BackButton>
@@ -847,7 +1209,7 @@ export function UserFeed({
             <QortalDisplayName name={userName} />
           </Typography>
           <Typography variant="caption" color="text.secondary">
-            {profileTabLabel(activeTab)}
+            {visibleTabs[activeIndex]?.label}
           </Typography>
         </div>
       </PageHeader>
@@ -870,7 +1232,7 @@ export function UserFeed({
         </HiddenVisitBanner>
       ) : null}
 
-      <UserInfo>
+      <UserInfo ref={userInfoRef}>
         <ProfileTop sx={isOwnProfile ? { alignItems: 'stretch' } : undefined}>
           <ProfileMain>
             <UserInfoContent
@@ -949,6 +1311,15 @@ export function UserFeed({
                 sx={{
                   border: 1,
                   borderColor: 'divider',
+                  // A bigger target for a finger, with no change to the look.
+                  '@media (pointer: coarse)': {
+                    '&::after': {
+                      content: '""',
+                      position: 'absolute',
+                      inset: -7,
+                      borderRadius: '50%',
+                    },
+                  },
                 }}
               >
                 <EditIcon fontSize="small" />
@@ -1007,179 +1378,183 @@ export function UserFeed({
         ) : null}
       </UserInfo>
 
-      <TabsContainer data-testid="profile-tabs">
-        <Tab
-          type="button"
-          active={activeTab === 'posts'}
-          data-active={activeTab === 'posts' ? 'true' : undefined}
-          data-testid="profile-tab-posts"
-          onClick={() => navigate(`/user/${userName}`, { replace: true })}
+      <TabsBar>
+        <TabsScroller
+          ref={setStrip}
+          role="tablist"
+          aria-label="Profile sections"
+          data-testid="profile-tabs"
+          onKeyDown={onTabKeyDown}
         >
-          Posts
-        </Tab>
-        {showSubPosts && (
-          <Tab
-            type="button"
-            active={activeTab === 'group-posts'}
-            data-active={activeTab === 'group-posts' ? 'true' : undefined}
-            data-testid="profile-tab-sub-posts"
-            onClick={() =>
-              navigate(`/user/${userName}/group-posts`, { replace: true })
-            }
-          >
-            Sub Posts
-          </Tab>
-        )}
-        <Tab
-          type="button"
-          active={activeTab === 'replies'}
-          data-active={activeTab === 'replies' ? 'true' : undefined}
-          data-testid="profile-tab-replies"
-          onClick={() =>
-            navigate(`/user/${userName}/replies`, { replace: true })
+          {visibleTabs.map((tab) => {
+            const active = tab.id === activeTab;
+            return (
+              <Tab
+                key={tab.id}
+                type="button"
+                role="tab"
+                id={`profile-tab-${tab.id}`}
+                aria-selected={active}
+                aria-controls="profile-tab-panel"
+                tabIndex={active ? 0 : -1}
+                active={active}
+                data-active={active ? 'true' : undefined}
+                data-testid={tab.testId}
+                onClick={() => {
+                  if (!active) goToTab(tab.id);
+                }}
+              >
+                <TabLabel data-tab-label="" data-text={tab.label}>
+                  {tab.label}
+                </TabLabel>
+              </Tab>
+            );
+          })}
+          <TabIndicator
+            ref={indicatorRef}
+            aria-hidden="true"
+            data-testid="profile-tab-indicator"
+          />
+        </TabsScroller>
+      </TabsBar>
+
+      <PostsContainer
+        ref={setPanel}
+        role="tabpanel"
+        id="profile-tab-panel"
+        aria-labelledby={`profile-tab-${activeTab}`}
+        data-testid="profile-tab-panel"
+      >
+        <TabPanelBody
+          key={activeTab}
+          data-enter={
+            slide.direction > 0
+              ? 'next'
+              : slide.direction < 0
+                ? 'prev'
+                : undefined
           }
         >
-          Replies
-        </Tab>
-        <Tab
-          type="button"
-          active={activeTab === 'likes'}
-          data-active={activeTab === 'likes' ? 'true' : undefined}
-          data-testid="profile-tab-likes"
-          onClick={() => navigate(`/user/${userName}/likes`, { replace: true })}
-        >
-          Likes
-        </Tab>
-        <Tab
-          type="button"
-          active={activeTab === 'followers'}
-          data-active={activeTab === 'followers' ? 'true' : undefined}
-          data-testid="profile-tab-followers"
-          onClick={() =>
-            navigate(`/user/${userName}/followers`, { replace: true })
-          }
-        >
-          Followers
-        </Tab>
-        <Tab
-          type="button"
-          active={activeTab === 'following'}
-          data-active={activeTab === 'following' ? 'true' : undefined}
-          data-testid="profile-tab-following"
-          onClick={() =>
-            navigate(`/user/${userName}/following`, { replace: true })
-          }
-        >
-          Following
-        </Tab>
-      </TabsContainer>
+          {activeTab === 'posts' && (
+            <>
+              {isLoadingPinned && !pinnedPost ? <LoaderItem /> : null}
+              {pinnedPost ? (
+                <div style={{ marginBottom: 20 }}>
+                  <PostWrapper
+                    post={pinnedPost}
+                    ignoreHiddenUserFilter={showHiddenFeedThisVisit}
+                    onLike={onLike}
+                    onRetweet={onRetweet}
+                    onReply={onReply}
+                    onShare={onShare}
+                    onEdit={onEdit}
+                    onDelete={onDelete}
+                    onPin={onPin}
+                    onClick={onPostClick}
+                    onUserClick={onUserClick}
+                    onHashtagClick={onHashtagClick}
+                    onFollow={onFollow}
+                    onUnfollow={onUnfollow}
+                    isPinned={true}
+                  />
+                </div>
+              ) : null}
+              <ResourceListDisplay
+                styles={{
+                  gap: 20,
+                }}
+                retryAttempts={3}
+                listName={`user-posts-${userName}`}
+                direction="VERTICAL"
+                disableVirtualization
+                returnType="JSON"
+                loaderList={loaderList}
+                entityParams={{
+                  entityType: ENTITY_POST,
+                  parentId: ENTITY_ROOT,
+                }}
+                search={userPostsSearch}
+                listItem={renderPost}
+                loaderItem={loaderItem}
+              />
+            </>
+          )}
 
-      <PostsContainer>
-        {activeTab === 'posts' && (
-          <>
-            {isLoadingPinned && !pinnedPost ? <LoaderItem /> : null}
-            {pinnedPost ? (
-              <div style={{ marginBottom: 20 }}>
-                <PostWrapper
-                  post={pinnedPost}
-                  ignoreHiddenUserFilter={showHiddenFeedThisVisit}
-                  onLike={onLike}
-                  onRetweet={onRetweet}
-                  onReply={onReply}
-                  onShare={onShare}
-                  onEdit={onEdit}
-                  onDelete={onDelete}
-                  onPin={onPin}
-                  onClick={onPostClick}
-                  onUserClick={onUserClick}
-                  onHashtagClick={onHashtagClick}
-                  onFollow={onFollow}
-                  onUnfollow={onUnfollow}
-                  isPinned={true}
-                />
-              </div>
-            ) : null}
-          <ResourceListDisplay
-            styles={{
-              gap: 20,
-            }}
-            retryAttempts={3}
-            listName={`user-posts-${userName}`}
-            direction="VERTICAL"
-            disableVirtualization
-            returnType="JSON"
-            loaderList={loaderList}
-            entityParams={{
-              entityType: ENTITY_POST,
-              parentId: ENTITY_ROOT,
-            }}
-            search={userPostsSearch}
-            listItem={renderPost}
-            loaderItem={loaderItem}
-          />
-          </>
-        )}
+          {activeTab === 'revs' && (
+            <RenderBoundary label="Revs couldn't be shown." resetKey={userName}>
+              <Suspense
+                fallback={
+                  <LoadingContainer>
+                    <CircularProgress size={28} />
+                  </LoadingContainer>
+                }
+              >
+                <ProfileRevs key={userName} userName={userName} />
+              </Suspense>
+            </RenderBoundary>
+          )}
 
-        {activeTab === 'likes' && (
-          <ProfileLikes
-            userName={userName}
-            ignoreHiddenUserFilter={showHiddenFeedThisVisit}
-            onLike={onLike}
-            onRetweet={onRetweet}
-            onReply={onReply}
-            onShare={onShare}
-            onEdit={onEdit}
-            onDelete={onDelete}
-            onPin={onPin}
-            onClick={onPostClick}
-            onUserClick={onUserClick}
-            onHashtagClick={onHashtagClick}
-            onFollow={onFollow}
-            onUnfollow={onUnfollow}
-          />
-        )}
+          {activeTab === 'likes' && (
+            <ProfileLikes
+              userName={userName}
+              ignoreHiddenUserFilter={showHiddenFeedThisVisit}
+              onLike={onLike}
+              onRetweet={onRetweet}
+              onReply={onReply}
+              onShare={onShare}
+              onEdit={onEdit}
+              onDelete={onDelete}
+              onPin={onPin}
+              onClick={onPostClick}
+              onUserClick={onUserClick}
+              onHashtagClick={onHashtagClick}
+              onFollow={onFollow}
+              onUnfollow={onUnfollow}
+            />
+          )}
 
-        {activeTab === 'replies' && (
-          <ResourceListDisplay
-            styles={{
-              gap: 20,
-            }}
-            retryAttempts={3}
-            listName={`user-replies-${userName}`}
-            direction="VERTICAL"
-            disableVirtualization
-            returnType="JSON"
-            loaderList={loaderList}
-            search={userRepliesSearch}
-            listItem={renderPost}
-            loaderItem={loaderItem}
-          />
-        )}
+          {activeTab === 'replies' && (
+            <ResourceListDisplay
+              styles={{
+                gap: 20,
+              }}
+              retryAttempts={3}
+              listName={`user-replies-${userName}`}
+              direction="VERTICAL"
+              disableVirtualization
+              returnType="JSON"
+              loaderList={loaderList}
+              search={userRepliesSearch}
+              listItem={renderPost}
+              loaderItem={loaderItem}
+            />
+          )}
 
-        {showSubPosts && activeTab === 'group-posts' && (
-          <ResourceListDisplay
-            styles={{
-              gap: 20,
-            }}
-            retryAttempts={3}
-            listName={`user-group-posts-${userName}`}
-            direction="VERTICAL"
-            disableVirtualization
-            returnType="JSON"
-            loaderList={loaderList}
-            search={userGroupPostsSearch}
-            listItem={renderPost}
-            loaderItem={loaderItem}
-          />
-        )}
+          {showSubPosts && activeTab === 'group-posts' && (
+            <ResourceListDisplay
+              styles={{
+                gap: 20,
+              }}
+              retryAttempts={3}
+              listName={`user-group-posts-${userName}`}
+              direction="VERTICAL"
+              disableVirtualization
+              returnType="JSON"
+              loaderList={loaderList}
+              search={userGroupPostsSearch}
+              listItem={renderPost}
+              loaderItem={loaderItem}
+            />
+          )}
 
-        {activeTab === 'followers' && (
-          <FollowersList userName={userName} onUserClick={onUserClick} />
-        )}
+          {activeTab === 'followers' && (
+            <FollowersList userName={userName} onUserClick={onUserClick} />
+          )}
 
-        {activeTab === 'following' && (
-          <UserFollowingList userName={userName} onUserClick={onUserClick} />
-        )}
+          {activeTab === 'following' && (
+            <UserFollowingList userName={userName} onUserClick={onUserClick} />
+          )}
+        </TabPanelBody>
       </PostsContainer>
 
       {/* Edit Profile Modal */}

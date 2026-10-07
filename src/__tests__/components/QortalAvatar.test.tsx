@@ -1,4 +1,8 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
+
+vi.mock('../../utils/avatarTransparency', () => ({
+  knockOutNearBlackFromImage: () => 'data:image/png;base64,seeThrough',
+}));
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { ThemeProvider, createTheme } from '@mui/material/styles';
 import {
@@ -8,6 +12,7 @@ import {
 } from '../../components/QortalAvatar';
 import { qortalAvatarUrl } from '../../utils/mentionSearch';
 import {
+  loadedAvatarSrc,
   rememberLoadedAvatar,
   resetLoadedAvatars,
 } from '../../utils/loadedAvatar';
@@ -36,6 +41,28 @@ describe('QortalAvatar', () => {
       'src',
       qortalAvatarUrl('alice', 'THUMBNAIL', { async: false })
     );
+  });
+
+  it('keeps a see-through copy to its own spot, not every avatar of the name', () => {
+    const real = qortalAvatarUrl('alice', 'THUMBNAIL', { async: false });
+    rememberLoadedAvatar('alice', real);
+    render(
+      <ThemeProvider theme={createTheme()}>
+        <QortalAvatar name="alice" alt="corner" transparentBackground />
+      </ThemeProvider>
+    );
+    const corner = screen.getByAltText('corner');
+    // jsdom has no currentSrc: it is the picture the image shows.
+    Object.defineProperty(corner, 'currentSrc', {
+      get: () => corner.getAttribute('src'),
+    });
+    fireEvent.load(corner);
+    expect(corner).toHaveAttribute('src', 'data:image/png;base64,seeThrough');
+    fireEvent.load(corner);
+
+    expect(loadedAvatarSrc('alice')).toBe(real);
+    renderAvatar('alice');
+    expect(screen.getByAltText('alice')).toHaveAttribute('src', real);
   });
 
   it('builds a Qortal thumbnail URL from the logged-in name', () => {

@@ -2,8 +2,15 @@ import { useEffect, useRef } from 'react';
 import { useAtomValue } from 'jotai';
 import { useGlobal, EnumCollisionStrength } from 'qapp-core';
 import { notificationPermissionAtom } from '../state/global/notifications';
+import { revsHiddenAtom } from '../state/global/settings';
 import { ENTITY_POST, ENTITY_ROOT, ENTITY_REPLY } from '../constants/qdn';
 import { loadFollowingList } from '../utils/followingStorageDB';
+import { currentQortalAppName } from '../utils/hubLocation';
+import { revSearchPrefix } from '../utils/revQdn';
+import {
+  revReplyMarker,
+  revReplyNotificationPrefix,
+} from '../utils/revReplies';
 
 declare const qortalRequest: (params: any) => Promise<any>;
 
@@ -12,6 +19,10 @@ const SERVICE_DOCUMENT = 'DOCUMENT';
 
 const FOLLOWING_POSTS_NOTIFICATION_ID = (userName: string) =>
   `quitter-following-posts-${userName}`;
+const REV_MENTION_NOTIFICATION_ID = (userName: string) =>
+  `quitter-rev-mention-${userName}`;
+const REV_REPLY_NOTIFICATION_ID = (userName: string) =>
+  `quitter-rev-reply-${userName}`;
 
 type NotificationMessage = Record<string, string>;
 
@@ -30,6 +41,21 @@ const MENTION_NOTIFICATION_MESSAGE: NotificationMessage = {
   zh: '{name} 在帖子中提到了你',
 };
 
+const REV_MENTION_NOTIFICATION_MESSAGE: NotificationMessage = {
+  en: '{name} mentioned you in a Rev',
+  de: '{name} hat dich in einem Rev erwähnt',
+  ar: 'ذكرك {name} في Rev',
+  fi: '{name} mainitsi sinut Revissä',
+  it: '{name} ti ha menzionato in un Rev',
+  et: '{name} mainis sind Revis',
+  ru: '{name} упомянул(а) вас в Rev',
+  fr: '{name} vous a mentionné dans un Rev',
+  pt: '{name} mencionou-te num Rev',
+  es: '{name} te mencionó en un Rev',
+  ja: '{name} が Rev であなたをメンションしました',
+  zh: '{name} 在 Rev 中提到了你',
+};
+
 const REPLY_NOTIFICATION_MESSAGE: NotificationMessage = {
   en: '{name} replied to your post',
   de: '{name} hat auf deinen Beitrag geantwortet',
@@ -43,6 +69,21 @@ const REPLY_NOTIFICATION_MESSAGE: NotificationMessage = {
   es: '{name} respondió a tu publicación',
   ja: '{name} があなたの投稿に返信しました',
   zh: '{name} 回复了你的帖子',
+};
+
+const REV_REPLY_NOTIFICATION_MESSAGE: NotificationMessage = {
+  en: '{name} replied to your Rev',
+  de: '{name} hat auf dein Rev geantwortet',
+  ar: 'رد {name} على Rev الخاص بك',
+  fi: '{name} vastasi Reviisi',
+  it: '{name} ha risposto al tuo Rev',
+  et: '{name} vastas sinu Revile',
+  ru: '{name} ответил(а) на ваш Rev',
+  fr: '{name} a répondu à votre Rev',
+  pt: '{name} respondeu ao teu Rev',
+  es: '{name} respondió a tu Rev',
+  ja: '{name} があなたの Rev に返信しました',
+  zh: '{name} 回复了你的 Rev',
 };
 
 const FOLLOWING_POST_NOTIFICATION_MESSAGE: NotificationMessage = {
@@ -124,21 +165,30 @@ export async function updateFollowingPostsNotification(
  * Global hook: when notification permission is granted, registers NOTIFICATION_ADD
  * so the user receives push notifications for:
  * - mentions in posts
+ * - mentions in Revs
  * - main posts from users they follow
  * - replies to their posts
+ * - replies to their Revs
+ * The two Rev alerts are left out while Revs are off in Settings. Turning
+ * Revs off or on asks again: the alerts are added, then any that no longer
+ * apply are removed by id.
  * Run once in Layout.
  */
 export function useMentionNotificationRegistration() {
   const { auth, identifierOperations } = useGlobal();
   const notificationPermission = useAtomValue(notificationPermissionAtom);
-  const hasRequestedRef = useRef(false);
+  const revsHidden = useAtomValue(revsHiddenAtom);
+  // Whether the alerts Hub holds take in Revs; null until asked and while asking.
+  const requestedWithRevsRef = useRef<boolean | null>(null);
 
   useEffect(() => {
     const userName = auth?.name;
     if (!notificationPermission || !userName || !identifierOperations) {
       return;
     }
-    if (hasRequestedRef.current) return;
+    const withRevs = !revsHidden;
+    const requested = () => requestedWithRevsRef.current === withRevs;
+    if (requested()) return;
 
     let cancelled = false;
 
@@ -149,23 +199,41 @@ export function useMentionNotificationRegistration() {
           EnumCollisionStrength.HIGH
         );
         if (cancelled || !hashedName) return;
-        if (hasRequestedRef.current) return;
+        if (requested()) return;
 
         const prefix = await identifierOperations.buildSearchPrefix(
           ENTITY_POST,
           ENTITY_ROOT
         );
         if (cancelled) return;
-        if (hasRequestedRef.current) return;
+        if (requested()) return;
 
         const replyPrefix = await identifierOperations.buildSearchPrefix(
           ENTITY_REPLY,
           ''
         );
         if (cancelled) return;
-        if (hasRequestedRef.current) return;
+        if (requested()) return;
+
+        // Without its prefix, the Rev filter would match post mentions too.
+        const revPrefix = withRevs
+          ? await revSearchPrefix(identifierOperations).catch(() => null)
+          : null;
+        if (cancelled) return;
+        if (requested()) return;
+
+        // Likewise, the Rev reply filter would match post replies.
+        const revReplyPrefix = withRevs
+          ? await revReplyNotificationPrefix(identifierOperations).catch(
+              () => null
+            )
+          : null;
+        if (cancelled) return;
+        if (requested()) return;
 
         const followedUsers = await loadFollowingList(userName);
+        // A newer run, such as after Revs were turned off, asks instead.
+        if (cancelled) return;
         const followedNames =
           followedUsers.length > 0
             ? followedUsers.map((u) => u.name)
@@ -209,6 +277,41 @@ export function useMentionNotificationRegistration() {
           },
         ];
 
+        if (revPrefix) {
+          notifications.push({
+            notificationId: REV_MENTION_NOTIFICATION_ID(userName),
+            // Revs are Torq's own, so this alert opens this copy of Torq
+            // (such as a test copy published under another name), not Quitter.
+            link: `qortal://APP/${currentQortalAppName()}/rev/{name}/{identifier}`,
+            image: '/arbitrary/THUMBNAIL/Quitter/qortal_avatar?async=true',
+            message: REV_MENTION_NOTIFICATION_MESSAGE,
+            filters: {
+              service: SERVICE_DOCUMENT,
+              identifier: revPrefix,
+              description: mentionDescription,
+              excludeBlocked: true,
+              mode: 'ALL' as const,
+            },
+          });
+        }
+
+        if (revReplyPrefix) {
+          notifications.push({
+            notificationId: REV_REPLY_NOTIFICATION_ID(userName),
+            // Opens the reply's Rev with its replies showing, in this copy of Torq.
+            link: `qortal://APP/${currentQortalAppName()}/rev-reply/{name}/{identifier}`,
+            image: '/arbitrary/THUMBNAIL/Quitter/qortal_avatar?async=true',
+            message: REV_REPLY_NOTIFICATION_MESSAGE,
+            filters: {
+              service: SERVICE_DOCUMENT,
+              identifier: revReplyPrefix,
+              description: revReplyMarker(hashedName),
+              excludeBlocked: true,
+              mode: 'ALL' as const,
+            },
+          });
+        }
+
         if (followedNames && followedNames.length > 0) {
           notifications.push({
             notificationId: FOLLOWING_POSTS_NOTIFICATION_ID(userName),
@@ -224,17 +327,38 @@ export function useMentionNotificationRegistration() {
             },
           });
         }
-        await qortalRequest({
-          action: 'NOTIFICATION_REMOVE',
-        });
-        hasRequestedRef.current = true;
+        // Hub merges an ADD into its list by alert id, so adding first leaves
+        // the working alerts in place if Hub refuses it. A REMOVE without ids
+        // would drop them all, so only alerts that no longer apply are named.
+        const staleIds: string[] = [];
+        if (!withRevs) {
+          staleIds.push(
+            REV_MENTION_NOTIFICATION_ID(userName),
+            REV_REPLY_NOTIFICATION_ID(userName)
+          );
+        }
+        if (!followedNames) {
+          staleIds.push(FOLLOWING_POSTS_NOTIFICATION_ID(userName));
+        }
+
+        // Unknown while asking, so a quick toggle back starts its own run.
+        requestedWithRevsRef.current = null;
         await qortalRequest({
           action: 'NOTIFICATION_ADD',
           notifications,
         });
+        if (cancelled) return;
+        if (staleIds.length > 0) {
+          await qortalRequest({
+            action: 'NOTIFICATION_REMOVE',
+            notificationIds: staleIds,
+          });
+          if (cancelled) return;
+        }
+        requestedWithRevsRef.current = withRevs;
       } catch (err) {
         console.error('Failed to register notifications:', err);
-        hasRequestedRef.current = false;
+        requestedWithRevsRef.current = null;
         if (!cancelled) {
           console.error('Failed to register notifications:', err);
         }
@@ -244,5 +368,5 @@ export function useMentionNotificationRegistration() {
     return () => {
       cancelled = true;
     };
-  }, [notificationPermission, auth?.name, identifierOperations]);
+  }, [notificationPermission, auth?.name, identifierOperations, revsHidden]);
 }

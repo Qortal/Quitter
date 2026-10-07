@@ -5,7 +5,8 @@ import {
   cachedSearchPrefix,
   searchQdnResources,
 } from '../utils/qdnResourceSearch';
-import { useAtom } from 'jotai';
+import { useAtom, useAtomValue } from 'jotai';
+import { revsHiddenAtom } from '../state/global/settings';
 import {
   notificationsAtom,
   notificationsUserNameAtom,
@@ -26,7 +27,14 @@ import {
   mentionNotificationSearch,
   isOwnReply,
   replyNotificationSearch,
+  revMentionNotificationSearch,
+  revReplyNotificationSearch,
 } from '../utils/notificationQueries';
+import { revSearchPrefix } from '../utils/revQdn';
+import {
+  revIdentifierFromDescription,
+  revReplyNotificationPrefix,
+} from '../utils/revReplies';
 import {
   readKnownFollowers,
   syncFollowerMemory,
@@ -40,6 +48,8 @@ type NotificationResource = {
   identifier?: string;
   updated?: number;
   created?: number;
+  /** Only searches that ask for metadata get this. */
+  metadata?: { description?: unknown };
 };
 
 const NOTIFICATION_POLL_MS = 80_000;
@@ -81,6 +91,10 @@ export function useNotifications(): {
   const [, setNotificationsUserName] = useAtom(notificationsUserNameAtom);
   const [isLoading, setIsLoading] = useAtom(isLoadingNotificationsAtom);
   const [error, setError] = useAtom(notificationsErrorAtom);
+  const revsHidden = useAtomValue(revsHiddenAtom);
+  // Read inside a running fetch, so turning Revs off stops its Rev searches.
+  const revsHiddenRef = useRef(revsHidden);
+  revsHiddenRef.current = revsHidden;
   const fetchFollowedNames = useFollowedNamesDB();
 
   const intervalRef = useRef<number | null>(null);
@@ -88,6 +102,7 @@ export function useNotifications(): {
   const notificationsRef = useRef(notifications);
   notificationsRef.current = notifications;
   const inFlightRef = useRef(false);
+  const rerunRef = useRef(false);
   const lastForcedRef = useRef(0);
   const lastLoadedRef = useRef(0);
 
@@ -98,8 +113,12 @@ export function useNotifications(): {
       if (now - lastForcedRef.current < FORCED_REFRESH_GAP_MS) force = false;
       else lastForcedRef.current = now;
     }
-    // A tick while a refresh is still running would only repeat it.
-    if (inFlightRef.current && !force) return;
+    // A call while a refresh is still running waits for it, then runs once
+    // more, so a change made meanwhile (such as turning Revs on) is fetched.
+    if (inFlightRef.current && !force) {
+      rerunRef.current = true;
+      return;
+    }
     const search = (params: Parameters<typeof searchQdnResources>[1]) =>
       searchQdnResources(lists, params, { fresh: force });
     try {
@@ -249,6 +268,69 @@ export function useNotifications(): {
         }
       }
 
+      // Revs that mention you, from anyone. Hub's Rev alert uses this marker.
+      // Nothing about Revs is looked for while they are off.
+      if (hashedName && !revsHiddenRef.current) {
+        try {
+          const revPrefix = await revSearchPrefix(identifierOperations);
+          const revMentions = (await search(
+            revMentionNotificationSearch(revPrefix, hashedName)
+          )) as NotificationResource[];
+          for (const rev of revMentions) {
+            if (!rev?.name || !rev.identifier) continue;
+            const notificationId = `rev-mention-${rev.identifier}`;
+            const existingNotification =
+              existingNotificationsMap.get(notificationId);
+            allNotifications.push({
+              id: notificationId,
+              type: 'rev-mention',
+              userName: rev.name,
+              message: 'mentioned you in a Rev',
+              timestamp: rev.updated || rev.created || 0,
+              unread: existingNotification ? existingNotification.unread : true,
+              revName: rev.name,
+              revIdentifier: rev.identifier,
+            });
+          }
+        } catch (err) {
+          console.error('Error fetching Rev mentions:', err);
+        }
+      }
+
+      // Replies to your Revs. Each one's description names its Rev.
+      if (hashedName && !revsHiddenRef.current) {
+        try {
+          const revReplyPrefix =
+            await revReplyNotificationPrefix(identifierOperations);
+          const revReplies = (await search(
+            revReplyNotificationSearch(revReplyPrefix, hashedName)
+          )) as NotificationResource[];
+          for (const reply of revReplies) {
+            if (!reply?.name || !reply.identifier) continue;
+            if (isOwnReply(reply.name, auth.name)) continue;
+            const revIdentifier = revIdentifierFromDescription(
+              reply.metadata?.description
+            );
+            if (!revIdentifier) continue;
+            const notificationId = `rev-reply-${reply.identifier}`;
+            const existingNotification =
+              existingNotificationsMap.get(notificationId);
+            allNotifications.push({
+              id: notificationId,
+              type: 'rev-reply',
+              userName: reply.name,
+              message: 'replied to your Rev',
+              timestamp: reply.updated || reply.created || 0,
+              unread: existingNotification ? existingNotification.unread : true,
+              revName: auth.name,
+              revIdentifier,
+            });
+          }
+        } catch (err) {
+          console.error('Error fetching Rev replies:', err);
+        }
+      }
+
       // Replies from anyone, not only people you follow.
       if (replyPrefix && hashedName) {
         try {
@@ -375,6 +457,10 @@ export function useNotifications(): {
     } finally {
       inFlightRef.current = false;
       setIsLoading(false);
+      if (rerunRef.current) {
+        rerunRef.current = false;
+        void fetchNotificationsRef.current();
+      }
     }
   }, [
     auth?.name,
@@ -387,6 +473,9 @@ export function useNotifications(): {
     fetchFollowedNames,
     fetchPublish,
   ]);
+  // The rerun above uses the newest callback, such as after an account switch.
+  const fetchNotificationsRef = useRef(fetchNotifications);
+  fetchNotificationsRef.current = fetchNotifications;
 
   // Clear notifications when user name changes
   useEffect(() => {
@@ -454,6 +543,8 @@ export function useNotifications(): {
     fetchNotifications,
     setNotifications,
     setNotificationsUserName,
+    // Turning Revs on or off fetches again at once.
+    revsHidden,
   ]);
 
   return {

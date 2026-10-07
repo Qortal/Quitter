@@ -1,5 +1,6 @@
 import { atom } from 'jotai';
 import type { ReactionUser } from '../../hooks/reactionUsers';
+import { revPendingAtom, revPendingOwnerAtom } from './revPending';
 
 export interface OptimisticLike {
   postId: string;
@@ -8,6 +9,26 @@ export interface OptimisticLike {
 }
 
 export const optimisticLikesAtom = atom<Record<string, OptimisticLike>>({});
+
+/**
+ * Optimistic likes, plus Rev likes still waiting for approval: those show as
+ * given (or taken back) until they are saved or discarded.
+ */
+export const shownLikesAtom = atom((get) => {
+  const likes = get(optimisticLikesAtom);
+  const owner = get(revPendingOwnerAtom);
+  const waiting = Object.values(get(revPendingAtom).likes);
+  if (!owner || !waiting.length) return likes;
+  const shown = { ...likes };
+  for (const like of waiting) {
+    shown[like.revIdentifier] = {
+      postId: like.revIdentifier,
+      userName: owner,
+      liked: like.liked,
+    };
+  }
+  return shown;
+});
 
 /** Increments when a like is accepted, so the heart can play once. */
 export const likeBurstAtom = atom<Record<string, number>>({});
@@ -65,7 +86,9 @@ export function applyOptimisticLike(
   optimistic?: OptimisticLike | null
 ): ReactionUser[] {
   if (!optimistic?.userName) return likers;
-  const already = likers.some((liker) => liker.userName === optimistic.userName);
+  const already = likers.some(
+    (liker) => liker.userName === optimistic.userName
+  );
   if (optimistic.liked) {
     if (already) return likers;
     return [

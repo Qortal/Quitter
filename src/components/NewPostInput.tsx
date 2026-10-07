@@ -8,7 +8,6 @@ import {
   Menu,
   MenuItem,
   FormControl,
-  Typography,
 } from '@mui/material';
 import { styled } from '@mui/system';
 import { accentWash } from '../styles/theme/theme';
@@ -18,7 +17,6 @@ import GifBoxOutlinedIcon from '@mui/icons-material/GifBoxOutlined';
 import EmojiEmotionsIcon from '@mui/icons-material/EmojiEmotions';
 import TextFormatIcon from '@mui/icons-material/TextFormat';
 import AttachFileIcon from '@mui/icons-material/AttachFile';
-import InsertDriveFileOutlinedIcon from '@mui/icons-material/InsertDriveFileOutlined';
 import CloseIcon from '@mui/icons-material/Close';
 import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
@@ -32,6 +30,8 @@ import {
   useEffect,
   useMemo,
   useCallback,
+  type ComponentProps,
+  type ComponentType,
 } from 'react';
 import { createPortal } from 'react-dom';
 import type { EmojiClickData, EmojiStyle, Theme } from 'emoji-picker-react';
@@ -63,6 +63,12 @@ import {
   libraryGifKey,
   type LibraryGif,
 } from '../utils/libraryGifs';
+import {
+  createQdnImageAttachment,
+  findQdnImageEmbeds,
+  qdnImageEmbedKey,
+  qdnImageLabel,
+} from '../utils/qdnImageEmbeds';
 import { moveItem } from '../utils/mediaOrder';
 import {
   fetchPastedVideoMetadata,
@@ -88,6 +94,7 @@ import {
 import { useMentionSearch } from '../hooks/useMentionSearch';
 import { MentionAutocomplete } from './MentionAutocomplete';
 import { QortalAvatar } from './QortalAvatar';
+import { EmojiPickerLoader, preloadEmojiPicker } from './EmojiPickerLoader';
 import { GroupInviteEmbeds } from './GroupInviteEmbed';
 import { QortalAppEmbeds } from './QortalAppEmbed';
 import { SubwireArticleEmbeds } from './SubwireArticleEmbed';
@@ -105,6 +112,7 @@ import {
   isAnonymousPoll,
   isValidPoll,
   normalizePoll,
+  pollEndsAt,
   type PollDraftOption,
   type PostPoll,
 } from '../utils/polls';
@@ -145,15 +153,12 @@ import {
 import {
   attachmentKey,
   buildAttachmentEmbed,
-  defaultAttachmentTitle,
-  humanizeAttachmentFilename,
   createLinkedAttachmentMedia,
   createSharedThumbnailId,
   createUploadAttachmentMedia,
   fileWithName,
   filterPublishableFiles,
   findAttachmentRefsInText,
-  formatFileSize,
   isVideoFile,
   resolveAttachmentInput,
 } from '../utils/qdnAttachments';
@@ -170,7 +175,21 @@ import {
   webBuilderFileToAttachment,
   type WebBuilderFolderFile,
 } from '../utils/webBuilderFolders';
-import { AttachmentCover } from './AttachmentCover';
+import { ComposerAttachments } from './ComposerAttachments';
+import {
+  MediaContainer,
+  MediaGrid,
+  mediaCellMinHeight,
+} from './PostMediaGrid';
+import {
+  clipboardImageFiles,
+  clipboardImageSources,
+  imageFileFromSource,
+  imageSourcesIn,
+  isImageFile,
+  sniffedImageFiles,
+  untypedClipboardFiles,
+} from '../utils/pastedImages';
 
 type FormatShortcut = FormatCommand | ListCommand;
 
@@ -218,35 +237,35 @@ import {
   insertPostRichHtmlAtCursor,
 } from '../utils/markdownToPostRichText';
 
-// The emoji picker is about 270 KB. It loads when the field is first focused
-// or the emoji button is reached, not with every composer.
-const loadEmojiPicker = () => import('./EmojiPickerModule');
-function preloadEmojiPicker() {
-  void loadEmojiPicker().catch(() => undefined);
-}
-function EmojiPickerUnavailable() {
-  return (
-    <Typography variant="body2" sx={{ p: 2 }}>
-      Emojis could not load. Try again later.
-    </Typography>
-  );
-}
 // The video details dialog carries the rich text editor (about 230 KB). It
 // loads once a video is chosen.
 const loadVideoMetadataDialog = () => import('./VideoMetadataDialog');
-const VideoMetadataDialog = lazy(() =>
-  loadVideoMetadataDialog().then((module) => ({
-    default: module.VideoMetadataDialog,
-  }))
-);
 
-const EmojiPicker = lazy(() =>
-  loadEmojiPicker().catch(
-    // A failed download must not take the composer down with it.
-    () =>
-      ({
-        default: EmojiPickerUnavailable,
-      }) as unknown as typeof import('./EmojiPickerModule')
+/** Drops the chosen video and says why, keeping the draft. */
+function VideoMetadataDialogUnavailable({
+  onCancel,
+}: {
+  onCancel: () => void;
+}) {
+  const cancelled = useRef(false);
+  useEffect(() => {
+    if (cancelled.current) return;
+    cancelled.current = true;
+    showError('Video details could not load. Reload Torq to add a video.');
+    onCancel();
+  }, [onCancel]);
+  return null;
+}
+
+type VideoMetadataDialogProps = ComponentProps<
+  typeof import('./VideoMetadataDialog').VideoMetadataDialog
+>;
+const VideoMetadataDialog = lazy<ComponentType<VideoMetadataDialogProps>>(() =>
+  loadVideoMetadataDialog().then(
+    (module) => ({ default: module.VideoMetadataDialog }),
+    // A failed download, say after Torq was published again, must not take
+    // the composer and its draft down with it.
+    () => ({ default: VideoMetadataDialogUnavailable })
   )
 );
 
@@ -702,8 +721,10 @@ const MediaPreviewItem = styled('div', {
   },
 }));
 
+// Tile labels and buttons sit above the media, whatever it layers inside.
 const VideoMetadataOverlay = styled('div')(({ theme }) => ({
   position: 'absolute',
+  zIndex: 1,
   bottom: 0,
   left: 0,
   right: 0,
@@ -724,6 +745,26 @@ const MediaPreview = styled('img')({
   objectFit: 'cover',
 });
 
+// Same box as a post photo (LazyImage), so the grid crops the same way.
+const ComposerImageCell = styled('div', {
+  shouldForwardProp: (prop) => prop !== '$dragging',
+})<{ $dragging?: boolean }>(({ $dragging }) => ({
+  position: 'relative',
+  width: '100%',
+  height: '100%',
+  overflow: 'hidden',
+  backgroundColor: 'rgba(0, 0, 0, 0.05)',
+  cursor: 'grab',
+  opacity: $dragging ? 0.45 : 1,
+}));
+
+const ComposerImage = styled('img')({
+  display: 'block',
+  width: '100%',
+  height: '100%',
+  objectFit: 'cover',
+});
+
 const VideoPreview = styled('video')({
   width: '100%',
   height: '100%',
@@ -732,20 +773,17 @@ const VideoPreview = styled('video')({
 
 const RemoveMediaButton = styled(IconButton)(({ theme }) => ({
   position: 'absolute',
+  zIndex: 2,
   top: theme.spacing(0.5),
   right: theme.spacing(0.5),
   backgroundColor: 'rgba(0, 0, 0, 0.75)',
   color: '#fff',
   padding: '6px',
-  transition: 'all 0.2s ease',
-  '&:hover': {
-    backgroundColor: 'rgba(239, 68, 68, 0.9)',
-    transform: 'scale(1.1) rotate(90deg)',
-  },
 }));
 
 const ReorderBar = styled('div')(({ theme }) => ({
   position: 'absolute',
+  zIndex: 2,
   left: theme.spacing(0.5),
   right: theme.spacing(0.5),
   bottom: theme.spacing(0.5),
@@ -780,6 +818,9 @@ const EmojiPickerContainer = styled('div')(({ theme }) => ({
       : '0 8px 32px rgba(0, 0, 0, 0.15)',
   borderRadius: theme.spacing(2),
   overflow: 'hidden',
+  // The picker paints its own; this is for its spinner and fallback list.
+  backgroundColor: theme.palette.background.paper,
+  color: theme.palette.text.primary,
 }));
 
 const TextFieldWrapper = styled('div')({
@@ -886,6 +927,8 @@ interface NewPostInputProps {
   placeholder?: string;
   userAvatar?: string;
   userName?: string;
+  /** Leave out the avatar (Home's Rev row already shows it). */
+  hideAvatar?: boolean;
   isPublishing?: boolean;
   initialText?: string;
   initialRichText?: string;
@@ -902,26 +945,12 @@ interface NewPostInputProps {
   expanded?: boolean;
 }
 
-function fileChipCaption(item: MediaAttachment): string {
-  const fileName = humanizeAttachmentFilename(
-    item.attachmentFilename ||
-      item.existingAttachment?.filename ||
-      item.file.name
-  );
-  const rawTitle = item.attachmentTitle || item.existingAttachment?.title || '';
-  const title = defaultAttachmentTitle(rawTitle || fileName);
-  const size = item.file.size || item.existingAttachment?.size || 0;
-  const parts = [title];
-  if (fileName && fileName !== title) parts.push(fileName);
-  if (size) parts.push(formatFileSize(size));
-  return parts.join(' · ');
-}
-
 export function NewPostInput({
   onPost = () => {},
   placeholder = "What's happening?",
   userAvatar,
   userName = 'User',
+  hideAvatar = false,
   isPublishing = false,
   initialText = '',
   initialRichText,
@@ -972,10 +1001,14 @@ export function NewPostInput({
   const [pollVoteKey, setPollVoteKey] = useState<string | null>(() =>
     isAnonymousPoll(initialPoll) ? initialPoll.voteKey : null
   );
+  const [pollEndsAtValue, setPollEndsAt] = useState<number | null>(() =>
+    pollEndsAt(initialPoll)
+  );
   const poll = pollOptions
     ? normalizePoll(pollOptions, {
         anonymous: pollAnonymous,
         voteKey: pollVoteKey,
+        endsAt: pollEndsAtValue,
       })
     : null;
   const pollModeLocked = Boolean(initialPoll && isValidPoll(initialPoll));
@@ -1086,7 +1119,11 @@ export function NewPostInput({
   const handleFormatRef = useRef<(command: FormatCommand) => void>(() => {});
   const handleListRef = useRef<(command: ListCommand) => void>(() => {});
   const emojiPickerRef = useRef<HTMLDivElement>(null);
-  const emojiCaretRef = useRef<{ start: number; end: number } | null>(null);
+  const emojiCaretRef = useRef<{
+    field: 'lead' | 'after';
+    start: number;
+    end: number;
+  } | null>(null);
   const emojiToggleAtRef = useRef(0);
   const mentionPopoverRef = useRef<HTMLDivElement>(null);
   const mentionPopoverPositionSetRef = useRef(false);
@@ -1166,6 +1203,7 @@ export function NewPostInput({
       );
       setPollAnonymous(isAnonymousPoll(initialPoll));
       setPollVoteKey(isAnonymousPoll(initialPoll) ? initialPoll.voteKey : null);
+      setPollEndsAt(pollEndsAt(initialPoll));
       // Set visibility based on editingPostGroupId
       if (!subscriptionsEnabled) {
         setVisibility('public');
@@ -1191,13 +1229,17 @@ export function NewPostInput({
     subscriptionsEnabled,
   ]);
 
+  // The field under a card embed has its own caret, so remember which field
+  // held it. Otherwise an emoji picked there lands in the field above.
   const rememberEmojiCaret = () => {
-    const editor = contentEditableRef.current;
-    if (!editor) return;
     const selection = window.getSelection();
     if (!selection?.rangeCount) return;
     const range = selection.getRangeAt(0);
-    if (!editor.contains(range.commonAncestorContainer)) return;
+    const after = afterEditorRef.current;
+    const field =
+      after && after.contains(range.commonAncestorContainer) ? 'after' : 'lead';
+    const editor = field === 'after' ? after : contentEditableRef.current;
+    if (!editor || !editor.contains(range.commonAncestorContainer)) return;
     const start = getPlainTextOffset(editor, range);
     let end = start;
     if (!range.collapsed) {
@@ -1206,7 +1248,7 @@ export function NewPostInput({
       endRange.collapse(true);
       end = getPlainTextOffset(editor, endRange);
     }
-    emojiCaretRef.current = { start, end };
+    emojiCaretRef.current = { field, start, end };
   };
 
   // On a phone, close the keyboard once the picker is open and keep the
@@ -1235,7 +1277,13 @@ export function NewPostInput({
   // The emoji button and picker take focus, which drops the caret to the start.
   useEffect(() => {
     const onSelectionChange = () => {
-      if (document.activeElement !== contentEditableRef.current) return;
+      const active = document.activeElement;
+      if (
+        active !== contentEditableRef.current &&
+        active !== afterEditorRef.current
+      ) {
+        return;
+      }
       rememberEmojiCaret();
     };
     document.addEventListener('selectionchange', onSelectionChange);
@@ -1423,6 +1471,17 @@ export function NewPostInput({
       detachedEmbeds.length > 0
     ) {
       if (postingRef.current || isPublishing) return;
+      // A new end time must still be ahead. One kept from the published poll
+      // may have passed: that poll has simply closed.
+      const endsAt = pollEndsAt(poll);
+      if (
+        endsAt !== null &&
+        endsAt !== pollEndsAt(initialPoll) &&
+        endsAt <= Date.now()
+      ) {
+        showError('The poll end time has passed. Pick a later time.');
+        return;
+      }
       postingRef.current = true;
       try {
         // A linked Q-Tube video: ask whether to show the card or the player.
@@ -1508,6 +1567,7 @@ export function NewPostInput({
         setPollOptions(null);
         setPollAnonymous(false);
         setPollVoteKey(null);
+        setPollEndsAt(null);
         setQuotedPost(null);
         setQuotedPreview(null);
         setPlainLinks([]);
@@ -1524,51 +1584,66 @@ export function NewPostInput({
     }
   };
 
-  const handleImageSelect = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const files = event.target.files;
-    if (!files) return;
-
-    // Count current images
-    const currentImageCount = media.filter((m) => m.type === 'image').length;
-    const remainingSlots = MAX_POST_IMAGES - currentImageCount;
-
+  // Picked, pasted, or put in by a phone keyboard: every picture lands here.
+  const addImageFiles = (files: File[]) => {
+    const pictures = files.filter((file) => isImageFile(file));
+    if (!pictures.length) return;
+    const stills = pictures.filter((file) => file.type !== 'image/gif');
+    if (stills.length < pictures.length) {
+      showError(
+        'GIF images are not supported here. Use the GIF button, or JPEG, PNG, or WebP.'
+      );
+    }
+    if (!stills.length) return;
+    const remainingSlots =
+      MAX_POST_IMAGES - media.filter((item) => item.type === 'image').length;
     if (remainingSlots <= 0) {
-      alert(`Maximum ${MAX_POST_IMAGES} images allowed per post`);
-      if (imageInputRef.current) {
-        imageInputRef.current.value = '';
-      }
+      showError(`Maximum ${MAX_POST_IMAGES} images allowed per post`);
       return;
     }
-
-    const newMedia: MediaAttachment[] = [];
-    let addedCount = 0;
-    let rejectedGifs = 0;
-
-    Array.from(files).forEach((file) => {
-      // Reject GIF files
-      if (file.type === 'image/gif') {
-        rejectedGifs++;
-        return;
-      }
-
-      if (file.type.startsWith('image/') && addedCount < remainingSlots) {
-        const preview = URL.createObjectURL(file);
-        newMedia.push({ type: 'image', file, preview });
-        addedCount++;
-      }
-    });
-
-    if (rejectedGifs > 0) {
-      alert(
-        'GIF images are not supported. Please use JPEG, PNG, or WebP format.'
-      );
-    } else if (addedCount < files.length) {
-      alert(
+    if (stills.length > remainingSlots) {
+      showError(
         `Only ${remainingSlots} more image(s) can be added. Maximum is ${MAX_POST_IMAGES} images per post.`
       );
     }
+    setMedia((current) => {
+      const room =
+        MAX_POST_IMAGES - current.filter((item) => item.type === 'image').length;
+      if (room <= 0) return current;
+      const added: MediaAttachment[] = stills.slice(0, room).map((file) => ({
+        type: 'image',
+        file,
+        preview: URL.createObjectURL(file),
+      }));
+      return [...current, ...added];
+    });
+  };
 
-    setMedia([...media, ...newMedia]);
+  const addImageSources = (sources: string[]) => {
+    void Promise.all(
+      sources.map((src, index) => imageFileFromSource(src, index))
+    ).then((files) => {
+      const found = files.filter((file): file is File => Boolean(file));
+      if (found.length) addImageFiles(found);
+      else showError('Could not attach that picture');
+    });
+  };
+
+  // Some phone keyboards put a picture straight into the text as an <img>.
+  // Take it out of the text and attach it like a pasted image.
+  const adoptInlineImages = (editor: HTMLElement | null) => {
+    if (!editor) return false;
+    const images = Array.from(editor.querySelectorAll('img'));
+    if (!images.length) return false;
+    const sources = imageSourcesIn(editor);
+    images.forEach((img) => img.remove());
+    if (sources.length) addImageSources(sources);
+    return true;
+  };
+
+  const handleImageSelect = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const files = event.target.files;
+    if (files) addImageFiles(Array.from(files));
     if (imageInputRef.current) {
       imageInputRef.current.value = '';
     }
@@ -1681,6 +1756,9 @@ export function NewPostInput({
     }
     if (mediaItem.libraryGif) {
       dismissedGifKeysRef.current.add(libraryGifKey(mediaItem.libraryGif));
+    }
+    if (mediaItem.qdnImage) {
+      dismissedGifKeysRef.current.add(qdnImageEmbedKey(mediaItem.qdnImage));
     }
     if (mediaItem.existingAttachment) {
       dismissedAttachmentKeysRef.current.add(
@@ -1960,6 +2038,37 @@ export function NewPostInput({
     setEditingFileIndex(null);
   };
 
+  const applyAttachmentThumbnail = (
+    index: number,
+    thumbnailFile: File,
+    thumbnailPreview: string
+  ) => {
+    const old = media[index]?.thumbnailPreview;
+    if (
+      old?.startsWith('blob:') &&
+      !media.some(
+        (item, itemIndex) =>
+          itemIndex !== index &&
+          (item.preview === old || item.thumbnailPreview === old)
+      )
+    ) {
+      URL.revokeObjectURL(old);
+    }
+    setMedia((current) =>
+      current.map((item, itemIndex) =>
+        itemIndex === index
+          ? {
+              ...item,
+              thumbnailFile,
+              thumbnailPreview,
+              preview: thumbnailPreview,
+              sharedThumbnailId: undefined,
+            }
+          : item
+      )
+    );
+  };
+
   const handleSelectGif = (gif: LibraryGif) => {
     const key = libraryGifKey(gif);
     if (
@@ -2012,6 +2121,9 @@ export function NewPostInput({
   };
 
   const imageCount = media.filter((item) => item.type === 'image').length;
+  const imageEntries = media
+    .map((item, index) => ({ item, index }))
+    .filter(({ item }) => item.type === 'image');
 
   // Format text with hashtag and mention styling
   const formatTextWithHashtags = (plainText: string): string => {
@@ -2188,6 +2300,19 @@ export function NewPostInput({
     }
   }, [text]);
 
+  // A closed GIF or meme tile takes its link with it (the link already left the
+  // text when the tile attached). Only a link still in the text stays
+  // dismissed; pasting it again later attaches a fresh tile.
+  useEffect(() => {
+    const present = new Set([
+      ...findLibraryGifEmbeds(text).map((item) => libraryGifKey(item.gif)),
+      ...findQdnImageEmbeds(text).map((item) => qdnImageEmbedKey(item)),
+    ]);
+    for (const key of [...dismissedGifKeysRef.current]) {
+      if (!present.has(key)) dismissedGifKeysRef.current.delete(key);
+    }
+  }, [media, text]);
+
   useEffect(() => {
     if (isComposingRef.current) return;
     if (!text.includes('qortal://')) return;
@@ -2258,20 +2383,38 @@ export function NewPostInput({
     if (remainingSlots <= 0) return;
 
     const already = new Set(
-      media
-        .filter((item) => item.type === 'gif' && item.libraryGif)
-        .map((item) => libraryGifKey(item.libraryGif!))
+      media.flatMap((item) => {
+        if (item.type !== 'gif') return [];
+        if (item.libraryGif) return [libraryGifKey(item.libraryGif)];
+        if (item.qdnImage) return [qdnImageEmbedKey(item.qdnImage)];
+        return [];
+      })
     );
-    const found = findLibraryGifEmbeds(text).find(
-      (item) =>
-        !already.has(libraryGifKey(item.gif)) &&
-        !dismissedGifKeysRef.current.has(libraryGifKey(item.gif)) &&
-        !isPlainQortalLink(item.url, plainLinks)
+    const isNew = (key: string, url: string) =>
+      !already.has(key) &&
+      !dismissedGifKeysRef.current.has(key) &&
+      !isPlainQortalLink(url, plainLinks);
+    // Library GIFs, then pictures other Q-Apps link (Q-MEME memes).
+    const libraryGif = findLibraryGifEmbeds(text).find((item) =>
+      isNew(libraryGifKey(item.gif), item.url)
     );
+    const qdnImage = libraryGif
+      ? undefined
+      : findQdnImageEmbeds(text).find((item) =>
+          isNew(qdnImageEmbedKey(item), item.link)
+        );
+    const found = libraryGif
+      ? {
+          url: libraryGif.url,
+          attachment: createLibraryGifAttachment(libraryGif.gif),
+        }
+      : qdnImage
+        ? { url: qdnImage.link, attachment: createQdnImageAttachment(qdnImage) }
+        : null;
     if (!found) return;
 
     attachingGifRef.current = true;
-    setMedia((current) => [...current, createLibraryGifAttachment(found.gif)]);
+    setMedia((current) => [...current, found.attachment]);
     const nextText = removeUrlFromText(text, found.url);
     skipDomSyncRef.current = true;
     setText(nextText);
@@ -2392,6 +2535,7 @@ export function NewPostInput({
   // ("notif" + "notificat" + "notification").
   const handleContentEditableInput = () => {
     if (!contentEditableRef.current || highlightingComposerRef.current) return;
+    adoptInlineImages(contentEditableRef.current);
 
     const selection = window.getSelection();
     const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
@@ -2533,10 +2677,13 @@ export function NewPostInput({
   }, [afterText, plainLinks]);
 
   const handleEmojiClick = (emojiData: EmojiClickData) => {
-    const editor = contentEditableRef.current;
+    const place = emojiCaretRef.current;
+    const editor =
+      place?.field === 'after' && afterEditorRef.current
+        ? afterEditorRef.current
+        : contentEditableRef.current;
     const emoji = emojiData.emoji;
     if (editor && emoji) {
-      const place = emojiCaretRef.current;
       editor.focus({ preventScroll: true });
       if (place && place.end > place.start) {
         setPlainTextCaret(editor, place.end);
@@ -2563,7 +2710,7 @@ export function NewPostInput({
       }
       insertPlainTextAtCursor(emoji);
       rememberEmojiCaret();
-      handleContentEditableInput();
+      syncActiveEditor(editor);
     }
     setShowEmojiPicker(false);
   };
@@ -2700,81 +2847,58 @@ export function NewPostInput({
     e: React.ClipboardEvent<HTMLDivElement>,
     field: 'lead' | 'after'
   ) => {
-    // Check if there are any image files in the clipboard
-    const clipboardItems = e.clipboardData.items;
-    let hasImageFile = false;
-
-    for (let i = 0; i < clipboardItems.length; i++) {
-      const item = clipboardItems[i];
-      if (item.type.startsWith('image/')) {
-        hasImageFile = true;
-        const file = item.getAsFile();
-
-        if (file) {
-          // Reject GIF files
-          if (file.type === 'image/gif') {
-            e.preventDefault();
-            alert(
-              'GIF images are not supported. Please use JPEG, PNG, or WebP format.'
-            );
-            return;
-          }
-
-          // Count current images
-          const currentImageCount = media.filter(
-            (m) => m.type === 'image'
-          ).length;
-          const remainingSlots = MAX_POST_IMAGES - currentImageCount;
-
-          if (remainingSlots <= 0) {
-            e.preventDefault();
-            alert(`Maximum ${MAX_POST_IMAGES} images allowed per post`);
-            return;
-          }
-
-          // Add the pasted image
-          const preview = URL.createObjectURL(file);
-          const newMedia: MediaAttachment = {
-            type: 'image',
-            file,
-            preview,
-          };
-          setMedia([...media, newMedia]);
-        }
-
-        // Prevent default paste behavior for images
-        e.preventDefault();
-        return;
-      }
-    }
-
-    // Handle text paste normally if no images
-    if (!hasImageFile) {
+    const pastedImages = clipboardImageFiles(e.clipboardData);
+    if (pastedImages.length) {
       e.preventDefault();
-      const editor =
-        field === 'after' ? afterEditorRef.current : contentEditableRef.current;
-      const plainText = e.clipboardData.getData('text/plain');
-      const htmlText = e.clipboardData.getData('text/html');
-      const converted = clipboardToPostRichHtml(plainText, htmlText);
-      const selection = window.getSelection();
-      if (selection?.rangeCount) {
-        if (hasRichFormatting(converted)) {
-          if (editor) splitOutOfInlineFormats(editor);
-          insertPostRichHtmlAtCursor(converted);
-        } else {
-          const range = selection.getRangeAt(0);
-          range.deleteContents();
-          const textNode = document.createTextNode(plainText);
-          range.insertNode(textNode);
-          range.setStartAfter(textNode);
-          range.collapse(true);
-          selection.removeAllRanges();
-          selection.addRange(range);
-        }
-      }
-      syncActiveEditor(editor);
-      refreshFormatState();
+      addImageFiles(pastedImages);
+      return;
     }
+    const pastedText = e.clipboardData.getData('text/plain').trim();
+    // Some keyboards hand over a picture with no type or name at all.
+    const untyped = pastedText ? [] : untypedClipboardFiles(e.clipboardData);
+    if (untyped.length) {
+      e.preventDefault();
+      void sniffedImageFiles(untyped).then((found) => {
+        if (found.length) addImageFiles(found);
+        else showError('Only pictures can be pasted into a post');
+      });
+      return;
+    }
+    // A picture copied from a page or an app can arrive as HTML only.
+    const pastedSources = clipboardImageSources(e.clipboardData);
+    if (
+      pastedSources.length &&
+      (!pastedText || pastedSources.includes(pastedText))
+    ) {
+      e.preventDefault();
+      addImageSources(pastedSources);
+      return;
+    }
+    // Text: keep the formatting Torq posts can show.
+    e.preventDefault();
+    const editor =
+      field === 'after' ? afterEditorRef.current : contentEditableRef.current;
+    const plainText = e.clipboardData.getData('text/plain');
+    const htmlText = e.clipboardData.getData('text/html');
+    const converted = clipboardToPostRichHtml(plainText, htmlText);
+    const selection = window.getSelection();
+    if (selection?.rangeCount) {
+      if (hasRichFormatting(converted)) {
+        if (editor) splitOutOfInlineFormats(editor);
+        insertPostRichHtmlAtCursor(converted);
+      } else {
+        const range = selection.getRangeAt(0);
+        range.deleteContents();
+        const textNode = document.createTextNode(plainText);
+        range.insertNode(textNode);
+        range.setStartAfter(textNode);
+        range.collapse(true);
+        selection.removeAllRanges();
+        selection.addRange(range);
+      }
+    }
+    syncActiveEditor(editor);
+    refreshFormatState();
   };
 
   const handleFormat = (command: FormatCommand) => {
@@ -3024,6 +3148,7 @@ export function NewPostInput({
     setPollOptions(null);
     setPollAnonymous(false);
     setPollVoteKey(null);
+    setPollEndsAt(null);
     setQuotedPost(null);
     setQuotedPreview(null);
     setPlainLinks([]);
@@ -3064,6 +3189,7 @@ export function NewPostInput({
           <DiscardDraftButton
             className="torq-composer-discard"
             aria-label="Discard post"
+            data-close-x="plain"
             data-testid="discard-post"
             onPointerDown={(event) => event.stopPropagation()}
             onClick={discardDraft}
@@ -3072,22 +3198,36 @@ export function NewPostInput({
           </DiscardDraftButton>
         )}
         {/* Desktop Avatar */}
-        <DesktopAvatar>
-          <StyledAvatar name={userName} src={userAvatar} alt={userName}>
-            {userName[0]}
-          </StyledAvatar>
-        </DesktopAvatar>
+        {hideAvatar ? null : (
+          <DesktopAvatar>
+            <StyledAvatar
+              name={userName}
+              src={userAvatar}
+              alt={userName}
+              revRingTap
+            >
+              {userName[0]}
+            </StyledAvatar>
+          </DesktopAvatar>
+        )}
 
         <InputSection className="torq-composer-body">
           {/* Mobile Header - Avatar inline with placeholder */}
-          <MobileHeader
-            className="torq-composer-avatar"
-            onClick={() => contentEditableRef.current?.focus()}
-          >
-            <StyledAvatar name={userName} src={userAvatar} alt={userName}>
-              {userName[0]}
-            </StyledAvatar>
-          </MobileHeader>
+          {hideAvatar ? null : (
+            <MobileHeader
+              className="torq-composer-avatar"
+              onClick={() => contentEditableRef.current?.focus()}
+            >
+              <StyledAvatar
+                name={userName}
+                src={userAvatar}
+                alt={userName}
+                revRingTap
+              >
+                {userName[0]}
+              </StyledAvatar>
+            </MobileHeader>
+          )}
 
           <TextFieldWrapper className="torq-composer-field-wrap">
             <StyledContentEditable
@@ -3220,6 +3360,7 @@ export function NewPostInput({
               onInput={() => {
                 const element = afterEditorRef.current;
                 if (!element) return;
+                adoptInlineImages(element);
                 skipAfterDomSyncRef.current = true;
                 setAfterText(elementToPlainText(element));
               }}
@@ -3240,17 +3381,95 @@ export function NewPostInput({
               }}
               options={pollOptions}
               onChange={setPollOptions}
+              endsAt={pollEndsAtValue}
+              onEndsAtChange={setPollEndsAt}
             />
           )}
 
           {media.length > 0 && (
             <>
+              {imageEntries.length > 0 && (
+                <MediaContainer
+                  data-testid="composer-image-grid"
+                  sx={{ mt: 1, mb: 0, '&:hover': { transform: 'none' } }}
+                >
+                  <MediaGrid count={imageEntries.length}>
+                    {imageEntries.map(({ item, index }, position) => {
+                      const prev = imageEntries[position - 1];
+                      const next = imageEntries[position + 1];
+                      return (
+                        <ComposerImageCell
+                          key={`${item.preview}-${index}`}
+                          $dragging={dragIndex === index}
+                          draggable
+                          onDragStart={(event) =>
+                            handleMediaDragStart(event, index)
+                          }
+                          onDragOver={handleMediaDragOver}
+                          onDrop={(event) => handleMediaDrop(event, index)}
+                          onDragEnd={() => setDragIndex(null)}
+                          sx={{
+                            minHeight: mediaCellMinHeight(imageEntries.length),
+                          }}
+                        >
+                          <ComposerImage
+                            src={item.preview}
+                            alt={item.file.name || `Image ${position + 1}`}
+                          />
+                          <RemoveMediaButton
+                            size="small"
+                            aria-label={`Remove image ${index + 1}`}
+                            data-close-x="solid"
+                            onMouseDown={(event) => event.stopPropagation()}
+                            onClick={() => handleRemoveMedia(index)}
+                          >
+                            <CloseIcon fontSize="small" />
+                          </RemoveMediaButton>
+                          {imageEntries.length > 1 && (
+                            <ReorderBar>
+                              <ReorderButton
+                                size="small"
+                                aria-label="Move image left"
+                                disabled={!prev}
+                                onMouseDown={(event) => event.stopPropagation()}
+                                onClick={() =>
+                                  prev && handleMoveMedia(index, prev.index)
+                                }
+                              >
+                                <ChevronLeftIcon fontSize="small" />
+                              </ReorderButton>
+                              <ReorderButton
+                                size="small"
+                                aria-label="Move image right"
+                                disabled={!next}
+                                onMouseDown={(event) => event.stopPropagation()}
+                                onClick={() =>
+                                  next && handleMoveMedia(index, next.index)
+                                }
+                              >
+                                <ChevronRightIcon fontSize="small" />
+                              </ReorderButton>
+                            </ReorderBar>
+                          )}
+                        </ComposerImageCell>
+                      );
+                    })}
+                  </MediaGrid>
+                </MediaContainer>
+              )}
               {media.some(
-                (item) => !item.sourceUrl || !parseSubscreenLink(item.sourceUrl)
+                (item) =>
+                  item.type !== 'file' &&
+                  item.type !== 'image' &&
+                  (!item.sourceUrl || !parseSubscreenLink(item.sourceUrl))
               ) && (
                 <MediaPreviewContainer>
                   {media.map((item, index) => {
                     if (item.sourceUrl && parseSubscreenLink(item.sourceUrl)) {
+                      return null;
+                    }
+                    // Pictures and files show as the post will show them.
+                    if (item.type === 'file' || item.type === 'image') {
                       return null;
                     }
                     // For existing videos, find the metadata
@@ -3275,85 +3494,7 @@ export function NewPostInput({
                         onDrop={(event) => handleMediaDrop(event, index)}
                         onDragEnd={() => setDragIndex(null)}
                       >
-                        {item.type === 'image' ? (
-                          <MediaPreview
-                            src={item.preview}
-                            alt={item.file.name || `Image ${index + 1}`}
-                          />
-                        ) : item.type === 'file' ? (
-                          <>
-                            <Box
-                              role="button"
-                              tabIndex={0}
-                              aria-label={`Edit attachment ${
-                                item.attachmentFilename ||
-                                item.existingAttachment?.filename ||
-                                item.file.name
-                              }`}
-                              onClick={() => setEditingFileIndex(index)}
-                              onKeyDown={(event) => {
-                                if (
-                                  event.key === 'Enter' ||
-                                  event.key === ' '
-                                ) {
-                                  event.preventDefault();
-                                  setEditingFileIndex(index);
-                                }
-                              }}
-                              sx={{
-                                width: '100%',
-                                height: '100%',
-                                cursor: 'pointer',
-                              }}
-                            >
-                              {item.preview ? (
-                                <MediaPreview
-                                  src={item.preview}
-                                  alt={item.attachmentTitle || item.file.name}
-                                  onError={(event) => {
-                                    event.currentTarget.style.visibility =
-                                      'hidden';
-                                  }}
-                                />
-                              ) : item.existingAttachment?.thumbnail ? (
-                                <Box
-                                  sx={{
-                                    width: '100%',
-                                    height: '100%',
-                                    '& img': {
-                                      width: '100%',
-                                      height: '100%',
-                                      objectFit: 'cover',
-                                    },
-                                  }}
-                                >
-                                  <AttachmentCover
-                                    thumbnail={
-                                      item.existingAttachment.thumbnail
-                                    }
-                                    fallback={<InsertDriveFileOutlinedIcon />}
-                                  />
-                                </Box>
-                              ) : (
-                                <Box
-                                  sx={{
-                                    width: '100%',
-                                    height: '100%',
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    justifyContent: 'center',
-                                    bgcolor: 'action.hover',
-                                  }}
-                                >
-                                  <InsertDriveFileOutlinedIcon />
-                                </Box>
-                              )}
-                            </Box>
-                            <VideoMetadataOverlay>
-                              {fileChipCaption(item)}
-                            </VideoMetadataOverlay>
-                          </>
-                        ) : item.type === 'gif' && item.libraryGif ? (
+                        {item.type === 'gif' && item.libraryGif ? (
                           <>
                             <GifImage
                               eager
@@ -3363,6 +3504,16 @@ export function NewPostInput({
                               spinnerSize={16}
                             />
                             <VideoMetadataOverlay>GIF</VideoMetadataOverlay>
+                          </>
+                        ) : item.type === 'gif' && item.qdnImage ? (
+                          <>
+                            <MediaPreview
+                              src={item.preview}
+                              alt={qdnImageLabel(item.qdnImage)}
+                            />
+                            <VideoMetadataOverlay>
+                              {qdnImageLabel(item.qdnImage)}
+                            </VideoMetadataOverlay>
                           </>
                         ) : item.existingVideo ? (
                           existingVideoMetadata ? (
@@ -3409,6 +3560,7 @@ export function NewPostInput({
                         <RemoveMediaButton
                           size="small"
                           aria-label={`Remove ${item.type} ${index + 1}`}
+                          data-close-x="solid"
                           onMouseDown={(event) => event.stopPropagation()}
                           onClick={() => handleRemoveMedia(index)}
                         >
@@ -3476,20 +3628,25 @@ export function NewPostInput({
                   />
                 );
               })}
-              {media.some((item) => item.type === 'file') && (
+              <ComposerAttachments
+                media={media}
+                userName={userName}
+                onEdit={setEditingFileIndex}
+                onRemove={handleRemoveMedia}
+                onMove={handleMoveMedia}
+                onThumbnail={applyAttachmentThumbnail}
+              />
+              {(imageEntries.length > 1 ||
+                media.filter(
+                  (item) =>
+                    item.type !== 'file' &&
+                    item.type !== 'image' &&
+                    (!item.sourceUrl || !parseSubscreenLink(item.sourceUrl))
+                ).length > 1) && (
                 <Box sx={{ fontSize: 12, color: 'text.secondary' }}>
-                  Click a file to add a thumbnail
-                  {media.length > 1 ? ', or drag to rearrange' : ''}
+                  Drag or use the arrows to rearrange
                 </Box>
               )}
-              {media.filter(
-                (item) => !item.sourceUrl || !parseSubscreenLink(item.sourceUrl)
-              ).length > 1 &&
-                !media.some((item) => item.type === 'file') && (
-                  <Box sx={{ fontSize: 12, color: 'text.secondary' }}>
-                    Drag or use the arrows to rearrange
-                  </Box>
-                )}
             </>
           )}
 
@@ -3615,6 +3772,7 @@ export function NewPostInput({
                     setPollOptions(null);
                     setPollAnonymous(false);
                     setPollVoteKey(null);
+                    setPollEndsAt(null);
                     return;
                   }
                   setPollOptions(createEmptyPollDraft());
@@ -3824,33 +3982,18 @@ export function NewPostInput({
               onClick={() => setShowEmojiPicker(false)}
             />
             <EmojiPickerContainer ref={emojiPickerRef}>
-              <Suspense
-                fallback={
-                  <Box
-                    sx={{
-                      display: 'flex',
-                      justifyContent: 'center',
-                      alignItems: 'center',
-                      width: Math.min(350, window.innerWidth - 24),
-                      height: Math.min(400, window.innerHeight - 48),
-                    }}
-                  >
-                    <CircularProgress size={28} />
-                  </Box>
+              {/* Loads on first use; common emoji stay on offer if it can't. */}
+              <EmojiPickerLoader
+                onEmojiClick={handleEmojiClick}
+                autoFocusSearch={false}
+                emojiStyle={'native' as EmojiStyle}
+                theme={
+                  (theme.palette.mode === 'dark' ? 'dark' : 'light') as Theme
                 }
-              >
-                <EmojiPicker
-                  onEmojiClick={handleEmojiClick}
-                  autoFocusSearch={false}
-                  emojiStyle={'native' as EmojiStyle}
-                  theme={
-                    (theme.palette.mode === 'dark' ? 'dark' : 'light') as Theme
-                  }
-                  height={Math.min(400, window.innerHeight - 48)}
-                  width={Math.min(350, window.innerWidth - 24)}
-                  lazyLoadEmojis={true}
-                />
-              </Suspense>
+                height={Math.min(400, window.innerHeight - 48)}
+                width={Math.min(350, window.innerWidth - 24)}
+                lazyLoadEmojis={true}
+              />
             </EmojiPickerContainer>
           </>,
           document.body

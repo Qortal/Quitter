@@ -12,24 +12,58 @@
           document.head.insertBefore(tag, document.head.firstChild);
         }
         var params = new URLSearchParams(location.search);
-        var mode = window._qdnTheme || params.get('theme') || 'dark';
+        // Hub passes its theme and language in the URL. Without them (a
+        // reload after Torq tidied its URL) the node sets _qdnTheme "light"
+        // and _qdnLang "en" whatever Hub shows, so use what this tab last had
+        // from Hub. Keep in sync with readHubFrameTheme() in src/utils/hubBoot.ts.
+        var remembered = {};
+        try {
+          remembered.theme = sessionStorage.getItem('torq-hub-theme');
+          remembered.lang = sessionStorage.getItem('torq-hub-lang');
+        } catch (e) {}
+        var mode = params.get('theme');
+        if (mode !== 'light' && mode !== 'dark') mode = remembered.theme;
         if (mode !== 'light' && mode !== 'dark') mode = 'dark';
+        var lang =
+          params.get('lang') || remembered.lang || window._qdnLang || 'en';
+        window.__torqHubTheme = window._qdnTheme = mode;
+        window.__torqHubLang = window._qdnLang = lang;
+        window.__torqHubIdentifier = params.has('identifier')
+          ? params.get('identifier')
+          : null;
+        try {
+          sessionStorage.setItem('torq-hub-theme', mode);
+          sessionStorage.setItem('torq-hub-lang', lang);
+        } catch (e) {}
         var ui = 'hub30';
+        var choice = null;
+        try {
+          choice = JSON.parse(localStorage.getItem('torq-color-mode'));
+        } catch (e) {}
         try {
           var stored = localStorage.getItem('torq-ui-theme-v2');
           if (stored) {
             var parsed = JSON.parse(stored);
-            if (parsed === 'quitter' || parsed === 'hub30') ui = parsed;
+            if (
+              parsed === 'quitter' ||
+              parsed === 'hub30' ||
+              parsed === 'x' ||
+              parsed === 'white'
+            ) {
+              ui = parsed;
+            }
           }
         } catch (e) {}
-        var bg =
-          mode === 'light'
-            ? ui === 'quitter'
-              ? '#f7f9fc'
-              : '#EEE7DC'
-            : ui === 'quitter'
-              ? '#15202b'
-              : '#0E0F14';
+        // White is always light, then the light or dark chosen in Settings,
+        // then Hub's. Keep in sync with paintedMode() and bootBackground() in
+        // src/utils/hubBoot.ts.
+        if (ui === 'white') mode = 'light';
+        else if (choice === 'light' || choice === 'dark') mode = choice;
+        var bg;
+        if (ui === 'white') bg = '#ffffff';
+        else if (ui === 'x') bg = mode === 'light' ? '#ffffff' : '#000000';
+        else if (mode === 'light') bg = ui === 'quitter' ? '#f7f9fc' : '#EEE7DC';
+        else bg = ui === 'quitter' ? '#15202b' : '#0E0F14';
         document.documentElement.setAttribute('data-theme', mode);
         document.documentElement.setAttribute('data-ui-theme', ui);
         document.documentElement.style.colorScheme = mode;

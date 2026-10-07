@@ -53,6 +53,7 @@ import {
 } from '../hooks/reactionUsers';
 import type { ReplyPreview } from '../hooks/useReplyThread';
 import type { Liker } from '../hooks/useLikes';
+import { WithRevRing } from './WithRevRing';
 
 export type ReactionKind = 'like' | 'repost' | 'reply';
 
@@ -369,9 +370,19 @@ function commentMediaKinds(comment: ReplyPreview): CommentMediaKind[] {
   ]);
 }
 
+/** The comment as written, with each paragraph on its own line. */
+function writtenCommentText(comment: ReplyPreview): string {
+  if (!comment.body) return comment.text;
+  return comment.body
+    .replace(/@\{([^}]+)\}/g, '@$1')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{2,}/g, '\n')
+    .trim();
+}
+
 function commentPreviewText(comment: ReplyPreview): string {
   if (comment.isEncrypted) return 'Encrypted comment';
-  const parsed = commentPreviewMedia(comment.text, {
+  const parsed = commentPreviewMedia(writtenCommentText(comment), {
     name: comment.userName,
     identifier: comment.identifier,
   });
@@ -652,19 +663,21 @@ function CommentNode({
           }}
         >
           <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 0.5 }}>
-            <Avatar
-              src={`/arbitrary/THUMBNAIL/${comment.userName}/qortal_avatar?async=true`}
-              alt=""
-              sx={{
-                width: compact ? 28 : 34,
-                height: compact ? 28 : 34,
-                border: '1px solid',
-                borderColor: 'divider',
-                flexShrink: 0,
-              }}
-            >
-              {comment.userName[0]?.toUpperCase()}
-            </Avatar>
+            <WithRevRing name={comment.userName}>
+              <Avatar
+                src={`/arbitrary/THUMBNAIL/${comment.userName}/qortal_avatar?async=true`}
+                alt=""
+                sx={{
+                  width: compact ? 28 : 34,
+                  height: compact ? 28 : 34,
+                  border: '1px solid',
+                  borderColor: 'divider',
+                  flexShrink: 0,
+                }}
+              >
+                {comment.userName[0]?.toUpperCase()}
+              </Avatar>
+            </WithRevRing>
             <CommentAccountButton
               type="button"
               aria-label={`Open @${comment.userName}`}
@@ -751,6 +764,7 @@ function CommentNode({
                 WebkitBoxOrient: 'vertical',
                 overflow: 'hidden',
                 overflowWrap: 'anywhere',
+                whiteSpace: 'pre-line',
                 minWidth: 0,
               }}
             >
@@ -958,18 +972,20 @@ function AccountList({
               onSelect?.(user.userName);
             }}
           >
-            <Avatar
-              src={`/arbitrary/THUMBNAIL/${user.userName}/qortal_avatar?async=true`}
-              alt={`${user.userName} avatar`}
-              sx={{
-                width: compact ? 32 : 40,
-                height: compact ? 32 : 40,
-                border: '1px solid',
-                borderColor: 'divider',
-              }}
-            >
-              {user.userName[0]?.toUpperCase()}
-            </Avatar>
+            <WithRevRing name={user.userName}>
+              <Avatar
+                src={`/arbitrary/THUMBNAIL/${user.userName}/qortal_avatar?async=true`}
+                alt={`${user.userName} avatar`}
+                sx={{
+                  width: compact ? 32 : 40,
+                  height: compact ? 32 : 40,
+                  border: '1px solid',
+                  borderColor: 'divider',
+                }}
+              >
+                {user.userName[0]?.toUpperCase()}
+              </Avatar>
+            </WithRevRing>
             <Box sx={{ minWidth: 0 }}>
               <Typography
                 variant="body2"

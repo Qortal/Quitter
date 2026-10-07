@@ -150,7 +150,47 @@ describe('Post Q-App embed', () => {
     await waitFor(() => {
       expect(screen.getByText('Watch videos on Qortal')).toBeInTheDocument();
     });
-    expect(screen.getByRole('button', { name: 'Open Q-App' })).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Open Q-App' })
+    ).toBeInTheDocument();
+  });
+
+  it('shows a website card for a bare qortal://Name link and opens the site', async () => {
+    const Wrapper = jotaiWrapper(
+      createTestStore([[bookmarksLoadedForAtom, 'alice']])
+    );
+    render(
+      <Wrapper>
+        <ThemeProvider theme={createTheme()}>
+          <Post
+            post={{
+              ...samplePost,
+              data: { ...samplePost.data, text: 'My site qortal://igorcoin' },
+            }}
+          />
+        </ThemeProvider>
+      </Wrapper>
+    );
+
+    expect(screen.queryByText('qortal://igorcoin')).not.toBeInTheDocument();
+    const open = await screen.findByRole('button', { name: 'Open Website' });
+    fireEvent.click(open);
+    const request = (
+      global as unknown as { qortalRequest: ReturnType<typeof vi.fn> }
+    ).qortalRequest;
+    await waitFor(() => {
+      expect(request).toHaveBeenCalledWith({
+        action: 'OPEN_NEW_TAB',
+        qortalLink: 'qortal://WEBSITE/igorcoin',
+      });
+    });
+    expect(request).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'SEARCH_QDN_RESOURCES',
+        service: 'WEBSITE',
+        name: 'igorcoin',
+      })
+    );
   });
 
   it('places text written after a link card under the card', () => {
@@ -176,13 +216,17 @@ describe('Post Q-App embed', () => {
 
     const above = screen.getByText(/Above the card/);
     const under = screen.getByText(/Under the card/);
-    const card = screen.getByText(/Channel of/).closest('[data-qtube-channel-embed]');
+    const card = screen
+      .getByText(/Channel of/)
+      .closest('[data-qtube-channel-embed]');
     expect(card).toBeTruthy();
     expect(
-      above.compareDocumentPosition(card as Node) & Node.DOCUMENT_POSITION_FOLLOWING
+      above.compareDocumentPosition(card as Node) &
+        Node.DOCUMENT_POSITION_FOLLOWING
     ).toBeTruthy();
     expect(
-      (card as Node).compareDocumentPosition(under) & Node.DOCUMENT_POSITION_FOLLOWING
+      (card as Node).compareDocumentPosition(under) &
+        Node.DOCUMENT_POSITION_FOLLOWING
     ).toBeTruthy();
     expect(screen.queryByText(link)).not.toBeInTheDocument();
   });

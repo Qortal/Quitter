@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { styled } from '@mui/system';
-import { headerFill } from '../styles/theme/theme';
+import { pinnedHeaderFill } from '../styles/theme/theme';
+import { scrollAwayHeader } from '../styles/scrollAway';
 import { alpha } from '@mui/material/styles';
 import {
   Typography,
@@ -32,8 +33,8 @@ import { LoaderItem } from './LoaderState';
 import { ConfirmDialog } from './ConfirmDialog';
 import { BookmarkFolderMark } from './BookmarkFolderMark';
 import { BookmarkFolderPickerButton } from './BookmarkFolderPicker';
+import { ScrollAwayHeader } from './ScrollAwayHeader';
 import { useBookmarksList } from '../hooks/useBookmarks';
-import { pageScrollTop, subscribePageScroll } from '../utils/pageScroll';
 import { useCachedFetchPublish } from '../hooks/useCachedFetchPublish';
 import { rememberAncestryNode } from '../utils/replyAncestry';
 import {
@@ -48,19 +49,17 @@ const PageContainer = styled('div')(({ theme }) => ({
   width: '100%',
   maxWidth: 'var(--torq-center-max, 650px)',
   margin: '0 auto',
-  minHeight: 'var(--torq-app-height)',
+  minHeight: 'var(--torq-page-min-height)',
   position: 'relative',
   '@media (max-width: 1300px)': {
     maxWidth: '100%',
   },
 }));
 
-const PageHeader = styled('div', {
-  shouldForwardProp: (prop) => prop !== '$hidden',
-})<{ $hidden?: boolean }>(({ theme, $hidden }) => ({
+const PageHeader = styled('div')(({ theme }) => ({
   position: 'sticky',
   top: 0,
-  background: headerFill(theme),
+  ...pinnedHeaderFill(theme),
   backdropFilter: 'blur(20px) saturate(180%)',
   WebkitBackdropFilter: 'blur(20px) saturate(180%)',
   borderBottom: `1px solid ${theme.palette.divider}`,
@@ -69,9 +68,7 @@ const PageHeader = styled('div', {
   display: 'flex',
   flexDirection: 'column',
   gap: theme.spacing(1.5),
-  transform: $hidden ? 'translateY(-110%)' : 'translateY(0)',
-  transition: 'transform 0.22s ease',
-  pointerEvents: $hidden ? 'none' : 'auto',
+  ...scrollAwayHeader(),
 }));
 
 const HeaderTop = styled('div')({
@@ -323,9 +320,6 @@ export function BookmarksPage({
     folderId: string;
   } | null>(null);
   const [deleteFolderId, setDeleteFolderId] = useState<string | null>(null);
-  const [headerHidden, setHeaderHidden] = useState(false);
-  const lastScrollY = useRef(0);
-  const scrollTicking = useRef(false);
 
   const visibleBookmarks = useMemo(() => {
     if (folderFilter === 'all') return store.bookmarks;
@@ -344,32 +338,6 @@ export function BookmarksPage({
       setFolderFilter('all');
     }
   }, [folderFilter, store.folders]);
-
-  useEffect(() => {
-    lastScrollY.current = pageScrollTop();
-
-    const updateHeaderVisibility = () => {
-      const currentScrollY = pageScrollTop();
-      const scrollDiff = currentScrollY - lastScrollY.current;
-
-      if (currentScrollY <= 48) {
-        setHeaderHidden(false);
-      } else if (Math.abs(scrollDiff) > 6) {
-        setHeaderHidden(scrollDiff > 0);
-      }
-
-      lastScrollY.current = currentScrollY;
-      scrollTicking.current = false;
-    };
-
-    const handleScroll = () => {
-      if (scrollTicking.current) return;
-      scrollTicking.current = true;
-      window.requestAnimationFrame(updateHeaderVisibility);
-    };
-
-    return subscribePageScroll(handleScroll);
-  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -551,11 +519,7 @@ export function BookmarksPage({
 
   return (
     <PageContainer>
-      <PageHeader
-        data-testid="bookmarks-top-panel"
-        data-hidden={headerHidden ? 'true' : 'false'}
-        $hidden={headerHidden}
-      >
+      <ScrollAwayHeader header={PageHeader} data-testid="bookmarks-top-panel">
         <HeaderTop>
           <IconButton onClick={onBack} size="small" aria-label="Back">
             <ArrowBackIcon />
@@ -637,7 +601,7 @@ export function BookmarksPage({
             New folder
           </NewFolderTile>
         </FolderGrid>
-      </PageHeader>
+      </ScrollAwayHeader>
 
       <PostsContainer>
         {isLoading ? (

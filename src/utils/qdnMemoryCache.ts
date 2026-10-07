@@ -238,11 +238,14 @@ export async function cachedFetchPublish<T>(
   const request = Promise.resolve()
     .then(() => fetchPublish(ref))
     .then((data) => {
+      // No body back: the resource is gone, or the node is still fetching
+      // it. Ask again soon; a long TTL left the post blank until a reload.
       const missed =
         data &&
         typeof data === 'object' &&
         'hasResource' in data &&
-        (data as { hasResource?: unknown }).hasResource === false;
+        ((data as { hasResource?: unknown }).hasResource === false ||
+          !(data as { resource?: unknown }).resource);
       remember(publishCache, key, {
         data,
         expires: Date.now() + (missed ? 8_000 : qdnBodyTtlMs()),

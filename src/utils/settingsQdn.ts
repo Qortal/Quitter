@@ -25,6 +25,7 @@ export type TorqSettingsSnapshot = {
   notificationSound: boolean;
   subscriptionsEnabled: boolean;
   editHistoryEnabled: boolean;
+  revsHidden: boolean;
   hiddenWords: string[];
   hiddenUsers: string[];
   updatedAt: number;
@@ -95,7 +96,8 @@ function looksLikeSettings(record: Record<string, unknown>): boolean {
     typeof record.notificationAlerts === 'boolean' ||
     typeof record.notificationSound === 'boolean' ||
     typeof record.subscriptionsEnabled === 'boolean' ||
-    typeof record.editHistoryEnabled === 'boolean'
+    typeof record.editHistoryEnabled === 'boolean' ||
+    typeof record.revsHidden === 'boolean'
   );
 }
 
@@ -139,6 +141,7 @@ export function defaultSettingsValues(): SettingsValues {
     notificationSound: true,
     subscriptionsEnabled: false,
     editHistoryEnabled: false,
+    revsHidden: false,
     hiddenWords: [],
     hiddenUsers: [],
   };
@@ -185,6 +188,7 @@ export function collectSettingsSnapshot(
       values.editHistoryEnabled,
       defaults.editHistoryEnabled
     ),
+    revsHidden: readBoolean(values.revsHidden, defaults.revsHidden),
     hiddenWords: addHiddenWords([], values.hiddenWords.join(', ')),
     hiddenUsers: addHiddenUsers([], values.hiddenUsers.join(', ')),
     updatedAt,
@@ -237,6 +241,7 @@ export function normalizeSettingsSnapshot(
       notificationSound: readBoolean(payload.notificationSound, true),
       subscriptionsEnabled: readBoolean(payload.subscriptionsEnabled, false),
       editHistoryEnabled: readBoolean(payload.editHistoryEnabled, false),
+      revsHidden: readBoolean(payload.revsHidden, false),
       hiddenWords,
       hiddenUsers,
     },
@@ -294,6 +299,7 @@ export async function publishSettingsToQdn(
     notificationAlerts: snapshot.notificationAlerts,
     notificationSound: snapshot.notificationSound,
     editHistoryEnabled: snapshot.editHistoryEnabled,
+    revsHidden: snapshot.revsHidden,
     hiddenWords: snapshot.hiddenWords,
     hiddenUsers: snapshot.hiddenUsers,
     updatedAt: snapshot.updatedAt,

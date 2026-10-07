@@ -1,9 +1,10 @@
-import { describe, it, expect, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ThemeProvider, createTheme } from '@mui/material/styles';
 
+const showError = vi.hoisted(() => vi.fn());
 vi.mock('qapp-core', () => ({
-  showError: vi.fn(),
+  showError,
   showSuccess: vi.fn(),
 }));
 
@@ -27,7 +28,11 @@ function renderComposer(
   return render(
     <Wrapper>
       <ThemeProvider theme={createTheme()}>
-        <NewPostInput userName="alice" onPost={onPost} isReplying={isReplying} />
+        <NewPostInput
+          userName="alice"
+          onPost={onPost}
+          isReplying={isReplying}
+        />
       </ThemeProvider>
     </Wrapper>
   );
@@ -108,5 +113,64 @@ describe('NewPostInput poll', () => {
       { id: 'opt_1', text: 'Coffee' },
       { id: 'opt_2', text: 'Tea' },
     ]);
+  });
+
+  describe('with an end time', () => {
+    const NOW = new Date(2026, 9, 1, 12, 3).getTime();
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    async function pollEndingInAnHour(onPost: (content: unknown) => void) {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(NOW);
+      renderComposer(onPost);
+      fireEvent.click(screen.getByTitle('Add poll'));
+      fireEvent.change(screen.getByLabelText('Poll option 1'), {
+        target: { value: 'Coffee' },
+      });
+      fireEvent.change(screen.getByLabelText('Poll option 2'), {
+        target: { value: 'Tea' },
+      });
+      fireEvent.click(screen.getByTestId('poll-length'));
+      fireEvent.click(await screen.findByRole('button', { name: '1 hour' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Set' }));
+      await waitFor(() =>
+        expect(screen.queryByTestId('poll-end-picker')).not.toBeInTheDocument()
+      );
+    }
+
+    it('publishes when voting closes', async () => {
+      const onPost = vi.fn();
+      await pollEndingInAnHour(onPost);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Post' }));
+
+      expect(onPost).toHaveBeenCalledWith(
+        expect.objectContaining({
+          poll: {
+            options: [
+              { id: 'opt_1', text: 'Coffee' },
+              { id: 'opt_2', text: 'Tea' },
+            ],
+            endsAt: new Date(2026, 9, 1, 13, 5).getTime(),
+          },
+        })
+      );
+    });
+
+    it('asks for a later time when the end passed while writing', async () => {
+      const onPost = vi.fn();
+      await pollEndingInAnHour(onPost);
+      vi.setSystemTime(NOW + 2 * 60 * 60_000);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Post' }));
+
+      expect(onPost).not.toHaveBeenCalled();
+      expect(showError).toHaveBeenCalledWith(
+        'The poll end time has passed. Pick a later time.'
+      );
+    });
   });
 });

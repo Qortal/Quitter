@@ -137,6 +137,9 @@ export function GifImage({
         alignItems: 'center',
         backgroundColor: 'action.hover',
         display: 'flex',
+        // The picture sits above its spinner. Keep that layering inside, or
+        // the GIF covers the remove and move buttons laid over it.
+        isolation: 'isolate',
         justifyContent: 'center',
         overflow: 'hidden',
         position: 'relative',

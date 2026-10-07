@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { useSearchRetry } from './useSearchRetry';
 import { useAtomValue } from 'jotai';
 import { useGlobal, EnumCollisionStrength, useListReturn } from 'qapp-core';
-import { optimisticLikesAtom } from '../state/global/likes';
+import { shownLikesAtom } from '../state/global/likes';
 import {
   cachedHashString,
   searchQdnResources,
@@ -23,7 +23,7 @@ export function useHasLiked(postIdentifier: string, shouldFetch: boolean = true)
   isLoading: boolean;
 } {
   const { identifierOperations, auth, lists } = useGlobal();
-  const optimistic = useAtomValue(optimisticLikesAtom)[postIdentifier];
+  const optimistic = useAtomValue(shownLikesAtom)[postIdentifier];
   const cachedLikes = peekLikeSnapshot(postIdentifier);
   const [likeIdentifier, setLikeIdentifier] = useState<string | null>(
     cachedLikes?.identifier ?? null

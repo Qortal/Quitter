@@ -49,6 +49,9 @@ vi.mock('qapp-core', () => ({
 
 import { SubwireArticleEmbeds } from '../../components/SubwireArticleEmbed';
 import { resetSubwirePreviewCache } from '../../utils/subwireLinks';
+import { fullScreenRequests, phoneInGo } from '../../test/goFullScreen';
+import { goEndsFullScreen } from '../../test/goBack';
+import { QORTAL_FULL_SCREEN_RELEASE_MS } from '../../hooks/useQortalFullScreen';
 
 const publicationLink =
   'qortal://APP/SubWire/publication/JonahQ/7l1NGsWiY0SgPb-eEGFM7-T60ZadsfPsbLTh-53qmcEK52mrIPme-v1';
@@ -133,6 +136,50 @@ describe('SubwireArticleEmbeds', () => {
     });
   });
 
+  it('reads an article on the whole screen of a phone in Qortal GO', async () => {
+    const restore = phoneInGo(['600px']);
+    try {
+      renderEmbeds(`Read ${publicationLink}`);
+      fireEvent.click(
+        await screen.findByRole('button', { name: 'Read article' })
+      );
+      expect(
+        await screen.findByText('Hello from the article.')
+      ).toBeInTheDocument();
+      expect(fullScreenRequests(qortalRequestMock)).toEqual([true]);
+      fireEvent.click(screen.getByRole('button', { name: 'Close article' }));
+      await waitFor(() =>
+        expect(fullScreenRequests(qortalRequestMock)).toEqual([true, false])
+      );
+    } finally {
+      restore();
+    }
+  });
+
+  it('closes an article on Android Back in Qortal GO', async () => {
+    const restore = phoneInGo(['600px']);
+    try {
+      renderEmbeds(`Read ${publicationLink}`);
+      fireEvent.click(
+        await screen.findByRole('button', { name: 'Read article' })
+      );
+      expect(
+        await screen.findByText('Hello from the article.')
+      ).toBeInTheDocument();
+      goEndsFullScreen();
+      await waitFor(() =>
+        expect(screen.queryByText('Hello from the article.')).toBeNull()
+      );
+      // GO has already ended full screen.
+      await new Promise((resolve) =>
+        setTimeout(resolve, QORTAL_FULL_SCREEN_RELEASE_MS + 50)
+      );
+      expect(fullScreenRequests(qortalRequestMock)).toEqual([true]);
+    } finally {
+      restore();
+    }
+  });
+
   it('shows who liked an article when the like count is clicked', async () => {
     fetchLikes.mockResolvedValue([
       { name: 'bob', created: 2 },
@@ -156,6 +203,42 @@ describe('SubwireArticleEmbeds', () => {
       expect(
         screen.queryByText('Hello from the article.')
       ).not.toBeInTheDocument();
+    });
+  });
+
+  it('follows links inside the article', async () => {
+    qortalRequestMock.mockImplementation(async (request: { action: string }) =>
+      request.action === 'FETCH_QDN_RESOURCE'
+        ? {
+            title: 'Why Qortal Matters',
+            content:
+              'Join qortal://use-group/action-join/groupid-820 or read [the blog](qortal://APP/Q-Blog/alice/notes).',
+            name: 'JonahQ',
+          }
+        : true
+    );
+    renderEmbeds(`Read ${publicationLink}`);
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Read article' })
+    );
+
+    const join = await screen.findByRole('link', {
+      name: 'qortal://use-group/action-join/groupid-820',
+    });
+    fireEvent.click(join);
+    await waitFor(() => {
+      expect(qortalRequestMock).toHaveBeenCalledWith({
+        action: 'JOIN_GROUP',
+        groupId: 820,
+      });
+    });
+
+    fireEvent.click(screen.getByRole('link', { name: 'the blog' }));
+    await waitFor(() => {
+      expect(qortalRequestMock).toHaveBeenCalledWith({
+        action: 'OPEN_NEW_TAB',
+        qortalLink: 'qortal://APP/Q-Blog/alice/notes',
+      });
     });
   });
 

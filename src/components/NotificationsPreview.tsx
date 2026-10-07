@@ -11,7 +11,7 @@ import { useAtomValue } from 'jotai';
 import { useGlobal } from 'qapp-core';
 import {
   isLoadingNotificationsAtom,
-  notificationsAtom,
+  visibleNotificationsAtom,
   type Notification,
 } from '../state/global/notifications';
 import { accentWash } from '../styles/theme/theme';
@@ -26,6 +26,7 @@ import {
   useSeenNotifications,
 } from '../hooks/useSeenNotifications';
 import { NotificationMessageText } from './NotificationMessageText';
+import { RevPendingNotice } from './revs/RevPendingNotice';
 
 const PreviewBody = styled('div')({
   display: 'flex',
@@ -86,7 +87,9 @@ const PreviewIcon = styled('div', {
     unfollow: theme.palette.text.secondary,
     post: theme.palette.primary.main,
     mention: theme.palette.warning.main,
+    'rev-mention': theme.palette.warning.main,
     reply: theme.palette.success.main,
+    'rev-reply': theme.palette.success.main,
     like: '#f91880',
   };
   return {
@@ -142,7 +145,9 @@ const SeeAllButton = styled('button')(({ theme }) => ({
 function notificationIcon(type: Notification['type']) {
   if (type === 'follower') return <PersonAddIcon />;
   if (type === 'unfollow') return <PersonRemoveIcon />;
-  if (type === 'mention') return <AlternateEmailIcon />;
+  if (type === 'mention' || type === 'rev-mention') {
+    return <AlternateEmailIcon />;
+  }
   if (type === 'like') return <FavoriteIcon />;
   if (type === 'post') return <ChatBubbleOutlineIcon />;
   return <ReplyIcon />;
@@ -162,7 +167,7 @@ export function NotificationsPreview({
   onItemOpen,
 }: NotificationsPreviewProps) {
   const { auth } = useGlobal();
-  const notifications = useAtomValue(notificationsAtom);
+  const notifications = useAtomValue(visibleNotificationsAtom);
   const isLoading = useAtomValue(isLoadingNotificationsAtom);
   const items = previewNotifications(notifications);
   const seen = useSeenNotifications(auth?.name);
@@ -171,6 +176,7 @@ export function NotificationsPreview({
 
   return (
     <PreviewBody>
+      <RevPendingNotice dense onOpen={onItemOpen} />
       {isLoading && items.length === 0 ? (
         <PreviewState>
           <CircularProgress size={22} />

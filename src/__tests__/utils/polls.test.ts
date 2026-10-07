@@ -2,10 +2,17 @@ import { describe, expect, it } from 'vitest';
 import { createAnonVoteKey } from '../../utils/anonPoll';
 import {
   createEmptyPollDraft,
+  draftFromPoll,
   isAnonymousPoll,
+  isPollClosed,
   isValidPoll,
   nextPollOptionId,
   normalizePoll,
+  pollEndsAt,
+  pollHasImages,
+  pollImageChars,
+  pollOptionImageUrl,
+  pollTimeLeftLabel,
   readVoteOptionId,
 } from '../../utils/polls';
 
@@ -59,12 +66,7 @@ describe('normalizePoll', () => {
 
 describe('nextPollOptionId', () => {
   it('skips ids that are already in use after a removal', () => {
-    expect(
-      nextPollOptionId([
-        { id: 'opt_1' },
-        { id: 'opt_3' },
-      ])
-    ).toBe('opt_4');
+    expect(nextPollOptionId([{ id: 'opt_1' }, { id: 'opt_3' }])).toBe('opt_4');
   });
 });
 
@@ -119,5 +121,96 @@ describe('readVoteOptionId', () => {
         metadata: JSON.stringify({ title: 'opt_2', description: 'opt_2' }),
       })
     ).toBe('opt_2');
+  });
+});
+
+describe('poll pictures and end time', () => {
+  const PNG =
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+
+  it('keeps a picture on each choice that has one, and the end time', () => {
+    const poll = normalizePoll(
+      [
+        { id: 'opt_1', text: 'Cat', image: { src: PNG } },
+        { id: 'opt_2', text: 'Dog' },
+      ],
+      { endsAt: 1_900_000_000_000 }
+    );
+    expect(poll).toEqual({
+      options: [
+        { id: 'opt_1', text: 'Cat', image: { src: PNG } },
+        { id: 'opt_2', text: 'Dog' },
+      ],
+      endsAt: 1_900_000_000_000,
+    });
+    expect(isValidPoll(poll)).toBe(true);
+    expect(pollHasImages(poll)).toBe(true);
+    expect(pollOptionImageUrl(poll!.options[0])).toBe(
+      `data:image/png;base64,${PNG}`
+    );
+    expect(pollImageChars(poll)).toBe(PNG.length);
+  });
+
+  it('drops an empty picture and a broken end time', () => {
+    expect(
+      normalizePoll(
+        [
+          { id: 'opt_1', text: 'Cat', image: { src: '  ' } },
+          { id: 'opt_2', text: 'Dog' },
+        ],
+        { endsAt: Number.NaN }
+      )
+    ).toEqual({
+      options: [
+        { id: 'opt_1', text: 'Cat' },
+        { id: 'opt_2', text: 'Dog' },
+      ],
+    });
+    expect(pollEndsAt({ endsAt: 'soon' })).toBeNull();
+  });
+
+  it('keeps an anon poll sealed when it also has an end time', () => {
+    const voteKey = createAnonVoteKey();
+    const options = [
+      { id: 'opt_1', text: 'Yes' },
+      { id: 'opt_2', text: 'No' },
+    ];
+    expect(
+      normalizePoll(options, { anonymous: true, voteKey, endsAt: 5_000 })
+    ).toEqual({ options, anonymous: true, voteKey, endsAt: 5_000 });
+  });
+
+  it('brings the pictures back when a published poll is edited', () => {
+    expect(
+      draftFromPoll({
+        options: [
+          { id: 'opt_1', text: 'Cat', image: { src: PNG } },
+          { id: 'opt_2', text: 'Dog' },
+        ],
+      })
+    ).toEqual([
+      { id: 'opt_1', text: 'Cat', image: { src: PNG } },
+      { id: 'opt_2', text: 'Dog' },
+    ]);
+  });
+
+  it('says how long voting stays open, then that the results are final', () => {
+    const now = 1_000_000_000_000;
+    const minute = 60_000;
+    expect(pollTimeLeftLabel(now + 2 * 24 * 60 * minute + 5, now)).toBe(
+      '2 days left'
+    );
+    expect(pollTimeLeftLabel(now + 24 * 60 * minute, now)).toBe('1 day left');
+    expect(pollTimeLeftLabel(now + 5 * 60 * minute + 30, now)).toBe(
+      '5 hours left'
+    );
+    expect(pollTimeLeftLabel(now + 1 * minute, now)).toBe('1 minute left');
+    expect(pollTimeLeftLabel(now + 30_000, now)).toBe(
+      'Less than a minute left'
+    );
+    expect(pollTimeLeftLabel(now, now)).toBe('Final results');
+    expect(isPollClosed({ endsAt: now }, now)).toBe(true);
+    expect(isPollClosed({ endsAt: now + 1 }, now)).toBe(false);
+    expect(isPollClosed({}, now)).toBe(false);
   });
 });

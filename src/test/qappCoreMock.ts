@@ -19,6 +19,7 @@ import { vi } from 'vitest';
 export interface MockIdentifierOperations {
   hashString: ReturnType<typeof vi.fn>;
   buildSearchPrefix: ReturnType<typeof vi.fn>;
+  buildIdentifier: ReturnType<typeof vi.fn>;
 }
 
 export interface MockLists {
@@ -56,6 +57,10 @@ export function makeGlobalMock(overrides: GlobalMockOverrides = {}) {
       async (_entityType: string, parentId: string) =>
         `${buildSearchPrefixResult}:${parentId}`
     ),
+    buildIdentifier: vi.fn(
+      async (entityType: string, parentId: string) =>
+        `${buildSearchPrefixResult}:${parentId}-${entityType}-uid`
+    ),
   };
 
   const lists: MockLists = {
@@ -78,6 +83,7 @@ export function qappCoreModuleMock() {
   return {
     useGlobal: vi.fn(),
     useListReturn: vi.fn(() => []),
+    usePublish: vi.fn(() => ({ publishMultipleResources: vi.fn() })),
     EnumCollisionStrength: { HIGH: 14, LOW: 8, MEDIUM: 11 },
     objectToBase64: vi.fn((obj: unknown) => btoa(JSON.stringify(obj))),
     QortalMetadata: {},

@@ -1,5 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Box, Button, CircularProgress, Typography } from '@mui/material';
+import {
+  Box,
+  Button,
+  CircularProgress,
+  ListItemIcon,
+  ListItemText,
+  Menu,
+  MenuItem,
+  Typography,
+} from '@mui/material';
+import AddIcon from '@mui/icons-material/Add';
+import CheckIcon from '@mui/icons-material/Check';
+import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
+import ChevronRightIcon from '@mui/icons-material/ChevronRight';
+import ContrastIcon from '@mui/icons-material/Contrast';
+import RemoveIcon from '@mui/icons-material/Remove';
 import {
   copyPdfBytes,
   loadPdfJs,
@@ -7,43 +22,63 @@ import {
   type PdfJsDocument,
   type PdfJsLoadingTask,
 } from '../utils/pdfJsHub';
+import {
+  applySmartDark,
+  pageImageRects,
+  type PixelRect,
+} from '../utils/pdfSmartDark';
+import {
+  PDF_DOUBLE_TAP_ZOOM,
+  PDF_ZOOM_MAX,
+  PDF_ZOOM_MIN,
+  PDF_ZOOM_STEPS,
+  canvasPixelRatio,
+  clampZoom,
+  stepZoom,
+} from '../utils/documentZoom';
+import {
+  useReaderGestures,
+  type ReaderPoint,
+} from '../hooks/useReaderGestures';
+import { useReaderChrome } from '../hooks/useReadingMode';
+import {
+  ReaderButton,
+  ReaderFullscreenButton,
+  ReaderGroup,
+  ReaderLabel,
+  ReaderToolbar,
+} from './DocumentPreviewDialog';
 
 type PdfPreviewTheme = 'light' | 'dim' | 'smart';
 
-function hslSaturation255(r: number, g: number, b: number): number {
-  const rn = r / 255;
-  const gn = g / 255;
-  const bn = b / 255;
-  const max = Math.max(rn, gn, bn);
-  const min = Math.min(rn, gn, bn);
-  if (max === min) return 0;
-  const l = (max + min) / 2;
-  return l > 0.5 ? (max - min) / (2 - max - min) : (max - min) / (max + min);
-}
+const THEMES: { id: PdfPreviewTheme; label: string; hint: string }[] = [
+  { id: 'light', label: 'Light', hint: 'Light frame and white page' },
+  { id: 'dim', label: 'Dim', hint: 'Dark frame, page unchanged' },
+  {
+    id: 'smart',
+    label: 'Smart',
+    hint: 'Dark pages for text, photos kept as they are',
+  },
+];
 
-function applySmartPaperInvert(
-  ctx: CanvasRenderingContext2D,
-  width: number,
-  height: number,
-  satThreshold: number
-) {
-  const imageData = ctx.getImageData(0, 0, width, height);
-  const d = imageData.data;
-  for (let i = 0; i < d.length; i += 4) {
-    const r = d[i]!;
-    const g = d[i + 1]!;
-    const b = d[i + 2]!;
-    if (hslSaturation255(r, g, b) < satThreshold) {
-      d[i] = 255 - r;
-      d[i + 1] = 255 - g;
-      d[i + 2] = 255 - b;
-    }
-  }
-  ctx.putImageData(imageData, 0, 0);
-}
-
-const SMART_INVERT_SAT_THRESHOLD = 0.15;
 const PDF_STALL_MS = 240_000;
+/** Gap around the page outside reading mode. */
+const STAGE_PAD = 8;
+/** At 100% a page fills the width, up to this, so a wide screen stays readable. */
+const FIT_MAX_WIDTH = 1000;
+
+type PinchStart = {
+  zoom: number;
+  width: number;
+  height: number;
+  /** Where the fingers sit on the page, as a fraction of its size. */
+  fx: number;
+  fy: number;
+};
+
+function fraction(value: number) {
+  return Math.min(1, Math.max(0, value));
+}
 
 /**
  * Canvas PDF reader used by Web Builder Folders. Native iframe/embed PDF
@@ -52,15 +87,24 @@ const PDF_STALL_MS = 240_000;
 export function PdfJsCanvasViewer({
   data,
   title,
+  reading = false,
+  onToggleReading,
 }: {
   data: ArrayBuffer;
   title: string;
+  reading?: boolean;
+  onToggleReading?: () => void;
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const stageRef = useRef<HTMLDivElement>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const [stageNode, setStageNode] = useState<HTMLDivElement | null>(null);
   const pdfRef = useRef<PdfJsDocument | null>(null);
+  const opsRef = useRef<Record<string, number> | null>(null);
+  const renderIdRef = useRef(0);
   const renderTaskRef = useRef<{ cancel?: () => void } | null>(null);
   const resizeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const shownPageRef = useRef(0);
+  const pinchRef = useRef<PinchStart | null>(null);
 
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState<string | null>(null);
@@ -70,6 +114,25 @@ export function PdfJsCanvasViewer({
   const [loadPct, setLoadPct] = useState<number | null>(null);
   const [previewTheme, setPreviewTheme] = useState<PdfPreviewTheme>('dim');
   const [pdfRetryKey, setPdfRetryKey] = useState(0);
+  const [themeMenu, setThemeMenu] = useState<HTMLElement | null>(null);
+  const chrome = useReaderChrome(reading, Boolean(themeMenu));
+
+  const zoomRef = useRef(zoom);
+  zoomRef.current = zoom;
+
+  const setStage = useCallback((node: HTMLDivElement | null) => {
+    stageRef.current = node;
+    setStageNode(node);
+  }, []);
+
+  const cancelRender = useCallback(() => {
+    if (!renderTaskRef.current?.cancel) return;
+    try {
+      renderTaskRef.current.cancel();
+    } catch {
+      /* */
+    }
+  }, []);
 
   const renderCurrentPage = useCallback(async () => {
     const doc = pdfRef.current;
@@ -82,28 +145,34 @@ export function PdfJsCanvasViewer({
     const clamped = Math.min(Math.max(1, page), maxP);
     if (clamped !== page) setPage(clamped);
 
+    const renderId = ++renderIdRef.current;
+    cancelRender();
     const pdfPage = await doc.getPage(clamped);
+    if (renderId !== renderIdRef.current) return;
+
     const baseVp = pdfPage.getViewport({ scale: 1 });
-    const usableW = Math.max(280, stage.clientWidth - 16);
-    const fit = usableW / baseVp.width;
-    const scale = fit * Math.max(0.5, zoom / 100);
-    const viewport = pdfPage.getViewport({ scale });
+    const pad = reading ? 0 : STAGE_PAD;
+    const usableW = Math.min(
+      FIT_MAX_WIDTH,
+      Math.max(160, stage.clientWidth - 2 * pad)
+    );
+    const cssScale = (usableW / baseVp.width) * (zoom / 100);
+    const cssWidth = Math.floor(baseVp.width * cssScale);
+    const cssHeight = Math.floor(baseVp.height * cssScale);
+    // Draw at the screen's pixel density so text stays sharp on a phone.
+    const pixelRatio = canvasPixelRatio(
+      cssWidth,
+      cssHeight,
+      window.devicePixelRatio
+    );
+    const viewport = pdfPage.getViewport({ scale: cssScale * pixelRatio });
 
-    canvas.width = Math.floor(viewport.width);
-    canvas.height = Math.floor(viewport.height);
-    canvas.style.width = `${Math.floor(viewport.width)}px`;
-    canvas.style.height = `${Math.floor(viewport.height)}px`;
-
-    const ctx = canvas.getContext('2d', { alpha: false });
+    // Draw off screen so the current page stays up until the new one is ready.
+    const scratch = document.createElement('canvas');
+    scratch.width = Math.floor(viewport.width);
+    scratch.height = Math.floor(viewport.height);
+    const ctx = scratch.getContext('2d', { alpha: false });
     if (!ctx) return;
-
-    if (renderTaskRef.current?.cancel) {
-      try {
-        renderTaskRef.current.cancel();
-      } catch {
-        /* */
-      }
-    }
 
     const task = pdfPage.render({ canvasContext: ctx, viewport });
     renderTaskRef.current = task;
@@ -115,17 +184,48 @@ export function PdfJsCanvasViewer({
           ? String((error as { name: string }).name)
           : '';
       if (name !== 'RenderingCancelledException') throw error;
+      // A newer render owns the canvas now.
+      return;
     }
+    if (renderId !== renderIdRef.current) return;
 
     if (previewTheme === 'smart') {
-      applySmartPaperInvert(
-        ctx,
-        canvas.width,
-        canvas.height,
-        SMART_INVERT_SAT_THRESHOLD
-      );
+      let pictures: PixelRect[] = [];
+      const ops = opsRef.current;
+      if (ops) {
+        try {
+          pictures = pageImageRects(
+            await pdfPage.getOperatorList(),
+            ops,
+            viewport.transform,
+            scratch.width,
+            scratch.height
+          );
+        } catch {
+          // Without picture boxes the whole page is judged as paper.
+        }
+      }
+      if (renderId !== renderIdRef.current) return;
+      const image = ctx.getImageData(0, 0, scratch.width, scratch.height);
+      applySmartDark(image.data, scratch.width, scratch.height, pictures);
+      ctx.putImageData(image, 0, 0);
     }
-  }, [page, zoom, previewTheme]);
+
+    canvas.width = scratch.width;
+    canvas.height = scratch.height;
+    canvas.style.width = `${cssWidth}px`;
+    canvas.style.height = `${cssHeight}px`;
+    canvas.getContext('2d', { alpha: false })?.drawImage(scratch, 0, 0);
+    scratch.width = 0;
+    scratch.height = 0;
+    if (shownPageRef.current !== clamped) {
+      shownPageRef.current = clamped;
+      stage.scrollTop = 0;
+    }
+  }, [cancelRender, page, previewTheme, reading, zoom]);
+
+  const renderRef = useRef(renderCurrentPage);
+  renderRef.current = renderCurrentPage;
 
   useEffect(() => {
     let alive = true;
@@ -141,7 +241,7 @@ export function PdfJsCanvasViewer({
         } catch {
           /* */
         }
-        setErr('PDF preview timed out in this viewer. Try Save below.');
+        setErr('PDF preview timed out in this viewer. Try Save.');
         setLoading(false);
         setLoadPct(null);
       }, PDF_STALL_MS);
@@ -155,6 +255,7 @@ export function PdfJsCanvasViewer({
     void (async () => {
       try {
         const pdfjs = await loadPdfJs();
+        opsRef.current = pdfjs.OPS ?? null;
         const bytes = copyPdfBytes(data);
         loadingTask = pdfjs.getDocument({
           data: bytes,
@@ -166,7 +267,9 @@ export function PdfJsCanvasViewer({
         loadingTask.onProgress = (progress) => {
           if (!alive || !progress?.total) return;
           armTimeout();
-          setLoadPct(Math.min(100, Math.round((100 * progress.loaded) / progress.total)));
+          setLoadPct(
+            Math.min(100, Math.round((100 * progress.loaded) / progress.total))
+          );
         };
         const pdf = await loadingTask.promise;
         if (tid !== null) {
@@ -178,6 +281,7 @@ export function PdfJsCanvasViewer({
           return;
         }
         pdfRef.current = pdf;
+        shownPageRef.current = 0;
         setNumPages(pdf.numPages || 1);
         setPage(1);
         setLoadPct(null);
@@ -191,7 +295,7 @@ export function PdfJsCanvasViewer({
         setErr(
           error instanceof Error
             ? error.message
-            : 'Could not open PDF. Try Save below.'
+            : 'Could not open PDF. Try Save.'
         );
         setLoadPct(null);
         setLoading(false);
@@ -226,25 +330,227 @@ export function PdfJsCanvasViewer({
     });
   }, [loading, err, renderCurrentPage, numPages]);
 
+  // Refit when the reader changes width: rotation, reading mode, a resized
+  // window. Height changes alone leave the page as it is.
   useEffect(() => {
-    const onResize = () => {
+    if (!stageNode) return;
+    let lastWidth = stageNode.clientWidth;
+    const refit = () => {
+      if (stageNode.clientWidth === lastWidth) return;
+      lastWidth = stageNode.clientWidth;
       if (resizeTimerRef.current) clearTimeout(resizeTimerRef.current);
       resizeTimerRef.current = setTimeout(() => {
-        void renderCurrentPage().catch(() => undefined);
+        void renderRef.current().catch(() => undefined);
       }, 120);
     };
-    window.addEventListener('resize', onResize);
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver === 'function') {
+      observer = new ResizeObserver(refit);
+      observer.observe(stageNode);
+    } else {
+      window.addEventListener('resize', refit);
+    }
     return () => {
-      window.removeEventListener('resize', onResize);
+      observer?.disconnect();
+      window.removeEventListener('resize', refit);
       if (resizeTimerRef.current) clearTimeout(resizeTimerRef.current);
     };
-  }, [renderCurrentPage]);
+  }, [stageNode]);
 
   const canPrev = page > 1;
   const canNext = numPages > 0 && page < numPages;
 
+  const goPage = useCallback(
+    (step: 1 | -1) => {
+      setPage((current) =>
+        Math.min(Math.max(1, current + step), Math.max(1, numPages))
+      );
+    },
+    [numPages]
+  );
+
+  const beginPinch = (focal: ReaderPoint) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    // A page still drawing at the old size would snap back mid-pinch.
+    renderIdRef.current += 1;
+    cancelRender();
+    const rect = canvas.getBoundingClientRect();
+    pinchRef.current = {
+      zoom: zoomRef.current,
+      width: rect.width,
+      height: rect.height,
+      fx: rect.width > 0 ? fraction((focal.x - rect.left) / rect.width) : 0.5,
+      fy: rect.height > 0 ? fraction((focal.y - rect.top) / rect.height) : 0,
+    };
+  };
+
+  /** Stretch the drawn page while the fingers move; it is redrawn sharp after. */
+  const stretchPage = (ratio: number, focal: ReaderPoint) => {
+    const start = pinchRef.current;
+    if (!start) return null;
+    const next = Math.round(
+      clampZoom(start.zoom * ratio, PDF_ZOOM_MIN, PDF_ZOOM_MAX)
+    );
+    const canvas = canvasRef.current;
+    const stage = stageRef.current;
+    if (!canvas || !stage || start.width <= 0) return next;
+    const scale = next / start.zoom;
+    canvas.style.width = `${start.width * scale}px`;
+    canvas.style.height = `${start.height * scale}px`;
+    const rect = canvas.getBoundingClientRect();
+    stage.scrollLeft += rect.left + start.fx * rect.width - focal.x;
+    stage.scrollTop += rect.top + start.fy * rect.height - focal.y;
+    return next;
+  };
+
+  const finishPinch = (ratio: number, focal: ReaderPoint) => {
+    const next = stretchPage(ratio, focal);
+    pinchRef.current = null;
+    if (next == null) return;
+    if (next !== zoomRef.current) {
+      setZoom(next);
+    } else {
+      void renderRef.current().catch(() => undefined);
+    }
+  };
+
+  const zoomAround = (target: number, focal?: ReaderPoint) => {
+    const stage = stageRef.current;
+    const next = Math.round(clampZoom(target, PDF_ZOOM_MIN, PDF_ZOOM_MAX));
+    if (!stage || next === zoomRef.current) return;
+    const box = stage.getBoundingClientRect();
+    const point = focal ?? {
+      x: box.left + box.width / 2,
+      y: box.top + box.height / 2,
+    };
+    beginPinch(point);
+    finishPinch(next / zoomRef.current, point);
+  };
+
+  useReaderGestures(stageNode, {
+    onPinchStart: beginPinch,
+    onPinch: (ratio, focal) => {
+      stretchPage(ratio, focal);
+    },
+    onPinchEnd: finishPinch,
+    onTap: () => {
+      if (reading) chrome.toggle();
+    },
+    onDoubleTap: (point) => {
+      zoomAround(zoomRef.current > 101 ? 100 : PDF_DOUBLE_TAP_ZOOM, point);
+    },
+    onSwipe: (direction) => {
+      const stage = stageRef.current;
+      // A zoomed page pans sideways instead.
+      if (!stage || stage.scrollWidth > stage.clientWidth + 1) return;
+      goPage(direction);
+    },
+  });
+
+  useEffect(() => {
+    if (loading || err) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target;
+      if (
+        target instanceof HTMLElement &&
+        target.closest('input, textarea, select, [contenteditable="true"]')
+      ) {
+        return;
+      }
+      const stage = stageRef.current;
+      const panning = stage ? stage.scrollWidth > stage.clientWidth + 1 : false;
+      if (event.key === 'ArrowRight' && !panning) goPage(1);
+      else if (event.key === 'ArrowLeft' && !panning) goPage(-1);
+      else if (event.key === '+' || event.key === '=') {
+        zoomAround(stepZoom(zoomRef.current, 1, PDF_ZOOM_STEPS));
+      } else if (event.key === '-') {
+        zoomAround(stepZoom(zoomRef.current, -1, PDF_ZOOM_STEPS));
+      } else return;
+      event.preventDefault();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
+
+  const themeLabel =
+    THEMES.find((theme) => theme.id === previewTheme)?.label ?? 'Dim';
+
+  const controls = (
+    <ReaderToolbar
+      reading={reading}
+      shown={chrome.shown}
+      onActivity={chrome.wake}
+    >
+      <ReaderGroup>
+        <ReaderButton
+          label="Previous page"
+          disabled={!canPrev}
+          onClick={() => goPage(-1)}
+        >
+          <ChevronLeftIcon />
+        </ReaderButton>
+        <ReaderLabel label={`Page ${page} of ${numPages || 1}`}>
+          {page} / {numPages || 1}
+        </ReaderLabel>
+        <ReaderButton
+          label="Next page"
+          disabled={!canNext}
+          onClick={() => goPage(1)}
+        >
+          <ChevronRightIcon />
+        </ReaderButton>
+      </ReaderGroup>
+      <ReaderGroup>
+        <ReaderButton
+          label="Zoom out"
+          disabled={zoom <= PDF_ZOOM_MIN}
+          onClick={() => zoomAround(stepZoom(zoom, -1, PDF_ZOOM_STEPS))}
+        >
+          <RemoveIcon />
+        </ReaderButton>
+        <ReaderLabel
+          label={zoom === 100 ? `Zoom ${zoom}%` : 'Fit page width'}
+          onClick={zoom === 100 ? undefined : () => zoomAround(100)}
+        >
+          {zoom}%
+        </ReaderLabel>
+        <ReaderButton
+          label="Zoom in"
+          disabled={zoom >= PDF_ZOOM_MAX}
+          onClick={() => zoomAround(stepZoom(zoom, 1, PDF_ZOOM_STEPS))}
+        >
+          <AddIcon />
+        </ReaderButton>
+      </ReaderGroup>
+      <ReaderGroup>
+        <ReaderButton
+          label={`Theme: ${themeLabel}`}
+          popup
+          onClick={(event) => setThemeMenu(event.currentTarget)}
+        >
+          <ContrastIcon />
+        </ReaderButton>
+        {onToggleReading ? (
+          <ReaderFullscreenButton
+            reading={reading}
+            onToggle={onToggleReading}
+          />
+        ) : null}
+      </ReaderGroup>
+    </ReaderToolbar>
+  );
+
   return (
-    <Box>
+    <Box
+      sx={{
+        display: 'flex',
+        flexDirection: 'column',
+        flex: 1,
+        minHeight: 0,
+        position: 'relative',
+      }}
+    >
       {loading ? (
         <Box
           sx={{
@@ -262,7 +568,7 @@ export function PdfJsCanvasViewer({
           </Typography>
         </Box>
       ) : err ? (
-        <Box sx={{ py: 3 }}>
+        <Box sx={{ py: 3, px: reading ? 2 : 0 }}>
           <Typography color="error" sx={{ mb: 2 }}>
             {err}
           </Typography>
@@ -278,98 +584,106 @@ export function PdfJsCanvasViewer({
         </Box>
       ) : (
         <>
+          {reading ? null : controls}
           <Box
-            sx={{
-              display: 'flex',
-              flexWrap: 'wrap',
-              alignItems: 'center',
-              gap: 1,
-              mb: 1,
+            ref={setStage}
+            data-testid="pdf-preview-stage"
+            onPointerMove={(event) => {
+              if (reading && event.pointerType === 'mouse') chrome.wake();
             }}
-          >
-            <Button
-              size="small"
-              disabled={!canPrev}
-              onClick={() => setPage((current) => Math.max(1, current - 1))}
-            >
-              Prev
-            </Button>
-            <Typography variant="body2">
-              Page {page}
-              {numPages ? ` / ${numPages}` : ''}
-            </Typography>
-            <Button
-              size="small"
-              disabled={!canNext}
-              onClick={() =>
-                setPage((current) =>
-                  numPages ? Math.min(numPages, current + 1) : current
-                )
-              }
-            >
-              Next
-            </Button>
-            <Button
-              size="small"
-              aria-label="Zoom out"
-              onClick={() => setZoom((current) => Math.max(50, current - 10))}
-            >
-              −
-            </Button>
-            <Typography variant="body2">{zoom}%</Typography>
-            <Button
-              size="small"
-              aria-label="Zoom in"
-              onClick={() => setZoom((current) => Math.min(200, current + 10))}
-            >
-              +
-            </Button>
-            <Typography variant="body2" color="text.secondary" sx={{ ml: 0.5 }}>
-              Theme
-            </Typography>
-            {(
-              [
-                ['light', 'Light'],
-                ['dim', 'Dim'],
-                ['smart', 'Smart'],
-              ] as const
-            ).map(([id, label]) => (
-              <Button
-                key={id}
-                size="small"
-                variant={previewTheme === id ? 'contained' : 'text'}
-                aria-pressed={previewTheme === id}
-                onClick={() => setPreviewTheme(id)}
-                title={
-                  id === 'light'
-                    ? 'Light frame and white page'
-                    : id === 'dim'
-                      ? 'Dark frame, page unchanged'
-                      : 'Dark frame; invert text/lines, mostly keep colourful areas'
-                }
-              >
-                {label}
-              </Button>
-            ))}
-          </Box>
-          <Box
-            ref={stageRef}
             sx={{
+              flex: 1,
+              minHeight: 0,
               overflow: 'auto',
-              maxHeight: 'calc(var(--torq-app-height) * 0.65)',
-              borderRadius: 2,
-              p: 1,
+              // A scrollbar showing up after the first draw would make a
+              // fitted page too wide by its thickness.
+              scrollbarGutter: 'stable',
+              touchAction: 'pan-x pan-y',
+              overscrollBehavior: 'contain',
+              borderRadius: reading ? 0 : 2,
               bgcolor: previewTheme === 'light' ? 'grey.200' : '#12151c',
-              display: 'flex',
-              justifyContent: 'center',
             }}
           >
-            <canvas
-              ref={canvasRef}
-              aria-label={title}
-              data-testid="pdf-preview-canvas"
-            />
+            <Box
+              sx={{
+                width: 'max-content',
+                minWidth: '100%',
+                boxSizing: 'border-box',
+                p: reading ? 0 : `${STAGE_PAD}px`,
+              }}
+            >
+              <canvas
+                ref={canvasRef}
+                aria-label={title}
+                data-testid="pdf-preview-canvas"
+                style={{ display: 'block', margin: '0 auto' }}
+              />
+            </Box>
+            {numPages > 1 ? (
+              <Box
+                sx={{
+                  position: 'sticky',
+                  left: 0,
+                  display: 'flex',
+                  justifyContent: 'center',
+                  gap: 1,
+                  pt: 1.5,
+                  pb: reading ? 10 : 1.5,
+                }}
+              >
+                <Button
+                  size="small"
+                  disabled={!canPrev}
+                  startIcon={<ChevronLeftIcon />}
+                  onClick={() => goPage(-1)}
+                >
+                  Previous
+                </Button>
+                <Button
+                  size="small"
+                  disabled={!canNext}
+                  endIcon={<ChevronRightIcon />}
+                  onClick={() => goPage(1)}
+                >
+                  Next
+                </Button>
+              </Box>
+            ) : null}
           </Box>
+          {reading ? controls : null}
+          <Menu
+            anchorEl={themeMenu}
+            open={Boolean(themeMenu)}
+            onClose={() => setThemeMenu(null)}
+            anchorOrigin={{
+              vertical: reading ? 'top' : 'bottom',
+              horizontal: 'right',
+            }}
+            transformOrigin={{
+              vertical: reading ? 'bottom' : 'top',
+              horizontal: 'right',
+            }}
+          >
+            {THEMES.map((theme) => (
+              <MenuItem
+                key={theme.id}
+                role="menuitemradio"
+                aria-checked={previewTheme === theme.id}
+                selected={previewTheme === theme.id}
+                onClick={() => {
+                  setPreviewTheme(theme.id);
+                  setThemeMenu(null);
+                }}
+              >
+                <ListItemIcon>
+                  {previewTheme === theme.id ? (
+                    <CheckIcon fontSize="small" />
+                  ) : null}
+                </ListItemIcon>
+                <ListItemText primary={theme.label} secondary={theme.hint} />
+              </MenuItem>
+            ))}
+          </Menu>
         </>
       )}
     </Box>

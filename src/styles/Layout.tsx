@@ -18,6 +18,9 @@ import { useNotificationStorage } from '../hooks/useNotificationStorage';
 import { useInitializePublicNode } from '../hooks/useInitializePublicNode';
 import { useInitializeNotificationPermission } from '../hooks/useInitializeNotificationPermission';
 import { useMentionNotificationRegistration } from '../hooks/useMentionNotificationRegistration';
+import { useRevTray } from '../hooks/useRevTray';
+import { revPendingOwnerAtom } from '../state/global/revPending';
+import { revOwnPendingAtom } from '../state/global/revs';
 
 const LoadingContainer = styled(Box)(({ theme }) => ({
   display: 'flex',
@@ -63,6 +66,18 @@ const Layout = () => {
 
   // Register for push notifications when someone mentions the user
   useMentionNotificationRegistration();
+
+  // Find Revs and fetch them in full in the background for the top bar
+  useRevTray();
+
+  // Rev likes waiting for approval belong to whoever is signed in, and so
+  // do Revs just posted: another account mustn't count them as its own.
+  const setRevPendingOwner = useSetAtom(revPendingOwnerAtom);
+  const setOwnPendingRevs = useSetAtom(revOwnPendingAtom);
+  useEffect(() => {
+    setRevPendingOwner(auth?.name ?? '');
+    setOwnPendingRevs([]);
+  }, [auth?.name, setRevPendingOwner, setOwnPendingRevs]);
 
   // Show loading indicator while authentication is in progress
   if (auth?.isLoadingUser) {

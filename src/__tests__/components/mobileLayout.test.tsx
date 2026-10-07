@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import type { ReactNode } from 'react';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { ThemeProvider, createTheme } from '@mui/material/styles';
 import { PollComposer } from '../../components/PollComposer';
 import { PostPoll } from '../../components/PostPoll';
@@ -19,6 +19,7 @@ import {
   pushReplyComposer,
   resetReplyComposerFocus,
 } from '../../utils/replyComposerFocus';
+import { resetScrollChrome } from '../../utils/scrollChrome';
 
 vi.mock('qapp-core', () => ({
   showError: vi.fn(),
@@ -52,19 +53,49 @@ vi.mock('../../components/NameSwitcher', () => ({
 const theme = createTheme();
 
 function wrap(ui: ReactNode) {
-  const Wrapper = jotaiWrapper(createTestStore());
-  return render(
-    <Wrapper>
-      <ThemeProvider theme={theme}>{ui}</ThemeProvider>
-    </Wrapper>
+  const Store = jotaiWrapper(createTestStore());
+  return render(ui, {
+    wrapper: ({ children }) => (
+      <Store>
+        <ThemeProvider theme={theme}>{children}</ThemeProvider>
+      </Store>
+    ),
+  });
+}
+
+async function scrollPage(top: number) {
+  Object.defineProperty(window, 'scrollY', { configurable: true, value: top });
+  fireEvent.scroll(window);
+  await act(async () => {
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+  });
+}
+
+/** The style rules that apply to an element's own classes. */
+function cssRulesFor(element: Element, media?: string): CSSStyleRule[] {
+  const classes = [...element.classList].map((name) => `.${name}`);
+  const own = (rule: CSSRule): rule is CSSStyleRule =>
+    rule instanceof CSSStyleRule &&
+    classes.some((name) => rule.selectorText.startsWith(name));
+  return [...document.styleSheets].flatMap((sheet) =>
+    [...sheet.cssRules].flatMap((rule) => {
+      if (rule instanceof CSSMediaRule) {
+        return media && rule.conditionText === media
+          ? [...rule.cssRules].filter(own)
+          : [];
+      }
+      return !media && own(rule) ? [rule] : [];
+    })
   );
 }
 
 describe('mobile layout for new features', () => {
-  afterEach(() => {
+  afterEach(async () => {
     resetPostNavigationSuppress();
     resetReplyComposerFocus();
     resetKeyboardPlacement();
+    await scrollPage(0);
+    resetScrollChrome();
   });
 
   it('keeps poll composer choices and add-choice usable', () => {
@@ -246,26 +277,55 @@ describe('mobile layout for new features', () => {
     expect(css).toContain('margin: 8px 4px 6px');
   });
 
-  it('slides the phone bar and post button off screen', () => {
-    wrap(
-      <MobileNavigation
-        visible={false}
-        onNavigate={() => {}}
-        onTweet={() => {}}
-      />
-    );
+  it('parks the menu and post buttons where they rest while reading down', async () => {
+    wrap(<MobileNavigation onNavigate={() => {}} onTweet={() => {}} />);
+    await scrollPage(500);
 
-    expect(screen.getByLabelText('Home').parentElement).toHaveStyle({
-      transform: 'translateY(110%)',
+    const menu = screen.getByLabelText('Menu', { selector: 'button' });
+    expect(menu).toHaveAttribute('data-parked', 'true');
+    expect(menu).toHaveStyle({
+      opacity: '0',
+      visibility: 'hidden',
       pointerEvents: 'none',
+      transform: 'translate3d(0, 14px, 0) scale(0.82)',
     });
     expect(screen.getByLabelText('Create post')).toHaveStyle({
+      visibility: 'hidden',
       pointerEvents: 'none',
-      backgroundColor: 'rgba(25, 118, 210, 0.55)',
+      // Qortal GO's selected look, solid: the theme colour over the card.
+      backgroundColor: 'rgb(218, 233, 248)',
     });
+
+    await scrollPage(470);
+    expect(menu).toHaveAttribute('data-parked', 'false');
+    expect(menu).toHaveStyle({ opacity: '1', visibility: 'visible' });
   });
 
-  it('puts the post back button in the compose slot under scroll-to-top', () => {
+  it('fills the round buttons solidly, even under a stuck touch hover', () => {
+    wrap(<MobileNavigation onNavigate={() => {}} onTweet={() => {}} />);
+    const post = screen.getByLabelText('Create post');
+    const menu = screen.getByLabelText('Menu', { selector: 'button' });
+
+    const hover = (button: HTMLElement, media?: string) =>
+      cssRulesFor(button, media)
+        .filter((rule) => rule.selectorText.endsWith(':hover'))
+        .map((rule) => rule.style.backgroundColor)
+        .filter(Boolean);
+    // Beats IconButton's touch reset to transparent, which comes earlier.
+    expect(hover(post).pop()).toBe('rgb(218, 233, 248)');
+    expect(hover(menu).pop()).toBe('rgb(255, 255, 255)');
+    // A mouse still gets a hover tint.
+    expect(hover(post, '(hover: hover) and (pointer: fine)')).toContain(
+      'rgb(204, 225, 245)'
+    );
+    expect(
+      cssRulesFor(post)
+        .map((rule) => rule.cssText)
+        .join('\n')
+    ).not.toContain('backdrop-filter');
+  });
+
+  it('puts the post back button in the compose slot above the menu', () => {
     const onBack = vi.fn();
     wrap(
       <MobileNavigation
@@ -279,18 +339,40 @@ describe('mobile layout for new features', () => {
 
     const back = screen.getByLabelText('Back');
     expect(back).toHaveStyle({
-      bottom: 'calc(80px + var(--torq-safe-bottom))',
-      backgroundColor: 'rgba(25, 118, 210, 0.55)',
+      bottom: 'calc(84px + var(--torq-safe-bottom))',
+      // Qortal GO's plain button, solid.
+      backgroundColor: 'rgb(255, 255, 255)',
     });
     expect(screen.queryByLabelText('Create post')).toBeNull();
     fireEvent.click(back);
     expect(onBack).toHaveBeenCalled();
   });
 
-  it('lowers the back button when the phone bar hides', () => {
+  it('turns the post button into Back in the same place', () => {
+    const { rerender } = wrap(
+      <MobileNavigation onNavigate={() => {}} onTweet={() => {}} />
+    );
+    const post = screen.getByLabelText('Create post');
+    expect(post.querySelector('[data-turn]')).toBeNull();
+
+    rerender(
+      <MobileNavigation
+        showBackButton
+        onNavigate={() => {}}
+        onTweet={() => {}}
+      />
+    );
+
+    const back = screen.getByLabelText('Back');
+    expect(back).toBe(post);
+    expect(back.querySelector('[data-turn]')).toContainElement(
+      screen.getByTestId('ArrowBackIcon')
+    );
+  });
+
+  it('lowers the back button into the menu’s corner when that hides', async () => {
     wrap(
       <MobileNavigation
-        visible={false}
         showFloatingButton={false}
         showBackButton
         onBack={() => {}}
@@ -298,14 +380,56 @@ describe('mobile layout for new features', () => {
         onTweet={() => {}}
       />
     );
+    await scrollPage(500);
 
     expect(screen.getByLabelText('Back')).toHaveStyle({
       pointerEvents: 'auto',
-      transform: 'translateY(var(--torq-mobile-nav-height))',
+      visibility: 'visible',
+      transform: 'translateY(64px)',
+    });
+    expect(screen.getByLabelText('Menu', { selector: 'button' })).toHaveStyle({
+      visibility: 'hidden',
     });
   });
 
-  it('hides the back button while a phone reply is being written', () => {
+  it('shows scroll to top as the third round button past 400px', async () => {
+    wrap(<MobileNavigation onNavigate={() => {}} onTweet={() => {}} />);
+    const top = screen.getByLabelText('Scroll to top');
+    expect(top).toHaveStyle({
+      bottom: 'calc(148px + var(--torq-safe-bottom))',
+      visibility: 'hidden',
+    });
+
+    // Reading down hides it with the others; a move back up brings it.
+    await scrollPage(500);
+    expect(top).toHaveStyle({ visibility: 'hidden' });
+    await scrollPage(470);
+    expect(top).toHaveStyle({
+      visibility: 'visible',
+      pointerEvents: 'auto',
+      backgroundColor: 'rgb(255, 255, 255)',
+    });
+  });
+
+  it('hides every round button at once while the Home composer is open', () => {
+    const { rerender } = wrap(
+      <MobileNavigation forceHidden onNavigate={() => {}} onTweet={() => {}} />
+    );
+    for (const name of ['Menu', 'Create post', 'Scroll to top']) {
+      const button = screen.getByLabelText(name, { selector: 'button' });
+      // No fade: the keyboard is about to resize the page.
+      expect(button).toHaveStyle({ visibility: 'hidden', transition: 'none' });
+    }
+
+    rerender(<MobileNavigation onNavigate={() => {}} onTweet={() => {}} />);
+    const menu = screen.getByLabelText('Menu', { selector: 'button' });
+    expect(menu).toHaveStyle({ visibility: 'visible' });
+    expect(getComputedStyle(menu).transition).toContain(
+      'transform 260ms cubic-bezier(0.2, 0.9, 0.25, 1) 0ms'
+    );
+  });
+
+  it('hides the round buttons while a phone reply is being written', () => {
     const width = window.innerWidth;
     Object.defineProperty(window, 'innerWidth', {
       configurable: true,
@@ -324,11 +448,17 @@ describe('mobile layout for new features', () => {
       </>
     );
 
-    expect(screen.getByLabelText('Back')).toBeInTheDocument();
+    const back = screen.getByLabelText('Back');
+    const menu = screen.getByLabelText('Menu', { selector: 'button' });
+    expect(back).toHaveStyle({ visibility: 'visible' });
     fireEvent.focus(screen.getByTestId('new-post-composer'));
-    expect(screen.queryByLabelText('Back')).toBeNull();
+    // Still there, so it can come back with a fade.
+    expect(screen.getByLabelText('Back')).toBe(back);
+    expect(back).toHaveStyle({ visibility: 'hidden', pointerEvents: 'none' });
+    expect(menu).toHaveStyle({ visibility: 'hidden' });
     fireEvent.blur(screen.getByTestId('new-post-composer'));
-    expect(screen.getByLabelText('Back')).toBeInTheDocument();
+    expect(back).toHaveStyle({ visibility: 'visible' });
+    expect(menu).toHaveStyle({ visibility: 'visible' });
     Object.defineProperty(window, 'innerWidth', {
       configurable: true,
       value: width,
@@ -374,22 +504,88 @@ describe('mobile layout for new features', () => {
         onTweet={() => {}}
       />
     );
+    const back = screen.getByLabelText('Back');
 
     act(() => pushReplyComposer());
-    expect(screen.queryByLabelText('Back')).toBeNull();
+    expect(back).toHaveStyle({ visibility: 'hidden' });
 
     act(() => {
       viewport.height = 420;
       listeners.forEach((listener) => listener());
     });
     act(() => popReplyComposer());
-    expect(screen.queryByLabelText('Back')).toBeNull();
+    expect(back).toHaveStyle({ visibility: 'hidden' });
 
     act(() => {
       viewport.height = 800;
       listeners.forEach((listener) => listener());
     });
-    expect(screen.getByLabelText('Back')).toBeInTheDocument();
+    expect(back).toHaveStyle({ visibility: 'visible' });
+
+    Object.defineProperty(window, 'innerWidth', {
+      configurable: true,
+      value: width,
+    });
+    Object.defineProperty(window, 'innerHeight', {
+      configurable: true,
+      value: height,
+    });
+    Object.defineProperty(window, 'visualViewport', {
+      configurable: true,
+      value: previousViewport,
+    });
+  });
+
+  it('brings the round buttons back after the Home composer once the keyboard has closed', () => {
+    resetKeyboardPlacement();
+    const width = window.innerWidth;
+    const height = window.innerHeight;
+    const previousViewport = window.visualViewport;
+    const listeners = new Set<() => void>();
+    const viewport = {
+      height: 800,
+      offsetTop: 0,
+      width: 390,
+      addEventListener(_type: string, fn: () => void) {
+        listeners.add(fn);
+      },
+      removeEventListener(_type: string, fn: () => void) {
+        listeners.delete(fn);
+      },
+    };
+    Object.defineProperty(window, 'innerWidth', {
+      configurable: true,
+      value: 390,
+    });
+    Object.defineProperty(window, 'innerHeight', {
+      configurable: true,
+      value: 800,
+    });
+    Object.defineProperty(window, 'visualViewport', {
+      configurable: true,
+      value: viewport,
+    });
+
+    const { rerender } = wrap(
+      <MobileNavigation forceHidden onNavigate={() => {}} onTweet={() => {}} />
+    );
+    const menu = screen.getByLabelText('Menu', { selector: 'button' });
+    act(() => {
+      viewport.height = 420;
+      listeners.forEach((listener) => listener());
+    });
+
+    // The composer lets go while the keys are still closing: growing in
+    // now would put the buttons above the keyboard.
+    rerender(<MobileNavigation onNavigate={() => {}} onTweet={() => {}} />);
+    expect(menu).toHaveStyle({ visibility: 'hidden', transition: 'none' });
+
+    act(() => {
+      viewport.height = 800;
+      listeners.forEach((listener) => listener());
+    });
+    expect(menu).toHaveStyle({ visibility: 'visible' });
+    expect(getComputedStyle(menu).transition).toContain('transform 260ms');
 
     Object.defineProperty(window, 'innerWidth', {
       configurable: true,
@@ -406,14 +602,14 @@ describe('mobile layout for new features', () => {
   });
 
   it('keeps mobile profile, bookmarks, and settings reachable', () => {
-    wrap(<MobileNavigation />);
+    wrap(<MobileNavigation onNavigate={() => {}} onTweet={() => {}} />);
 
-    expect(
-      screen.getByLabelText('Profile', { hidden: true })
-    ).toBeInTheDocument();
-    expect(screen.getByLabelText('Home', { hidden: true })).toBeInTheDocument();
-    expect(
-      screen.getByLabelText('More options', { hidden: true })
-    ).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText('Menu', { selector: 'button' }));
+    const sideBar = screen.getByRole('presentation');
+    for (const page of [/Home/, /Profile/, /Bookmarks/, /Settings/]) {
+      expect(
+        within(sideBar).getByRole('button', { name: page })
+      ).toBeInTheDocument();
+    }
   });
 });

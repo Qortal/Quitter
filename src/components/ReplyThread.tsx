@@ -36,6 +36,7 @@ import { useRemovedSnapshot } from '../hooks/useRemovedSnapshot';
 import { expandNestedRepliesAtom } from '../state/global/settings';
 import { focusReplyOnPage, glideRevealIntoView } from '../utils/pageScroll';
 import {
+  isPendingReplyBody,
   isTopLevelConversationReply,
   mergeReplyMetas,
   overlayRecognizedReplies,
@@ -54,6 +55,11 @@ import {
 const THREAD_REVEAL_MS = 420;
 /** Past this many cards, off-screen replies skip paint again (see index.css). */
 const LONG_THREAD_CARDS = 80;
+/**
+ * Replies nested deeper than this line up under their parent instead of
+ * indenting again, so the 4th reply in a chain sets the narrowest card.
+ */
+const MAX_INDENT_DEPTH = 3;
 
 const threadReveal = keyframes`
   from {
@@ -70,22 +76,6 @@ const ThreadRoot = styled('div')({
   display: 'flex',
   flexDirection: 'column',
 });
-
-const LoadingRepliesNote = styled('div')(({ theme }) => ({
-  display: 'inline-flex',
-  alignItems: 'center',
-  gap: 6,
-  alignSelf: 'flex-start',
-  margin: '8px 12px 16px',
-  border: `1px solid ${alpha(theme.palette.primary.main, 0.45)}`,
-  backgroundColor: theme.palette.background.paper,
-  color: theme.palette.text.primary,
-  fontSize: 12,
-  fontWeight: 650,
-  lineHeight: 1.2,
-  padding: '4px 10px 4px 8px',
-  borderRadius: 999,
-}));
 
 function readyReplyCard(data: unknown): boolean {
   return replyHasVisibleContent(data);
@@ -121,13 +111,21 @@ const ThreadBranch = styled('div')({
   '--toggle-pad': '8px',
   '--toggle-dot': '8px',
   '--stem-join': '14px',
+  // Space a reply card's top margin leaves above it.
+  '--card-top': '0px',
+  // Extra room a capped reply leaves above itself for its link.
+  '--drop-gap': '6px',
   '--stem-x':
     'calc(var(--toggle-left) + var(--toggle-pad) + var(--toggle-dot) / 2)',
   '&[data-depth="0"]': {
     '--card-gap': '8px',
   },
+  '&[data-flat]': {
+    paddingTop: 'var(--drop-gap)',
+  },
   '@media (max-width: 1000px)': {
     '--card-gap': '0px',
+    '--card-top': '6px',
     '--avatar-mid': '30px',
     '--avatar-left': '6px',
   },
@@ -158,6 +156,9 @@ const ChildStack = styled('div', {
       '--stem-gutter': '22px',
     },
   },
+  '&[data-stem="flat"]': {
+    '--stem-gutter': '0px',
+  },
   '&::before': {
     content: '""',
     position: 'absolute',
@@ -172,34 +173,40 @@ const ChildStack = styled('div', {
 }));
 
 const ChildRow = styled('div', {
-  shouldForwardProp: (prop) => prop !== '$color' && prop !== '$last',
-})<{ $color: string; $last?: boolean }>(({ $color, $last }) => ({
-  position: 'relative',
-  paddingLeft: 'var(--stem-gutter)',
-  '&::after': $last
-    ? { content: 'none' }
-    : {
-        content: '""',
-        position: 'absolute',
-        left: 'calc(var(--stem-x) - 1px)',
-        top: 0,
-        width: 2,
-        bottom: 0,
-        backgroundColor: $color,
-        borderRadius: 1,
-        pointerEvents: 'none',
-        zIndex: 1,
-      },
-}));
+  shouldForwardProp: (prop) =>
+    prop !== '$color' && prop !== '$last' && prop !== '$flat',
+})<{ $color: string; $last?: boolean; $flat?: boolean }>(
+  ({ $color, $last, $flat }) => ({
+    position: 'relative',
+    paddingLeft: 'var(--stem-gutter)',
+    // Flat rows sit under their parent card: a rail here would cross it.
+    '&::after':
+      $last || $flat
+        ? { content: 'none' }
+        : {
+            content: '""',
+            position: 'absolute',
+            left: 'calc(var(--stem-x) - 1px)',
+            top: 0,
+            width: 2,
+            bottom: 0,
+            backgroundColor: $color,
+            borderRadius: 1,
+            pointerEvents: 'none',
+            zIndex: 1,
+          },
+  })
+);
 
 const AvatarLink = styled('span', {
   shouldForwardProp: (prop) => prop !== '$color',
 })<{ $color: string }>(({ $color, theme }) => ({
   position: 'absolute',
   left: 'calc(var(--stem-x) - var(--stem-gutter) - 1px)',
-  top: 0,
+  // Reaches up through the card's top margin to meet the stem.
+  top: 'calc(var(--card-top) * -1)',
   width: 'calc(var(--avatar-left) - (var(--stem-x) - var(--stem-gutter)))',
-  height: 'var(--avatar-mid)',
+  height: 'calc(var(--avatar-mid) + var(--card-top))',
   boxSizing: 'border-box',
   borderLeft: `2px solid ${$color}`,
   borderBottom: `2px solid ${$color}`,
@@ -216,6 +223,78 @@ const AvatarLink = styled('span', {
     boxShadow: `0 0 0 2px ${theme.palette.background.paper}`,
     right: 'calc(var(--toggle-dot) / -2)',
     bottom: 'calc(var(--toggle-dot) / -2)',
+  },
+}));
+
+/**
+ * A reply past MAX_INDENT_DEPTH keeps its parent's width, so its link drops
+ * straight down from the toggle (or tag) above into the card's top edge.
+ */
+const DropLink = styled('span', {
+  shouldForwardProp: (prop) => prop !== '$color',
+})<{ $color: string }>(({ $color, theme }) => ({
+  position: 'absolute',
+  left: 'calc(var(--stem-x) - 1px)',
+  top: 0,
+  width: 2,
+  height: 'calc(var(--drop-gap) + var(--card-top))',
+  backgroundColor: $color,
+  pointerEvents: 'none',
+  zIndex: 2,
+  '&::after': {
+    content: '""',
+    position: 'absolute',
+    width: 'var(--toggle-dot)',
+    height: 'var(--toggle-dot)',
+    borderRadius: '50%',
+    backgroundColor: $color,
+    boxShadow: `0 0 0 2px ${theme.palette.background.paper}`,
+    left: 'calc(1px - var(--toggle-dot) / 2)',
+    bottom: 'calc(var(--toggle-dot) / -2)',
+  },
+}));
+
+/**
+ * A capped reply below the first only sits under its sibling's branch, so it
+ * names the post it answers.
+ */
+const ReplyToRow = styled('div')({
+  display: 'flex',
+  paddingTop: 6,
+});
+
+const ReplyToTag = styled('span', {
+  shouldForwardProp: (prop) => prop !== '$color',
+})<{ $color: string }>(({ theme, $color }) => ({
+  position: 'relative',
+  zIndex: 1,
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: 6,
+  minWidth: 0,
+  maxWidth: '100%',
+  marginLeft: 'var(--toggle-left)',
+  border: `1px solid ${alpha($color, 0.45)}`,
+  backgroundColor: theme.palette.background.paper,
+  color: theme.palette.text.secondary,
+  fontSize: 12,
+  fontWeight: 650,
+  lineHeight: 1.2,
+  letterSpacing: '0.01em',
+  padding: '4px 10px 4px 8px',
+  borderRadius: 999,
+  '&::before': {
+    content: '""',
+    width: 'var(--toggle-dot)',
+    height: 'var(--toggle-dot)',
+    borderRadius: '50%',
+    backgroundColor: $color,
+    flexShrink: 0,
+  },
+  '& > span': {
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap',
   },
 }));
 
@@ -372,13 +451,17 @@ function hideReplyLabel(count: number) {
   return count === 1 ? 'Hide reply' : 'Hide replies';
 }
 
+/** Leaves out removed replies and the temp ids of replies that have published. */
 function visibleMetaCount(
   metas: Array<{ identifier?: string }>,
-  removedIds: Set<string>
+  removedIds: Set<string>,
+  retired: Set<string>
 ) {
-  if (removedIds.size === 0) return metas.length;
+  if (removedIds.size === 0 && retired.size === 0) return metas.length;
   return metas.filter(
-    (meta) => !meta.identifier || !removedIds.has(meta.identifier)
+    (meta) =>
+      !meta.identifier ||
+      (!removedIds.has(meta.identifier) && !retired.has(meta.identifier))
   ).length;
 }
 
@@ -537,6 +620,7 @@ function ReplyNode(props: ReplyNodeProps) {
     () => settledRemovedIdentifierSet(removed, now),
     [now, removed]
   );
+  const retired = retiredOptimisticIds(optimisticReplies);
   const knownCount =
     branch &&
     (branch.bodiesLoaded ||
@@ -546,7 +630,8 @@ function ReplyNode(props: ReplyNodeProps) {
       (branch.inheritedMetas?.length || 0) > 0)
       ? visibleMetaCount(
           mergeReplyMetas(branch.rawMetas, branch.metas, branch.inheritedMetas),
-          removedIds
+          removedIds,
+          retired
         )
       : null;
   const recognized = recognizedReplyCount(
@@ -589,7 +674,6 @@ function ReplyNode(props: ReplyNodeProps) {
     if (open) setHeldOpen(true);
   }, [open]);
   const listing = open || heldOpen;
-  const retired = retiredOptimisticIds(optimisticReplies);
   const branchPosts = listing
     ? overlayRecognizedReplies(
         thread.displayPosts(identifier),
@@ -607,6 +691,10 @@ function ReplyNode(props: ReplyNodeProps) {
       )
     : [];
   const alreadyShown = branchPosts.length - visibleChildren.length;
+  // Listed replies whose body is still on its way hold a ghost each.
+  const unreadChildren = visibleChildren.filter((child) =>
+    isPendingReplyBody(child.data)
+  ).length;
   const pendingSkeleton =
     open && childQueryPending && visibleChildren.length === 0 ? 1 : 0;
   const skeletonCount = open
@@ -614,7 +702,8 @@ function ReplyNode(props: ReplyNodeProps) {
         pendingSkeleton,
         Math.min(
           3,
-          Math.max(0, childCount - visibleChildren.length - alreadyShown)
+          unreadChildren +
+            Math.max(0, childCount - visibleChildren.length - alreadyShown)
         )
       )
     : 0;
@@ -788,6 +877,7 @@ function ReplyNode(props: ReplyNodeProps) {
     hasReplies && (hasVisibleReply || awaitingReplies || !open);
   const keepMounted = Boolean(branch?.bodiesLoaded) || hasVisibleReply;
   const branchEdge = hasReplies ? (open ? 'open' : 'closed') : 'leaf';
+  const flatChildren = depth >= MAX_INDENT_DEPTH;
   const revealChildren = shownChildren.length > 0 || skeletonCount > 0;
 
   return (
@@ -797,11 +887,16 @@ function ReplyNode(props: ReplyNodeProps) {
       data-reply-id={identifier}
       data-thread-depth={depth}
       data-depth={depth}
+      data-flat={depth > MAX_INDENT_DEPTH ? '' : undefined}
       data-branch={branchEdge}
       data-rail-color={railColor}
       id={`reply-${identifier}`}
     >
-      {depth > 0 ? <AvatarLink $color={railColor} aria-hidden /> : null}
+      {depth > MAX_INDENT_DEPTH ? (
+        <DropLink $color={railColor} aria-hidden />
+      ) : depth > 0 ? (
+        <AvatarLink $color={railColor} aria-hidden />
+      ) : null}
       <CardAnchor data-branch={branchEdge}>
         <HighlightWrap>
           <PostWrapper
@@ -866,6 +961,7 @@ function ReplyNode(props: ReplyNodeProps) {
             <IconButton
               size="small"
               aria-label="Close reply composer"
+              data-close-x="plain"
               onClick={() => setComposingId(null)}
               data-testid={`close-composer-${identifier}`}
             >
@@ -910,7 +1006,9 @@ function ReplyNode(props: ReplyNodeProps) {
             <PollChoicePost postId={identifier}>
               <ChildStack
                 $color={railColor}
-                data-stem={depth === 0 ? 'root' : 'nested'}
+                data-stem={
+                  flatChildren ? 'flat' : depth === 0 ? 'root' : 'nested'
+                }
                 data-testid={`thread-children-${identifier}`}
               >
                 {shownChildren.map((child, index) => {
@@ -921,16 +1019,30 @@ function ReplyNode(props: ReplyNodeProps) {
                       key={child.qortalMetadata?.identifier || index}
                       $color={railColor}
                       $last={last}
+                      $flat={flatChildren}
                       data-testid={`thread-connector-${child.qortalMetadata?.identifier || index}`}
                       data-rail-color={railColor}
                       data-last-child={last ? 'true' : 'false'}
                     >
-                      <ThreadRail
-                        type="button"
-                        $last={last}
-                        aria-label="Hide replies"
-                        onClick={toggleExpanded}
-                      />
+                      {flatChildren ? (
+                        index > 0 ? (
+                          <ReplyToRow>
+                            <ReplyToTag
+                              $color={railColor}
+                              data-testid={`reply-to-${child.qortalMetadata?.identifier || index}`}
+                            >
+                              <span>Replying to @{author}</span>
+                            </ReplyToTag>
+                          </ReplyToRow>
+                        ) : null
+                      ) : (
+                        <ThreadRail
+                          type="button"
+                          $last={last}
+                          aria-label="Hide replies"
+                          onClick={toggleExpanded}
+                        />
+                      )}
                       <RenderBoundary
                         label="This reply couldn’t be shown."
                         resetKey={child.qortalMetadata?.identifier}
@@ -952,6 +1064,7 @@ function ReplyNode(props: ReplyNodeProps) {
                       key={`pending-${index}`}
                       $color={railColor}
                       $last={last}
+                      $flat={flatChildren}
                       data-testid={`reply-skeleton-${identifier}-${index}`}
                     >
                       <ReplySkeletonCard aria-hidden>
@@ -985,14 +1098,9 @@ function ReplyNode(props: ReplyNodeProps) {
   );
 }
 
-function LoadingRepliesIndicator({ testId }: { testId: string }) {
-  return (
-    <LoadingRepliesNote role="status" data-testid={testId}>
-      <CircularProgress size={12} thickness={5} color="inherit" />
-      Loading replies
-    </LoadingRepliesNote>
-  );
-}
+/** Ghost posts shown at most, however many replies are still coming. */
+const MAX_GHOST_REPLIES = 5;
+const GHOST_COUNT_WAIT_MS = 12_000;
 
 export function ReplyThread(props: ReplyThreadProps) {
   const { rootId, thread, focusId } = props;
@@ -1073,10 +1181,61 @@ export function ReplyThread(props: ReplyThreadProps) {
     rootId,
     thread.expand,
   ]);
-  const showLoadingReplies =
-    isPhone &&
+  // A cached count or a listing can promise replies that never arrive
+  // (hidden or deleted ones). Trust them only for a while.
+  const [countWaitOver, setCountWaitOver] = useState(false);
+  useEffect(() => {
+    setCountWaitOver(false);
+    const timer = window.setTimeout(
+      () => setCountWaitOver(true),
+      GHOST_COUNT_WAIT_MS
+    );
+    return () => window.clearTimeout(timer);
+  }, [rootId]);
+  const rootBodiesPending = rootBranch
+    ? rootBranch.metas.filter(
+        (meta) => meta.identifier && !rootBranch.posts[meta.identifier]
+      ).length
+    : 0;
+  const rootFetching =
+    thread.isLoadingRoot ||
+    listingMore ||
+    Boolean(rootBranch?.loading || rootBranch?.loadingMore) ||
+    (rootBranch ? !rootBranch.bodiesLoaded : false) ||
+    // A listed reply that never arrives (deleted, blocked) stops waiting.
+    (rootBodiesPending > 0 && !countWaitOver);
+  const countAhead =
+    !countWaitOver &&
     replyCount.count > readyCards &&
-    (!replyCount.settled || stillArriving || listingMore);
+    (!replyCount.settled || stillArriving);
+  const expectedRoot = Math.max(
+    rootBranch?.metas.length ?? 0,
+    replyCount.directCount || 0
+  );
+  // A ghost post for each reply still on its way, where it will appear.
+  const ghostReplies =
+    rootFetching || countAhead
+      ? Math.min(
+          MAX_GHOST_REPLIES,
+          Math.max(
+            expectedRoot - rootPosts.length,
+            rootPosts.length === 0 && rootFetching ? 1 : 0,
+            countAhead ? 1 : 0
+          )
+        )
+      : 0;
+  const ghosts =
+    ghostReplies > 0 ? (
+      <Box
+        data-testid="ghost-replies"
+        aria-busy="true"
+        aria-label="Loading replies"
+      >
+        {Array.from({ length: ghostReplies }, (_, index) => (
+          <LoaderItem key={`ghost-${index}`} />
+        ))}
+      </Box>
+    ) : null;
   const scrolledOptimistic = useRef<string | null>(null);
   useEffect(() => {
     const latest = optimisticReplies[optimisticReplies.length - 1];
@@ -1094,21 +1253,21 @@ export function ReplyThread(props: ReplyThreadProps) {
     return focusReplyOnPage(focusId);
   }, [focusId]);
 
-  if (thread.isLoadingRoot && rootPosts.length === 0) {
-    return (
-      <Box sx={{ py: 2 }}>
-        <LoaderItem />
-      </Box>
-    );
-  }
+  // A reply whose body came back empty has nothing to show; one still on
+  // its way shows as a ghost post where it will appear.
+  const sentIds = new Set(
+    optimisticReplies.flatMap((item) => [item.id, item.publishedId || ''])
+  );
+  const shownRootPosts = rootPosts.filter(
+    (post) =>
+      replyHasVisibleContent(post.data) ||
+      isPendingReplyBody(post.data) ||
+      sentIds.has(post.qortalMetadata.identifier)
+  );
 
-  if (rootPosts.length === 0) {
-    if (showLoadingReplies) {
-      return (
-        <ThreadRoot data-testid="reply-thread">
-          <LoadingRepliesIndicator testId="loading-replies-root" />
-        </ThreadRoot>
-      );
+  if (shownRootPosts.length === 0) {
+    if (ghosts) {
+      return <ThreadRoot data-testid="reply-thread">{ghosts}</ThreadRoot>;
     }
     return (
       <Box sx={{ px: 2, py: 4, textAlign: 'center' }}>
@@ -1126,33 +1285,35 @@ export function ReplyThread(props: ReplyThreadProps) {
         thread.loadedCardCount > LONG_THREAD_CARDS ? '' : undefined
       }
     >
-      {rootPosts.map((post, index) => (
-        <RenderBoundary
-          key={post.qortalMetadata?.identifier || index}
-          label="This reply couldn’t be shown."
-          resetKey={post.qortalMetadata?.identifier}
-        >
-          <ReplyNode
-            {...props}
-            post={post}
-            depth={0}
-            familyColor={threadFamilyColor(index, familyPalette)}
-            composingId={composingId}
-            setComposingId={setComposingId}
-            renderedIds={renderedIds}
-          />
-        </RenderBoundary>
-      ))}
-      {showLoadingReplies ? (
-        <LoadingRepliesIndicator testId="loading-replies-root" />
-      ) : null}
-      {rootBranch?.loading &&
-      !rootBranch.bodiesLoaded &&
-      !showLoadingReplies ? (
-        <Box sx={{ py: 2 }}>
-          <LoaderItem />
-        </Box>
-      ) : null}
+      {shownRootPosts.map((post, index) =>
+        isPendingReplyBody(post.data) ? (
+          <Box
+            key={post.qortalMetadata?.identifier || index}
+            data-testid={`ghost-reply-${post.qortalMetadata?.identifier}`}
+            aria-busy="true"
+            aria-label="Loading reply"
+          >
+            <LoaderItem />
+          </Box>
+        ) : (
+          <RenderBoundary
+            key={post.qortalMetadata?.identifier || index}
+            label="This reply couldn’t be shown."
+            resetKey={post.qortalMetadata?.identifier}
+          >
+            <ReplyNode
+              {...props}
+              post={post}
+              depth={0}
+              familyColor={threadFamilyColor(index, familyPalette)}
+              composingId={composingId}
+              setComposingId={setComposingId}
+              renderedIds={renderedIds}
+            />
+          </RenderBoundary>
+        )
+      )}
+      {ghosts}
       {rootBranch?.hasMore ? (
         <BranchActions sx={{ px: 2 }}>
           <Button

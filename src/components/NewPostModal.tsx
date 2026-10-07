@@ -1,9 +1,35 @@
-import { Dialog, DialogContent, DialogTitle, IconButton } from '@mui/material';
+import { forwardRef, useState, type ReactElement, type Ref } from 'react';
+import {
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  IconButton,
+  Slide,
+} from '@mui/material';
+import type { TransitionProps } from '@mui/material/transitions';
 import { styled } from '@mui/system';
 import CloseIcon from '@mui/icons-material/Close';
 import { NewPostInput, PostContent, MediaAttachment } from './NewPostInput';
 import { QortalAvatar } from './QortalAvatar';
+import { ReplyTargetPreview } from './ReplyTargetPreview';
 import type { PostPoll } from '../utils/polls';
+import { usePhoneLayout } from '../hooks/usePhoneLayout';
+
+/** On a phone the full-screen composer rises from the bottom like a sheet. */
+const SlideUp = forwardRef(function SlideUp(
+  props: TransitionProps & { children: ReactElement },
+  ref: Ref<unknown>
+) {
+  return <Slide direction="up" ref={ref} {...props} />;
+});
+
+const PHONE_MOTION = {
+  duration: { enter: 300, exit: 220 },
+  easing: {
+    enter: 'cubic-bezier(0.22, 1, 0.36, 1)',
+    exit: 'cubic-bezier(0.4, 0, 1, 1)',
+  },
+};
 
 const StyledDialog = styled(Dialog)(({ theme }) => ({
   '& .MuiDialog-paper': {
@@ -61,16 +87,6 @@ const StyledDialogTitle = styled(DialogTitle)(({ theme }) => ({
     theme.palette.mode === 'dark'
       ? 'linear-gradient(135deg, rgba(29, 155, 240, 0.1), rgba(120, 86, 255, 0.1))'
       : 'linear-gradient(135deg, rgba(29, 155, 240, 0.05), rgba(120, 86, 255, 0.05))',
-  '& button': {
-    transition: 'all 0.2s ease',
-    '&:hover': {
-      transform: 'rotate(90deg) scale(1.1)',
-      backgroundColor:
-        theme.palette.mode === 'dark'
-          ? 'rgba(239, 68, 68, 0.2)'
-          : 'rgba(239, 68, 68, 0.1)',
-    },
-  },
   // Mobile optimizations
   '@media (max-width: 1000px)': {
     position: 'sticky',
@@ -116,6 +132,11 @@ const StyledDialogContent = styled(DialogContent)({
 
 interface NewPostModalProps {
   open: boolean;
+  /**
+   * Out of sight but still mounted, so the draft survives a publish the
+   * user declines and comes back to be edited.
+   */
+  hidden?: boolean;
   onClose: () => void;
   onPost: (content: PostContent) => void | Promise<void>;
   userAvatar?: string;
@@ -130,12 +151,15 @@ interface NewPostModalProps {
   isEditing?: boolean;
   isReplying?: boolean;
   replyToUsername?: string;
+  /** The post being answered, shown above the composer. */
+  replyToIdentifier?: string;
   editingPostGroupId?: number;
   replyingToGroupId?: number;
 }
 
 export function NewPostModal({
   open,
+  hidden = false,
   onClose,
   onPost,
   userAvatar,
@@ -150,9 +174,16 @@ export function NewPostModal({
   isEditing = false,
   isReplying = false,
   replyToUsername,
+  replyToIdentifier,
   editingPostGroupId,
   replyingToGroupId,
 }: NewPostModalProps) {
+  const livePhone = usePhoneLayout();
+  // Pick the motion once, when the composer opens. Swapping MUI's transition
+  // slot (Fade and SlideUp) remounts the composer and throws the draft away
+  // when the window is resized or a tablet turned across the breakpoint. The
+  // layout itself still follows the width through the CSS media queries.
+  const [phone] = useState(livePhone);
   const handlePost = async (content: PostContent) => {
     await onPost(content);
     // Don't close immediately - let the parent handle closing on success
@@ -166,12 +197,18 @@ export function NewPostModal({
 
   return (
     <StyledDialog
-      open={open}
+      open={open && !hidden}
+      keepMounted
       onClose={onClose}
       maxWidth="sm"
       fullWidth
       scroll="paper"
       disableAutoFocus
+      slots={phone ? { transition: SlideUp } : undefined}
+      slotProps={
+        phone ? { transition: { easing: PHONE_MOTION.easing } } : undefined
+      }
+      transitionDuration={phone ? PHONE_MOTION.duration : undefined}
     >
       <StyledDialogTitle>
         {isReplying && replyToUsername ? (
@@ -180,6 +217,7 @@ export function NewPostModal({
             <QortalAvatar
               name={replyToUsername}
               alt=""
+              revRingTap
               sx={{ width: 28, height: 28, fontSize: 14 }}
             />
             <MentionName>@{replyToUsername}</MentionName>
@@ -201,11 +239,18 @@ export function NewPostModal({
           color="inherit"
           onClick={onClose}
           aria-label="close"
+          data-close-x="plain"
         >
           <CloseIcon />
         </IconButton>
       </StyledDialogTitle>
       <StyledDialogContent>
+        {isReplying && replyToUsername && replyToIdentifier ? (
+          <ReplyTargetPreview
+            name={replyToUsername}
+            identifier={replyToIdentifier}
+          />
+        ) : null}
         <NewPostInput
           onPost={handlePost}
           userAvatar={userAvatar}

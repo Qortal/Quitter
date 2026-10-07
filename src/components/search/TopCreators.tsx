@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { CircularProgress, Typography } from '@mui/material';
 import LeaderboardIcon from '@mui/icons-material/Leaderboard';
 import { QortalAvatar } from '../QortalAvatar';
+import { pressable } from '../../styles/pressable';
 import { useCreatorRanks } from '../../hooks/useCreatorRanks';
 import {
   CREATOR_SORTS,
@@ -59,13 +60,15 @@ const CreatorRow = styled('button')(({ theme }) => ({
     theme.palette.mode === 'dark'
       ? 'rgba(255, 255, 255, 0.05)'
       : 'rgba(0, 0, 0, 0.02)',
-  '&:hover': {
-    borderColor: theme.palette.primary.main,
-    backgroundColor:
-      theme.palette.mode === 'dark'
-        ? 'rgba(29, 155, 240, 0.1)'
-        : 'rgba(29, 155, 240, 0.05)',
-  },
+  ...pressable(theme, {
+    hover: {
+      borderColor: theme.palette.primary.main,
+      backgroundColor:
+        theme.palette.mode === 'dark'
+          ? 'rgba(29, 155, 240, 0.1)'
+          : 'rgba(29, 155, 240, 0.05)',
+    },
+  }),
 }));
 
 const Rank = styled('span')(({ theme }) => ({
@@ -145,7 +148,11 @@ export function TopCreators({ onUserClick }: TopCreatorsProps) {
               onClick={() => openUser(creator.name)}
             >
               <Rank>{index + 1}</Rank>
-              <QortalAvatar name={creator.name} sx={{ width: 48, height: 48 }}>
+              <QortalAvatar
+                name={creator.name}
+                revRingTap
+                sx={{ width: 48, height: 48 }}
+              >
                 {creator.name[0]?.toUpperCase()}
               </QortalAvatar>
               <div style={{ minWidth: 0 }}>

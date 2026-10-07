@@ -5,6 +5,8 @@ import {
   UI_THEME_QUITTER,
   UI_THEME_WHITE,
   UI_THEME_X,
+  headerFill,
+  pinnedHeaderFill,
   resolveTorqTheme,
 } from '../../styles/theme/theme';
 
@@ -48,5 +50,33 @@ describe('resolveTorqTheme', () => {
     expect(white.palette.mode).toBe('light');
     expect(white.palette.background.default).toBe('#ffffff');
     expect(white.palette.text.primary).toBe('#111111');
+  });
+});
+
+describe('pinnedHeaderFill', () => {
+  it('keeps the see-through fill for a mouse and backs it on a touch screen', () => {
+    const theme = resolveTorqTheme('dark', UI_THEME_HUB);
+    const fill = headerFill(theme);
+    expect(pinnedHeaderFill(theme)).toEqual({
+      background: fill,
+      '@media (pointer: coarse)': {
+        background: `linear-gradient(${fill}, ${fill}) #0E0F14`,
+      },
+    });
+
+    const strong = headerFill(theme, 'chromeStrong');
+    expect(pinnedHeaderFill(theme, 'chromeStrong').background).toBe(strong);
+  });
+});
+
+describe('icon buttons', () => {
+  it('animate their colours and size, not every property', () => {
+    for (const id of [UI_THEME_QUITTER, UI_THEME_HUB]) {
+      const root = resolveTorqTheme('dark', id).components?.MuiIconButton
+        ?.styleOverrides?.root as { transition: string };
+      expect(root.transition).toBe(
+        'background-color 160ms ease, color 160ms ease, transform 160ms ease, scale 160ms ease'
+      );
+    }
   });
 });

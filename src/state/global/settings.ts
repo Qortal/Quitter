@@ -14,9 +14,11 @@ export const SIDE_PANELS_HIDE_ON_SCROLL_STORAGE_KEY =
 export const NAME_SWITCHER_ON_HOME_STORAGE_KEY = 'torq-name-switcher-on-home';
 export const SUBSCRIPTIONS_ENABLED_STORAGE_KEY = 'torq-subscriptions-enabled';
 export const EDIT_HISTORY_ENABLED_STORAGE_KEY = 'torq-edit-history-enabled';
+export const REVS_HIDDEN_STORAGE_KEY = 'torq-revs-hidden';
 export const HIDDEN_WORDS_STORAGE_KEY = 'torq-hidden-words';
 export const HIDDEN_USERS_STORAGE_KEY = 'torq-hidden-users';
 export const UI_THEME_STORAGE_KEY = 'torq-ui-theme-v2';
+export const COLOR_MODE_STORAGE_KEY = 'torq-color-mode';
 
 export type { TorqUiThemeId };
 export {
@@ -75,6 +77,14 @@ export const editHistoryEnabledAtom = atomWithStorage<boolean>(
   { getOnInit: true }
 );
 
+/** Takes Revs out of the top bar and brings back the Torq logo. */
+export const revsHiddenAtom = atomWithStorage<boolean>(
+  REVS_HIDDEN_STORAGE_KEY,
+  false,
+  undefined,
+  { getOnInit: true }
+);
+
 /** When on, side-column contents scroll with the feed. The column background stays. */
 export const sidePanelsHideOnScrollAtom = atomWithStorage<boolean>(
   SIDE_PANELS_HIDE_ON_SCROLL_STORAGE_KEY,
@@ -123,3 +133,21 @@ export const uiThemeAtom = atomWithStorage<TorqUiThemeId>(
 export function normalizeUiTheme(value: unknown): TorqUiThemeId {
   return isUiThemeId(value) ? value : UI_THEME_HUB;
 }
+
+/** Light or dark: follow Qortal Hub, or keep one. */
+export type ColorModeChoice = 'hub' | 'dark' | 'light';
+
+export function normalizeColorMode(value: unknown): ColorModeChoice {
+  return value === 'dark' || value === 'light' ? value : 'hub';
+}
+
+/**
+ * Light or dark on this device only, so not in the QDN settings: Hub on
+ * another device may show the other one.
+ */
+export const colorModeAtom = atomWithStorage<ColorModeChoice>(
+  COLOR_MODE_STORAGE_KEY,
+  'hub',
+  undefined,
+  { getOnInit: true }
+);

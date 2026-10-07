@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Box,
@@ -196,7 +196,12 @@ function AboutDialog({
           pt: 1,
         }}
       >
-        <IconButton aria-label="Close" onClick={onClose} size="small">
+        <IconButton
+          aria-label="Close"
+          onClick={onClose}
+          size="small"
+          data-close-x="plain"
+        >
           <CloseIcon />
         </IconButton>
       </Box>
@@ -263,14 +268,24 @@ function AboutDialog({
   );
 }
 
-export function TorqBrandMark() {
+interface TorqBrandMarkProps {
+  /**
+   * Shown instead of the logo and slogan, such as the Revs row, which then
+   * has the whole width.
+   */
+  lead?: ReactNode;
+}
+
+export function TorqBrandMark({ lead }: TorqBrandMarkProps = {}) {
   const navigate = useNavigate();
   const [aboutOpen, setAboutOpen] = useState(false);
   const [headline, setHeadline] = useState(DEFAULT_TORQ_HEADLINE);
   const [sloganVisible, setSloganVisible] = useState(true);
 
+  const showSlogan = !lead;
+
   useEffect(() => {
-    if (aboutOpen) return;
+    if (aboutOpen || !showSlogan) return;
     let fadeTimer = 0;
     const cycle = window.setInterval(() => {
       setSloganVisible(false);
@@ -283,7 +298,7 @@ export function TorqBrandMark() {
       window.clearInterval(cycle);
       window.clearTimeout(fadeTimer);
     };
-  }, [aboutOpen]);
+  }, [aboutOpen, showSlogan]);
 
   const goHome = () => {
     requestHomeRefresh();
@@ -294,19 +309,23 @@ export function TorqBrandMark() {
   return (
     <>
       <BrandRoot data-testid="torq-brand">
-        <LogoButton type="button" aria-label="Torq home" onClick={goHome}>
-          <LogoImage src={torqMark} alt="Torq" width={1024} height={1024} />
-        </LogoButton>
-        <SloganButton
-          type="button"
-          aria-label={headline}
-          onClick={(event) => {
-            event.stopPropagation();
-            setAboutOpen(true);
-          }}
-        >
-          <SloganText $visible={sloganVisible}>{headline}</SloganText>
-        </SloganButton>
+        {lead ?? (
+          <LogoButton type="button" aria-label="Torq home" onClick={goHome}>
+            <LogoImage src={torqMark} alt="Torq" width={1024} height={1024} />
+          </LogoButton>
+        )}
+        {showSlogan && (
+          <SloganButton
+            type="button"
+            aria-label={headline}
+            onClick={(event) => {
+              event.stopPropagation();
+              setAboutOpen(true);
+            }}
+          >
+            <SloganText $visible={sloganVisible}>{headline}</SloganText>
+          </SloganButton>
+        )}
       </BrandRoot>
       <AboutDialog open={aboutOpen} onClose={() => setAboutOpen(false)} />
     </>

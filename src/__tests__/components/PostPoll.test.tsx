@@ -4,6 +4,12 @@ import { ThemeProvider, createTheme } from '@mui/material/styles';
 import { Provider, createStore, useAtomValue } from 'jotai';
 import { publishedPollChoicesAtom } from '../../state/global/polls';
 
+vi.mock('qapp-core', () => ({
+  showSuccess: vi.fn(),
+  showError: vi.fn(),
+  useGlobal: () => ({ auth: { name: 'alice' } }),
+}));
+
 const vote = vi.fn();
 const votes = [
   { userName: 'bob', optionId: 'opt_1', timestamp: 20 },

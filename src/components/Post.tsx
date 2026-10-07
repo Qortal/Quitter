@@ -13,6 +13,8 @@ import {
   Popover,
 } from '@mui/material';
 import { styled } from '@mui/system';
+import { alpha } from '@mui/material/styles';
+import { HOVER_MEDIA } from '../styles/pressable';
 import { LikeHeart } from './LikeHeart';
 import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutline';
 import RepeatIcon from '@mui/icons-material/Repeat';
@@ -82,11 +84,19 @@ import { useVideoMetadata } from '../hooks/useVideoMetadata';
 import { useParentPost } from '../hooks/useParentPost';
 import { useIntersectionObserver } from '../hooks/useIntersectionObserver';
 import { LazyImage } from './LazyImage';
+import {
+  MediaContainer,
+  MediaGrid,
+  mediaCellMinHeight,
+} from './PostMediaGrid';
 import { userNamesAtom } from '../state/global/userNames';
 import { isPublicNodeAtom } from '../state/global/system';
 import { memberGroupsAtom } from '../state/global/profile';
 import { useBlockedNames } from '../hooks/useBlockedNames';
 import { useIsFollowingFromList } from '../hooks/useFollows';
+import { useRevRing } from '../hooks/useRevRing';
+import { revOriginOf } from '../state/global/revs';
+import { WithRevRing } from './WithRevRing';
 import { useBookmarksList, useIsBookmarked } from '../hooks/useBookmarks';
 import { BookmarkFolderPickerButton } from './BookmarkFolderPicker';
 import { bookmarkId } from '../utils/bookmarkHelpers';
@@ -111,6 +121,7 @@ import {
   libraryGifResourceUrl,
   type PostLibraryGif,
 } from '../utils/libraryGifs';
+import { findQdnImageEmbeds } from '../utils/qdnImageEmbeds';
 import { isValidPoll, type PostPoll as PostPollData } from '../utils/polls';
 import {
   cardEmbedTextParts,
@@ -129,6 +140,8 @@ import { fetchGroupInfo } from '../utils/groupMetadata';
 import { GroupAvatarImage } from './GroupAvatar';
 import { subscriberOnlyMessage } from '../utils/subscriberPostMessage';
 import {
+  clickLinkInLineGap,
+  linkInLineGap,
   shouldIgnorePostNavigation,
   shouldRecoverCancelledPostPress,
   suppressPostNavigation,
@@ -139,6 +152,7 @@ import {
 } from '../utils/replyAncestry';
 import { rememberFeedScroll } from '../utils/pageScroll';
 import { ImageViewer } from './ImageViewer';
+import { PostPhotoPeek, type PostPhotoPeekState } from './PostPhotoPeek';
 import { hiddenUsersAtom } from '../state/global/settings';
 import { publishedPollChoicesAtom } from '../state/global/polls';
 import { RichPostText } from './RichPostText';
@@ -156,6 +170,8 @@ const StyledAvatar = styled(Avatar)(({ theme }) => ({
     theme.palette.mode === 'dark'
       ? '0 2px 8px rgba(0, 0, 0, 0.3)'
       : '0 2px 8px rgba(0, 0, 0, 0.1)',
+  // Revs: the gold ring (global styles) draws outside the avatar, so the
+  // column keeps its width.
   // Mobile adjustments
   '@media (max-width: 1000px)': {
     width: '36px',
@@ -357,12 +373,15 @@ const ActionButton = styled(IconButton)(({ theme }) => ({
   padding: theme.spacing(1),
   borderRadius: '50%',
   transition: 'all 0.2s ease',
-  '&:hover': {
-    backgroundColor:
-      theme.palette.mode === 'dark'
-        ? 'rgba(29, 155, 240, 0.15)'
-        : 'rgba(29, 155, 240, 0.1)',
-    transform: 'scale(1.1)',
+  // A tap must not leave the tint behind after liking or replying.
+  [HOVER_MEDIA]: {
+    '&:hover': {
+      backgroundColor: alpha(
+        theme.palette.primary.main,
+        theme.palette.mode === 'dark' ? 0.15 : 0.1
+      ),
+      transform: 'scale(1.1)',
+    },
   },
   '[data-reaction-users]:hover &': {
     backgroundColor: 'transparent',
@@ -372,84 +391,25 @@ const ActionButton = styled(IconButton)(({ theme }) => ({
     minWidth: 44,
     minHeight: 44,
     transition: 'none',
-    '&:hover': {
-      transform: 'none',
-    },
   },
 }));
+
+/** The ⋯ menu: small to look at, a full fingertip to hit. */
+const MenuButton = styled(IconButton)({
+  '@media (pointer: coarse)': {
+    '&::after': {
+      content: '""',
+      position: 'absolute',
+      inset: -7,
+      borderRadius: '50%',
+    },
+  },
+});
 
 const ActionGroup = styled('div')({
   display: 'flex',
   alignItems: 'center',
   gap: '4px',
-});
-
-const MediaContainer = styled('div')(({ theme }) => ({
-  marginTop: theme.spacing(1.5),
-  marginBottom: theme.spacing(1),
-  borderRadius: theme.spacing(2),
-  overflow: 'hidden',
-  border: `1px solid ${theme.palette.divider}`,
-  boxShadow:
-    theme.palette.mode === 'dark'
-      ? '0 4px 12px rgba(0, 0, 0, 0.3)'
-      : '0 4px 12px rgba(0, 0, 0, 0.08)',
-  transition: 'transform 0.2s ease',
-  maxWidth: '100%',
-  width: '100%',
-  '&:hover': {
-    transform: 'scale(1.01)',
-  },
-  '@media (pointer: coarse)': {
-    transition: 'none',
-    '&:hover': {
-      transform: 'none',
-    },
-  },
-}));
-
-const MediaGrid = styled('div')<{ count: number }>(({ theme, count }) => {
-  const columns = count === 1 ? 1 : count <= 4 ? 2 : 3;
-  const compact = count > 4;
-  return {
-    display: 'grid',
-    gridTemplateColumns: `repeat(${columns}, 1fr)`,
-    gap: '2px',
-    maxHeight:
-      count === 1
-        ? '500px'
-        : compact
-          ? 'none'
-          : count === 3
-            ? '450px'
-            : '300px',
-    minHeight: count === 1 ? '300px' : compact ? '140px' : '200px',
-    gridAutoRows:
-      count === 1
-        ? '100%'
-        : compact
-          ? '140px'
-          : count === 3
-            ? '200px'
-            : '200px',
-    maxWidth: '100%',
-    width: '100%',
-    '@media (max-width: 1000px)': {
-      gridTemplateColumns: `repeat(${count === 1 ? 1 : 2}, 1fr)`,
-      maxHeight:
-        count === 1
-          ? 'none'
-          : compact
-            ? 'none'
-            : count === 2
-              ? '400px'
-              : count === 3
-                ? '450px'
-                : '300px',
-      minHeight: count === 1 ? 'auto' : compact ? '140px' : '180px',
-      gridAutoRows: count === 1 ? 'auto' : compact ? '140px' : '200px',
-    },
-  };
 });
 
 const VideoStack = styled('div')(({ theme }) => ({
@@ -1293,6 +1253,7 @@ export function Post({
 
   const handleReplyToClick = (event: React.MouseEvent) => {
     event.stopPropagation();
+    if (clickLinkInLineGap(event)) return;
     if (quotedNavigationBlocked(event)) return;
     const identifier = post.data?.location?.identifier || '';
     const name =
@@ -1302,6 +1263,7 @@ export function Post({
 
   const handleParentPostClick = (event: React.MouseEvent) => {
     event.stopPropagation();
+    if (clickLinkInLineGap(event)) return;
     if (quotedNavigationBlocked(event)) return;
     if (!parentPost) return;
     openQuotedPost(
@@ -1350,6 +1312,11 @@ export function Post({
         '[data-post-control], [data-post-actions], [data-reaction-users], [data-post-attachments], [data-audio-player], a, button'
       )
     ) {
+      return;
+    }
+    // Between a wrapped link's lines: the click copies or opens the link.
+    if (linkInLineGap(event.currentTarget, event.clientX, event.clientY)) {
+      postPointerStartRef.current = null;
       return;
     }
     const start = { x: event.clientX, y: event.clientY };
@@ -1405,6 +1372,10 @@ export function Post({
 
   const handlePostClick = (event: React.MouseEvent) => {
     if (selectedImageIndex !== null || selectedGifIndex !== null) return;
+    if (clickLinkInLineGap(event)) {
+      openedFromPointerRef.current = false;
+      return;
+    }
     if (openedFromPointerRef.current) {
       openedFromPointerRef.current = false;
       return;
@@ -1570,9 +1541,21 @@ export function Post({
   // Keep a previous group decrypt from covering an edit that is already plaintext.
   const activeDecrypted = post.data?.encryptedContent ? decryptedContent : null;
   const imagesToDisplay = activeDecrypted?.images || post.data?.images;
+  const postTextForEmbeds = activeDecrypted?.text || post.data?.text || '';
+  // Pictures other Q-Apps share as `use-embed/IMAGE` links (Q-MEME memes)
+  // join the post's own photos.
+  const embeddedImages = useMemo(
+    () => findQdnImageEmbeds(postTextForEmbeds),
+    [postTextForEmbeds]
+  );
   const imageUrls = useMemo(
-    () => postImageDisplayUrls(imagesToDisplay),
-    [imagesToDisplay]
+    () =>
+      Array.from(
+        new Set(
+          postImageDisplayUrls([...(imagesToDisplay || []), ...embeddedImages])
+        )
+      ),
+    [embeddedImages, imagesToDisplay]
   );
 
   const handleImageClick = useCallback(
@@ -1582,6 +1565,45 @@ export function Post({
       suppressPostNavigation();
       setSelectedImageIndex(imageIndex);
     },
+    []
+  );
+
+  // A finger resting on a photo lifts it with its own menu, as on X.
+  const [photoPeek, setPhotoPeek] = useState<PostPhotoPeekState | null>(null);
+  const handlePhotoLongPress = useCallback(
+    (index: number, image: HTMLImageElement) => {
+      const rect = image.getBoundingClientRect();
+      const aspect =
+        image.naturalWidth > 0 && image.naturalHeight > 0
+          ? image.naturalWidth / image.naturalHeight
+          : rect.width / Math.max(1, rect.height);
+      suppressPostNavigation();
+      try {
+        navigator.vibrate?.(12);
+      } catch {
+        // No buzz on this device.
+      }
+      setPhotoPeek({
+        open: true,
+        index,
+        origin: {
+          rect: {
+            left: rect.left,
+            top: rect.top,
+            width: rect.width,
+            height: rect.height,
+          },
+          aspect,
+        },
+      });
+    },
+    []
+  );
+  const closePhotoPeek = useCallback(
+    () =>
+      setPhotoPeek((current) =>
+        current ? { ...current, open: false } : current
+      ),
     []
   );
 
@@ -1650,9 +1672,21 @@ export function Post({
     [parentPost]
   );
 
-  const parentImageUrls = useMemo(
-    () => postImageDisplayUrls(parentPost?.data?.images),
+  const parentEmbeddedImages = useMemo(
+    () => findQdnImageEmbeds(parentPost?.data?.text || ''),
     [parentPost]
+  );
+  const parentImageUrls = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          postImageDisplayUrls([
+            ...(parentPost?.data?.images || []),
+            ...parentEmbeddedImages,
+          ])
+        )
+      ),
+    [parentEmbeddedImages, parentPost]
   );
 
   const parentVisibleText = useMemo(() => {
@@ -1660,6 +1694,7 @@ export function Post({
     const visible = visiblePostText(text, {
       hasEmbeddedAttachment: parentAttachments.length > 0,
       hasEmbeddedGif: parentGifs.length > 0,
+      hasEmbeddedImage: parentEmbeddedImages.length > 0,
       hasEmbeddedVideo: Boolean(parentPost?.data?.videos?.length),
     });
     if (!parentAttachments.length) return visible;
@@ -1667,7 +1702,12 @@ export function Post({
       .replace(/qortal:\/\/use-embed\/ATTACHMENT\?[^\s]*/gi, '')
       .replace(/\n{3,}/g, '\n\n')
       .trim();
-  }, [parentAttachments.length, parentGifs.length, parentPost]);
+  }, [
+    parentAttachments.length,
+    parentEmbeddedImages.length,
+    parentGifs.length,
+    parentPost,
+  ]);
 
   const hideLinkOptions = useMemo(
     () => ({
@@ -1681,7 +1721,9 @@ export function Post({
         (activeDecrypted?.videos || post.data?.videos)?.length
       ),
       hasEmbeddedGif: displayGifs.length > 0,
+      hasEmbeddedImage: embeddedImages.length > 0,
       hasEmbeddedAttachment: displayAttachments.length > 0,
+      imageCount: imagesToDisplay?.length ?? 0,
       plainLinks: activeDecrypted?.plainLinks || post.data?.plainLinks,
     }),
     [
@@ -1690,6 +1732,8 @@ export function Post({
       activeDecrypted?.videos,
       displayAttachments.length,
       displayGifs.length,
+      embeddedImages.length,
+      imagesToDisplay?.length,
       isRepost,
       originalPostAuthor,
       post.data?.plainLinks,
@@ -1791,6 +1835,7 @@ export function Post({
             <QortalLinkText
               key={matchIndex}
               data-post-control=""
+              data-post-link=""
               onPointerDown={(e) => e.stopPropagation()}
               onMouseDown={(e) => e.stopPropagation()}
               onTouchStart={(e) => e.stopPropagation()}
@@ -1807,6 +1852,7 @@ export function Post({
             <LinkText
               key={matchIndex}
               data-post-control=""
+              data-post-link=""
               onPointerDown={(e) => e.stopPropagation()}
               onMouseDown={(e) => e.stopPropagation()}
               onTouchStart={(e) => e.stopPropagation()}
@@ -1901,6 +1947,15 @@ export function Post({
       : post.qortalMetadata.name;
   const cachedAvatar = useLoadedAvatar(avatarName);
   const avatarSrc = cachedAvatar || qortalAvatarUrl(avatarName);
+  // An avatar with a Rev ring plays their Revs; otherwise it opens the profile.
+  const revRing = useRevRing(avatarName);
+  const handleAvatarClick = (event: React.MouseEvent) => {
+    if (revRing.ring && revRing.open(revOriginOf(event.currentTarget))) {
+      event.stopPropagation();
+      return;
+    }
+    handleUserClick(event);
+  };
 
   const allMedia = [
     ...imageUrls.map((url) => ({
@@ -1933,6 +1988,7 @@ export function Post({
     <PostContainer
       ref={postRef}
       data-torq-post-card=""
+      data-torq-post-id={post.qortalMetadata.identifier || undefined}
       data-feed-anchor={feedAnchor || undefined}
       onPointerDown={handlePostPointerDown}
       onClick={handlePostClick}
@@ -1949,9 +2005,10 @@ export function Post({
             onLoad: (event) =>
               rememberLoadedAvatar(avatarName, event.currentTarget.currentSrc),
           }}
-          onClick={handleUserClick}
+          onClick={handleAvatarClick}
           data-post-control=""
-          sx={{ cursor: onUserClick ? 'pointer' : 'default' }}
+          data-rev-ring={revRing.ring}
+          sx={{ cursor: onUserClick || revRing.ring ? 'pointer' : 'default' }}
         >
           {avatarName[0]}
         </StyledAvatar>
@@ -1969,9 +2026,10 @@ export function Post({
                   event.currentTarget.currentSrc
                 ),
             }}
-            onClick={handleUserClick}
+            onClick={handleAvatarClick}
             data-post-control=""
-            sx={{ cursor: onUserClick ? 'pointer' : 'default' }}
+            data-rev-ring={revRing.ring}
+            sx={{ cursor: onUserClick || revRing.ring ? 'pointer' : 'default' }}
           >
             {avatarName[0]}
           </StyledAvatar>
@@ -2052,13 +2110,16 @@ export function Post({
               sx={{
                 display: 'flex',
                 alignItems: 'center',
+                // Keeps the ⋯ button's larger touch target off the folder
+                // button, as the desktop header's gap does.
+                gap: 1,
                 marginLeft: 'auto',
                 flexShrink: 0,
               }}
             >
               {renderFolderPicker()}
               {isOwnPost ? (
-                <IconButton
+                <MenuButton
                   size="small"
                   onClick={handleMenuClick}
                   aria-label="Post actions"
@@ -2067,9 +2128,9 @@ export function Post({
                   aria-expanded={menuOpen ? 'true' : undefined}
                 >
                   <MoreHorizIcon fontSize="small" />
-                </IconButton>
+                </MenuButton>
               ) : showOtherUserMenu ? (
-                <IconButton
+                <MenuButton
                   size="small"
                   onClick={handleBlockMenuClick}
                   aria-label="More options"
@@ -2078,7 +2139,7 @@ export function Post({
                   aria-expanded={blockMenuOpen ? 'true' : undefined}
                 >
                   <MoreHorizIcon fontSize="small" />
-                </IconButton>
+                </MenuButton>
               ) : null}
             </Box>
           )}
@@ -2143,20 +2204,23 @@ export function Post({
             data-post-control=""
             onClick={handleParentPostClick}
           >
-            <StyledAvatar
-              src={
-                parentAvatar || qortalAvatarUrl(parentPost.qortalMetadata.name)
-              }
-              alt={`${parentPost.qortalMetadata.name} avatar`}
-              sx={{
-                width: 40,
-                height: 40,
-                flexShrink: 0,
-                cursor: 'pointer',
-              }}
-            >
-              {parentPost.qortalMetadata.name[0]}
-            </StyledAvatar>
+            <WithRevRing name={parentPost.qortalMetadata.name}>
+              <StyledAvatar
+                src={
+                  parentAvatar ||
+                  qortalAvatarUrl(parentPost.qortalMetadata.name)
+                }
+                alt={`${parentPost.qortalMetadata.name} avatar`}
+                sx={{
+                  width: 40,
+                  height: 40,
+                  flexShrink: 0,
+                  cursor: 'pointer',
+                }}
+              >
+                {parentPost.qortalMetadata.name[0]}
+              </StyledAvatar>
+            </WithRevRing>
             <ParentPostContent>
               <ParentPostHeader>
                 <Typography
@@ -2241,7 +2305,7 @@ export function Post({
           {isOwnPost ? (
             <>
               {renderFolderPicker()}
-              <IconButton
+              <MenuButton
                 size="small"
                 onClick={handleMenuClick}
                 aria-label="Post actions"
@@ -2250,7 +2314,7 @@ export function Post({
                 aria-expanded={menuOpen ? 'true' : undefined}
               >
                 <MoreHorizIcon fontSize="small" />
-              </IconButton>
+              </MenuButton>
               <Menu
                 id="post-menu"
                 anchorEl={anchorEl}
@@ -2306,7 +2370,7 @@ export function Post({
             showOtherUserMenu && (
               <>
                 {renderFolderPicker()}
-                <IconButton
+                <MenuButton
                   size="small"
                   onClick={handleBlockMenuClick}
                   aria-label="More options"
@@ -2315,7 +2379,7 @@ export function Post({
                   aria-expanded={blockMenuOpen ? 'true' : undefined}
                 >
                   <MoreHorizIcon fontSize="small" />
-                </IconButton>
+                </MenuButton>
                 <Menu
                   id="block-menu"
                   anchorEl={blockMenuAnchorEl}
@@ -2610,7 +2674,11 @@ export function Post({
                       key={index}
                       src={media.url}
                       alt={`Media ${index + 1}`}
+                      minHeight={mediaCellMinHeight(pictureMedia.length)}
                       onClick={(e) => handleImageClick(e, index)}
+                      onLongPress={(image) =>
+                        handlePhotoLongPress(index, image)
+                      }
                     />
                   ))}
                 </MediaGrid>
@@ -2965,6 +3033,24 @@ export function Post({
         authorName={avatarName}
         onClose={() => handleCloseImageViewer()}
         onIndexChange={setSelectedImageIndex}
+      />
+
+      <PostPhotoPeek
+        peek={photoPeek}
+        photos={imageUrls}
+        authorName={avatarName}
+        allowPosting={!post.data?.encryptedContent && !post.data?.groupId}
+        onClose={closePhotoPeek}
+        onOpenFull={setSelectedImageIndex}
+        onShareLink={() => {
+          const parent = readReplyLocation(post.data);
+          onShare(
+            post.qortalMetadata.identifier,
+            post.qortalMetadata.name,
+            parent?.identifier,
+            parent?.name
+          );
+        }}
       />
 
       <ImageViewer

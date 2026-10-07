@@ -39,6 +39,12 @@ describe('patchQappFeedRefresh', () => {
     expect(patched).not.toContain(
       'lists.deleteList(listName);\n    getResourceList();'
     );
+    // resetSearch resolves when the refetch lands, for pull-to-refresh.
+    expect(
+      patched.match(
+        /deleteSearchCache\(listName\);\n {4}return getResourceList\(\);/g
+      )
+    ).toHaveLength(2);
     expect(patched).toContain('function torqPlayableVideoType(mimeType, filename)');
     expect(patched).toContain('video/x-m4v');
     expect(patched).toContain('video/3gpp');

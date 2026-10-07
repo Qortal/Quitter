@@ -1,5 +1,10 @@
 import { styled } from '@mui/system';
-import { accentWash, headerFill, primarySoft } from '../styles/theme/theme';
+import {
+  accentWash,
+  pinnedHeaderFill,
+  primarySoft,
+} from '../styles/theme/theme';
+import { PHONE_LAYOUT_MEDIA, scrollAwayHeader } from '../styles/scrollAway';
 import {
   Typography,
   IconButton,
@@ -33,6 +38,7 @@ import {
 import { saveProfileToCache } from '../utils/profileCache';
 import { objectToBase64, usePublish } from 'qapp-core';
 import { Profile } from '../utils/profileQdn';
+import { ScrollAwayHeader } from './ScrollAwayHeader';
 
 const PageContainer = styled('div', {
   shouldForwardProp: (prop) => prop !== 'embedded',
@@ -46,8 +52,7 @@ const PageContainer = styled('div', {
 const PageHeader = styled('div')(({ theme }) => ({
   position: 'sticky',
   top: 0,
-  background:
-    headerFill(theme),
+  ...pinnedHeaderFill(theme),
   backdropFilter: 'blur(20px) saturate(180%)',
   WebkitBackdropFilter: 'blur(20px) saturate(180%)',
   borderBottom: `1px solid ${theme.palette.divider}`,
@@ -60,12 +65,14 @@ const PageHeader = styled('div')(({ theme }) => ({
     theme.palette.mode === 'dark'
       ? '0 1px 0 rgba(255, 255, 255, 0.05), 0 2px 8px rgba(0, 0, 0, 0.3)'
       : '0 1px 0 rgba(0, 0, 0, 0.05), 0 2px 8px rgba(0, 0, 0, 0.08)',
+  // On a phone it makes way while you read down the page, as on Home.
+  ...scrollAwayHeader(PHONE_LAYOUT_MEDIA),
 }));
 
 const BackButton = styled(IconButton)(({ theme }) => ({
   padding: theme.spacing(1),
   borderRadius: '50%',
-  transition: 'all 0.2s ease',
+  transition: 'background-color 160ms ease, transform 160ms ease',
   '&:hover': {
     backgroundColor: theme.palette.action.hover,
     transform: 'scale(1.1)',
@@ -362,7 +369,7 @@ export function AddGroupPage({
     return (
       <PageContainer embedded={embedded}>
         {!embedded && (
-          <PageHeader>
+          <ScrollAwayHeader header={PageHeader}>
             <BackButton onClick={onBack} size="small">
               <ArrowBackIcon />
             </BackButton>
@@ -371,7 +378,7 @@ export function AddGroupPage({
                 Attach Subscription
               </Typography>
             </div>
-          </PageHeader>
+          </ScrollAwayHeader>
         )}
         <EmptyState>
           <EmptyIcon>🔐</EmptyIcon>
@@ -392,7 +399,7 @@ export function AddGroupPage({
     return (
       <PageContainer embedded={embedded}>
         {!embedded && (
-          <PageHeader>
+          <ScrollAwayHeader header={PageHeader}>
             <BackButton onClick={onBack} size="small">
               <ArrowBackIcon />
             </BackButton>
@@ -401,7 +408,7 @@ export function AddGroupPage({
                 Manage Owned Subscriptions
               </Typography>
             </div>
-          </PageHeader>
+          </ScrollAwayHeader>
         )}
         <EmptyState>
           <EmptyIcon>👤</EmptyIcon>
@@ -420,7 +427,7 @@ export function AddGroupPage({
   return (
     <PageContainer embedded={embedded}>
       {!embedded && (
-        <PageHeader>
+        <ScrollAwayHeader header={PageHeader}>
           <BackButton onClick={onBack} size="small">
             <ArrowBackIcon />
           </BackButton>
@@ -432,7 +439,7 @@ export function AddGroupPage({
               Attach subscriptions you own to your profile
             </Typography>
           </div>
-        </PageHeader>
+        </ScrollAwayHeader>
       )}
 
       <ContentContainer embedded={embedded}>

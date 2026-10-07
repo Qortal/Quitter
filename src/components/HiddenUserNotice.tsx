@@ -1,9 +1,11 @@
 import { styled } from '@mui/system';
-import { headerFill } from '../styles/theme/theme';
+import { pinnedHeaderFill } from '../styles/theme/theme';
+import { PHONE_LAYOUT_MEDIA, scrollAwayHeader } from '../styles/scrollAway';
 import { Typography, IconButton, Button } from '@mui/material';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import VisibilityOffIcon from '@mui/icons-material/VisibilityOff';
 import { QortalDisplayName } from './QortalDisplayName';
+import { ScrollAwayHeader } from './ScrollAwayHeader';
 
 const PageContainer = styled('div')(({ theme }) => ({
   width: '100%',
@@ -19,7 +21,7 @@ const PageContainer = styled('div')(({ theme }) => ({
 const PageHeader = styled('div')(({ theme }) => ({
   position: 'sticky',
   top: 0,
-  background: headerFill(theme),
+  ...pinnedHeaderFill(theme),
   backdropFilter: 'blur(20px) saturate(180%)',
   WebkitBackdropFilter: 'blur(20px) saturate(180%)',
   borderBottom: `1px solid ${theme.palette.divider}`,
@@ -28,6 +30,8 @@ const PageHeader = styled('div')(({ theme }) => ({
   display: 'flex',
   alignItems: 'center',
   gap: theme.spacing(2.5),
+  // On a phone it makes way while you read down the page, as on Home.
+  ...scrollAwayHeader(PHONE_LAYOUT_MEDIA),
 }));
 
 const BackButton = styled(IconButton)(({ theme }) => ({
@@ -73,7 +77,7 @@ export function HiddenUserNotice({
 }) {
   return (
     <PageContainer>
-      <PageHeader>
+      <ScrollAwayHeader header={PageHeader}>
         <BackButton onClick={onBack} size="small" aria-label="Back">
           <ArrowBackIcon />
         </BackButton>
@@ -85,7 +89,7 @@ export function HiddenUserNotice({
             Profile
           </Typography>
         </div>
-      </PageHeader>
+      </ScrollAwayHeader>
       <ErrorContainer>
         <VisibilityOffIcon sx={{ fontSize: 48, opacity: 0.5 }} />
         <Typography variant="h5" fontWeight={700} color="text.primary">

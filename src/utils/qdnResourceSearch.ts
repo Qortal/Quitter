@@ -30,6 +30,10 @@ export type QdnSearchParams = {
   includeMetadata?: boolean;
   /** Core defaults to LATEST. qapp-core sends ALL unless this overrides it. */
   mode?: 'ALL' | 'LATEST';
+  /** Only resources created after this time (ms). */
+  after?: number;
+  /** Only resources created before this time (ms). qapp-core pages back from here. */
+  before?: number;
 };
 
 type Lists = {
@@ -94,6 +98,9 @@ export function qdnSearchKey(params: QdnSearchParams): string {
     m: Boolean(params.includemetadata),
     im: Boolean(params.includeMetadata),
     md: params.mode || '',
+    // Only time-bounded searches carry these, so other keys stay as they were.
+    ...(params.after ? { a: params.after } : {}),
+    ...(params.before ? { b: params.before } : {}),
   });
 }
 

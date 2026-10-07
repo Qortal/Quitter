@@ -43,13 +43,7 @@ const hideScrollbar = {
   '&::-webkit-scrollbar': { display: 'none' },
 } as const;
 
-function GifPickerBody({
-  height,
-  onSelect,
-}: {
-  height: number;
-  onSelect: (gif: LibraryGif) => void;
-}) {
+function GifPickerBody({ onSelect }: { onSelect: (gif: LibraryGif) => void }) {
   const theme = useTheme();
   const isNarrow = useMediaQuery('(max-width: 1000px)');
   const columnsCount = isNarrow ? 2 : 3;
@@ -167,8 +161,8 @@ function GifPickerBody({
     <Box
       sx={{
         display: 'flex',
+        flex: 1,
         flexDirection: 'column',
-        height,
         minHeight: 0,
         width: '100%',
       }}
@@ -400,17 +394,46 @@ async function openGifsApp() {
   }
 }
 
+function useViewportHeight() {
+  const [height, setHeight] = useState(() =>
+    typeof window === 'undefined' ? 800 : window.innerHeight
+  );
+  useEffect(() => {
+    const onResize = () => setHeight(window.innerHeight);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+  return height;
+}
+
 export function GifPicker({ open, onClose, onSelect }: GifPickerProps) {
   const theme = useTheme();
   const isMobile = useMediaQuery('(max-width: 1000px)');
-  const sheetDrag = useBottomSheetDrag(onClose);
+  const viewportHeight = useViewportHeight();
+  const [expanded, setExpanded] = useState(false);
+  const collapsedHeight = Math.min(560, Math.round(viewportHeight * 0.78));
+  // This sheet unmounts as soon as it closes, so it slides away first.
+  const sheetDrag = useBottomSheetDrag(onClose, {
+    closeAfterSlide: true,
+    expand: {
+      expanded,
+      collapsedHeight,
+      expandedHeight: viewportHeight,
+      onExpandedChange: setExpanded,
+    },
+  });
+
+  useEffect(() => {
+    if (!open) setExpanded(false);
+  }, [open]);
 
   if (!open || typeof document === 'undefined') return null;
 
   const panelHeight = isMobile
-    ? Math.min(560, Math.round(window.innerHeight * 0.78))
-    : Math.min(520, window.innerHeight - 64);
-  const bodyHeight = panelHeight - 86;
+    ? expanded
+      ? viewportHeight
+      : collapsedHeight
+    : Math.min(520, viewportHeight - 64);
 
   return createPortal(
     <>
@@ -500,11 +523,16 @@ export function GifPicker({ open, onClose, onSelect }: GifPickerProps) {
             Library
             <OpenInNewIcon sx={{ fontSize: 14 }} />
           </ButtonBase>
-          <IconButton aria-label="Close GIF picker" onClick={onClose} size="small">
+          <IconButton
+            aria-label="Close GIF picker"
+            onClick={onClose}
+            size="small"
+            data-close-x="plain"
+          >
             <CloseIcon fontSize="small" />
           </IconButton>
         </Box>
-        <GifPickerBody height={bodyHeight} onSelect={onSelect} />
+        <GifPickerBody onSelect={onSelect} />
       </Box>
     </>,
     document.body

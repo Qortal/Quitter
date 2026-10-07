@@ -179,6 +179,28 @@ export function fileExtension(filename: string): string {
   return name.slice(dot + 1).toLowerCase();
 }
 
+// Players only know the registered types: there is no `audio/m4a`.
+const AUDIO_MIME: Record<string, string> = {
+  mp3: 'audio/mpeg',
+  m4a: 'audio/mp4',
+  aac: 'audio/aac',
+  opus: 'audio/ogg',
+  ogg: 'audio/ogg',
+  flac: 'audio/flac',
+  wav: 'audio/wav',
+};
+
+/** The type a media element can play, from what a phone's file picker reported. */
+export function playableAudioMime(attachment: {
+  mimeType?: string;
+  filename?: string;
+}): string {
+  const mime = String(attachment.mimeType || '').toLowerCase().trim();
+  if (mime === 'audio/m4a' || mime === 'audio/x-m4a') return 'audio/mp4';
+  if (mime.startsWith('audio/')) return mime;
+  return guessMimeFromFilename(attachment.filename || '');
+}
+
 export function guessMimeFromFilename(filename: string): string {
   const ext = fileExtension(filename);
   if (ext === 'pdf') return 'application/pdf';
@@ -201,7 +223,7 @@ export function guessMimeFromFilename(filename: string): string {
   if (ext === 'pptx') {
     return 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
   }
-  if (AUDIO_EXT.includes(ext)) return ext === 'mp3' ? 'audio/mpeg' : `audio/${ext}`;
+  if (AUDIO_EXT.includes(ext)) return AUDIO_MIME[ext] || `audio/${ext}`;
   if (VIDEO_EXT.includes(ext)) {
     return ext === 'webm' ? 'video/webm' : 'video/mp4';
   }
@@ -1352,11 +1374,23 @@ export async function waitForQdnResource(
   options: {
     timeoutMs?: number;
     onProgress?: (progress: QdnResourceProgress) => void;
-    /** Statuses that mean the resource will not arrive, such as NOT_PUBLISHED. */
-    giveUpOn?: readonly string[];
+    /**
+     * Statuses that mean the resource will not arrive, such as NOT_PUBLISHED,
+     * or a test that answers this for each status the node reports.
+     */
+    giveUpOn?: readonly string[] | ((status: string) => boolean);
+    /** Ends the wait early, resolving false: nobody needs the file any more. */
+    signal?: AbortSignal;
+    /** The pause after each status check, by check number. 800ms if left out. */
+    pollDelayMs?: (check: number) => number;
   } = {}
 ): Promise<boolean> {
   const timeoutMs = options.timeoutMs ?? 90_000;
+  const { signal, giveUpOn = [] } = options;
+  const givesUp =
+    typeof giveUpOn === 'function'
+      ? giveUpOn
+      : (status: string) => giveUpOn.includes(status);
   const started = Date.now();
   const statusUrl = `/arbitrary/resource/status/${encodeQdnSeg(service)}/${encodeQdnSeg(name)}/${encodeQdnSeg(identifier)}?build=true`;
   const asyncUrl = qdnArbitraryUrl(name, service, identifier);
@@ -1365,15 +1399,18 @@ export async function waitForQdnResource(
   };
   emit({ ready: false, percent: 0, status: '' });
 
+  // HEAD only nudges the node: a GET here downloads a ready file whole, and
+  // Qortal GO lists it as a second download that no SAVE_FILE ever claims.
   try {
-    await fetch(asyncUrl);
+    await fetch(asyncUrl, { method: 'HEAD', signal });
   } catch {
     /* node may still start the build from status */
   }
 
-  while (Date.now() - started < timeoutMs) {
+  for (let check = 0; Date.now() - started < timeoutMs; check += 1) {
+    if (signal?.aborted) return false;
     try {
-      const response = await fetch(statusUrl);
+      const response = await fetch(statusUrl, { signal });
       if (response.ok) {
         const data = (await response.json()) as {
           status?: string;
@@ -1395,15 +1432,33 @@ export async function waitForQdnResource(
           status,
         });
         if (ready) return true;
-        if (options.giveUpOn?.includes(status)) return false;
+        if (givesUp(status)) return false;
       }
     } catch {
-      /* retry */
+      // An abort cuts the check short: the caller stopped, nothing failed.
+      // Anything else is retried.
+      if (signal?.aborted) return false;
     }
-    await new Promise((resolve) => window.setTimeout(resolve, 800));
+    await pauseUnlessAborted(options.pollDelayMs?.(check) ?? 800, signal);
   }
+  if (signal?.aborted) return false;
   emit({ ready: false, percent: 0, status: 'TIMEOUT' });
   return false;
+}
+
+/** Waits `ms`, or less when `signal` aborts first. */
+function pauseUnlessAborted(ms: number, signal?: AbortSignal): Promise<void> {
+  // An abort during the last check has already fired and would never wake it.
+  if (signal?.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    const wake = () => {
+      window.clearTimeout(timer);
+      signal?.removeEventListener('abort', wake);
+      resolve();
+    };
+    const timer = window.setTimeout(wake, ms);
+    signal?.addEventListener('abort', wake, { once: true });
+  });
 }
 
 function encryptionFromAttachment(attachment?: {
@@ -1418,6 +1473,39 @@ function encryptionFromAttachment(attachment?: {
     iv: attachment.iv,
     mimeType: attachment.mimeType || 'application/octet-stream',
   };
+}
+
+// The last few files a player had to download whole, so Save reuses those
+// exact bytes instead of fetching the resource a second time.
+const recentQdnBlobs = new Map<string, Blob>();
+const RECENT_QDN_BLOB_LIMIT = 2;
+
+function qdnBlobKey(name: string, service: string, identifier: string) {
+  return `${service}/${name}/${identifier}`;
+}
+
+export function rememberQdnBlob(
+  name: string,
+  service: string,
+  identifier: string,
+  blob: Blob
+) {
+  const key = qdnBlobKey(name, service, identifier);
+  recentQdnBlobs.delete(key);
+  recentQdnBlobs.set(key, blob);
+  while (recentQdnBlobs.size > RECENT_QDN_BLOB_LIMIT) {
+    const oldest = recentQdnBlobs.keys().next().value;
+    if (oldest === undefined) break;
+    recentQdnBlobs.delete(oldest);
+  }
+}
+
+export function rememberedQdnBlob(
+  name: string,
+  service: string,
+  identifier: string
+): Blob | undefined {
+  return recentQdnBlobs.get(qdnBlobKey(name, service, identifier));
 }
 
 export function typedQdnBlob(blob: Blob, mimeType?: string): Blob {

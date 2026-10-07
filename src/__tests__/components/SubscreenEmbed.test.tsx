@@ -4,6 +4,7 @@ import { ThemeProvider, createTheme } from '@mui/material/styles';
 import { createTestStore, jotaiWrapper } from '../../test/jotaiTestHelpers';
 import { resetQdnResourceCaches } from '../../utils/qdnResourceSearch';
 import { subscreenRatingIdentifier } from '../../utils/subscreenRating';
+import { canTabSwipeFrom } from '../../utils/tabSwipe';
 
 const publishMultipleResources = vi.fn(async () => undefined);
 const fetchResourcesResultsOnly = vi.fn(async () => [] as unknown[]);
@@ -160,5 +161,11 @@ describe('SubscreenEmbed', () => {
     expect(
       screen.getByRole('button', { name: 'Rate 9 out of 10' })
     ).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  it('keeps a drag along the scores from swiping the profile tab', () => {
+    renderEmbed();
+    const score = screen.getByRole('button', { name: 'Rate 4 out of 10' });
+    expect(canTabSwipeFrom(score, document.body)).toBe(false);
   });
 });

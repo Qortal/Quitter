@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { usePhoneLayout } from '../hooks/usePhoneLayout';
-import { styled } from '@mui/system';
+import { styled, type Theme } from '@mui/system';
+import { alpha } from '@mui/material/styles';
 import {
   Typography,
   IconButton,
@@ -18,12 +19,14 @@ import WhatshotIcon from '@mui/icons-material/Whatshot';
 import AccountTreeIcon from '@mui/icons-material/AccountTree';
 import GroupsIcon from '@mui/icons-material/Groups';
 import HistoryOutlinedIcon from '@mui/icons-material/HistoryOutlined';
+import AnimationIcon from '@mui/icons-material/Animation';
 import FilterAltIcon from '@mui/icons-material/FilterAlt';
 import VisibilityOffIcon from '@mui/icons-material/VisibilityOff';
 import NotificationsActiveIcon from '@mui/icons-material/NotificationsActive';
 import NotificationsIcon from '@mui/icons-material/Notifications';
 import VolumeUpIcon from '@mui/icons-material/VolumeUp';
 import PaletteOutlinedIcon from '@mui/icons-material/PaletteOutlined';
+import ContrastOutlinedIcon from '@mui/icons-material/ContrastOutlined';
 import ViewSidebarOutlinedIcon from '@mui/icons-material/ViewSidebarOutlined';
 import ManageAccountsOutlinedIcon from '@mui/icons-material/ManageAccountsOutlined';
 import CloudUploadIcon from '@mui/icons-material/CloudUpload';
@@ -36,11 +39,14 @@ import {
   publishSettingsToQdn,
 } from '../utils/settingsQdn';
 import {
+  colorModeAtom,
   hiddenUsersAtom,
   hiddenWordsAtom,
   expandNestedRepliesAtom,
+  normalizeColorMode,
   subscriptionsEnabledAtom,
   editHistoryEnabledAtom,
+  revsHiddenAtom,
   nameSwitcherOnHomeAtom,
   rightPanelNotificationsEnabledAtom,
   sidePanelsHideOnScrollAtom,
@@ -50,9 +56,11 @@ import {
   UI_THEME_QUITTER,
   UI_THEME_WHITE,
   UI_THEME_X,
+  type ColorModeChoice,
   type TorqUiThemeId,
 } from '../state/global/settings';
-import { headerFill, HUB_BLUE } from '../styles/theme/theme';
+import { HUB_BLUE, pinnedHeaderFill } from '../styles/theme/theme';
+import { HOVER_MEDIA, pressOnKey } from '../styles/pressable';
 import {
   notificationSnackbarEnabledAtom,
   notificationSoundEnabledAtom,
@@ -81,7 +89,7 @@ const PageContainer = styled('div')(({ theme }) => ({
   width: '100%',
   maxWidth: '600px',
   margin: '0 auto',
-  minHeight: 'var(--torq-app-height)',
+  minHeight: 'var(--torq-page-min-height)',
   position: 'relative',
   '@media (max-width: 1300px)': {
     maxWidth: '100%',
@@ -91,7 +99,8 @@ const PageContainer = styled('div')(({ theme }) => ({
 const PageHeader = styled('div')(({ theme }) => ({
   position: 'sticky',
   top: 0,
-  background: headerFill(theme),
+  // Blur is off on touch screens, so the pinned bar needs a solid base.
+  ...pinnedHeaderFill(theme),
   backdropFilter: 'blur(20px) saturate(180%)',
   WebkitBackdropFilter: 'blur(20px) saturate(180%)',
   borderBottom: `1px solid ${theme.palette.divider}`,
@@ -150,6 +159,74 @@ const ThemeSwatch = styled('span')({
   flex: 1,
 });
 
+const ModeBlock = styled('div')(({ theme }) => ({
+  marginTop: theme.spacing(2.5),
+}));
+
+const ModeChoices = styled('div')(({ theme }) => ({
+  display: 'flex',
+  gap: 2,
+  width: '100%',
+  maxWidth: 360,
+  marginTop: theme.spacing(1.5),
+  padding: 3,
+  borderRadius: 12,
+  border: `1px solid ${theme.palette.divider}`,
+  background: theme.palette.background.paper,
+}));
+
+const ModeChoice = styled('label')<{ $active?: boolean; $disabled?: boolean }>(
+  ({ theme, $active, $disabled }) => ({
+    position: 'relative',
+    flex: '1 1 0',
+    minWidth: 0,
+    minHeight: 34,
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: theme.spacing(0.5, 1),
+    borderRadius: 9,
+    fontSize: 14,
+    fontWeight: $active ? 700 : 500,
+    whiteSpace: 'nowrap',
+    color: $active ? theme.palette.primary.main : theme.palette.text.secondary,
+    backgroundColor: $active
+      ? alpha(theme.palette.primary.main, 0.14)
+      : 'transparent',
+    opacity: $disabled ? 0.5 : 1,
+    cursor: $disabled ? 'default' : 'pointer',
+    transition: 'background-color 160ms ease, color 160ms ease',
+    // The radio covers the whole choice, so a tap anywhere on it picks it.
+    '& input': {
+      position: 'absolute',
+      inset: 0,
+      width: '100%',
+      height: '100%',
+      margin: 0,
+      opacity: 0,
+      cursor: 'inherit',
+    },
+    '&:has(input:focus-visible)': {
+      outline: `2px solid ${theme.palette.primary.main}`,
+      outlineOffset: 1,
+    },
+    ...($active || $disabled
+      ? {}
+      : {
+          [HOVER_MEDIA]: { '&:hover': { color: theme.palette.text.primary } },
+        }),
+    '@media (pointer: coarse)': {
+      minHeight: 40,
+    },
+  })
+);
+
+const COLOR_MODE_CHOICES: Array<{ id: ColorModeChoice; label: string }> = [
+  { id: 'hub', label: 'Match Hub' },
+  { id: 'dark', label: 'Dark' },
+  { id: 'light', label: 'Light' },
+];
+
 const NameSwitchSection = styled('section')(({ theme }) => ({
   display: 'flex',
   justifyContent: 'center',
@@ -171,12 +248,20 @@ const SectionTitle = styled(Typography)(({ theme }) => ({
   marginBottom: theme.spacing(1.5),
 }));
 
-const SettingRow = styled('div')(({ theme }) => ({
+const settingRowStyles = ({ theme }: { theme: Theme }) => ({
   display: 'flex',
   alignItems: 'center',
   justifyContent: 'space-between',
   gap: theme.spacing(2),
   padding: theme.spacing(1.25, 0),
+});
+
+const SettingRow = styled('div')(settingRowStyles);
+
+/** A row with just a switch: a tap anywhere on it flips the switch. */
+const SwitchRow = styled('label')((props) => ({
+  ...settingRowStyles(props),
+  cursor: 'pointer',
 }));
 
 const DesktopOnlySection = styled(Section)({
@@ -185,7 +270,7 @@ const DesktopOnlySection = styled(Section)({
   },
 });
 
-const DesktopOnlyRow = styled(SettingRow)({
+const DesktopOnlyRow = styled(SwitchRow)({
   '@media (max-width: 1000px)': {
     display: 'none',
   },
@@ -271,6 +356,10 @@ export function SettingsPage({
   const { auth, identifierOperations } = useGlobal();
   const isPublicNode = useAtomValue(isPublicNodeAtom);
   const [uiTheme, setUiTheme] = useAtom(uiThemeAtom);
+  const [storedColorMode, setColorMode] = useAtom(colorModeAtom);
+  const colorMode = normalizeColorMode(storedColorMode);
+  // White has no dark version.
+  const colorModeLocked = uiTheme === UI_THEME_WHITE;
   const [trendingEnabled, setTrendingEnabled] = useAtom(trendingEnabledAtom);
   const [expandNestedReplies, setExpandNestedReplies] = useAtom(
     expandNestedRepliesAtom
@@ -281,6 +370,7 @@ export function SettingsPage({
   const [editHistoryEnabled, setEditHistoryEnabled] = useAtom(
     editHistoryEnabledAtom
   );
+  const [revsHidden, setRevsHidden] = useAtom(revsHiddenAtom);
   const [sidePanelsHideOnScroll, setSidePanelsHideOnScroll] = useAtom(
     sidePanelsHideOnScrollAtom
   );
@@ -396,6 +486,7 @@ export function SettingsPage({
           expandNestedReplies,
           subscriptionsEnabled,
           editHistoryEnabled,
+          revsHidden,
           sidePanelsHideOnScroll,
           nameSwitcherOnHome,
           rightPanelNotificationsEnabled,
@@ -429,6 +520,7 @@ export function SettingsPage({
       setExpandNestedReplies(remote.expandNestedReplies);
       setSubscriptionsEnabled(remote.subscriptionsEnabled);
       setEditHistoryEnabled(remote.editHistoryEnabled === true);
+      setRevsHidden(remote.revsHidden === true);
       setSidePanelsHideOnScroll(remote.sidePanelsHideOnScroll);
       setNameSwitcherOnHome(remote.nameSwitcherOnHome === true);
       setRightPanelNotificationsEnabled(remote.rightPanelNotificationsEnabled);
@@ -611,11 +703,55 @@ export function SettingsPage({
             );
           })}
         </ThemeGrid>
+        <ModeBlock>
+          <SettingCopy>
+            <Typography
+              fontWeight={700}
+              sx={{ display: 'flex', alignItems: 'center', gap: 1 }}
+            >
+              <ContrastOutlinedIcon fontSize="small" color="primary" />
+              Light or dark
+            </Typography>
+            <Typography variant="body2" color="text.secondary">
+              Match Hub follows Qortal Hub. Saved on this device only, not to
+              QDN.
+            </Typography>
+          </SettingCopy>
+          <ModeChoices role="radiogroup" aria-label="Light or dark">
+            {COLOR_MODE_CHOICES.map((option) => (
+              <ModeChoice
+                key={option.id}
+                $active={colorMode === option.id}
+                $disabled={colorModeLocked}
+              >
+                <input
+                  type="radio"
+                  name="torq-color-mode"
+                  value={option.id}
+                  checked={colorMode === option.id}
+                  disabled={colorModeLocked}
+                  onChange={() => setColorMode(option.id)}
+                />
+                {option.label}
+              </ModeChoice>
+            ))}
+          </ModeChoices>
+          {colorModeLocked ? (
+            <Typography
+              variant="caption"
+              color="text.secondary"
+              component="p"
+              sx={{ mt: 1 }}
+            >
+              The White Theme is always light.
+            </Typography>
+          ) : null}
+        </ModeBlock>
       </Section>
 
       <Section>
         <SectionTitle>Notifications</SectionTitle>
-        <SettingRow>
+        <SwitchRow>
           <SettingCopy>
             <Typography
               fontWeight={700}
@@ -634,8 +770,8 @@ export function SettingsPage({
             inputProps={{ 'aria-label': 'Toggle notification alerts' }}
             color="primary"
           />
-        </SettingRow>
-        <SettingRow>
+        </SwitchRow>
+        <SwitchRow>
           <SettingCopy>
             <Typography
               fontWeight={700}
@@ -648,14 +784,19 @@ export function SettingsPage({
               Play a sound when new notifications arrive{' '}
               <Box
                 component="span"
+                role="button"
+                tabIndex={0}
                 sx={{
                   textDecoration: 'underline',
                   cursor: 'pointer',
                 }}
                 onClick={(event) => {
+                  // The row is the switch's label: play it, don't flip it.
+                  event.preventDefault();
                   event.stopPropagation();
                   testNotificationSound();
                 }}
+                onKeyDown={pressOnKey(testNotificationSound)}
               >
                 (test sound)
               </Box>
@@ -667,7 +808,7 @@ export function SettingsPage({
             inputProps={{ 'aria-label': 'Toggle notification sound' }}
             color="primary"
           />
-        </SettingRow>
+        </SwitchRow>
         <DesktopOnlyRow data-desktop-only="true">
           <SettingCopy>
             <Typography
@@ -695,7 +836,7 @@ export function SettingsPage({
 
       <DesktopOnlySection data-desktop-only="true">
         <SectionTitle>Layout</SectionTitle>
-        <SettingRow>
+        <SwitchRow>
           <SettingCopy>
             <Typography
               fontWeight={700}
@@ -719,8 +860,8 @@ export function SettingsPage({
             inputProps={{ 'aria-label': 'Toggle hide side panels on scroll' }}
             color="primary"
           />
-        </SettingRow>
-        <SettingRow>
+        </SwitchRow>
+        <SwitchRow>
           <SettingCopy>
             <Typography
               fontWeight={700}
@@ -740,12 +881,33 @@ export function SettingsPage({
             inputProps={{ 'aria-label': 'Toggle name switcher on Home' }}
             color="primary"
           />
-        </SettingRow>
+        </SwitchRow>
       </DesktopOnlySection>
 
       <Section>
         <SectionTitle>Content</SectionTitle>
-        <SettingRow>
+        <SwitchRow>
+          <SettingCopy>
+            <Typography
+              fontWeight={700}
+              sx={{ display: 'flex', alignItems: 'center', gap: 1 }}
+            >
+              <AnimationIcon fontSize="small" color="primary" />
+              Hide Revs
+            </Typography>
+            <Typography variant="body2" color="text.secondary">
+              Take Revs out of the top bar on Home and bring back the Torq
+              logo
+            </Typography>
+          </SettingCopy>
+          <Switch
+            checked={revsHidden}
+            onChange={(event) => setRevsHidden(event.target.checked)}
+            inputProps={{ 'aria-label': 'Toggle hide Revs' }}
+            color="primary"
+          />
+        </SwitchRow>
+        <SwitchRow>
           <SettingCopy>
             <Typography
               fontWeight={700}
@@ -764,8 +926,8 @@ export function SettingsPage({
             inputProps={{ 'aria-label': 'Toggle trending' }}
             color="primary"
           />
-        </SettingRow>
-        <SettingRow>
+        </SwitchRow>
+        <SwitchRow>
           <SettingCopy>
             <Typography
               fontWeight={700}
@@ -786,8 +948,8 @@ export function SettingsPage({
             inputProps={{ 'aria-label': 'Toggle expand reply threads' }}
             color="primary"
           />
-        </SettingRow>
-        <SettingRow>
+        </SwitchRow>
+        <SwitchRow>
           <SettingCopy>
             <Typography
               fontWeight={700}
@@ -807,8 +969,8 @@ export function SettingsPage({
             inputProps={{ 'aria-label': 'Toggle edit history' }}
             color="primary"
           />
-        </SettingRow>
-        <SettingRow>
+        </SwitchRow>
+        <SwitchRow>
           <SettingCopy>
             <Typography
               fontWeight={700}
@@ -830,7 +992,7 @@ export function SettingsPage({
             inputProps={{ 'aria-label': 'Toggle subscriptions' }}
             color="primary"
           />
-        </SettingRow>
+        </SwitchRow>
 
         <FilterBlock>
           <SettingCopy>

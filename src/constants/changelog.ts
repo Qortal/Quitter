@@ -3,7 +3,7 @@
  * Add a new release at the top when the app changes in a way people will notice.
  * Keep `version` in package.json the same as TORQ_VERSION.
  */
-export const TORQ_VERSION = '1.2.0';
+export const TORQ_VERSION = '1.4.0';
 
 export interface TorqReleaseSection {
   /** A short heading, such as "Video and files". */
@@ -28,6 +28,168 @@ export function releaseSections(release: TorqRelease): TorqReleaseSection[] {
 }
 
 export const TORQ_CHANGELOG: TorqRelease[] = [
+  {
+    version: '1.4.0',
+    date: '7 October 2026',
+    title: 'Drafts, sets of Revs, post cards, and photos',
+    summary:
+      'Make several Revs at once and post them together, pick up where you left off with drafts, put Torq posts on your Revs as postcards, and stick photos on top.',
+    sections: [
+      {
+        title: 'Drafts',
+        notes: [
+          'An unfinished Rev saves itself on this device as you work. Close the editor any way you like, even with Android Back in Qortal GO, and nothing is lost.',
+          'An orange DRAFT tab on your bubble at the top of Home brings it back exactly as you left it: the photo or video, framing, captions, stickers, drawing, and like button.',
+          'The bin in the editor throws a draft away, after asking. Drafts stay on this device, one for each of your names.',
+        ],
+      },
+      {
+        title: 'Several Revs at once',
+        notes: [
+          'Pick up to 10 photos or videos at once; each becomes its own Rev.',
+          'A row of small pictures under the Rev switches between them, adds another with +, and removes one with × (with Undo). Drag them, or long-press and drag on a phone, to change their order.',
+          'Share them all with one approval. Everyone sees them in the order you chose.',
+          'A very large set gets a size warning before it goes out. If posting stops part way, nothing is lost: share again to finish, and nothing is posted twice.',
+        ],
+      },
+      {
+        title: 'Torq posts on Revs',
+        notes: [
+          'Paste a link to a Torq post or reply into a link sticker and it turns into a card with the author, the words, and the post’s first picture.',
+          'Tap the card to switch between four looks: Postcard, Glass, Polaroid, and Quote.',
+          'People watching tap the card to open the post in Torq. Subscribers-only posts show as such, without their content.',
+        ],
+      },
+      {
+        title: 'Photos on Revs',
+        notes: [
+          'Photo in the sticker picker puts another photo on your Rev, up to four. Drag it, pinch or use the corner handle to make it small or big and turn it, and drop it on the bin to take it off.',
+          'Tap a photo to send it to the front, to the back under your captions and stickers, or behind the main photo, so it can be the background when the main photo is made smaller.',
+        ],
+      },
+      {
+        title: 'Hiding and turning Revs off',
+        notes: [
+          'Hiding someone takes their Revs out of the top bar, the rings, and the “New Rev” pop-up at once. Their replies and likes on Revs still show.',
+          'With Hide Revs on, Torq stops all work for Revs in the background, including downloads, Rev notifications, and Hub alerts for Revs, and the Revs tab leaves profiles.',
+          'Torq’s alerts in Qortal Hub are kept up to date without ever being cleared first, so a refused update can no longer turn your alerts off.',
+        ],
+      },
+    ],
+  },
+  {
+    version: '1.3.1',
+    date: '7 October 2026',
+    title: 'Smoother Revs and pictures',
+    summary:
+      'Revs pause when you leave Torq’s tab, replies are easier to close, and a picture that was just published waits for itself instead of failing.',
+    notes: [
+      'Revs pause when you switch to another tab in Qortal Hub, and carry on where they were when you come back. A Rev can no longer play, or be marked watched, while you can’t see it.',
+      'Replies to a Rev show the newest first. On a phone, drag the replies down from anywhere to close them; a long list scrolls back to the top first.',
+      'A Rev you post is fetched straight away, so tapping your ring plays it at once.',
+      'A picture in the feed that was published moments ago waits until your node has it, then shows, instead of “Failed to load”. If it really can’t load, tap it to try again.',
+      'In Qortal Hub, a post with one picture shows the whole picture in its own shape, as it does on a phone.',
+      'Qortal GO can open the Rev editor from its Home screen, or with a photo or video you share to Torq. The link is qortal://APP/Torq/rev/new.',
+    ],
+  },
+  {
+    version: '1.3.0',
+    date: '7 October 2026',
+    title: 'Revs',
+    summary:
+      'Share Revs: photos and short videos that sit at the top of Home for a week, with captions, stickers, drawings, and polls. Like them with a double tap, swipe up to reply, and find everyone’s Revs on their profile.',
+    sections: [
+      {
+        title: 'Revs at the top of Home',
+        notes: [
+          'Your avatar with a + now sits where the Torq logo and slogan were on Home. Tap the + to make a Rev.',
+          'People who posted Revs in the last 7 days line up next to it, with the people you follow first. A gold ring that gently shimmers means a Rev you have not watched; it turns a quieter gold once you have.',
+          'Torq downloads each Rev in full in the background, so it plays the moment you tap it.',
+          'While you scroll, a "New Rev from" pop-up says when someone you follow posts one. Tap it to watch.',
+          'Avatars everywhere get the same gold ring: posts, replies, profiles, lists, and your own. Yours shows the moment you post a Rev. Tap a ringed avatar to watch that person’s Revs, again whenever you like.',
+          'Hide Revs in Settings takes them out of the top bar and brings the logo and slogan back.',
+        ],
+      },
+      {
+        title: 'Watching',
+        notes: [
+          'A Rev grows out of the avatar you tap and shrinks back into it when you close it.',
+          'Tap the right side for the next Rev and the left side for the one before. Hold to pause, swipe sideways to turn to the next person, and swipe down to close. On a desktop, use the arrow keys and Space.',
+          'While a Rev plays, the name, buttons, and reply bar step aside so only the Rev shows. Tap the middle to bring them back.',
+          'On a phone in Qortal GO, Revs take the whole screen while you watch or make one: GO’s bars step aside until you close them. This needs a GO version that supports it.',
+          'Videos start muted. Turn the sound on once and it stays on. If the phone refuses sound for the next video, it plays muted instead of stopping.',
+          'While a Rev loads you see its picture, blurred, and how much has arrived. A Rev that can’t be played says so.',
+          'A Rev waits while Qortal asks about your poll vote or a delete.',
+          'In Qortal GO, Android Back closes the Rev, or first the replies or menu you have open over it.',
+          'Tap a sticker to open its link, a mention to open the profile, or a poll choice to vote.',
+          'The menu copies a Rev’s link, deletes your own Revs, or hides someone in Torq.',
+        ],
+      },
+      {
+        title: 'Likes and replies',
+        notes: [
+          'Double-tap a Rev to like it, or use the heart. A relaxed double tap counts too, instead of skipping two Revs. Everyone sees how many likes a Rev has, and on your own Revs the heart shows who liked them.',
+          'Swipe up, or tap "Reply to", to reply. Send a few words or a quick reaction such as 🔥 or 😂. Replies are public, and you can delete your own.',
+          'Double-tap likes and quick reactions no longer ask Qortal one at a time. They count straight away and wait on your device. When you close the Revs, a summary lists them and Qortal asks once to save them all. The heart button still asks right away.',
+          'If you say not yet, "Rev likes need your approval" waits at the top of Notifications, and in Hub’s notifications panel, until you approve or discard them. The bell keeps its dot until then.',
+          'You get a notification, in Hub and on the Notifications page, when someone replies to your Rev or mentions you in one.',
+        ],
+      },
+      {
+        title: 'Revs on profiles',
+        notes: [
+          'Every profile has a Revs tab with a month calendar. Days with Revs show a round picture of that day’s newest one; tap a day to watch it.',
+          'Under the calendar, a grid shows that month’s Revs, newest first. Long-press one of your own to delete it.',
+          'Each Rev in the grid shows its likes and replies. Point at them to see who liked it, tap the heart to like it, or tap the bubble to read the replies and add one.',
+        ],
+      },
+      {
+        title: 'Making a Rev',
+        notes: [
+          'Pick a photo, or a video up to a minute long, then drag and pinch it to frame it.',
+          'Write captions in five styles, in any colour, on a background of their own colour. Pick either colour straight off your photo. Drag captions anywhere, and turn or resize them with two fingers or the corner handle. They snap straight and to the middle.',
+          'The photo stays the size you set while the keyboard is open, and a caption wraps on the Rev exactly as it did while you typed it.',
+          'Add stickers: @mentions, Qortal links that show as cards, GIFs, emoji, and a poll.',
+          'Draw with a pen, marker, neon, or eraser.',
+          'Choose what your Rev’s like button shows: the heart, or any emoji. A double tap pops that emoji too.',
+          'Undo any step, and drag anything onto the bin to remove it.',
+          'Escape, or Android Back in GO, closes the tool you have open instead of asking to discard the Rev. A Rev holds up to 40 captions and stickers, and Torq says so when you reach that.',
+        ],
+      },
+      {
+        title: 'Everywhere',
+        notes: [
+          'Every × turns and tints red when you point at it, like the one on the new post window.',
+          'On a phone in Qortal GO, Subwire articles, PDFs and other documents, full-size photos, and videos played upright also take the whole screen while open.',
+          'On a phone, the bottom bar is gone: Home, your profile, Notifications, and Discover join Bookmarks and Settings in the side bar, with your account and name switcher at the top. Open it from the round menu button in the bottom-right corner, which carries the new-notifications dot, and swipe it away to close it.',
+          'The round buttons match Qortal GO’s own: solid, with a fine edge and a soft shadow, the post button tinted. They fade and grow in place as you scroll, so they never slide across each other, and a scroll-to-top button joins them once you are far down a page.',
+          'If Torq is updated while it is open, a part it can no longer load (such as a profile’s Revs tab) says so and offers Reload, instead of a Try again that could never work.',
+          'If the emoji list can’t download, in the composer or the Rev editor, common emoji stay on offer and Try again really fetches it again.',
+          'Your avatar keeps its real picture everywhere. The see-through version made for the desktop name switcher could spread to the top bar and Share Rev, which was most visible on the White theme.',
+        ],
+      },
+      {
+        title: 'Phones',
+        notes: [
+          'Swipe left or right on a profile to move between its tabs. When the tabs don’t fit, as with Sub Posts on, they scroll, and the open tab slides to the middle.',
+          'Switching profile tabs no longer reloads the profile or jumps to the top, and Back leaves the profile instead of stepping through its tabs.',
+          'Page headers stay at the top and slide away while you read down, then come back as soon as you scroll up. In Qortal GO they are solid, so text never shows through.',
+          'In Qortal GO, Android Back closes photos, articles, and documents before it goes back a page.',
+          'Notifications: the filters are a row you can scroll, and you can pull down to refresh.',
+          'Discover: the keyboard shows a Search key and closes after a search, and an × clears the search.',
+          'A post that couldn’t be fetched has a Try again button, and an empty Following feed offers to find people to follow.',
+          'Lists react the moment you tap them, and hover effects no longer stay behind after a tap.',
+        ],
+      },
+      {
+        title: 'Qortal Hub',
+        notes: [
+          'Fixed: reloading Torq in Hub could bring it back in the light theme and keep it there. Reloads now keep Hub’s theme and language.',
+          'Settings has a new Light or dark choice: follow Hub, which is the default, or always use dark or light on this device.',
+        ],
+      },
+    ],
+  },
   {
     version: '1.2.0',
     date: '28 September 2026',

@@ -359,7 +359,11 @@ export function ChangelogDialog({
             You are on Torq {TORQ_VERSION}
           </Typography>
         </Box>
-        <IconButton aria-label="Close changelog" onClick={onClose}>
+        <IconButton
+          aria-label="Close changelog"
+          onClick={onClose}
+          data-close-x="plain"
+        >
           <CloseIcon />
         </IconButton>
       </Header>

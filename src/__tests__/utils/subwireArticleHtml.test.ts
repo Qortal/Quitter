@@ -21,6 +21,48 @@ describe('Subwire article html', () => {
     expect(html).toContain('src="data:image/webp;base64,UklGRmVt"');
     expect(html).not.toContain('<script');
   });
+
+  it('links bare, bracketed, and markdown URLs with a real href', () => {
+    const html = renderSubwireArticleHtml(
+      [
+        'Visit https://qortal.org/docs, then www.example.com.',
+        'Join qortal://use-group/action-join/groupid-820 today!',
+        'Read <qortal://APP/Q-Blog/alice/notes> and [the wiki](https://en.wikipedia.org/wiki/Qortal_(blockchain)).',
+        'Bold **https://bold.example/path** and `https://not.a.link`.',
+      ].join('\n\n')
+    );
+    const hrefs = Array.from(html.matchAll(/href="([^"]+)"/g), (m) => m[1]);
+    expect(hrefs).toEqual([
+      'https://qortal.org/docs',
+      'https://www.example.com',
+      'qortal://use-group/action-join/groupid-820',
+      'qortal://APP/Q-Blog/alice/notes',
+      'https://en.wikipedia.org/wiki/Qortal_(blockchain)',
+      'https://bold.example/path',
+    ]);
+    expect(html).toContain('<strong><a href="https://bold.example/path"');
+    expect(html).toContain('<code>https://not.a.link</code>');
+    expect(html).toContain('title="Join this group"');
+    expect(html).toContain('title="Open in a new tab"');
+    expect(html).toContain('>the wiki</a>.');
+    expect(html).not.toContain('data-qortal-href');
+  });
+
+  it('keeps a balanced bracket on a bare URL', () => {
+    const html = renderSubwireArticleHtml(
+      'See https://en.wikipedia.org/wiki/Qortal_(blockchain).'
+    );
+    expect(html).toContain(
+      'href="https://en.wikipedia.org/wiki/Qortal_(blockchain)"'
+    );
+    expect(html).toContain('</a>.</p>');
+  });
+
+  it('drops unsafe link targets but keeps their text', () => {
+    const html = renderSubwireArticleHtml('[click](javascript:alert(1))');
+    expect(html).not.toContain('<a');
+    expect(html).toContain('click');
+  });
 });
 
 describe('Subwire article likes', () => {
