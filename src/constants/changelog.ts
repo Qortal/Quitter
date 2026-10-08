@@ -3,7 +3,7 @@
  * Add a new release at the top when the app changes in a way people will notice.
  * Keep `version` in package.json the same as TORQ_VERSION.
  */
-export const TORQ_VERSION = '1.4.0';
+export const TORQ_VERSION = '1.5.0';
 
 export interface TorqReleaseSection {
   /** A short heading, such as "Video and files". */
@@ -28,6 +28,46 @@ export function releaseSections(release: TorqRelease): TorqReleaseSection[] {
 }
 
 export const TORQ_CHANGELOG: TorqRelease[] = [
+  {
+    version: '1.5.0',
+    date: '8 October 2026',
+    title: 'Video cards, tidier pictures, and Revs by hashtag',
+    summary:
+      'See a video in the composer just as it will post, as a Q-Tube card or just the player. Long screenshots no longer stretch posts, reposts in replies play their music and open their files, picture polls fit on screen, and hashtags find Revs.',
+    sections: [
+      {
+        title: 'Videos',
+        notes: [
+          'A video you add to a post shows full size in the composer, just as it will look once posted. Watch it before you post.',
+          'Choose Video card or Just the video right on it. The card shows the title, your channel, the description, likes and SuperLikes. The choice stays for your next video.',
+          'Videos you upload through Torq can be posted as the card too, not only linked Q-Tube videos. Videos in group posts stay the player.',
+          'Long video descriptions on Q-Tube and Subscreen cards have Show more, and Show less to close them again.',
+        ],
+      },
+      {
+        title: 'Pictures',
+        notes: [
+          'In Qortal Hub on a computer, a very tall picture, like a long screenshot, no longer stretches the post. It shows its middle, with “Tap to see full image” to see all of it. Photos, memes and phone screenshots still show whole.',
+          'On a phone, pictures show whole as before. Only an extremely tall one, more than three times as tall as it is wide, shows its middle with “Tap to see full image”.',
+          'A poll with pictures shows all its choices in a grid, so you can see them all and vote without scrolling sideways.',
+        ],
+      },
+      {
+        title: 'Reposts and music',
+        notes: [
+          'A post you paste into a reply shows its attachments: music plays, PDFs and files open, and its pictures and videos show, instead of a long link.',
+          'Tap the speaker on the music player to mute, and again to get your volume back.',
+        ],
+      },
+      {
+        title: 'Revs by hashtag',
+        notes: [
+          'Searching a #hashtag in Discover shows the Revs with that tag in their captions, above the posts, with whose each one is.',
+          'Hashtags on Revs count toward trending hashtags.',
+        ],
+      },
+    ],
+  },
   {
     version: '1.4.0',
     date: '7 October 2026',

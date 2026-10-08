@@ -84,6 +84,31 @@ describe('formatMentionCount', () => {
   });
 });
 
+describe('buildHashtagSearchUrl', () => {
+  it('anchors the description for posts but not for Revs', () => {
+    const post = new URLSearchParams(
+      buildHashtagSearchUrl('post-prefix', 0).split('?')[1]
+    );
+    const rev = new URLSearchParams(
+      buildHashtagSearchUrl(
+        { identifier: 'rev-prefix', tagsAnywhere: true },
+        100
+      ).split('?')[1]
+    );
+    expect(post.get('prefix')).toBe('true');
+    expect(rev.get('prefix')).toBe('false');
+    expect(rev.get('identifier')).toBe('rev-prefix');
+    expect(rev.get('description')).toBe('~#');
+    expect(rev.get('offset')).toBe('100');
+  });
+
+  it('counts #tags a Rev carries after its own fields', () => {
+    expect(
+      extractHashtagsFromText('rv1;i;6000,~@h_bob~,~#sunset~,~#beach~')
+    ).toEqual(['#sunset', '#beach']);
+  });
+});
+
 describe('fetchHashtagResourcesPaged', () => {
   it('pages through a prefix until a short page and reports each batch', async () => {
     const fullPage = Array.from({ length: HASHTAG_TREND_PAGE_SIZE }, (_, i) => ({

@@ -17,7 +17,9 @@ import {
 import {
   hashtagDescriptionQuery,
   hashtagListName,
+  hashtagToken,
 } from '../../utils/hashtagSearch';
+import { HashtagRevs } from './HashtagRevs';
 
 /** Replies and reposts live in their own identifier families. */
 const HASHTAG_FAMILIES = [ENTITY_REPLY, ENTITY_REPOST, ENTITY_REPLY_PRIVATE];
@@ -211,7 +213,7 @@ export function HashtagSearchResults({
         <TagIcon sx={{ fontSize: 64, opacity: 0.3 }} />
         <Typography variant="h6">Search for hashtags</Typography>
         <Typography variant="body2" color="text.secondary">
-          Discover posts by hashtag
+          Discover posts and Revs by hashtag
         </Typography>
       </EmptyState>
     );
@@ -223,6 +225,7 @@ export function HashtagSearchResults({
 
   return (
     <ResultsContainer>
+      <HashtagRevs tag={hashtagToken(searchQuery)} />
       <ResourceListDisplay
         styles={{
           gap: 20,

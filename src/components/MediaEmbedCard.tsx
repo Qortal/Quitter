@@ -1,5 +1,5 @@
-import type { ReactNode } from 'react';
-import { Box, Typography } from '@mui/material';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Box, ButtonBase, Typography } from '@mui/material';
 import { alpha, styled } from '@mui/material/styles';
 import { embedFill } from '../styles/theme/theme';
 import { EmbedDismissButton } from './EmbedDismissButton';
@@ -70,6 +70,7 @@ export function MediaEmbedCard({
   accent,
   kicker,
   onDismiss,
+  dismissLabel,
   media,
   children,
   footer,
@@ -82,6 +83,7 @@ export function MediaEmbedCard({
   /** Short context after the brand, such as a genre or category. */
   kicker?: string;
   onDismiss?: () => void;
+  dismissLabel?: string;
   /** Edge-to-edge media under the header; cards without it start with text. */
   media?: ReactNode;
   children: ReactNode;
@@ -119,12 +121,94 @@ export function MediaEmbedCard({
             {kicker}
           </Typography>
         ) : null}
-        {onDismiss ? <EmbedDismissButton onDismiss={onDismiss} /> : null}
+        {onDismiss ? (
+          <EmbedDismissButton onDismiss={onDismiss} label={dismissLabel} />
+        ) : null}
       </Header>
       {media ? <Media>{media}</Media> : null}
       <Body>{children}</Body>
       {footer ? <Footer>{footer}</Footer> : null}
     </Card>
+  );
+}
+
+const DESCRIPTION_LINES = 3;
+
+/**
+ * The description, clamped to three lines. An expandable one that runs longer
+ * offers Show more, and Show less once open.
+ */
+function EmbedDescription({
+  description,
+  linkDescription,
+  expandable,
+}: {
+  description: string;
+  linkDescription: boolean;
+  expandable: boolean;
+}) {
+  const textRef = useRef<HTMLParagraphElement | null>(null);
+  const [expanded, setExpanded] = useState(false);
+  const [clipped, setClipped] = useState(false);
+
+  // Only a description the clamp actually cuts gets the button; the card's
+  // width can change what fits, so look again on a resize.
+  useEffect(() => {
+    const text = textRef.current;
+    if (!expandable || expanded || !text) return;
+    const check = () => setClipped(text.scrollHeight - text.clientHeight > 1);
+    check();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(check);
+    observer.observe(text);
+    return () => observer.disconnect();
+  }, [description, expandable, expanded]);
+
+  return (
+    <>
+      <Typography
+        ref={textRef}
+        data-testid="embed-description"
+        sx={{
+          color: 'text.secondary',
+          fontSize: 13.5,
+          lineHeight: 1.5,
+          mt: 0.5,
+          overflowWrap: 'anywhere',
+          whiteSpace: 'pre-line',
+          ...(expanded
+            ? {}
+            : {
+                WebkitBoxOrient: 'vertical',
+                WebkitLineClamp: DESCRIPTION_LINES,
+                display: '-webkit-box',
+                overflow: 'hidden',
+              }),
+        }}
+      >
+        {linkDescription ? <LinkedText text={description} /> : description}
+      </Typography>
+      {expandable && (clipped || expanded) ? (
+        <ButtonBase
+          aria-expanded={expanded}
+          onClick={(event) => {
+            event.stopPropagation();
+            setExpanded((open) => !open);
+          }}
+          sx={{
+            alignSelf: 'flex-start',
+            borderRadius: 1,
+            color: 'primary.main',
+            fontSize: 13,
+            fontWeight: 650,
+            px: 0.25,
+            '&:hover': { textDecoration: 'underline' },
+          }}
+        >
+          {expanded ? 'Show less' : 'Show more'}
+        </ButtonBase>
+      ) : null}
+    </>
   );
 }
 
@@ -134,12 +218,15 @@ export function MediaEmbedText({
   byline,
   description,
   linkDescription = false,
+  expandable = false,
 }: {
   title: string;
   byline?: ReactNode;
   description?: string;
   /** Make the description's Qortal and web links live. */
   linkDescription?: boolean;
+  /** Let a long description open in full (video descriptions). */
+  expandable?: boolean;
 }) {
   return (
     <>
@@ -174,22 +261,11 @@ export function MediaEmbedText({
         </Typography>
       ) : null}
       {description ? (
-        <Typography
-          sx={{
-            WebkitBoxOrient: 'vertical',
-            WebkitLineClamp: 3,
-            color: 'text.secondary',
-            display: '-webkit-box',
-            fontSize: 13.5,
-            lineHeight: 1.5,
-            mt: 0.5,
-            overflow: 'hidden',
-            overflowWrap: 'anywhere',
-            whiteSpace: 'pre-line',
-          }}
-        >
-          {linkDescription ? <LinkedText text={description} /> : description}
-        </Typography>
+        <EmbedDescription
+          description={description}
+          linkDescription={linkDescription}
+          expandable={expandable}
+        />
       ) : null}
     </>
   );

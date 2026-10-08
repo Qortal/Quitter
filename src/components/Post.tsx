@@ -2675,6 +2675,7 @@ export function Post({
                       src={media.url}
                       alt={`Media ${index + 1}`}
                       minHeight={mediaCellMinHeight(pictureMedia.length)}
+                      showCropHint={pictureMedia.length === 1}
                       onClick={(e) => handleImageClick(e, index)}
                       onLongPress={(image) =>
                         handlePhotoLongPress(index, image)

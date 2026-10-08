@@ -1,11 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import {
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-  within,
-} from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ThemeProvider, createTheme } from '@mui/material/styles';
 
 const showSuccess = vi.fn();
@@ -28,12 +22,45 @@ vi.mock('../../hooks/useVideoMetadata', () => ({
         metadata: {
           title: 'Hello from Q-Tube',
           videoImage: 'data:image/png;base64,abc',
+          fullDescription: 'A walk by the sea',
+          videoReference: {
+            name: 'Alice',
+            identifier: 'qtube_vid_hello_abc',
+            service: 'VIDEO',
+          },
         },
         videoUrl: '/arbitrary/VIDEO/Alice/qtube_vid_hello_abc',
       },
     ],
     isLoading: false,
   }),
+}));
+
+// The card and the player have their own tests; here, which one shows.
+vi.mock('../../components/QTubeVideoCard', () => ({
+  LocalVideo: () => null,
+  QTubeVideoCard: ({
+    metadata,
+    preview,
+    onDismiss,
+    dismissLabel,
+  }: {
+    metadata: { title: string; fullDescription?: string };
+    preview?: boolean;
+    onDismiss?: () => void;
+    dismissLabel?: string;
+  }) => (
+    <div data-testid="qtube-video-card" data-preview={String(preview)}>
+      {metadata.title} {metadata.fullDescription}
+      <button type="button" aria-label={dismissLabel} onClick={onDismiss} />
+    </div>
+  ),
+}));
+
+vi.mock('../../components/InlinePostVideo', () => ({
+  InlinePostVideo: ({ title }: { title: string }) => (
+    <div data-testid="inline-video">{title}</div>
+  ),
 }));
 
 import { NewPostInput } from '../../components/NewPostInput';
@@ -49,19 +76,18 @@ function renderComposer(
   return render(
     <Wrapper>
       <ThemeProvider theme={createTheme()}>
-        <NewPostInput
-          userName="bob"
-          onPost={onPost}
-          isReplying={isReplying}
-        />
+        <NewPostInput userName="bob" onPost={onPost} isReplying={isReplying} />
       </ThemeProvider>
     </Wrapper>
   );
 }
 
+const REMOVE_LINKED = 'Remove the video. Its link stays in your text.';
+
 describe('NewPostInput Q-Tube paste', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    localStorage.removeItem('torq-qtube-share-display');
     qortalRequestMock.mockResolvedValue({
       videoReference: {
         name: 'Alice',
@@ -70,8 +96,9 @@ describe('NewPostInput Q-Tube paste', () => {
       },
       title: 'Hello from Q-Tube',
     });
-    (global as unknown as { qortalRequest: typeof qortalRequestMock }).qortalRequest =
-      qortalRequestMock;
+    (
+      global as unknown as { qortalRequest: typeof qortalRequestMock }
+    ).qortalRequest = qortalRequestMock;
   });
 
   it('embeds a pasted Q-Tube link as a playable video attachment', async () => {
@@ -90,9 +117,10 @@ describe('NewPostInput Q-Tube paste', () => {
       });
     });
 
-    await waitFor(() => {
-      expect(screen.getByAltText('Hello from Q-Tube')).toBeInTheDocument();
-    });
+    // Shown as the post will show it: the card, its description and all.
+    const card = await screen.findByTestId('qtube-video-card');
+    expect(card).toHaveTextContent('Hello from Q-Tube A walk by the sea');
+    expect(card).toHaveAttribute('data-preview', 'true');
     expect(showSuccess).toHaveBeenCalledWith('Q-Tube video attached');
     expect(editor.textContent).not.toContain('qortal://APP/Q-Tube');
   });
@@ -109,12 +137,11 @@ describe('NewPostInput Q-Tube paste', () => {
         action: 'FETCH_QDN_RESOURCE',
         name: 'JonahQ',
         service: 'DOCUMENT',
-        identifier:
-          'qtube_vid_anthony-quinn-in-lion-of-the-d_MvUYNm_metadata',
+        identifier: 'qtube_vid_anthony-quinn-in-lion-of-the-d_MvUYNm_metadata',
       });
     });
     await waitFor(() => {
-      expect(screen.getByLabelText('Remove video 1')).toBeInTheDocument();
+      expect(screen.getByTestId('composer-video')).toBeInTheDocument();
     });
     expect(showSuccess).toHaveBeenCalledWith('Q-Tube video attached');
   });
@@ -122,21 +149,18 @@ describe('NewPostInput Q-Tube paste', () => {
   it('keeps a blue Q-Tube link when the embed is closed before publish', async () => {
     renderComposer();
     const editor = screen.getByTestId('new-post-composer');
-    const url =
-      'qortal://APP/Q-Tube/video/Alice/qtube_vid_hello_abc_metadata';
+    const url = 'qortal://APP/Q-Tube/video/Alice/qtube_vid_hello_abc_metadata';
     editor.textContent = `Watch ${url}`;
     fireEvent.input(editor);
 
-    await waitFor(() => {
-      expect(screen.getByAltText('Hello from Q-Tube')).toBeInTheDocument();
-    });
-    fireEvent.click(screen.getByLabelText('Remove video 1'));
+    await screen.findByTestId('qtube-video-card');
+    fireEvent.click(screen.getByLabelText(REMOVE_LINKED));
 
-    expect(screen.queryByAltText('Hello from Q-Tube')).toBeNull();
+    expect(screen.queryByTestId('composer-video')).toBeNull();
     expect(editor.textContent).toContain(url);
 
     await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(screen.queryByAltText('Hello from Q-Tube')).toBeNull();
+    expect(screen.queryByTestId('composer-video')).toBeNull();
     expect(editor.textContent).toContain(url);
   });
 
@@ -144,15 +168,12 @@ describe('NewPostInput Q-Tube paste', () => {
     const onPost = vi.fn().mockResolvedValue(undefined);
     renderComposer(onPost, true);
     const editor = screen.getByTestId('new-post-composer');
-    const url =
-      'qortal://APP/Q-Tube/video/Alice/qtube_vid_hello_abc_metadata';
+    const url = 'qortal://APP/Q-Tube/video/Alice/qtube_vid_hello_abc_metadata';
     editor.textContent = url;
     fireEvent.input(editor);
 
-    await waitFor(() => {
-      expect(screen.getByLabelText('Remove video 1')).toBeInTheDocument();
-    });
-    fireEvent.click(screen.getByLabelText('Remove video 1'));
+    await screen.findByTestId('qtube-video-card');
+    fireEvent.click(screen.getByLabelText(REMOVE_LINKED));
 
     await waitFor(() => {
       expect(editor.textContent).toContain(url);
@@ -169,80 +190,63 @@ describe('NewPostInput Q-Tube paste', () => {
     });
   });
 
-  const dialogPostButton = () => {
-    const buttons = screen.getAllByRole('button', { name: 'Post' });
-    return buttons[buttons.length - 1];
-  };
-
-  async function attachAndPublish() {
+  async function attach() {
     const onPost = vi.fn().mockResolvedValue(undefined);
     renderComposer(onPost);
     const editor = screen.getByTestId('new-post-composer');
     editor.textContent =
       'Watch qortal://APP/Q-Tube/video/Alice/qtube_vid_hello_abc_metadata';
     fireEvent.input(editor);
-    await waitFor(() => {
-      expect(screen.getByLabelText('Remove video 1')).toBeInTheDocument();
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Post' }));
-    await screen.findByRole('dialog', {
-      name: 'How should this Q-Tube video appear?',
-    });
+    await screen.findByTestId('composer-video');
     return onPost;
   }
 
-  it('asks how to show a linked Q-Tube video and publishes the card choice', async () => {
-    localStorage.removeItem('torq-qtube-share-display');
-    const onPost = await attachAndPublish();
-
-    expect(onPost).not.toHaveBeenCalled();
-    const dialog = screen.getByRole('dialog', {
-      name: 'How should this Q-Tube video appear?',
-    });
-    expect(within(dialog).getByText('Hello from Q-Tube')).toBeInTheDocument();
-    expect(screen.getByRole('radio', { name: /Video card/ })).toHaveAttribute(
-      'aria-checked',
-      'true'
-    );
-
-    fireEvent.click(dialogPostButton());
-    await waitFor(() => expect(onPost).toHaveBeenCalledTimes(1));
+  function publishedVideo(onPost: ReturnType<typeof vi.fn>) {
     const [content] = onPost.mock.calls[0] as [
       { media: Array<{ existingVideo?: Record<string, unknown> }> },
     ];
-    expect(content.media[0].existingVideo).toMatchObject({
+    return content.media[0].existingVideo;
+  }
+
+  it('shows a linked Q-Tube video as its card and publishes that, no questions', async () => {
+    const onPost = await attach();
+
+    expect(screen.getByRole('button', { name: 'Video card' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Post' }));
+    await waitFor(() => expect(onPost).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(publishedVideo(onPost)).toMatchObject({
       name: 'Alice',
       identifier: 'qtube_vid_hello_abc_metadata',
       display: 'card',
     });
-    expect(localStorage.getItem('torq-qtube-share-display')).toBe('card');
   });
 
-  it('publishes only the player when Just the video is chosen', async () => {
-    const onPost = await attachAndPublish();
+  it('switches to just the video, shows the player, and publishes that', async () => {
+    const onPost = await attach();
 
-    fireEvent.click(screen.getByRole('radio', { name: /Just the video/ }));
-    fireEvent.click(dialogPostButton());
-    await waitFor(() => expect(onPost).toHaveBeenCalledTimes(1));
-    const [content] = onPost.mock.calls[0] as [
-      { media: Array<{ existingVideo?: Record<string, unknown> }> },
-    ];
-    expect(content.media[0].existingVideo).not.toHaveProperty('display');
+    fireEvent.click(screen.getByRole('button', { name: 'Just the video' }));
+    expect(screen.queryByTestId('qtube-video-card')).toBeNull();
+    expect(screen.getByTestId('inline-video')).toHaveTextContent(
+      'Hello from Q-Tube'
+    );
     expect(localStorage.getItem('torq-qtube-share-display')).toBe('video');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Post' }));
+    await waitFor(() => expect(onPost).toHaveBeenCalledTimes(1));
+    expect(publishedVideo(onPost)).not.toHaveProperty('display');
   });
 
-  it('keeps the draft when the Q-Tube choice is cancelled', async () => {
-    const onPost = await attachAndPublish();
+  it('starts the next video the way the last one was shown', async () => {
+    localStorage.setItem('torq-qtube-share-display', 'video');
+    await attach();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-    await waitFor(() => {
-      expect(
-        screen.queryByRole('dialog', {
-          name: 'How should this Q-Tube video appear?',
-        })
-      ).toBeNull();
-    });
-    expect(onPost).not.toHaveBeenCalled();
-    expect(screen.getByLabelText('Remove video 1')).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Just the video' })
+    ).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('inline-video')).toBeInTheDocument();
   });
 });

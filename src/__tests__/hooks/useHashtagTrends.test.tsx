@@ -1,6 +1,12 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, waitFor } from '@testing-library/react';
-import { ENTITY_POST, ENTITY_REPLY, ENTITY_REPOST, ENTITY_ROOT } from '../../constants/qdn';
+import {
+  ENTITY_POST,
+  ENTITY_REPLY,
+  ENTITY_REPOST,
+  ENTITY_REV,
+  ENTITY_ROOT,
+} from '../../constants/qdn';
 
 const buildSearchPrefix = vi.fn();
 
@@ -28,13 +34,15 @@ describe('useHashtagTrends', () => {
     vi.unstubAllGlobals();
   });
 
-  it('loads hashtag mention counts from posts, replies, and reposts', async () => {
+  it('loads hashtag mention counts from posts, replies, reposts, and Revs', async () => {
     const fetcher = vi.fn(async (url: string) => {
       const description = String(url).includes('REPLY')
         ? '~#replytag~'
         : String(url).includes('REPOST')
           ? '~#reposttag~'
-          : '~#qortal~,~#torq~';
+          : String(url).includes('REV')
+            ? 'rv1;i;6000,~#revtag~'
+            : '~#qortal~,~#torq~';
       return {
         ok: true,
         json: async () => [
@@ -54,8 +62,20 @@ describe('useHashtagTrends', () => {
     expect(buildSearchPrefix).toHaveBeenCalledWith(ENTITY_POST, ENTITY_ROOT);
     expect(buildSearchPrefix).toHaveBeenCalledWith(ENTITY_REPLY, '');
     expect(buildSearchPrefix).toHaveBeenCalledWith(ENTITY_REPOST, '');
+    expect(buildSearchPrefix).toHaveBeenCalledWith(ENTITY_REV, ENTITY_ROOT);
+    // Revs' tags follow their own fields, so that search isn't anchored.
+    const revUrl = fetcher.mock.calls
+      .map(([url]) => String(url))
+      .find((url) => url.includes('REV-'));
+    expect(revUrl).toContain('prefix=false');
     expect(result.current.trends.map((trend) => trend.topic)).toEqual(
-      expect.arrayContaining(['#qortal', '#torq', '#replytag', '#reposttag'])
+      expect.arrayContaining([
+        '#qortal',
+        '#torq',
+        '#replytag',
+        '#reposttag',
+        '#revtag',
+      ])
     );
     expect(result.current.error).toBeNull();
   });
@@ -76,7 +96,8 @@ describe('useHashtagTrends', () => {
       expect(fetcher.mock.calls.length).toBeGreaterThan(0);
     });
     await waitFor(() => {
-      expect(fetcher).toHaveBeenCalledTimes(3);
+      // Posts, replies, reposts, and Revs.
+      expect(fetcher).toHaveBeenCalledTimes(4);
     });
   });
 });

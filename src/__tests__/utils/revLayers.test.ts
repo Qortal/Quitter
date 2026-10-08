@@ -14,6 +14,7 @@ import {
   REV_TEXT_DEFAULT_SIZE,
   REV_TEXT_MAX_SIZE,
   cleanRevText,
+  extractRevHashtags,
   extractRevMentions,
   isRevLikeEmoji,
   isRevPostImage,
@@ -326,6 +327,18 @@ describe('transforms', () => {
       scale: 1,
       rotation: 0,
     });
+  });
+});
+
+describe('extractRevHashtags', () => {
+  it('finds #tags starting a word in captions, once each, in order', () => {
+    expect(
+      extractRevHashtags([
+        { type: 'text', text: '#Sunset at the\n#beach' },
+        { type: 'text', text: 'more #sunset and issue#5' },
+        { type: 'mention', text: '#notacaption' },
+      ])
+    ).toEqual(['#Sunset', '#beach']);
   });
 });
 

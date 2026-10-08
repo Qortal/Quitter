@@ -4,6 +4,7 @@ import { useLongPress } from '../hooks/useLongPress';
 import { ButtonBase, Skeleton } from '@mui/material';
 import { styled } from '@mui/system';
 import RefreshIcon from '@mui/icons-material/Refresh';
+import OpenInFullIcon from '@mui/icons-material/OpenInFull';
 import {
   QDN_IMAGE_WAIT_MS,
   qdnImageResource,
@@ -140,6 +141,45 @@ const FailedImage = styled(ButtonBase)({
   fontSize: '12px',
 });
 
+// A picture cut short by its box fades out at the bottom and says the rest is a
+// tap away. Taps go through to the picture.
+const CropHint = styled('div')({
+  position: 'absolute',
+  left: 0,
+  right: 0,
+  bottom: 0,
+  height: '96px',
+  display: 'flex',
+  alignItems: 'flex-end',
+  justifyContent: 'center',
+  paddingBottom: '12px',
+  background: 'linear-gradient(to bottom, transparent, rgba(0, 0, 0, 0.7))',
+  pointerEvents: 'none',
+});
+
+const CropHintLabel = styled('span')({
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: '6px',
+  padding: '4px 12px',
+  borderRadius: '999px',
+  backgroundColor: 'rgba(0, 0, 0, 0.6)',
+  color: '#fff',
+  fontSize: '13px',
+  fontWeight: 500,
+});
+
+/** Whether the img shows less of the picture's height than it has. */
+function isCutShort(img: HTMLImageElement): boolean {
+  const { clientWidth, clientHeight, naturalWidth, naturalHeight } = img;
+  if (!clientWidth || !clientHeight || !naturalWidth || !naturalHeight) {
+    return false;
+  }
+  const fullHeight = (naturalHeight * clientWidth) / naturalWidth;
+  // A pixel or two is rounding, not a crop.
+  return fullHeight - clientHeight > 2;
+}
+
 /** Tries that may still fail after the node says it has the file. */
 const MAX_READY_RETRIES = 2;
 
@@ -176,6 +216,8 @@ interface LazyImageProps {
   threshold?: number;
   rootMargin?: string;
   minHeight?: string;
+  /** Say so when the picture is taller than its box shows. */
+  showCropHint?: boolean;
 }
 
 /**
@@ -219,6 +261,7 @@ export function LazyImage({
   threshold = 0.01,
   rootMargin = '150px', // Increased for smoother loading
   minHeight = '200px',
+  showCropHint = false,
 }: LazyImageProps) {
   const [isLoaded, setIsLoaded] = useState(false);
   const [isInView, setIsInView] = useState(false);
@@ -227,7 +270,9 @@ export function LazyImage({
     reservedAspectRatio(src)
   );
   const [load, setLoad] = useState(() => freshLoad(src));
+  const [isCropped, setIsCropped] = useState(false);
   const wrapperRef = useRef<HTMLDivElement>(null);
+  const imageRef = useRef<HTMLImageElement>(null);
   const longPress = useLongPress<HTMLImageElement>(onLongPress);
   const resource = useMemo(() => qdnImageResource(src), [src]);
 
@@ -236,8 +281,22 @@ export function LazyImage({
   if (load.src !== src) {
     setLoad(freshLoad(src));
     setIsLoaded(false);
+    setIsCropped(false);
     setAspectRatio(reservedAspectRatio(src));
   }
+
+  // The box's height can change with the window, so look again on a resize.
+  useEffect(() => {
+    const wrapper = wrapperRef.current;
+    const image = imageRef.current;
+    if (!showCropHint || !isLoaded || !wrapper || !image) return;
+    const check = () => setIsCropped(isCutShort(image));
+    check();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(check);
+    observer.observe(wrapper);
+    return () => observer.disconnect();
+  }, [isLoaded, showCropHint]);
 
   // Watch the picture until it loads: it renders once near the screen, and
   // a wait for a QDN picture stops while it is scrolled away.
@@ -352,6 +411,7 @@ export function LazyImage({
       )}
       {isInView && src && phase === 'showing' && (
         <StyledImage
+          ref={imageRef}
           src={imageSrc}
           alt={alt}
           onClick={onClick}
@@ -367,6 +427,14 @@ export function LazyImage({
           loading="lazy"
           decoding="async"
         />
+      )}
+      {showCropHint && isLoaded && isCropped && (
+        <CropHint data-testid="image-crop-hint">
+          <CropHintLabel>
+            <OpenInFullIcon sx={{ fontSize: 14 }} />
+            Tap to see full image
+          </CropHintLabel>
+        </CropHint>
       )}
       {phase === 'failed' && (
         <FailedImage

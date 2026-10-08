@@ -864,3 +864,24 @@ export function extractRevMentions(
   }
   return normalizeRevMentions(found);
 }
+
+// The #tags the viewer lets you tap: a hash starting a word.
+const HASHTAG_PATTERN = /(?:^|\s)(#\w+)/g;
+
+/** #tags written in a Rev's captions, first one first, each once. */
+export function extractRevHashtags(
+  layers: Array<{ type?: string; text?: string }>
+): string[] {
+  const seen = new Set<string>();
+  const found: string[] = [];
+  for (const layer of layers) {
+    if (layer.type !== 'text') continue;
+    for (const match of (layer.text ?? '').matchAll(HASHTAG_PATTERN)) {
+      const key = match[1].toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      found.push(match[1]);
+    }
+  }
+  return found;
+}

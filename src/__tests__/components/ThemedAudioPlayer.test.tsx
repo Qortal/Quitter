@@ -182,6 +182,22 @@ describe('ThemedAudioPlayer', () => {
     expect(player?.querySelector('[data-testid="audio-volume"]')).toBeTruthy();
   });
 
+  it('mutes from the speaker and comes back to the same volume', () => {
+    waitForQdnResource.mockResolvedValue(true);
+    const { container } = renderPlayer();
+    const audio = container.querySelector('audio')!;
+    const volume = screen.getByLabelText('Volume');
+
+    fireEvent.click(screen.getByLabelText('Mute'));
+    expect(audio.muted).toBe(true);
+    expect(volume).toHaveValue('0');
+
+    fireEvent.click(screen.getByLabelText('Unmute'));
+    expect(audio.muted).toBe(false);
+    expect(audio.volume).toBeCloseTo(0.9);
+    expect(volume).toHaveValue('0.9');
+  });
+
   it('keeps the volume slider on phones and in a reply quote', () => {
     waitForQdnResource.mockResolvedValue(true);
     render(

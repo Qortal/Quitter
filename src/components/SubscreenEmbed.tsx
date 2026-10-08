@@ -467,6 +467,7 @@ export function SubscreenEmbed({
             </>
           }
           description={description}
+          expandable
         />
       )}
     </MediaEmbedCard>

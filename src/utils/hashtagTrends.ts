@@ -92,16 +92,32 @@ export function formatMentionCount(count: number): string {
   return count === 1 ? '1 mention' : `${formatted} mentions`;
 }
 
+/**
+ * Where trends look: an identifier prefix whose descriptions start with
+ * their tags, or one (such as Revs') whose tags come later. Core's `prefix`
+ * flag anchors the description too, so the second kind searches without it.
+ */
+export type HashtagTrendSource =
+  | string
+  | { identifier: string; tagsAnywhere: true };
+
+function sourceParts(source: HashtagTrendSource) {
+  return typeof source === 'string'
+    ? { identifier: source, anchored: true }
+    : { identifier: source.identifier, anchored: false };
+}
+
 export function buildHashtagSearchUrl(
-  identifierPrefix: string,
+  source: HashtagTrendSource,
   offset: number,
   limit: number = HASHTAG_TREND_PAGE_SIZE
 ): string {
+  const { identifier, anchored } = sourceParts(source);
   const params = new URLSearchParams({
     service: 'DOCUMENT',
-    identifier: identifierPrefix,
+    identifier,
     description: '~#',
-    prefix: 'true',
+    prefix: anchored ? 'true' : 'false',
     includemetadata: 'true',
     limit: String(limit),
     offset: String(offset),
@@ -118,12 +134,19 @@ function resourceKey(resource: unknown, fallback: number): string {
 }
 
 export async function fetchHashtagResourcesPaged(
-  prefixes: string[],
+  prefixes: HashtagTrendSource[],
   onBatch?: (resources: unknown[]) => void,
   fetcher: typeof fetch = fetch,
   maxPages: number = HASHTAG_TREND_MAX_PAGES
 ): Promise<unknown[]> {
-  const uniquePrefixes = [...new Set(prefixes.filter(Boolean))];
+  const bySource = new Map<string, HashtagTrendSource>();
+  for (const source of prefixes) {
+    const { identifier } = sourceParts(source);
+    if (identifier && !bySource.has(identifier)) {
+      bySource.set(identifier, source);
+    }
+  }
+  const uniquePrefixes = [...bySource.values()];
   const seen = new Set<string>();
   const collected: unknown[] = [];
 
@@ -191,7 +214,7 @@ function publishTrends(trends: HashtagTrend[]) {
 }
 
 export function loadHashtagTrends(
-  prefixes: string[],
+  prefixes: HashtagTrendSource[],
   fetcher: typeof fetch = fetch,
   maxPages: number = HASHTAG_TREND_MAX_PAGES
 ): Promise<HashtagTrend[]> {

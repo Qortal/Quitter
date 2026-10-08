@@ -2,7 +2,6 @@ import {
   IconButton,
   Box,
   useTheme,
-  CircularProgress,
   LinearProgress,
   Select,
   Menu,
@@ -38,7 +37,11 @@ import type { EmojiClickData, EmojiStyle, Theme } from 'emoji-picker-react';
 import type { VideoMetadata as VideoMetadataType } from './VideoMetadataDialog';
 import { useVideoMetadata } from '../hooks/useVideoMetadata';
 import { fetchPost, MediaAttachment } from '../utils/postQdn';
-import { QTubeShareDialog, type QTubeShareDisplay } from './QTubeShareDialog';
+import {
+  ComposerVideoEmbed,
+  uploadPreviewMetadata,
+  type VideoDisplayChoice,
+} from './ComposerVideoEmbed';
 import { useMediaInfo } from '../hooks/useMediaInfo';
 import { showError, showSuccess } from 'qapp-core';
 import { useAtomValue } from 'jotai';
@@ -176,11 +179,7 @@ import {
   type WebBuilderFolderFile,
 } from '../utils/webBuilderFolders';
 import { ComposerAttachments } from './ComposerAttachments';
-import {
-  MediaContainer,
-  MediaGrid,
-  mediaCellMinHeight,
-} from './PostMediaGrid';
+import { MediaContainer, MediaGrid, mediaCellMinHeight } from './PostMediaGrid';
 import {
   clipboardImageFiles,
   clipboardImageSources,
@@ -316,7 +315,8 @@ export interface PostContent {
 
 const QTUBE_SHARE_KEY = 'torq-qtube-share-display';
 
-function rememberedQTubeDisplay(): QTubeShareDisplay {
+/** How the author last chose to show a video: as a card unless they said not. */
+function rememberedQTubeDisplay(): VideoDisplayChoice {
   try {
     return localStorage.getItem(QTUBE_SHARE_KEY) === 'video' ? 'video' : 'card';
   } catch {
@@ -324,7 +324,7 @@ function rememberedQTubeDisplay(): QTubeShareDisplay {
   }
 }
 
-function rememberQTubeDisplay(display: QTubeShareDisplay) {
+function rememberQTubeDisplay(display: VideoDisplayChoice) {
   try {
     localStorage.setItem(QTUBE_SHARE_KEY, display);
   } catch {
@@ -344,17 +344,44 @@ function isLinkedQTubeVideo(item: MediaAttachment): boolean {
   );
 }
 
-function withQTubeDisplay(
+/**
+ * Whether a video can be a Q-Tube card: a linked Q-Tube video, or one
+ * uploaded with a public post (Torq publishes those to Q-Tube). A group's
+ * video is encrypted, so it is never on Q-Tube and stays the player.
+ */
+function canShowVideoCard(item: MediaAttachment, groupPost: boolean): boolean {
+  if (groupPost || item.type !== 'video') return false;
+  if (item.sourceUrl && parseSubscreenLink(item.sourceUrl)) return false;
+  if (item.existingVideo) {
+    return item.existingVideo.source === 'upload'
+      ? !item.existingVideo.key
+      : isLinkedQTubeVideo(item);
+  }
+  return Boolean(item.videoMetadata);
+}
+
+function videoDisplayOf(item: MediaAttachment): VideoDisplayChoice {
+  const display = item.existingVideo
+    ? item.existingVideo.display
+    : item.videoDisplay;
+  return display === 'card' ? 'card' : 'video';
+}
+
+function withVideoDisplay(
   item: MediaAttachment,
-  display: QTubeShareDisplay
+  display: VideoDisplayChoice
 ): MediaAttachment {
-  if (!item.existingVideo) return item;
+  if (item.existingVideo) {
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    const { display: _previous, ...video } = item.existingVideo;
+    return {
+      ...item,
+      existingVideo: display === 'card' ? { ...video, display: 'card' } : video,
+    };
+  }
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  const { display: _previous, ...video } = item.existingVideo;
-  return {
-    ...item,
-    existingVideo: display === 'card' ? { ...video, display: 'card' } : video,
-  };
+  const { videoDisplay: _previous, ...upload } = item;
+  return display === 'card' ? { ...upload, videoDisplay: 'card' } : upload;
 }
 
 const DiscardDraftButton = styled(IconButton)(({ theme }) => ({
@@ -765,12 +792,6 @@ const ComposerImage = styled('img')({
   objectFit: 'cover',
 });
 
-const VideoPreview = styled('video')({
-  width: '100%',
-  height: '100%',
-  objectFit: 'cover',
-});
-
 const RemoveMediaButton = styled(IconButton)(({ theme }) => ({
   position: 'absolute',
   zIndex: 2,
@@ -1043,6 +1064,10 @@ export function NewPostInput({
           editingPostGroupId?.toString() ||
           'public'
   );
+  // A group's videos are encrypted: never on Q-Tube, so never a card.
+  const isGroupPost =
+    (subscriptionsEnabled && visibility !== 'public') ||
+    Boolean(editingPostGroupId);
 
   // Enrich attached groups with groupName from ownedGroups if missing
   const enrichedAttachedGroups = useMemo(() => {
@@ -1163,13 +1188,6 @@ export function NewPostInput({
   });
   const [selectedMentionIndex, setSelectedMentionIndex] = useState(0);
   const [mentionSearchQuery, setMentionSearchQuery] = useState('');
-
-  const [qtubeShare, setQtubeShare] = useState<{
-    initial: QTubeShareDisplay;
-    title?: string;
-    poster?: string;
-    resolve: (display: QTubeShareDisplay | null) => void;
-  } | null>(null);
 
   // Fetch metadata for existing videos
   const existingVideoRefs = media
@@ -1484,37 +1502,13 @@ export function NewPostInput({
       }
       postingRef.current = true;
       try {
-        // A linked Q-Tube video: ask whether to show the card or the player.
-        let publishMedia = media;
-        const qtubeIndex = media.findIndex(isLinkedQTubeVideo);
-        if (qtubeIndex >= 0) {
-          const linked = media[qtubeIndex].existingVideo!;
-          const details = videosWithMetadata.find(
-            (video) =>
-              video.metadataIdentifier === linked.identifier &&
-              video.metadataName === linked.name
-          )?.metadata;
-          const display = await new Promise<QTubeShareDisplay | null>(
-            (resolve) =>
-              setQtubeShare({
-                initial:
-                  linked.display === 'card'
-                    ? 'card'
-                    : isEditing
-                      ? 'video'
-                      : rememberedQTubeDisplay(),
-                title: details?.title,
-                poster: details?.videoImage,
-                resolve,
-              })
-          );
-          setQtubeShare(null);
-          if (!display) return;
-          rememberQTubeDisplay(display);
-          publishMedia = media.map((item, index) =>
-            index === qtubeIndex ? withQTubeDisplay(item, display) : item
-          );
-        }
+        // The card or the player was chosen on the video itself; a video
+        // that cannot be a card (a group's) goes out as the player.
+        const publishMedia = media.map((item) =>
+          item.type === 'video' && !canShowVideoCard(item, isGroupPost)
+            ? withVideoDisplay(item, 'video')
+            : item
+        );
 
         // Get groupId from visibility if it's not 'public'
         const selectedGroupId =
@@ -1608,7 +1602,8 @@ export function NewPostInput({
     }
     setMedia((current) => {
       const room =
-        MAX_POST_IMAGES - current.filter((item) => item.type === 'image').length;
+        MAX_POST_IMAGES -
+        current.filter((item) => item.type === 'image').length;
       if (room <= 0) return current;
       const added: MediaAttachment[] = stills.slice(0, room).map((file) => ({
         type: 'image',
@@ -1709,6 +1704,9 @@ export function NewPostInput({
         file: pendingVideo.file,
         preview: pendingVideo.preview,
         videoMetadata: metadata,
+        ...(rememberedQTubeDisplay() === 'card'
+          ? { videoDisplay: 'card' as const }
+          : {}),
       };
       setMedia([...media, newVideoAttachment]);
     }
@@ -2261,7 +2259,10 @@ export function NewPostInput({
               type: 'video',
               file: placeholder,
               preview: '',
-              existingVideo: metadataRef,
+              existingVideo:
+                rememberedQTubeDisplay() === 'card'
+                  ? { ...metadataRef, display: 'card' as const }
+                  : metadataRef,
               sourceUrl,
             },
           ];
@@ -2336,7 +2337,7 @@ export function NewPostInput({
         }
 
         setQuotedPost(found);
-        setQuotedPreview(previewFromQuotedPost(post));
+        setQuotedPreview(previewFromQuotedPost(post, found));
 
         const nextText = extraTextWithoutPostLinks(text);
         skipDomSyncRef.current = true;
@@ -3457,31 +3458,12 @@ export function NewPostInput({
                   </MediaGrid>
                 </MediaContainer>
               )}
-              {media.some(
-                (item) =>
-                  item.type !== 'file' &&
-                  item.type !== 'image' &&
-                  (!item.sourceUrl || !parseSubscreenLink(item.sourceUrl))
-              ) && (
+              {media.some((item) => item.type === 'gif') && (
                 <MediaPreviewContainer>
                   {media.map((item, index) => {
-                    if (item.sourceUrl && parseSubscreenLink(item.sourceUrl)) {
-                      return null;
-                    }
-                    // Pictures and files show as the post will show them.
-                    if (item.type === 'file' || item.type === 'image') {
-                      return null;
-                    }
-                    // For existing videos, find the metadata
-                    const existingVideoMetadata =
-                      item.type === 'video' && item.existingVideo
-                        ? videosWithMetadata.find(
-                            (v) =>
-                              v.metadataIdentifier ===
-                              item.existingVideo!.identifier
-                          )
-                        : null;
-
+                    // Pictures, files and videos show as the post will show
+                    // them; GIFs are tiles.
+                    if (item.type !== 'gif') return null;
                     return (
                       <MediaPreviewItem
                         key={`${item.preview}-${index}`}
@@ -3515,48 +3497,7 @@ export function NewPostInput({
                               {qdnImageLabel(item.qdnImage)}
                             </VideoMetadataOverlay>
                           </>
-                        ) : item.existingVideo ? (
-                          existingVideoMetadata ? (
-                            <>
-                              <MediaPreview
-                                src={
-                                  existingVideoMetadata.metadata.videoImage ||
-                                  '/default-video-thumb.png'
-                                }
-                                alt={
-                                  existingVideoMetadata.metadata.title ||
-                                  'Q-Tube video'
-                                }
-                              />
-                              <VideoMetadataOverlay>
-                                {existingVideoMetadata.metadata.title}
-                              </VideoMetadataOverlay>
-                            </>
-                          ) : (
-                            <Box
-                              sx={{
-                                width: '100%',
-                                height: '100%',
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                                bgcolor: 'action.hover',
-                              }}
-                            >
-                              <CircularProgress size={24} />
-                            </Box>
-                          )
-                        ) : (
-                          // New video upload
-                          <>
-                            <VideoPreview src={item.preview} controls />
-                            {item.videoMetadata && (
-                              <VideoMetadataOverlay>
-                                {item.videoMetadata.title}
-                              </VideoMetadataOverlay>
-                            )}
-                          </>
-                        )}
+                        ) : null}
                         <RemoveMediaButton
                           size="small"
                           aria-label={`Remove ${item.type} ${index + 1}`}
@@ -3593,6 +3534,55 @@ export function NewPostInput({
                   })}
                 </MediaPreviewContainer>
               )}
+              {media.map((item, index) => {
+                if (
+                  item.type !== 'video' ||
+                  (item.sourceUrl && parseSubscreenLink(item.sourceUrl))
+                ) {
+                  return null;
+                }
+                const linked = item.existingVideo
+                  ? videosWithMetadata.find(
+                      (video) =>
+                        video.metadataIdentifier ===
+                          item.existingVideo!.identifier &&
+                        video.metadataName === item.existingVideo!.name
+                    )
+                  : null;
+                const metadata = item.existingVideo
+                  ? (linked?.metadata ?? null)
+                  : item.videoMetadata
+                    ? uploadPreviewMetadata(
+                        item.videoMetadata,
+                        userName,
+                        item.file
+                      )
+                    : null;
+                return (
+                  <ComposerVideoEmbed
+                    key={`video-${item.existingVideo?.identifier || item.preview}-${index}`}
+                    display={videoDisplayOf(item)}
+                    canShowCard={canShowVideoCard(item, isGroupPost)}
+                    onDisplayChange={(display) => {
+                      rememberQTubeDisplay(display);
+                      setMedia((current) =>
+                        current.map((entry, at) =>
+                          at === index
+                            ? withVideoDisplay(entry, display)
+                            : entry
+                        )
+                      );
+                    }}
+                    onRemove={() => handleRemoveMedia(index)}
+                    channel={item.existingVideo?.name || userName}
+                    metadataIdentifier={item.existingVideo?.identifier || ''}
+                    metadata={metadata}
+                    localVideoSrc={
+                      item.existingVideo ? undefined : item.preview
+                    }
+                  />
+                );
+              })}
               {media.map((item, index) => {
                 if (!item.sourceUrl || !parseSubscreenLink(item.sourceUrl)) {
                   return null;
@@ -4067,15 +4057,6 @@ export function NewPostInput({
         open={showPublishFiles}
         onCancel={() => setShowPublishFiles(false)}
         onFiles={attachLocalFiles}
-      />
-      <QTubeShareDialog
-        open={Boolean(qtubeShare)}
-        initial={qtubeShare?.initial ?? 'card'}
-        title={qtubeShare?.title}
-        poster={qtubeShare?.poster}
-        confirmLabel={isEditing ? 'Save' : isReplying ? 'Reply' : 'Post'}
-        onCancel={() => qtubeShare?.resolve(null)}
-        onChoose={(display) => qtubeShare?.resolve(display)}
       />
       <QdnAttachmentDialog
         open={showQdnAttach}

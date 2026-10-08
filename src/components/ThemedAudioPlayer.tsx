@@ -16,6 +16,7 @@ import PlayArrowIcon from '@mui/icons-material/PlayArrow';
 import SkipNextIcon from '@mui/icons-material/SkipNext';
 import SkipPreviousIcon from '@mui/icons-material/SkipPrevious';
 import VolumeUpIcon from '@mui/icons-material/VolumeUp';
+import VolumeOffIcon from '@mui/icons-material/VolumeOff';
 import AddPhotoAlternateIcon from '@mui/icons-material/AddPhotoAlternate';
 import {
   attachmentThumbnailUrl,
@@ -350,6 +351,8 @@ export function ThemedAudioPlayer({
   const [current, setCurrent] = useState(0);
   const [duration, setDuration] = useState(0);
   const [volume, setVolume] = useState(0.9);
+  // Muting keeps the volume, so unmuting comes back to it.
+  const [muted, setMuted] = useState(false);
   const [rate, setRate] = useState(1);
   const [ready, setReady] = useState(false);
   const [fetching, setFetching] = useState(false);
@@ -402,6 +405,14 @@ export function ThemedAudioPlayer({
     if (!audio) return;
     audio.volume = volume;
   }, [volume]);
+
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    audio.muted = muted;
+  }, [muted]);
+
+  const silent = muted || volume === 0;
 
   useEffect(() => {
     const audio = audioRef.current;
@@ -765,16 +776,37 @@ export function ThemedAudioPlayer({
             </IconButton>
           ) : null}
           <VolumeGroup data-testid="audio-volume">
-            <VolumeUpIcon sx={{ fontSize: 18, color: 'text.secondary', flexShrink: 0 }} />
+            <IconButton
+              size="small"
+              aria-label={silent ? 'Unmute' : 'Mute'}
+              aria-pressed={silent}
+              onClick={() => {
+                if (silent) {
+                  setMuted(false);
+                  // Dragged all the way down: unmuting needs some sound.
+                  if (volume === 0) setVolume(0.9);
+                } else {
+                  setMuted(true);
+                }
+              }}
+              sx={{ p: 0.25, flexShrink: 0, color: 'text.secondary' }}
+            >
+              {silent ? (
+                <VolumeOffIcon sx={{ fontSize: 18 }} />
+              ) : (
+                <VolumeUpIcon sx={{ fontSize: 18 }} />
+              )}
+            </IconButton>
             <Slider
               size="small"
-              value={volume}
+              value={muted ? 0 : volume}
               min={0}
               max={1}
               step={0.05}
-              onChange={(_, value) =>
-                setVolume(Array.isArray(value) ? value[0] : value)
-              }
+              onChange={(_, value) => {
+                setMuted(false);
+                setVolume(Array.isArray(value) ? value[0] : value);
+              }}
               aria-label="Volume"
               sx={{ flex: 1, minWidth: 0 }}
             />

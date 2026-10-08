@@ -29,6 +29,7 @@ import {
   revResources,
   revRowFromResource,
   searchRevRows,
+  searchRevRowsByHashtag,
   type PublishRevBatchParams,
   type RevBatchItem,
 } from '../../utils/revQdn';
@@ -103,6 +104,38 @@ describe('revQdn descriptions', () => {
         '~@h_carol~',
       ])
     ).toBe('rv1;v;42000,~@h_bob~,~@h_carol~');
+  });
+
+  it('adds #tags after the mentions, in the form posts use', () => {
+    expect(
+      buildRevDescription(
+        { type: 'image', durationMs: 6000 },
+        ['~@h_bob~'],
+        null,
+        ['#Sunset', '#beach', '#sunset']
+      )
+    ).toBe('rv1;i;6000,~@h_bob~,~#sunset~,~#beach~');
+  });
+
+  it('keeps mentions over #tags when both do not fit', () => {
+    const markers = Array.from(
+      { length: 30 },
+      (_, index) => `~@${'x'.repeat(14)}${index}~`
+    );
+    const description = buildRevDescription(
+      { type: 'image', durationMs: 6000 },
+      markers,
+      null,
+      ['#tag']
+    );
+    expect(new TextEncoder().encode(description).length).toBeLessThanOrEqual(
+      240
+    );
+    expect(description).not.toContain('~#tag~');
+    expect(parseRevDescription(`rv1;v;42000,~@h_bob~,~#tag~`)).toEqual({
+      type: 'video',
+      durationMs: 42000,
+    });
   });
 
   it('stops adding mentions before Qortal’s 240 byte limit', () => {
@@ -341,6 +374,56 @@ describe('revQdn search', () => {
       `${PREFIX}s0`,
       `${PREFIX}old`,
     ]);
+  });
+
+  it('finds Revs by #tag anywhere in the description', async () => {
+    const fetchResourcesResultsOnly = vi.fn(async () => [
+      {
+        name: 'bob',
+        identifier: `${PREFIX}b`,
+        created: 2000,
+        metadata: { description: 'rv1;i;6000,~#sunset~' },
+      },
+      { name: 'eve', identifier: 'post-elsewhere', created: 3000 },
+      {
+        name: 'alice',
+        identifier: `${PREFIX}a`,
+        created: 1000,
+        metadata: { description: 'rv1;v;9000,~@h_bob~,~#sunset~' },
+      },
+    ]);
+    const rows = await searchRevRowsByHashtag(
+      { fetchResourcesResultsOnly },
+      makeOps(),
+      '#Sunset'
+    );
+
+    const [params] = fetchResourcesResultsOnly.mock.calls[0] as unknown as [
+      Record<string, unknown>,
+    ];
+    expect(params).toMatchObject({
+      service: 'DOCUMENT',
+      identifier: PREFIX,
+      description: encodeURIComponent('~#sunset~'),
+    });
+    // A prefix search would anchor the description to the tag too.
+    expect(params.prefix).toBeUndefined();
+    expect(rows.map((row) => row.identifier)).toEqual([
+      `${PREFIX}b`,
+      `${PREFIX}a`,
+    ]);
+  });
+
+  it('searches nothing for an empty #tag', async () => {
+    const fetchResourcesResultsOnly = vi.fn(async () => []);
+    expect(
+      await searchRevRowsByHashtag(
+        { fetchResourcesResultsOnly },
+        makeOps(),
+        '#'
+      )
+    ).toEqual([]);
+    expect(fetchResourcesResultsOnly).not.toHaveBeenCalled();
   });
 
   it('searches several names at once', async () => {

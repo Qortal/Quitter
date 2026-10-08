@@ -26,19 +26,57 @@ export const MediaContainer = styled('div')(({ theme }) => ({
   },
 }));
 
+/**
+ * The tallest one picture gets in a post on a wide screen (Hub on a desktop):
+ * a 9:16 phone screen. Photos, memes and phone screenshots show whole; only a
+ * longer one (a scrolled screenshot of a thread) is cut, to its middle, the
+ * whole of it a tap away in the viewer. The cap follows the shape alone,
+ * never the screen. 178cqw, not 177.78: a 9:16 picture's rounding must not
+ * cut it.
+ */
+export const SINGLE_PICTURE_MAX_HEIGHT = '178cqw';
+
+/**
+ * On a phone, where you scroll past a picture anyway, only an extreme one is
+ * stopped: past 1:3, about one and a half phone screens. Anything shorter
+ * shows whole.
+ */
+export const PHONE_SINGLE_PICTURE_MAX_HEIGHT = '300cqw';
+
+/** Wider than the phone layout: where the 9:16 cap applies. */
+export const WIDE_SCREEN_QUERY = '@media (min-width: 1001px)';
+
 export const MediaGrid = styled('div')<{ count: number }>(({ count }) => {
-  // One picture shows whole, as tall as its own shape makes it, on a phone and
-  // in Hub alike. The cell and the picture follow the picture instead of a
-  // box: a cell's min-height would crop a wide one, and LazyImage holds the
-  // picture's shape while it loads.
+  // One picture shows at its own shape: whole on a phone up to
+  // PHONE_SINGLE_PICTURE_MAX_HEIGHT, and on a wide screen up to
+  // SINGLE_PICTURE_MAX_HEIGHT. Past it, its middle shows. The cell and the picture follow the picture
+  // instead of a box: a cell's min-height would crop a wide one, and LazyImage
+  // holds the picture's shape while it loads.
   if (count === 1) {
     return {
       display: 'grid',
       gridTemplateColumns: '1fr',
       maxWidth: '100%',
       width: '100%',
-      '& > div': { height: 'auto', minHeight: 0 },
-      '& > div > img': { height: 'auto' },
+      // cqw in the cap is the grid's width.
+      containerType: 'inline-size',
+      '& > div': {
+        height: 'auto',
+        minHeight: 0,
+        maxHeight: PHONE_SINGLE_PICTURE_MAX_HEIGHT,
+      },
+      '& > div > img': {
+        height: 'auto',
+        maxHeight: PHONE_SINGLE_PICTURE_MAX_HEIGHT,
+        objectPosition: 'center',
+      },
+      [WIDE_SCREEN_QUERY]: {
+        '& > div': { maxHeight: SINGLE_PICTURE_MAX_HEIGHT },
+        '& > div > img': {
+          maxHeight: SINGLE_PICTURE_MAX_HEIGHT,
+          objectPosition: 'center',
+        },
+      },
     };
   }
   const columns = count <= 4 ? 2 : 3;

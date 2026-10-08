@@ -7,14 +7,19 @@
  *   for each photo stuck on it
  *
  * The document's description carries the media type, length, place in a set
- * shared together, and @mention markers, so the top bar and a profile's
- * archive list Revs with one search and no download per Rev.
+ * shared together, @mention markers, and #tags, so the top bar and a
+ * profile's archive list Revs with one search and no download per Rev, and
+ * Discover finds them by hashtag.
  */
 import { EnumCollisionStrength, objectToBase64 } from 'qapp-core';
 import type { usePublish } from 'qapp-core';
 import { ENTITY_REV, ENTITY_ROOT } from '../constants/qdn';
 import { REV_MAX_BATCH } from '../constants/revs';
-import { QDN_DESCRIPTION_MAX_BYTES } from './hashtagSearch';
+import {
+  QDN_DESCRIPTION_MAX_BYTES,
+  hashtagDescriptionQuery,
+  packHashtagKeywords,
+} from './hashtagSearch';
 import { currentQortalAppName } from './hubLocation';
 import {
   cachedHashString,
@@ -25,6 +30,7 @@ import {
 } from './qdnResourceSearch';
 import {
   REV_DOCUMENT_VERSION,
+  extractRevHashtags,
   extractRevMentions,
   normalizeRevDocument,
   revPhotoIdentifier,
@@ -129,14 +135,17 @@ export function newRevBatchId(now = Date.now()): string {
 
 /**
  * `rv1;v;42000` for a 42 second video, then `;mgd3k2x1.2` for the third Rev
- * of a set, then one `~@hash~` per mention while they fit in Qortal's 240
- * bytes. Older Torq versions read only the first three fields, so they
- * still list a set's Revs, in time order.
+ * of a set, then one `~@hash~` per mention and one `~#tag~` per hashtag
+ * (the form posts use) while they fit in Qortal's 240 bytes. Mentions go
+ * first: they are what tells people they were named. Older Torq versions
+ * read only the first three fields, so they still list a set's Revs, in time
+ * order.
  */
 export function buildRevDescription(
   info: RevListingInfo,
   mentionMarkers: string[] = [],
-  place?: RevBatchPlace | null
+  place?: RevBatchPlace | null,
+  hashtags: string[] = []
 ): string {
   const fields: (string | number)[] = [
     REV_DESCRIPTION_TAG,
@@ -154,7 +163,8 @@ export function buildRevDescription(
     if (encoder.encode(next).length > QDN_DESCRIPTION_MAX_BYTES) break;
     description = next;
   }
-  return description;
+  const keywords = packHashtagKeywords(hashtags, [description]);
+  return keywords ? `${description},${keywords}` : description;
 }
 
 export type RevDescriptionInfo = Partial<RevListingInfo> &
@@ -282,6 +292,40 @@ export async function searchRevRows(
     // Core matches names loosely when it ignores exactMatchNames.
     if (options.name && row.name !== options.name) continue;
     rows.push(row);
+  }
+  return sortRevRows(rows, 'newest');
+}
+
+/**
+ * Revs whose captions carry this #tag, newest first. The description is
+ * matched anywhere, not as a prefix: it starts with `rv1;`, never the tag.
+ */
+export async function searchRevRowsByHashtag(
+  lists: Lists,
+  identifierOperations: Pick<RevIdentifierOperations, 'buildSearchPrefix'>,
+  tag: string,
+  options: { limit?: number; fresh?: boolean } = {}
+): Promise<RevRow[]> {
+  const description = hashtagDescriptionQuery(tag);
+  if (!description) return [];
+  const prefix = await revSearchPrefix(identifierOperations);
+  const resources = await searchQdnResources(
+    lists,
+    {
+      service: 'DOCUMENT',
+      identifier: prefix,
+      description,
+      reverse: true,
+      mode: 'ALL',
+      includeMetadata: true,
+      limit: options.limit ?? REV_SEARCH_LIMIT,
+    },
+    { fresh: options.fresh }
+  );
+  const rows: RevRow[] = [];
+  for (const resource of resources) {
+    const row = revRowFromResource(resource, prefix);
+    if (row) rows.push(row);
   }
   return sortRevRows(rows, 'newest');
 }
@@ -612,7 +656,8 @@ export async function publishRevBatch({
     const description = buildRevDescription(
       { type: document.media.type, durationMs: document.durationMs },
       await revMentionMarkers(identifierOperations, document.mentions),
-      batchId ? { batchId, batchIndex: index } : null
+      batchId ? { batchId, batchIndex: index } : null,
+      extractRevHashtags(document.layers)
     );
     documentResources.push({
       name: userName,

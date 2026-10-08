@@ -4,11 +4,18 @@ import { IconButton, Tooltip } from '@mui/material';
 export const EMBED_DISMISS_NOTE =
   'This removes the card. The link stays in your text.';
 
-export function EmbedDismissButton({ onDismiss }: { onDismiss: () => void }) {
+export function EmbedDismissButton({
+  onDismiss,
+  label = EMBED_DISMISS_NOTE,
+}: {
+  onDismiss: () => void;
+  /** What removing it does, when not leaving a link behind. */
+  label?: string;
+}) {
   return (
-    <Tooltip arrow placement="top" title={EMBED_DISMISS_NOTE}>
+    <Tooltip arrow placement="top" title={label}>
       <IconButton
-        aria-label={EMBED_DISMISS_NOTE}
+        aria-label={label}
         data-close-x="plain"
         data-post-control=""
         onClick={(event) => {

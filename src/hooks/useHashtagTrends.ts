@@ -1,6 +1,12 @@
 import { useEffect, useState } from 'react';
 import { useGlobal } from 'qapp-core';
-import { ENTITY_POST, ENTITY_REPLY, ENTITY_REPOST, ENTITY_ROOT } from '../constants/qdn';
+import {
+  ENTITY_POST,
+  ENTITY_REPLY,
+  ENTITY_REPOST,
+  ENTITY_REV,
+  ENTITY_ROOT,
+} from '../constants/qdn';
 import { isMobileGoClient } from '../utils/qdnMemoryCache';
 import {
   HASHTAG_TREND_CACHE_MS,
@@ -10,6 +16,7 @@ import {
   peekHashtagTrends,
   subscribeHashtagTrends,
   type HashtagTrend,
+  type HashtagTrendSource,
 } from '../utils/hashtagTrends';
 
 export function useHashtagTrends() {
@@ -56,10 +63,18 @@ export function useHashtagTrends() {
                 ]
           )
         ).filter((prefix): prefix is string => !!prefix);
+        // Revs carry their #tags after `rv1;…`, so they're found anywhere.
+        const revPrefix = await identifierOperations.buildSearchPrefix(
+          ENTITY_REV,
+          ENTITY_ROOT
+        );
+        const sources: HashtagTrendSource[] = revPrefix
+          ? [...prefixes, { identifier: revPrefix, tagsAnywhere: true }]
+          : prefixes;
 
         if (!isMounted) return;
         const next = await loadHashtagTrends(
-          prefixes,
+          sources,
           fetch,
           mobile ? 2 : HASHTAG_TREND_MAX_PAGES
         );

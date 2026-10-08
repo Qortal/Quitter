@@ -7,13 +7,28 @@ import PollOutlinedIcon from '@mui/icons-material/PollOutlined';
 import RepeatRoundedIcon from '@mui/icons-material/RepeatRounded';
 import { QortalAvatar } from './QortalAvatar';
 import { QortalDisplayName } from './QortalDisplayName';
+import { PostAttachments } from './PostAttachments';
+import { QuotedPostMedia } from './QuotedPostMedia';
 import { isValidPoll } from '../utils/polls';
 import {
   extraTextWithoutPostLinks,
   findTorqPostLinks,
+  visiblePostText,
   type TorqPostLink,
 } from '../utils/quitterCompat';
 import { fetchPost, type Post } from '../utils/postQdn';
+import {
+  attachmentsFromPostSources,
+  isVideoAttachment,
+  type PostAttachment,
+} from '../utils/qdnAttachments';
+import { gifsFromPostSources, type PostLibraryGif } from '../utils/libraryGifs';
+import { findQdnImageEmbeds } from '../utils/qdnImageEmbeds';
+import { postImageDisplayUrls } from '../utils/postImageUrl';
+import {
+  backgroundVideoPostContext,
+  type BackgroundVideoPost,
+} from '../utils/backgroundVideos';
 import { isPlainQortalLink } from '../utils/plainQortalLinks';
 import { embedFill } from '../styles/theme/theme';
 
@@ -24,21 +39,60 @@ export interface QuotedPostPreview {
   hasImages?: boolean;
   hasVideos?: boolean;
   hasPoll?: boolean;
+  /** The quoted post's files (music, PDFs, …), played and opened in place. */
+  attachments?: PostAttachment[];
+  imageUrls?: string[];
+  gifs?: PostLibraryGif[];
+  videos?: Post['videos'];
+  groupId?: number;
+  /** Whose post a video plays from, for the background player. */
+  videoPost?: BackgroundVideoPost;
 }
 
 export function previewFromQuotedPost(
-  post: Post | null
+  post: Post | null,
+  link?: Pick<TorqPostLink, 'name' | 'identifier'>
 ): QuotedPostPreview | null {
   if (!post) return null;
-  const text =
-    post.encryptedContent && !post.text
-      ? 'Private post'
-      : extraTextWithoutPostLinks(post.text || '');
+  if (post.encryptedContent && !post.text) {
+    return { text: 'Private post', hasPoll: isValidPoll(post.poll) };
+  }
+  const source = post.text || '';
+  const attachments = attachmentsFromPostSources({
+    attachments: post.attachments,
+    text: source,
+    richText: post.richText,
+  });
+  const gifs = gifsFromPostSources({ gifs: post.gifs, text: source });
+  const embeddedImages = findQdnImageEmbeds(source);
+  const imageUrls = Array.from(
+    new Set(postImageDisplayUrls([...(post.images || []), ...embeddedImages]))
+  );
+  // The links behind the files and pictures shown below are not text.
+  const text = visiblePostText(extraTextWithoutPostLinks(source), {
+    hasEmbeddedAttachment: attachments.length > 0,
+    hasEmbeddedGif: gifs.length > 0,
+    hasEmbeddedImage: embeddedImages.length > 0,
+    hasEmbeddedVideo: Boolean(post.videos?.length),
+  });
   return {
     text,
-    hasImages: Boolean(post.images?.length),
+    hasImages: imageUrls.length > 0,
     hasVideos: Boolean(post.videos?.length),
     hasPoll: isValidPoll(post.poll),
+    attachments,
+    imageUrls,
+    gifs,
+    videos: post.videos,
+    groupId: post.groupId,
+    videoPost: backgroundVideoPostContext({
+      data: post,
+      qortalMetadata: {
+        name: link?.name || post.name,
+        identifier: link?.identifier || '',
+        service: 'DOCUMENT',
+      },
+    }),
   };
 }
 
@@ -61,6 +115,17 @@ export function QuotedPostCard({
     snippet.length > SNIPPET_LENGTH
       ? `${snippet.slice(0, SNIPPET_LENGTH).trimEnd()}…`
       : snippet;
+
+  const attachments = preview?.attachments || [];
+  const fileAttachments = attachments.filter(
+    (attachment) => !isVideoAttachment(attachment)
+  );
+  const videoAttachments = attachments.filter(isVideoAttachment);
+  const hasShownMedia =
+    attachments.length > 0 ||
+    Boolean(preview?.imageUrls?.length) ||
+    Boolean(preview?.gifs?.length) ||
+    Boolean(preview?.videos?.length);
 
   const handleOpen = (event: MouseEvent) => {
     event.stopPropagation();
@@ -159,7 +224,7 @@ export function QuotedPostCard({
             >
               {clipped}
             </Typography>
-          ) : (
+          ) : preview?.hasPoll || !hasShownMedia ? (
             <Typography sx={{ color: 'text.secondary', fontSize: 13, mt: 0.4 }}>
               {preview?.hasPoll
                 ? 'Poll'
@@ -169,8 +234,22 @@ export function QuotedPostCard({
                     ? 'Video'
                     : 'Open post'}
             </Typography>
+          ) : null}
+          {!loading && fileAttachments.length > 0 && (
+            <PostAttachments attachments={fileAttachments} compact />
+          )}
+          {!loading && hasShownMedia && (
+            <QuotedPostMedia
+              imageUrls={preview?.imageUrls || []}
+              gifs={preview?.gifs || []}
+              videos={preview?.videos}
+              attachmentVideos={videoAttachments}
+              groupId={preview?.groupId}
+              post={preview?.videoPost}
+            />
           )}
           {!loading &&
+            !hasShownMedia &&
             (preview?.hasImages || preview?.hasVideos || preview?.hasPoll) && (
               <Box
                 sx={{
@@ -210,7 +289,12 @@ function QuotedPostEmbed({
     setLoading(true);
     void fetchPost(link.name, link.identifier).then((post) => {
       if (cancelled) return;
-      setPreview(previewFromQuotedPost(post));
+      setPreview(
+        previewFromQuotedPost(post, {
+          name: link.name,
+          identifier: link.identifier,
+        })
+      );
       setLoading(false);
     });
     return () => {

@@ -94,7 +94,14 @@ function createEncryptionParams() {
 /**
  * Strip HTML tags from a string to get plain text
  */
-function stripHtmlTags(html: string): string {
+/** A public upload's card choice, for its entry in the post. */
+function uploadedVideoDisplay(
+  attachment: Pick<MediaAttachment, 'videoDisplay'>
+): Pick<PostVideo, 'display'> {
+  return attachment.videoDisplay === 'card' ? { display: 'card' } : {};
+}
+
+export function stripHtmlTags(html: string): string {
   if (!html) return '';
   // Create a temporary div element to leverage browser's HTML parsing
   const temp = document.createElement('div');
@@ -152,6 +159,8 @@ export interface MediaAttachment {
   thumbnailFile?: File;
   thumbnailPreview?: string;
   sharedThumbnailId?: string;
+  /** A video uploaded with the post, to be shown as a Q-Tube card. */
+  videoDisplay?: 'card';
 }
 
 export type { PostAttachment } from './qdnAttachments';
@@ -182,8 +191,9 @@ export interface PostVideo {
   /** Uploaded with this post, so deleting the post deletes the video. */
   source?: 'upload';
   /**
-   * A linked Q-Tube video the author chose to show as a card: title, channel,
-   * description, likes and SuperLikes. Without it the post shows the player.
+   * A Q-Tube video (linked, or uploaded with a public post) the author chose
+   * to show as a card: title, channel, description, likes and SuperLikes.
+   * Without it the post shows the player.
    */
   display?: 'card';
 }
@@ -970,6 +980,7 @@ export async function publishPost({
             attachment.file.name
           ),
           source: 'upload',
+          ...uploadedVideoDisplay(attachment),
         });
       }
     }
@@ -1409,6 +1420,7 @@ export async function publishReply({
         service: 'DOCUMENT',
         name: userName,
         source: 'upload',
+        ...uploadedVideoDisplay(attachment),
       });
     }
 
@@ -2411,6 +2423,7 @@ export async function updatePost(
               attachment.file.name
             ),
             source: 'upload',
+            ...uploadedVideoDisplay(attachment),
           });
         }
       }

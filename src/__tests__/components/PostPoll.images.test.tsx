@@ -96,6 +96,19 @@ describe('PostPoll with pictures', () => {
     expect(vote).toHaveBeenCalledWith('opt_2');
   });
 
+  it('lays the picture choices out in a grid, all in view, not a row to scroll', () => {
+    renderPoll(picturePoll());
+
+    const choices = screen.getByTestId('poll-image-choices');
+    expect(getComputedStyle(choices).display).toBe('grid');
+    // Three choices fit one row of three.
+    expect(getComputedStyle(choices).gridTemplateColumns).toBe(
+      'repeat(3, minmax(0, 1fr))'
+    );
+    expect(getComputedStyle(choices).overflowX).not.toBe('auto');
+    expect(screen.queryByLabelText('Next choices')).not.toBeInTheDocument();
+  });
+
   it('opens a picture full screen without voting', () => {
     renderPoll(picturePoll());
 

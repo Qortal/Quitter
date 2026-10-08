@@ -417,9 +417,7 @@ describe('updatePost attachment thumbnails', () => {
     const resources = publishMultipleResources.mock.calls[0][0];
     // The audio itself is not uploaded again; only its new cover is.
     expect(
-      resources.some(
-        (item: { service?: string }) => item.service === 'FILE'
-      )
+      resources.some((item: { service?: string }) => item.service === 'FILE')
     ).toBe(false);
     const thumb = resources.find(
       (item: { service?: string }) => item.service === 'IMAGE'
@@ -472,8 +470,17 @@ describe('updatePost replaced attachment cover', () => {
       { hashString: async () => 'hash' },
       vi.fn(),
       {
-        qortalMetadata: { name: 'alice', identifier: 'POST_1', service: 'DOCUMENT' },
-        data: { text: 'My vibe', timestamp: 1, name: 'alice', attachments: [audio] },
+        qortalMetadata: {
+          name: 'alice',
+          identifier: 'POST_1',
+          service: 'DOCUMENT',
+        },
+        data: {
+          text: 'My vibe',
+          timestamp: 1,
+          name: 'alice',
+          attachments: [audio],
+        },
       },
       publishMultipleResources,
       [
@@ -716,5 +723,59 @@ describe('formatting under a card embed', () => {
     );
     // A stale field would keep rendering the old formatting under the card.
     expect('richTextAfter' in storedPost(dropped, 'POST_EDIT')).toBe(false);
+  });
+});
+
+describe('publishPost uploaded video display', () => {
+  async function publishUpload(videoDisplay?: 'card') {
+    const publishMultipleResources = vi.fn(async () => undefined);
+    await publishPost({
+      text: 'My trip',
+      media: [
+        {
+          type: 'video',
+          file: new File(['mp4-bytes'], 'sea.mp4', { type: 'video/mp4' }),
+          preview: 'blob:sea',
+          videoMetadata: {
+            title: 'By the sea',
+            description: '<p>A walk</p>',
+            category: 1,
+            duration: 75,
+          },
+          ...(videoDisplay ? { videoDisplay } : {}),
+        },
+      ],
+      identifierOperations: {
+        buildIdentifier: async () => 'POST_VIDEO',
+        hashString: async () => 'hash',
+      },
+      addNewResources: vi.fn(),
+      userName: 'alice',
+      publishMultipleResources,
+      updateNewResources: vi.fn(),
+    });
+    const resources = publishMultipleResources.mock.calls[0][0] as Array<{
+      identifier?: string;
+      base64?: string;
+    }>;
+    const postResource = resources.find(
+      (item) => item.identifier === 'POST_VIDEO'
+    )!;
+    return JSON.parse(atob(postResource.base64!)).videos[0];
+  }
+
+  it('keeps the card the author chose for a video uploaded with the post', async () => {
+    expect(await publishUpload('card')).toEqual(
+      expect.objectContaining({
+        name: 'alice',
+        service: 'DOCUMENT',
+        source: 'upload',
+        display: 'card',
+      })
+    );
+  });
+
+  it('shows just the player when no card was chosen', async () => {
+    expect(await publishUpload()).not.toHaveProperty('display');
   });
 });

@@ -4,7 +4,7 @@ Torq is a Quitter-compatible social Q-App for [Qortal](https://qortal.org). It r
 
 Quitter was missing daily essentials: a reliable mobile composer, real paragraph breaks, playable embeds, polls, GIFs, bookmarks, and a feed that felt at home in Hub 3.0. Torq keeps the same QDN identity as Quitter so existing posts and follows still appear, then adds those pieces on top.
 
-Open it as `qortal://APP/Torq` after you publish the zip from this repo. Source lives on Gitea: [gitea.qortal.link/simon/Torq](https://gitea.qortal.link/simon/Torq). The version in Settings is **1.4.0**.
+Open it as `qortal://APP/Torq` after you publish the zip from this repo. Source lives on Gitea: [gitea.qortal.link/simon/Torq](https://gitea.qortal.link/simon/Torq). The version in Settings is **1.5.0**.
 
 ---
 
@@ -70,8 +70,9 @@ Quitter’s composer was unreliable on phones: focus glitches, IME issues, and E
 - Up to **10 images** per post, rearrangable before publish (drag or arrows). Photos are sized so the post stays under Quitter's 5 MB limit
 - Photos saved the way Quitter saves them, including JPEG, load in the feed
 - **1 video** per post, including Q-Tube uploads. Video can fill the screen on a phone
-- Files and audio play in the post. The raw file address stays hidden. On Quitter the post shows a Torq link
-- A single picture shows whole, in its own shape, in Hub as on a phone
+- The composer shows the video as the post will: a Q-Tube card (title, channel, description, likes, SuperLikes) or just the player, chosen on the video. Uploads to a public post can be cards too; group videos stay the player. Long card descriptions have Show more
+- Files and audio play in the post. The raw file address stays hidden. On Quitter the post shows a Torq link. The speaker on the music player mutes
+- A single picture shows whole, in its own shape. On a wide screen (Hub on a desktop) it stops at 9:16; on a phone only past 1:3. A taller one shows its middle, with **Tap to see full image**
 - A linked QDN picture that a reader's node hasn't fetched yet keeps a placeholder and waits for it (a few at a time), instead of failing; a real failure offers tap to retry
 - Fullscreen image viewer: pinch / two-finger touchpad zoom, save, and swipe through a set
 - Profile avatars open fullscreen from the user’s page
@@ -82,12 +83,12 @@ Paste a supported link into a post and Torq turns it into a card or player. The 
 
 | Link | On Torq | On Quitter |
 |------|---------|------------|
-| Q-Tube video | Playable player | Video link |
+| Q-Tube video | Player, or a Q-Tube card with likes and SuperLikes | Video link |
 | Subscreen | Playable / playlist preview | Link |
 | Subwire article | Opens in Torq, including its video or audio. You can like it or open it in Subwire | Link |
 | Q-Chat group | Group invite card | Link |
 | Q-App or website, including deep links | Avatar, description, Hub-compatible rating | Link |
-| Torq / Quitter post | Quoted post card, or a repost | Link |
+| Torq / Quitter post | Quoted post card with its music, files and pictures, or a repost | Link |
 | GIFs Q-App embed | Animated GIF | Hidden by Quitter; the post shows a Torq link |
 
 Deep links such as `qortal://APP/Subscreen/title/PLAYLIST/...` still preview the parent app, not a raw URL.
@@ -108,6 +109,7 @@ Create a multi-option poll on a post. Votes are optimistic in the UI and stored 
 
 - Live percentages and voter avatars
 - Hover on desktop, long-press on mobile, for who voted
+- Picture choices sit in a grid, all in view
 - On Torq the poll is interactive
 - On Quitter the post shows a Torq link instead of a broken poll
 
@@ -129,7 +131,7 @@ Save posts to QDN-backed bookmarks, organize them into folders, and open them fr
 ### Conversations, Discover, and edits
 
 - Reply threads show replies and replies to replies. The reply count includes those nested replies. A reply notification opens on that reply
-- Discover lists creators, people, and hashtags, and suggests tags as you type. Hashtag search includes replies
+- Discover lists creators, people, and hashtags, and suggests tags as you type. Hashtag search includes replies, and Revs tagged in their captions
 - A link can stay as a card or go back to text, and you can write under the card
 - An edited post can show a quiet **Edited** mark next to the date. It stays off until you turn it on in Settings. QDN keeps the latest file, so the old wording is not still there to open. The mark shows that the post was edited, and when. Open it for the published and edited dates and the current message, which you can select and copy
 - On a phone, a back button sits over the feed. It hides while you write a reply and the keyboard is open, so it does not cover Post

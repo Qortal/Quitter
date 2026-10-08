@@ -14,6 +14,8 @@ import PlayArrowRoundedIcon from '@mui/icons-material/PlayArrowRounded';
 import { useAtomValue } from 'jotai';
 import { useGlobal } from 'qapp-core';
 import { LikeHeart } from '../LikeHeart';
+import { QortalAvatar } from '../QortalAvatar';
+import { QortalDisplayName } from '../QortalDisplayName';
 import { useHasLiked } from '../../hooks/useHasLiked';
 import { useLikes } from '../../hooks/useLikes';
 import { useRevLike } from '../../hooks/useRevLike';
@@ -231,6 +233,29 @@ const DateBadge = styled('span')(({ theme }) => ({
   },
 }));
 
+// Revs from many people, as in hashtag results, say whose each one is.
+const AuthorBadge = styled('span')({
+  position: 'absolute',
+  top: 6,
+  left: 6,
+  right: 6,
+  display: 'flex',
+  alignItems: 'center',
+  gap: 5,
+  minWidth: 0,
+  color: '#fff',
+  fontSize: 12,
+  fontWeight: 700,
+  lineHeight: 1.2,
+  textShadow: '0 1px 3px rgba(0, 0, 0, 0.75)',
+  '& > .name': {
+    minWidth: 0,
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap',
+  },
+});
+
 const Length = styled('span')({
   position: 'absolute',
   right: 6,
@@ -273,12 +298,13 @@ function dateFormats() {
   return formats;
 }
 
-function tileLabel(row: RevRow): string {
+function tileLabel(row: RevRow, showAuthor = false): string {
   const when = dateFormats().full.format(new Date(row.created));
-  if (row.type !== 'video') return `Rev from ${when}`;
+  const by = showAuthor ? ` by ${row.name}` : '';
+  if (row.type !== 'video') return `Rev${by} from ${when}`;
   return row.durationMs
-    ? `Video Rev from ${when}, ${formatRevDuration(row.durationMs)}`
-    : `Video Rev from ${when}`;
+    ? `Video Rev${by} from ${when}, ${formatRevDuration(row.durationMs)}`
+    : `Video Rev${by} from ${when}`;
 }
 
 /** Opens a Rev with its replies or its likes showing. */
@@ -296,6 +322,7 @@ interface RevTileProps {
   /** The viewer's own Revs: the heart shows who liked instead of liking. */
   own?: boolean;
   onOpenSheet?: OpenSheet;
+  showAuthor?: boolean;
 }
 
 function likeTip(likers: { userName: string }[], own: boolean): string {
@@ -410,6 +437,7 @@ const RevTile = memo(function RevTile({
   onLongPress,
   own = false,
   onOpenSheet,
+  showAuthor = false,
 }: RevTileProps) {
   const tileRef = useRef<HTMLDivElement>(null);
   const [onScreen, setOnScreen] = useState(false);
@@ -490,17 +518,30 @@ const RevTile = memo(function RevTile({
           />
         </Layers>
       ) : null}
-      <DateBadge aria-hidden>
-        <strong>{dateFormats().day.format(date)}</strong>
-        <span>{dateFormats().month.format(date)}</span>
-      </DateBadge>
+      {showAuthor ? (
+        <AuthorBadge aria-hidden data-testid="rev-tile-author">
+          <QortalAvatar
+            name={row.name}
+            revRing={false}
+            sx={{ width: 22, height: 22, flexShrink: 0 }}
+          />
+          <span className="name">
+            <QortalDisplayName name={row.name} />
+          </span>
+        </AuthorBadge>
+      ) : (
+        <DateBadge aria-hidden>
+          <strong>{dateFormats().day.format(date)}</strong>
+          <span>{dateFormats().month.format(date)}</span>
+        </DateBadge>
+      )}
       {row.type === 'video' ? (
         <Length aria-hidden data-testid="rev-tile-length">
           <PlayArrowRoundedIcon />
           {row.durationMs ? formatRevDuration(row.durationMs) : null}
         </Length>
       ) : null}
-      <OpenButton type="button" aria-label={tileLabel(row)} />
+      <OpenButton type="button" aria-label={tileLabel(row, showAuthor)} />
       {onScreen && onOpenSheet ? (
         <TileStats
           row={row}
@@ -524,6 +565,8 @@ interface RevGridProps {
   own?: boolean;
   /** Shows each tile's likes and replies; opens them. */
   onOpenSheet?: OpenSheet;
+  /** Name each tile's poster in place of its date, for mixed people. */
+  showAuthor?: boolean;
 }
 
 /** Three columns of 9:16 posters, like a profile's photo grid. */
@@ -533,7 +576,9 @@ export const RevGrid = memo(function RevGrid({
   onLongPress,
   own,
   onOpenSheet,
+  showAuthor,
 }: RevGridProps) {
+  const { auth } = useGlobal();
   const [watcher] = useState(createWatcher);
   useEffect(() => () => watcher.stop(), [watcher]);
 
@@ -546,8 +591,9 @@ export const RevGrid = memo(function RevGrid({
           watch={watcher.watch}
           onOpen={onOpen}
           onLongPress={onLongPress}
-          own={own}
+          own={own || (showAuthor && row.name === auth?.name)}
           onOpenSheet={onOpenSheet}
+          showAuthor={showAuthor}
         />
       ))}
     </Grid>

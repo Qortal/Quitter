@@ -70,6 +70,7 @@ import {
   unlikePost,
   followUser,
   unfollowUser,
+  type PostVideo,
 } from '../utils/postQdn';
 import { PostData } from './Post';
 import {
@@ -205,23 +206,17 @@ function postImageToMediaAttachment(
  * Note: For existing videos, we create a placeholder MediaAttachment
  * since we don't have the actual video file
  */
+// The whole stored video goes back to the composer: its card choice and
+// whether it was uploaded decide what the composer offers.
 function postVideoToMediaAttachment(
-  video: {
-    identifier: string;
-    name: string;
-    service: string;
-  },
+  video: PostVideo,
   sourceUrl?: string
 ): {
   type: 'video';
   file: File;
   preview: string;
   sourceUrl?: string;
-  existingVideo: {
-    identifier: string;
-    name: string;
-    service: string;
-  };
+  existingVideo: PostVideo;
 } {
   // Create a placeholder file since we don't have the actual video file
   const placeholderBlob = new Blob([''], { type: 'video/mp4' });

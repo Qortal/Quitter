@@ -71,9 +71,32 @@ const StatButton = styled('button')<{ $accent: string; $on?: boolean }>(
   })
 );
 
+const NO_STATS: QTubeVideoStats = {
+  likes: 0,
+  likers: [],
+  likesCapped: false,
+  superLikes: 0,
+  superLikeQort: 0,
+  superLikers: [],
+  viewerLiked: false,
+  likeIdentifier: '',
+};
+
+const PREVIEW_HINT = 'Works once the post is published';
+
+/** A video file not published yet, played from this device. */
+export const LocalVideo = styled('video')({
+  display: 'block',
+  width: '100%',
+  maxHeight: 'min(70vh, 520px)',
+  background: '#000',
+});
+
 /**
  * A linked Q-Tube video shown as a card: the player, title, channel,
  * description, Q-Tube likes and SuperLikes, and a button to watch it there.
+ * The composer shows it as a preview: the counts as they stand (none for a
+ * video not published yet) and nothing to press.
  */
 export function QTubeVideoCard({
   channel,
@@ -82,6 +105,9 @@ export function QTubeVideoCard({
   encryption,
   post,
   onDismiss,
+  dismissLabel,
+  preview = false,
+  localVideoSrc,
 }: {
   channel: string;
   metadataIdentifier: string;
@@ -89,6 +115,11 @@ export function QTubeVideoCard({
   encryption?: BackgroundVideoEncryption;
   post?: BackgroundVideoPost;
   onDismiss?: () => void;
+  dismissLabel?: string;
+  /** In the composer: show the card as it will be, without its buttons. */
+  preview?: boolean;
+  /** A video being uploaded with the post, played from this device. */
+  localVideoSrc?: string;
 }) {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const visible = useIntersectionObserver(rootRef, {
@@ -106,20 +137,7 @@ export function QTubeVideoCard({
       if (fresh) forgetQTubeVideoStats(channel, metadataIdentifier);
       return loadQTubeVideoStats(channel, metadataIdentifier, viewer).then(
         setStats,
-        () =>
-          setStats(
-            (current) =>
-              current ?? {
-                likes: 0,
-                likers: [],
-                likesCapped: false,
-                superLikes: 0,
-                superLikeQort: 0,
-                superLikers: [],
-                viewerLiked: false,
-                likeIdentifier: '',
-              }
-          )
+        () => setStats((current) => current ?? NO_STATS)
       );
     },
     [channel, metadataIdentifier, viewer]
@@ -130,14 +148,19 @@ export function QTubeVideoCard({
     void reload();
   }, [channel, metadataIdentifier, reload, visible]);
 
+  // A video not published yet has nothing to count.
+  const shownStats = stats ?? (metadataIdentifier ? null : NO_STATS);
+
   const ownVideo = Boolean(viewer) && viewer === channel;
-  const likeBlocked = !viewer
-    ? 'Sign in with a Qortal name to like on Q-Tube'
-    : ownVideo
-      ? 'This is your video'
-      : !stats?.likeIdentifier
-        ? 'Likes are still loading'
-        : '';
+  const likeBlocked = preview
+    ? PREVIEW_HINT
+    : !viewer
+      ? 'Sign in with a Qortal name to like on Q-Tube'
+      : ownVideo
+        ? 'This is your video'
+        : !stats?.likeIdentifier
+          ? 'Likes are still loading'
+          : '';
 
   const toggleLike = async (event: React.MouseEvent) => {
     event.stopPropagation();
@@ -167,6 +190,7 @@ export function QTubeVideoCard({
 
   const openSuperLike = (event: React.MouseEvent) => {
     event.stopPropagation();
+    if (preview) return;
     if (!viewer) {
       showError('Sign in with a Qortal name to SuperLike.');
       return;
@@ -222,19 +246,20 @@ export function QTubeVideoCard({
 
   const openQTube = (event: React.MouseEvent) => {
     event.stopPropagation();
+    if (preview) return;
     void openQortalAppOrWebsite(appLink).catch(() => {
       showError('Could not open Q-Tube');
     });
   };
 
-  const likesLabel = stats
-    ? `${stats.likes}${stats.likesCapped ? '+' : ''} ${stats.likes === 1 && !stats.likesCapped ? 'like' : 'likes'}`
+  const likesLabel = shownStats
+    ? `${shownStats.likes}${shownStats.likesCapped ? '+' : ''} ${shownStats.likes === 1 && !shownStats.likesCapped ? 'like' : 'likes'}`
     : '';
-  const superLikesLabel = stats
-    ? stats.superLikes > 0
-      ? `${stats.superLikes} ${stats.superLikes === 1 ? 'SuperLike' : 'SuperLikes'}${
-          stats.superLikeQort > 0
-            ? ` · ${formatQort(stats.superLikeQort)} QORT`
+  const superLikesLabel = shownStats
+    ? shownStats.superLikes > 0
+      ? `${shownStats.superLikes} ${shownStats.superLikes === 1 ? 'SuperLike' : 'SuperLikes'}${
+          shownStats.superLikeQort > 0
+            ? ` · ${formatQort(shownStats.superLikeQort)} QORT`
             : ''
         }`
       : 'SuperLike'
@@ -257,18 +282,30 @@ export function QTubeVideoCard({
         accent={QTUBE_RED}
         kicker={category?.name}
         onDismiss={onDismiss}
+        dismissLabel={dismissLabel}
         media={
-          <InlinePostVideo
-            hideCaption
-            size="embed"
-            title={title}
-            poster={metadata.videoImage}
-            filename={metadata.filename}
-            resource={metadata.videoReference}
-            encryption={encryption}
-            post={post}
-            badge={duration || undefined}
-          />
+          localVideoSrc ? (
+            <LocalVideo
+              src={localVideoSrc}
+              poster={metadata.videoImage}
+              controls
+              playsInline
+              preload="metadata"
+              aria-label={title}
+            />
+          ) : (
+            <InlinePostVideo
+              hideCaption
+              size="embed"
+              title={title}
+              poster={metadata.videoImage}
+              filename={metadata.filename}
+              resource={metadata.videoReference}
+              encryption={encryption}
+              post={post}
+              badge={duration || undefined}
+            />
+          )
         }
         footer={
           <>
@@ -282,31 +319,31 @@ export function QTubeVideoCard({
                 minWidth: 0,
               }}
             >
-              {stats ? (
+              {shownStats ? (
                 <>
                   <QTubeLikersTooltip
                     hint={
                       likeBlocked ||
-                      (stats.viewerLiked
+                      (shownStats.viewerLiked
                         ? 'Take back your Q-Tube like'
                         : 'Like on Q-Tube')
                     }
-                    likers={stats.likers}
-                    capped={stats.likesCapped}
+                    likers={shownStats.likers}
+                    capped={shownStats.likesCapped}
                   >
                     <span>
                       <StatButton
                         type="button"
                         $accent={QTUBE_RED}
-                        $on={stats.viewerLiked}
-                        aria-pressed={stats.viewerLiked}
-                        aria-label={`${stats.viewerLiked ? 'Unlike' : 'Like'} on Q-Tube, ${likesLabel}`}
+                        $on={shownStats.viewerLiked}
+                        aria-pressed={shownStats.viewerLiked}
+                        aria-label={`${shownStats.viewerLiked ? 'Unlike' : 'Like'} on Q-Tube, ${likesLabel}`}
                         disabled={Boolean(likeBlocked) || liking}
                         onClick={(event) => void toggleLike(event)}
                       >
                         {liking ? (
                           <CircularProgress size={13} thickness={5} />
-                        ) : stats.viewerLiked ? (
+                        ) : shownStats.viewerLiked ? (
                           <ThumbUpRoundedIcon
                             sx={{ color: QTUBE_RED, fontSize: 15 }}
                           />
@@ -321,18 +358,20 @@ export function QTubeVideoCard({
                   </QTubeLikersTooltip>
                   <QTubeSuperLikersTooltip
                     hint={
-                      ownVideo
-                        ? 'SuperLikes are QORT tips other people send you'
-                        : 'Send the creator a QORT tip with a message'
+                      preview
+                        ? PREVIEW_HINT
+                        : ownVideo
+                          ? 'SuperLikes are QORT tips other people send you'
+                          : 'Send the creator a QORT tip with a message'
                     }
-                    superLikers={stats.superLikers}
+                    superLikers={shownStats.superLikers}
                   >
                     <span>
                       <StatButton
                         type="button"
                         $accent={SUPER_LIKE_GOLD}
                         aria-label={`SuperLike on Q-Tube, ${superLikesLabel}`}
-                        disabled={ownVideo}
+                        disabled={ownVideo || preview}
                         onClick={openSuperLike}
                       >
                         <AutoAwesomeRoundedIcon
@@ -363,6 +402,7 @@ export function QTubeVideoCard({
             <Button
               aria-label="Watch on Q-Tube"
               onClick={openQTube}
+              disabled={preview}
               variant="contained"
               endIcon={
                 <OpenInNewRoundedIcon sx={{ fontSize: '16px !important' }} />
@@ -401,6 +441,7 @@ export function QTubeVideoCard({
             </>
           }
           description={metadata.fullDescription?.trim()}
+          expandable
         />
       </MediaEmbedCard>
       <QTubeSuperLikeDialog
