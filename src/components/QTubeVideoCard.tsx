@@ -55,10 +55,18 @@ const StatButton = styled('button')<{ $accent: string; $on?: boolean }>(
     fontWeight: 700,
     gap: theme.spacing(0.6),
     lineHeight: 1,
+    maxWidth: '100%',
+    minWidth: 0,
     padding: theme.spacing(0.7, 1.1),
     transition:
       'background-color 140ms ease, border-color 140ms ease, transform 120ms ease',
     whiteSpace: 'nowrap',
+    // Tighter on a phone, so Watch fits on the same row.
+    '@container (max-width: 420px)': {
+      fontSize: 12,
+      gap: theme.spacing(0.4),
+      padding: theme.spacing(0.7),
+    },
     '&:hover:not(:disabled)': {
       background: alpha($accent, theme.palette.mode === 'dark' ? 0.24 : 0.16),
     },
@@ -70,6 +78,13 @@ const StatButton = styled('button')<{ $accent: string; $on?: boolean }>(
     },
   })
 );
+
+/** A long SuperLike total gives way to Watch rather than wrapping. */
+const StatLabel = styled('span')({
+  minWidth: 0,
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
+});
 
 const NO_STATS: QTubeVideoStats = {
   likes: 0,
@@ -308,15 +323,25 @@ export function QTubeVideoCard({
           )
         }
         footer={
-          <>
+          // One row, even on a phone: the pills give way before Watch wraps.
+          <Box
+            sx={{
+              alignItems: 'center',
+              display: 'flex',
+              flex: '1 1 100%',
+              gap: 1.5,
+              minWidth: 0,
+              '@container (max-width: 420px)': { gap: 0.75 },
+            }}
+          >
             <Box
               sx={{
                 alignItems: 'center',
                 display: 'flex',
-                flex: '1 1 200px',
-                flexWrap: 'wrap',
+                flex: '1 1 auto',
                 gap: 0.75,
                 minWidth: 0,
+                '@container (max-width: 420px)': { gap: 0.5 },
               }}
             >
               {shownStats ? (
@@ -331,7 +356,10 @@ export function QTubeVideoCard({
                     likers={shownStats.likers}
                     capped={shownStats.likesCapped}
                   >
-                    <span>
+                    <Box
+                      component="span"
+                      sx={{ display: 'flex', flexShrink: 0 }}
+                    >
                       <StatButton
                         type="button"
                         $accent={QTUBE_RED}
@@ -354,7 +382,7 @@ export function QTubeVideoCard({
                         )}
                         {likesLabel}
                       </StatButton>
-                    </span>
+                    </Box>
                   </QTubeLikersTooltip>
                   <QTubeSuperLikersTooltip
                     hint={
@@ -366,7 +394,7 @@ export function QTubeVideoCard({
                     }
                     superLikers={shownStats.superLikers}
                   >
-                    <span>
+                    <Box component="span" sx={{ display: 'flex', minWidth: 0 }}>
                       <StatButton
                         type="button"
                         $accent={SUPER_LIKE_GOLD}
@@ -377,9 +405,9 @@ export function QTubeVideoCard({
                         <AutoAwesomeRoundedIcon
                           sx={{ color: SUPER_LIKE_GOLD, fontSize: 15 }}
                         />
-                        {superLikesLabel}
+                        <StatLabel>{superLikesLabel}</StatLabel>
                       </StatButton>
-                    </span>
+                    </Box>
                   </QTubeSuperLikersTooltip>
                 </>
               ) : (
@@ -388,13 +416,13 @@ export function QTubeVideoCard({
                     variant="rounded"
                     width={84}
                     height={26}
-                    sx={{ borderRadius: 999 }}
+                    sx={{ borderRadius: 999, flexShrink: 0 }}
                   />
                   <Skeleton
                     variant="rounded"
                     width={118}
                     height={26}
-                    sx={{ borderRadius: 999 }}
+                    sx={{ borderRadius: 999, minWidth: 0 }}
                   />
                 </>
               )}
@@ -417,11 +445,31 @@ export function QTubeVideoCard({
                 px: 1.75,
                 textTransform: 'none',
                 whiteSpace: 'nowrap',
+                '&.Mui-disabled img': { opacity: 0.5 },
+                '@container (max-width: 420px)': {
+                  fontSize: 12.5,
+                  px: 0.9,
+                  '& .MuiButton-endIcon': { ml: 0.5 },
+                },
               }}
             >
-              Watch on Q-Tube
+              Watch on
+              {/* The logo stands in for the name, as in the header above. */}
+              <Box
+                component="img"
+                src={qtubeLogo}
+                alt=""
+                aria-hidden
+                sx={{
+                  display: 'block',
+                  height: 18,
+                  ml: 0.75,
+                  width: 'auto',
+                  '@container (max-width: 420px)': { height: 16, ml: 0.4 },
+                }}
+              />
             </Button>
-          </>
+          </Box>
         }
       >
         <MediaEmbedText

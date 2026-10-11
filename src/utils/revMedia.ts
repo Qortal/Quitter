@@ -399,7 +399,8 @@ function drawPhoto(
  * Draws the photo or video frame as the Rev frames it, over its background,
  * with the drawing on top, into a canvas of the given size. Photo layers go
  * where the stage draws them: under the media when `behind`, else over the
- * drawing. The poster and the text tool's colour picker both use it.
+ * drawing. The poster and the text tool's colour picker both use it. A
+ * `drawingBase` (a published drawing being edited) goes under the strokes.
  */
 export function drawRevComposite(
   source: CanvasImageSource,
@@ -407,7 +408,8 @@ export function drawRevComposite(
   frame: RevFrame,
   strokes: RevStroke[] = [],
   box: Size = { width: REV_POSTER_WIDTH, height: REV_POSTER_HEIGHT },
-  photos: RevCompositePhoto[] = []
+  photos: RevCompositePhoto[] = [],
+  drawingBase?: CanvasImageSource | null
 ): HTMLCanvasElement {
   const canvas = document.createElement('canvas');
   canvas.width = box.width;
@@ -448,13 +450,13 @@ export function drawRevComposite(
   );
 
   // The drawing goes on its own canvas first, so the eraser only erases ink.
-  if (hasVisibleStrokes(strokes)) {
+  if (hasVisibleStrokes(strokes) || drawingBase) {
     const ink = document.createElement('canvas');
     ink.width = box.width;
     ink.height = box.height;
     const inkContext = ink.getContext('2d');
     if (inkContext) {
-      renderStrokes(inkContext, strokes, unit);
+      renderStrokes(inkContext, strokes, unit, drawingBase);
       context.drawImage(ink, 0, 0);
     }
   }
@@ -475,10 +477,19 @@ export async function renderRevPoster(
   media: Size,
   frame: RevFrame,
   strokes: RevStroke[] = [],
-  photos: RevCompositePhoto[] = []
+  photos: RevCompositePhoto[] = [],
+  drawingBase?: CanvasImageSource | null
 ): Promise<{ blob: Blob; width: number; height: number }> {
   const box = { width: REV_POSTER_WIDTH, height: REV_POSTER_HEIGHT };
-  const canvas = drawRevComposite(source, media, frame, strokes, box, photos);
+  const canvas = drawRevComposite(
+    source,
+    media,
+    frame,
+    strokes,
+    box,
+    photos,
+    drawingBase
+  );
   return { blob: await encodeCanvas(canvas), ...box };
 }
 

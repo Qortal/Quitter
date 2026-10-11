@@ -318,6 +318,10 @@ const RevDay = styled('button')(({ theme }) => {
       color: theme.palette.primary.contrastText,
       textShadow: 'none',
     },
+    // The day shown under the calendar.
+    '&[data-selected="true"]': {
+      boxShadow: `0 0 0 2px ${theme.palette.background.paper}, 0 0 0 4px ${theme.palette.primary.main}`,
+    },
     '&:focus-visible': {
       outline: `2px solid ${theme.palette.primary.main}`,
       outlineOffset: 5,
@@ -387,10 +391,12 @@ function DayCover({ row }: { row: RevRow }) {
 function Day({
   day,
   revs,
+  selected,
   onOpen,
 }: {
   day: CalendarDay;
   revs: RevRow[] | undefined;
+  selected: boolean;
   onOpen: (revs: RevRow[], from: HTMLElement) => void;
 }) {
   if (!day.inMonth) return <span aria-hidden />;
@@ -417,6 +423,7 @@ function Day({
       data-day={day.key}
       data-revs={revs.length}
       data-today={today}
+      data-selected={selected ? 'true' : undefined}
       aria-label={dayLabel(day.date, revs.length)}
       onClick={(event) => onOpen(revs, event.currentTarget)}
     >
@@ -440,6 +447,8 @@ interface RevCalendarProps {
   onToday: () => void;
   /** `from` is the day tapped, for the viewer to grow out of. */
   onOpenDay: (revs: RevRow[], from: HTMLElement) => void;
+  /** The day shown under the calendar (a dayKey), marked. */
+  selectedDay?: string | null;
 }
 
 /**
@@ -454,6 +463,7 @@ export const RevCalendar = memo(function RevCalendar({
   onChangeMonth,
   onToday,
   onOpenDay,
+  selectedDay = null,
 }: RevCalendarProps) {
   const { year, month: monthNumber } = month;
   const weekStart = useMemo(() => localeWeekStart(), []);
@@ -611,6 +621,7 @@ export const RevCalendar = memo(function RevCalendar({
               key={day.key}
               day={day}
               revs={day.inMonth ? revsByDay.get(day.key) : undefined}
+              selected={day.inMonth && day.key === selectedDay}
               onOpen={onOpenDay}
             />
           ))}

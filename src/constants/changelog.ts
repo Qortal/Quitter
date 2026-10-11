@@ -3,7 +3,7 @@
  * Add a new release at the top when the app changes in a way people will notice.
  * Keep `version` in package.json the same as TORQ_VERSION.
  */
-export const TORQ_VERSION = '1.5.0';
+export const TORQ_VERSION = '1.6.1';
 
 export interface TorqReleaseSection {
   /** A short heading, such as "Video and files". */
@@ -28,6 +28,75 @@ export function releaseSections(release: TorqRelease): TorqReleaseSection[] {
 }
 
 export const TORQ_CHANGELOG: TorqRelease[] = [
+  {
+    version: '1.6.1',
+    date: '11 October 2026',
+    title: 'PDF previews',
+    summary:
+      'A PDF preview that couldn’t load the first time now loads when tried again.',
+    notes: [
+      'When the PDF preview can’t load at first, Torq tries again by itself, and Retry now works too. Before, it kept failing until Torq was opened again.',
+    ],
+  },
+  {
+    version: '1.6.0',
+    date: '11 October 2026',
+    title: 'Swipe to go back, swipe between tabs, and edit your Revs',
+    summary:
+      'On a phone, slide any page away to go back, or pull in from the right edge as with Android’s back. Swipe between Everything and Following on Home, and through the tabs of Discover, Notifications, profiles and your bookmark folders. Change or delete a Rev after posting it, and a profile’s Revs tab shows one day at a time.',
+    sections: [
+      {
+        title: 'Swipe to go back',
+        notes: [
+          'On a phone, slide Notifications, Discover, a profile, a post, Bookmarks, Settings or any other page off to the right to go back, the way the side bar closes. It follows your finger, and a quick flick is enough.',
+          'Or pull in from the right edge of the screen, as with Android’s back gesture: the page shrinks back as your finger comes in, and goes once you let go. Where Qortal GO’s own back gesture has the screen edges, it works as before.',
+          'What’s new, About Torq and SubWire articles close the same way.',
+        ],
+      },
+      {
+        title: 'Swipe between tabs',
+        notes: [
+          'Swipe left on Home for Following, and right for Everything.',
+          'Swipe through Creators, Users and Hashtags in Discover, the Notifications filters, the tabs of a profile, and your bookmark folders.',
+          'The page follows your finger, with the name of the tab you are heading to riding in beside it. It fills in once letting go will open that tab.',
+          'Swiping right on the first tab goes back instead.',
+        ],
+      },
+      {
+        title: 'Edit your Revs',
+        notes: [
+          'Change a Rev after posting it: Edit Rev is in the ⋯ menu while you watch one of yours, and on the ⋯ in the corner of each of your Revs on your profile.',
+          'Captions, stickers, photos, framing, the drawing and the like button can all be changed. A drawing from before can be drawn over, or rubbed out with the eraser.',
+          'Save Rev puts it back in place with one approval. It keeps its link, likes, replies and day, and its photo or video isn’t uploaded again.',
+          'Delete Rev is in the same menus. A long press on one of your Revs on your profile opens them too.',
+          'A deleted Rev goes the moment you confirm, and comes back if Qortal’s approval is declined. Delete also clears away a Rev whose files no node has any more, such as one posted from a public node that dropped it.',
+        ],
+      },
+      {
+        title: 'Revs tab and watching',
+        notes: [
+          'Under the calendar, a profile’s Revs tab shows one day at a time: the newest day, or the day you tap, marked in blue. It loads far less, however many Revs someone has.',
+          'In Qortal Hub, a Pause button sits by ⋯ while you watch, and Space pauses too. While paused, the name and buttons stay on screen; click the middle of the Rev to play on.',
+          'The name and buttons also stay up while the mouse is over them.',
+        ],
+      },
+      {
+        title: 'Posting video',
+        notes: [
+          'A video Rev goes quiet as soon as you share it, and holds still while it uploads, so its sound no longer plays behind Qortal’s approval. If posting doesn’t go through, it plays again.',
+          'A video or song in a reply or edit stops while it posts, too.',
+        ],
+      },
+      {
+        title: 'Fixes',
+        notes: [
+          'Adding a poll to a post on a phone keeps the box for your question in view, ready to type in.',
+          'On a phone, Watch on Q-Tube fits on the same row as the likes and SuperLike, with the Q-Tube logo in place of its name.',
+          'The gold Rev ring around the avatar in “Reply to” is no longer cut off.',
+        ],
+      },
+    ],
+  },
   {
     version: '1.5.0',
     date: '8 October 2026',

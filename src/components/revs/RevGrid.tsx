@@ -10,6 +10,7 @@ import {
 import { ButtonBase, Tooltip } from '@mui/material';
 import { styled } from '@mui/system';
 import ChatBubbleOutlineRoundedIcon from '@mui/icons-material/ChatBubbleOutlineRounded';
+import MoreHorizRoundedIcon from '@mui/icons-material/MoreHorizRounded';
 import PlayArrowRoundedIcon from '@mui/icons-material/PlayArrowRounded';
 import { useAtomValue } from 'jotai';
 import { useGlobal } from 'qapp-core';
@@ -127,7 +128,7 @@ const Tile = styled('div')(({ theme }) => ({
   '&:active': { filter: 'brightness(0.9)' },
   '@media (hover: hover)': {
     '&:hover': { filter: 'brightness(1.06)' },
-    '&:hover [data-tile-stats]': { opacity: 1 },
+    '&:hover [data-tile-stats], &:hover [data-tile-more]': { opacity: 1 },
   },
 }));
 
@@ -192,6 +193,38 @@ const StatButton = styled(ButtonBase)({
     '&::after': { content: '""', position: 'absolute', inset: '-10px -2px' },
   },
 });
+
+// Your own Rev's options (edit, delete), in the corner the date isn't in.
+const MoreButton = styled(ButtonBase)(({ theme }) => ({
+  position: 'absolute',
+  zIndex: 2,
+  top: 6,
+  right: 6,
+  width: 28,
+  height: 28,
+  borderRadius: '50%',
+  color: '#fff',
+  backgroundColor: 'rgba(0, 0, 0, 0.55)',
+  opacity: 0.92,
+  transition:
+    'opacity 0.2s ease, background-color 0.15s ease, transform 0.15s ease',
+  '& svg': { fontSize: 20 },
+  '@media (hover: hover)': {
+    '&:hover': {
+      backgroundColor: 'rgba(0, 0, 0, 0.75)',
+      transform: 'scale(1.06)',
+    },
+  },
+  '&:active': { transform: 'scale(0.92)' },
+  '&:focus-visible': {
+    outline: `2px solid ${theme.palette.primary.main}`,
+    outlineOffset: 1,
+  },
+  // A fingertip gets a bigger target than the small circle shows.
+  '@media (pointer: coarse)': {
+    '&::after': { content: '""', position: 'absolute', inset: -8 },
+  },
+}));
 
 const Poster = styled('img')({
   position: 'absolute',
@@ -314,11 +347,16 @@ type OpenSheet = (
   sheet: 'replies' | 'likes'
 ) => void;
 
+/** Offers what can be done with one of your Revs, from `from`. */
+type RevTileMenu = (row: RevRow, from: HTMLElement) => void;
+
 interface RevTileProps {
   row: RevRow;
   watch: Watch;
   onOpen: (row: RevRow, from: HTMLElement) => void;
-  onLongPress?: (row: RevRow) => void;
+  onLongPress?: RevTileMenu;
+  /** Your own Rev: a ⋯ button in its corner. */
+  onMore?: RevTileMenu;
   /** The viewer's own Revs: the heart shows who liked instead of liking. */
   own?: boolean;
   onOpenSheet?: OpenSheet;
@@ -435,6 +473,7 @@ const RevTile = memo(function RevTile({
   watch,
   onOpen,
   onLongPress,
+  onMore,
   own = false,
   onOpenSheet,
   showAuthor = false,
@@ -444,7 +483,11 @@ const RevTile = memo(function RevTile({
   // The text and stickers come from the Rev's document, fetched on sight.
   const rev = useArchivedRevDocument(row, onScreen);
   const press = useLongPress<HTMLDivElement>(
-    onLongPress ? () => onLongPress(row) : undefined
+    onLongPress
+      ? () => {
+          if (tileRef.current) onLongPress(row, tileRef.current);
+        }
+      : undefined
   );
 
   useEffect(() => {
@@ -542,6 +585,22 @@ const RevTile = memo(function RevTile({
         </Length>
       ) : null}
       <OpenButton type="button" aria-label={tileLabel(row, showAuthor)} />
+      {onMore && own ? (
+        <MoreButton
+          aria-label="Rev options"
+          aria-haspopup="menu"
+          data-tile-more=""
+          data-testid="rev-tile-more"
+          onClick={(event) => {
+            event.stopPropagation();
+            onMore(row, event.currentTarget);
+          }}
+          // A long press on the button is still a tap on it.
+          onPointerDown={(event) => event.stopPropagation()}
+        >
+          <MoreHorizRoundedIcon />
+        </MoreButton>
+      ) : null}
       {onScreen && onOpenSheet ? (
         <TileStats
           row={row}
@@ -559,8 +618,10 @@ interface RevGridProps {
   rows: RevRow[];
   /** `from` is the tile tapped, for the viewer to grow out of. */
   onOpen: (row: RevRow, from: HTMLElement) => void;
-  /** Your own Revs: a long press offers to delete one. */
-  onLongPress?: (row: RevRow) => void;
+  /** Your own Revs: a long press offers what can be done with one. */
+  onLongPress?: RevTileMenu;
+  /** Your own Revs: a ⋯ button on each offers the same. */
+  onMore?: RevTileMenu;
   /** The Revs are the viewer's own. */
   own?: boolean;
   /** Shows each tile's likes and replies; opens them. */
@@ -574,6 +635,7 @@ export const RevGrid = memo(function RevGrid({
   rows,
   onOpen,
   onLongPress,
+  onMore,
   own,
   onOpenSheet,
   showAuthor,
@@ -591,6 +653,7 @@ export const RevGrid = memo(function RevGrid({
           watch={watcher.watch}
           onOpen={onOpen}
           onLongPress={onLongPress}
+          onMore={onMore}
           own={own || (showAuthor && row.name === auth?.name)}
           onOpenSheet={onOpenSheet}
           showAuthor={showAuthor}

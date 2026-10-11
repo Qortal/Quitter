@@ -17,6 +17,8 @@ import {
   nextTorqHeadline,
 } from '../utils/torqHeadlines';
 import { requestHomeRefresh } from '../utils/homeFeedRefresh';
+import { usePhoneLayout } from '../hooks/usePhoneLayout';
+import { useDialogSwipeBack } from '../hooks/useSwipeBack';
 
 export const TORQ_SLOGAN = DEFAULT_TORQ_HEADLINE;
 
@@ -169,8 +171,12 @@ function AboutDialog({
   open: boolean;
   onClose: () => void;
 }) {
+  const phone = usePhoneLayout();
+  // On a phone, swipe it off to the right, or in from the right edge.
+  const swipeRef = useDialogSwipeBack(open && phone, onClose);
   return (
     <Dialog
+      ref={swipeRef}
       open={open}
       onClose={onClose}
       maxWidth="sm"

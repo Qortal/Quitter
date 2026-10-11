@@ -24,6 +24,7 @@ import FavoriteIcon from '@mui/icons-material/Favorite';
 import OpenInNewRoundedIcon from '@mui/icons-material/OpenInNewRounded';
 import { EnumCollisionStrength, showError, useGlobal } from 'qapp-core';
 import { usePhoneLayout } from '../hooks/usePhoneLayout';
+import { useDialogSwipeBack } from '../hooks/useSwipeBack';
 import {
   fetchSubwireArticleBody,
   openSubwireArticle,
@@ -419,6 +420,8 @@ export function SubwireArticleReader({
   // An article reads on the whole screen of a phone in Qortal GO, and
   // Android Back closes it.
   useQortalFullScreen(open, onClose);
+  // On a phone, swipe it off to the right, or in from the right edge.
+  const swipeRef = useDialogSwipeBack(open && phone, onClose);
   const [body, setBody] = useState<SubwireArticleBody | null>(null);
   const [state, setState] = useState<'loading' | 'ready' | 'missing'>(
     'loading'
@@ -447,6 +450,7 @@ export function SubwireArticleReader({
 
   return (
     <Dialog
+      ref={swipeRef}
       open={open}
       onClose={onClose}
       fullScreen={phone}
@@ -494,6 +498,8 @@ export function SubwireArticleReader({
           minHeight: 0,
           overflowY: 'auto',
           overscrollBehavior: 'contain',
+          // It scrolls up and down; a sideways swipe closes it on a phone.
+          touchAction: 'pan-y pinch-zoom',
           px: { xs: 2, sm: 4 },
           pb: 4,
         }}

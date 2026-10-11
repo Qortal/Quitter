@@ -5,6 +5,8 @@ vi.mock('../../utils/qdnAttachments', () => ({
   qdnArbitraryUrl: (name: string, service: string, identifier: string) =>
     `/arbitrary/${service}/${name}/${identifier}?async=true`,
   waitForQdnResource: vi.fn(async () => true),
+  subscribeQdnRepublished: () => () => undefined,
+  qdnRepublishStamp: () => 0,
 }));
 
 import { useQdnImageSrc } from '../../hooks/useQdnImageSrc';

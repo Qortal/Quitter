@@ -10,6 +10,8 @@ import { alpha, styled, type Theme } from '@mui/material/styles';
 import CloseIcon from '@mui/icons-material/Close';
 import VerifiedRoundedIcon from '@mui/icons-material/VerifiedRounded';
 import torqMark from '../assets/images/torq-mark.png';
+import { usePhoneLayout } from '../hooks/usePhoneLayout';
+import { useDialogSwipeBack } from '../hooks/useSwipeBack';
 import {
   TORQ_CHANGELOG,
   TORQ_VERSION,
@@ -53,6 +55,8 @@ const Feed = styled('div')(({ theme }) => ({
   minHeight: 0,
   overflowY: 'auto',
   overscrollBehavior: 'contain',
+  // It scrolls up and down; a sideways swipe closes the window on a phone.
+  touchAction: 'pan-y pinch-zoom',
   padding: theme.spacing(2, 2, 3),
   [theme.breakpoints.down('sm')]: {
     gap: theme.spacing(1.5),
@@ -330,8 +334,12 @@ export function ChangelogDialog({
   onClose: () => void;
 }) {
   const fullScreen = useMediaQuery('(max-width:600px)');
+  const phone = usePhoneLayout();
+  // On a phone, swipe it off to the right, or in from the right edge.
+  const swipeRef = useDialogSwipeBack(open && phone, onClose);
   return (
     <Dialog
+      ref={swipeRef}
       open={open}
       onClose={onClose}
       fullWidth

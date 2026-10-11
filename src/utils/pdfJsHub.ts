@@ -11,6 +11,8 @@
  * `new Worker(...)`.
  */
 
+import { failedModuleUrl } from './staleChunks';
+
 export type PdfJsLib = {
   GlobalWorkerOptions: { workerPort: Worker | null };
   /** Operator codes, for reading a page's drawing commands. */
@@ -58,13 +60,32 @@ export type PdfJsPage = {
 let primeMainThreadHandlerPromise: Promise<void> | null = null;
 let pdfjsMod: PdfJsLib | null = null;
 let engine: Promise<typeof import('./pdfJsEngine')> | null = null;
+let failedEngineUrl: string | null = null;
 
+function importEngine(): Promise<typeof import('./pdfJsEngine')> {
+  if (!failedEngineUrl) return import('./pdfJsEngine');
+  // The browser remembers a module file that failed (Hub's node can fail the
+  // first download of a big file) and fails every later import of it at
+  // once, so another try asks under a new address.
+  return import(/* @vite-ignore */ `${failedEngineUrl}?retry=${Date.now()}`);
+}
+
+/** A failed download is tried once more at once, then on Retry. */
 function loadEngine(): Promise<typeof import('./pdfJsEngine')> {
   if (!engine) {
-    engine = import('./pdfJsEngine').catch((error) => {
-      engine = null;
-      throw error;
-    });
+    engine = importEngine()
+      .catch(async (error: unknown) => {
+        const url = failedModuleUrl(error);
+        if (!url) throw error;
+        failedEngineUrl = url;
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        return importEngine();
+      })
+      .catch((error: unknown) => {
+        engine = null;
+        failedEngineUrl = failedModuleUrl(error) ?? failedEngineUrl;
+        throw error;
+      });
   }
   return engine;
 }

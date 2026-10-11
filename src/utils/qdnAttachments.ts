@@ -589,6 +589,42 @@ export function formatFileSize(bytes?: number): string {
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB`;
 }
 
+// Resources published again this visit, such as an edited Rev's poster, by
+// `service/name/identifier`. Their URLs change with each publish, so a
+// picture already shown is loaded again rather than taken from the cache.
+const republished = new Map<string, number>();
+const republishListeners = new Set<() => void>();
+let republishCount = 0;
+
+function republishKey(name: string, service: string, identifier: string) {
+  return `${service}/${name}/${identifier}`;
+}
+
+/** Marks resources as published again, so their URLs load them afresh. */
+export function markQdnRepublished(
+  resources: { name: string; service: string; identifier: string }[]
+) {
+  if (!resources.length) return;
+  republishCount += 1;
+  for (const { name, service, identifier } of resources) {
+    republished.set(republishKey(name, service, identifier), republishCount);
+  }
+  republishListeners.forEach((listener) => listener());
+}
+
+/** Calls back whenever markQdnRepublished does. Returns an unsubscribe. */
+export function subscribeQdnRepublished(listener: () => void): () => void {
+  republishListeners.add(listener);
+  return () => {
+    republishListeners.delete(listener);
+  };
+}
+
+/** Changes whenever a resource is published again, for re-rendering. */
+export function qdnRepublishStamp(): number {
+  return republishCount;
+}
+
 export function qdnArbitraryUrl(
   name: string,
   service: string,
@@ -599,6 +635,8 @@ export function qdnArbitraryUrl(
   const params = new URLSearchParams();
   if (options.async !== false) params.set('async', 'true');
   if (options.key) params.set('key', options.key);
+  const version = republished.get(republishKey(name, service, identifier));
+  if (version) params.set('v', String(version));
   const query = params.toString();
   return query ? `${path}?${query}` : path;
 }

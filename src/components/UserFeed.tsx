@@ -825,6 +825,8 @@ export function UserFeed({
       pendingTabRef.current = index;
       goToTab(tab.id);
     },
+    label: (direction) =>
+      visibleTabs[(pendingTabRef.current ?? activeIndex) + direction]?.label,
   });
 
   // Which side the new tab comes in from, for swipes and taps alike.

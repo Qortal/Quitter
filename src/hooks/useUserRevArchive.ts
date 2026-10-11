@@ -128,6 +128,22 @@ export function forgetArchivedRev(identifier: string) {
   }
 }
 
+/**
+ * A Rev taken out by forgetArchivedRev comes back, such as when deleting it
+ * didn't go through.
+ */
+export function restoreArchivedRev(row: RevRow) {
+  if (!removed.delete(row.identifier)) return;
+  const archive = archives.get(row.name);
+  if (
+    !archive ||
+    archive.rows.some((item) => item.identifier === row.identifier)
+  ) {
+    return;
+  }
+  update(row.name, { rows: sortRevRows([...archive.rows, row], 'newest') });
+}
+
 /** The top bar may already hold Revs posted since the last search. */
 function withTrayRows(rows: RevRow[], trayRows: RevRow[]): RevRow[] {
   if (!trayRows.length) return rows;
@@ -230,11 +246,37 @@ export function useUserRevArchive(name: string): {
 
 const DOCUMENT_CACHE_LIMIT = 300;
 const documents = new Map<string, RevDocument>();
+const documentListeners = new Set<() => void>();
 const waiting: Array<() => void> = [];
 let fetching = 0;
 
 function documentKey(row: Pick<RevRow, 'name' | 'identifier'>): string {
   return `${row.name}\n${row.identifier}`;
+}
+
+function subscribeDocuments(listener: () => void) {
+  documentListeners.add(listener);
+  return () => {
+    documentListeners.delete(listener);
+  };
+}
+
+function keepDocument(key: string, document: RevDocument) {
+  documents.delete(key);
+  documents.set(key, document);
+  if (documents.size > DOCUMENT_CACHE_LIMIT) {
+    const oldest = documents.keys().next().value;
+    if (oldest !== undefined) documents.delete(oldest);
+  }
+  documentListeners.forEach((listener) => listener());
+}
+
+/** A Rev was edited: its tile shows it as it is now. */
+export function rememberArchivedRevDocument(
+  row: Pick<RevRow, 'name' | 'identifier'>,
+  document: RevDocument
+) {
+  keepDocument(documentKey(row), document);
 }
 
 function fetchLimit(): number {
@@ -265,13 +307,7 @@ function queueRevDocument(
       .catch(() => null)
       .then((document) => {
         fetching -= 1;
-        if (document) {
-          documents.set(key, document);
-          if (documents.size > DOCUMENT_CACHE_LIMIT) {
-            const oldest = documents.keys().next().value;
-            if (oldest !== undefined) documents.delete(oldest);
-          }
-        }
+        if (document) keepDocument(key, document);
         if (!cancelled) done(document);
         startWaiting();
       });
@@ -296,7 +332,11 @@ export function useArchivedRevDocument(
     key: string;
     document: RevDocument;
   } | null>(null);
-  const cached = documents.get(key) ?? null;
+  // Read live, so an edited Rev's tile changes with it.
+  const cached = useSyncExternalStore(
+    subscribeDocuments,
+    () => documents.get(key) ?? null
+  );
   const document = cached ?? (loaded?.key === key ? loaded.document : null);
 
   useEffect(() => {
@@ -322,6 +362,7 @@ export function resetRevArchives() {
   searching.clear();
   removed.clear();
   documents.clear();
+  documentListeners.clear();
   waiting.length = 0;
   fetching = 0;
 }

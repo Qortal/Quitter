@@ -4,7 +4,11 @@ import { useNavigate } from 'react-router-dom';
 import { CircularProgress } from '@mui/material';
 import { keyframes, styled } from '@mui/system';
 import { RenderBoundary } from './RenderBoundary';
-import { revEditorOpenAtom, revViewerAtom } from '../state/global/revs';
+import {
+  revEditorOpenAtom,
+  revEditTargetAtom,
+  revViewerAtom,
+} from '../state/global/revs';
 import { revPendingSummaryAtom } from '../state/global/revPending';
 import { revsHiddenAtom } from '../state/global/settings';
 import { isStaleChunkError } from '../utils/staleChunks';
@@ -100,6 +104,7 @@ function usePreloadWhenIdle(enabled: boolean) {
 export function RevLayers({ name }: { name?: string | null }) {
   const navigate = useNavigate();
   const [editorOpen, setEditorOpen] = useAtom(revEditorOpenAtom);
+  const [editTarget, setEditTarget] = useAtom(revEditTargetAtom);
   const [viewerRequest, setViewerRequest] = useAtom(revViewerAtom);
   const [pendingSummary, setPendingSummary] = useAtom(revPendingSummaryAtom);
   const revsHidden = useAtomValue(revsHiddenAtom);
@@ -107,6 +112,7 @@ export function RevLayers({ name }: { name?: string | null }) {
   usePreloadWhenIdle(Boolean(name) && !revsHidden);
 
   const closeEditor = () => setEditorOpen(false);
+  const closeEdit = () => setEditTarget(null);
   const closeViewer = () => {
     setViewerRequest(null);
     if (viewerRequest?.fromLink) navigate('/', { replace: true });
@@ -135,6 +141,33 @@ export function RevLayers({ name }: { name?: string | null }) {
             }
           >
             <RevEditor open onClose={closeEditor} />
+          </Suspense>
+        </RenderBoundary>
+      )}
+
+      {/* One of your Revs, changed in place. A new Rev being made comes first. */}
+      {editTarget && !editorOpen && (
+        <RenderBoundary
+          quiet
+          onError={closeUnlessStale(closeEdit)}
+          onDismiss={closeEdit}
+        >
+          <Suspense
+            fallback={
+              <Waiting
+                data-testid="rev-editor-loading"
+                style={{ background: EDITOR_BACKGROUND }}
+              >
+                <CircularProgress color="inherit" aria-label="Opening editor" />
+              </Waiting>
+            }
+          >
+            <RevEditor
+              key={editTarget.row.identifier}
+              open
+              onClose={closeEdit}
+              editing={editTarget}
+            />
           </Suspense>
         </RenderBoundary>
       )}

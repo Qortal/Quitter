@@ -1,5 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 import { ThemeProvider, createTheme } from '@mui/material/styles';
 
 vi.mock('qapp-core', () => ({
@@ -148,5 +154,33 @@ describe('BookmarksPage', () => {
     await waitFor(() => {
       expect(panel).toHaveAttribute('data-hidden', 'false');
     });
+  });
+
+  it('moves between folders with sideways swipes, in the order they show', async () => {
+    renderPage();
+    expect(await screen.findByText('POST_1')).toBeInTheDocument();
+    const panel = screen.getByTestId('bookmarks-folder-panel');
+    const touch = { pointerId: 1, pointerType: 'touch', isPrimary: true };
+    const swipe = async (from: number, to: number) => {
+      fireEvent.pointerDown(panel, { ...touch, clientX: from, clientY: 300 });
+      fireEvent.pointerMove(panel, {
+        ...touch,
+        clientX: (from + to) / 2,
+        clientY: 300,
+      });
+      fireEvent.pointerMove(panel, { ...touch, clientX: to, clientY: 300 });
+      fireEvent.pointerUp(panel, { ...touch, clientX: to, clientY: 300 });
+      await act(() => new Promise((resolve) => setTimeout(resolve, 300)));
+    };
+    const pressed = (id: string) =>
+      screen.getByTestId(`bookmark-folder-${id}`).getAttribute('aria-pressed');
+
+    await swipe(700, 300);
+    expect(pressed('unfiled')).toBe('true');
+    await swipe(700, 300);
+    expect(pressed('folder_ideas')).toBe('true');
+    expect(screen.getByText('This folder is empty')).toBeInTheDocument();
+    await swipe(300, 700);
+    expect(pressed('unfiled')).toBe('true');
   });
 });

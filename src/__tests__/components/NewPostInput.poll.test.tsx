@@ -1,5 +1,11 @@
-import { describe, it, expect, vi, afterEach } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 import { ThemeProvider, createTheme } from '@mui/material/styles';
 
 const showError = vi.hoisted(() => vi.fn());
@@ -14,6 +20,14 @@ vi.mock('../../hooks/useMediaInfo', () => ({
 
 vi.mock('../../hooks/useVideoMetadata', () => ({
   useVideoMetadata: () => ({ videosWithMetadata: [], isLoading: false }),
+}));
+
+const holdElementAboveKeyboard = vi.hoisted(() =>
+  vi.fn<(node: HTMLElement) => () => void>(() => vi.fn())
+);
+vi.mock('../../utils/pageScroll', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../utils/pageScroll')>()),
+  holdElementAboveKeyboard,
 }));
 
 import { isAnonVoteKey } from '../../utils/anonPoll';
@@ -113,6 +127,73 @@ describe('NewPostInput poll', () => {
       { id: 'opt_1', text: 'Coffee' },
       { id: 'opt_2', text: 'Tea' },
     ]);
+  });
+
+  describe('the text field for the question', () => {
+    // jsdom has no scrollIntoView; note which element asked to be shown.
+    const scrolled: Array<{ element: Element; options: unknown }> = [];
+    const width = Object.getOwnPropertyDescriptor(window, 'innerWidth');
+
+    beforeEach(() => {
+      scrolled.length = 0;
+      holdElementAboveKeyboard.mockClear();
+      Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
+        configurable: true,
+        value(this: Element, options?: unknown) {
+          scrolled.push({ element: this, options });
+        },
+      });
+    });
+
+    afterEach(() => {
+      delete (HTMLElement.prototype as { scrollIntoView?: unknown })
+        .scrollIntoView;
+      if (width) Object.defineProperty(window, 'innerWidth', width);
+    });
+
+    it('is shown and focused, with the caret at the end, after Add poll', () => {
+      renderComposer();
+      const field = screen.getByTestId('new-post-composer');
+      field.textContent = 'Coffee or tea?';
+      fireEvent.input(field);
+
+      // The tap on the button takes focus from the field.
+      const addPoll = screen.getByRole('button', { name: 'Add poll' });
+      act(() => addPoll.focus());
+      fireEvent.click(addPoll);
+
+      expect(screen.getByLabelText('Poll option 1')).toBeInTheDocument();
+      expect(document.activeElement).toBe(field);
+      expect(scrolled).toContainEqual({
+        element: field,
+        options: { block: 'nearest' },
+      });
+      const caret = window.getSelection()!.getRangeAt(0);
+      expect(caret.collapsed).toBe(true);
+      const rest = document.createRange();
+      rest.setStart(caret.endContainer, caret.endOffset);
+      rest.setEnd(field, field.childNodes.length);
+      expect(rest.toString()).toBe('');
+    });
+
+    it('is held above a phone keyboard in place of the taller composer', () => {
+      Object.defineProperty(window, 'innerWidth', {
+        configurable: true,
+        value: 390,
+      });
+      renderComposer();
+      const field = screen.getByTestId('new-post-composer');
+      act(() => field.focus());
+      expect(holdElementAboveKeyboard).toHaveBeenCalledTimes(1);
+      expect(holdElementAboveKeyboard.mock.calls[0][0]).not.toBe(field);
+      const releaseComposer = holdElementAboveKeyboard.mock.results[0].value;
+
+      fireEvent.click(screen.getByTitle('Add poll'));
+
+      expect(document.activeElement).toBe(field);
+      expect(releaseComposer).toHaveBeenCalled();
+      expect(holdElementAboveKeyboard.mock.lastCall?.[0]).toBe(field);
+    });
   });
 
   describe('with an end time', () => {

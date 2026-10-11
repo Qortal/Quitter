@@ -23,6 +23,7 @@ import {
   parseRevDescription,
   parseRevLinkPath,
   publishRevBatch,
+  publishRevEdit,
   revFilename,
   revMediaIdentifier,
   revPosterIdentifier,
@@ -33,7 +34,7 @@ import {
   type PublishRevBatchParams,
   type RevBatchItem,
 } from '../../utils/revQdn';
-import type { RevImageLayer } from '../../utils/revLayers';
+import type { RevDocument, RevImageLayer } from '../../utils/revLayers';
 
 const PREFIX = 'app-rev-root-';
 const REV_ID = `${PREFIX}uid123-v1`;
@@ -1319,5 +1320,250 @@ describe('photo layers', () => {
       { name: 'alice', service: 'IMAGE', identifier: `${REV_ID}_p` },
       { name: 'alice', service: 'IMAGE', identifier: `${REV_ID}_i0` },
     ]);
+  });
+});
+
+describe('publishRevEdit', () => {
+  const ops = { hashString: vi.fn(async (value: string) => `h_${value}`) };
+
+  function photoLayer(
+    id: string,
+    identifier: string,
+    extra: Partial<RevImageLayer> = {}
+  ): RevImageLayer {
+    return {
+      id,
+      type: 'image',
+      identifier,
+      width: 800,
+      height: 600,
+      z: 2,
+      x: 540,
+      y: 960,
+      scale: 0.7,
+      rotation: 0,
+      ...extra,
+    };
+  }
+
+  function published(extra: Partial<RevDocument> = {}): RevDocument {
+    return {
+      version: 1,
+      name: 'alice',
+      createdAt: 1_700_000_000_000,
+      media: {
+        type: 'video',
+        service: 'VIDEO',
+        identifier: `${REV_ID}_m`,
+        mimeType: 'video/mp4',
+        width: 720,
+        height: 1280,
+        durationMs: 30_000,
+      },
+      poster: {
+        service: 'IMAGE',
+        identifier: `${REV_ID}_p`,
+        width: 360,
+        height: 640,
+      },
+      frame,
+      drawing: {
+        service: 'IMAGE',
+        identifier: `${REV_ID}_d`,
+        width: 1080,
+        height: 1920,
+      },
+      durationMs: 30_000,
+      layers: [
+        photoLayer('a', `${REV_ID}_i0`),
+        photoLayer('b', `${REV_ID}_i1`),
+      ],
+      mentions: [],
+      ...extra,
+    };
+  }
+
+  const poster = {
+    file: new Blob(['poster'], { type: 'image/jpeg' }),
+    width: 360,
+    height: 640,
+  };
+
+  it('saves over the same Rev, keeping its video, day, and place in its set', async () => {
+    const publishMultipleResources = vi.fn(async () => []);
+    const original = published();
+    const document = await publishRevEdit({
+      userName: 'alice',
+      identifierOperations: ops,
+      publishMultipleResources,
+      item: {
+        original,
+        identifier: REV_ID,
+        place: { batchId: 'set1', batchIndex: 2 },
+        poster,
+        frame: { ...frame, background: '#111111' },
+        // Photo "a" kept, "b" taken off, and a new one added.
+        layers: [
+          photoLayer('a', `${REV_ID}_i0`),
+          textLayer('Now with #news for @bob'),
+          photoLayer('new', ''),
+        ],
+        photos: [
+          {
+            layerId: 'new',
+            file: new Blob(['new'], { type: 'image/webp' }),
+            width: 640,
+            height: 480,
+          },
+        ],
+        likeEmoji: '🔥',
+      },
+    });
+
+    expect(document.createdAt).toBe(original.createdAt);
+    expect(document.media).toEqual(original.media);
+    // The drawing wasn't drawn on: it stays as published.
+    expect(document.drawing).toEqual(original.drawing);
+    expect(document.frame.background).toBe('#111111');
+    expect(document.likeEmoji).toBe('🔥');
+    expect(document.mentions).toEqual(['bob']);
+    // The new photo takes the first name free.
+    expect(
+      document.layers.flatMap((layer) =>
+        layer.type === 'image' ? [[layer.id, layer.identifier]] : []
+      )
+    ).toEqual([
+      ['a', `${REV_ID}_i0`],
+      ['new', `${REV_ID}_i1`],
+    ]);
+
+    expect(publishMultipleResources).toHaveBeenCalledTimes(1);
+    const resources = (
+      publishMultipleResources.mock.calls[0] as unknown as [
+        Array<Record<string, unknown>>,
+      ]
+    )[0];
+    // No video again: only the poster, the new photo, then the document.
+    expect(
+      resources.map((resource) => [
+        resource.service,
+        resource.identifier,
+        resource.data64 ?? (resource.file ? 'file' : 'base64'),
+      ])
+    ).toEqual([
+      ['IMAGE', `${REV_ID}_p`, 'file'],
+      ['IMAGE', `${REV_ID}_i1`, 'file'],
+      ['DOCUMENT', REV_ID, 'base64'],
+    ]);
+    const description = resources[2].description as string;
+    expect(description.startsWith('rv1;v;30000;set1.2,~@h_bob~')).toBe(true);
+    expect(description).toContain('news');
+  });
+
+  it('takes back the pictures it no longer uses, and replaces a redrawn drawing', async () => {
+    const publishMultipleResources = vi.fn(async () => []);
+    const original = published({
+      layers: [
+        photoLayer('a', `${REV_ID}_i0`),
+        photoLayer('b', `${REV_ID}_i1`),
+        photoLayer('c', `${REV_ID}_i2`),
+      ],
+    });
+    const document = await publishRevEdit({
+      userName: 'alice',
+      identifierOperations: ops,
+      publishMultipleResources,
+      item: {
+        original,
+        identifier: REV_ID,
+        poster,
+        drawing: {
+          file: new Blob(['ink'], { type: 'image/png' }),
+          width: 1080,
+          height: 1920,
+        },
+        frame,
+        layers: [photoLayer('b', `${REV_ID}_i1`)],
+      },
+    });
+    expect(document.drawing?.identifier).toBe(`${REV_ID}_d`);
+    const resources = (
+      publishMultipleResources.mock.calls[0] as unknown as [
+        Array<Record<string, unknown>>,
+      ]
+    )[0];
+    expect(
+      resources.map((resource) => [
+        resource.identifier,
+        resource.data64 ?? (resource.file ? 'file' : 'base64'),
+      ])
+    ).toEqual([
+      [`${REV_ID}_p`, 'file'],
+      [`${REV_ID}_d`, 'file'],
+      [`${REV_ID}_i0`, 'RA=='],
+      [`${REV_ID}_i2`, 'RA=='],
+      [REV_ID, 'base64'],
+    ]);
+  });
+
+  it('takes the drawing off when asked', async () => {
+    const publishMultipleResources = vi.fn(async () => []);
+    const document = await publishRevEdit({
+      userName: 'alice',
+      identifierOperations: ops,
+      publishMultipleResources,
+      item: {
+        original: published({ layers: [] }),
+        identifier: REV_ID,
+        poster,
+        drawing: null,
+        frame,
+        layers: [],
+      },
+    });
+    expect(document.drawing).toBeUndefined();
+    const resources = (
+      publishMultipleResources.mock.calls[0] as unknown as [
+        Array<Record<string, unknown>>,
+      ]
+    )[0];
+    expect(resources.map((resource) => resource.identifier)).toEqual([
+      `${REV_ID}_p`,
+      `${REV_ID}_d`,
+      REV_ID,
+    ]);
+    expect(resources[1].data64).toBe('RA==');
+  });
+
+  it("refuses someone else's Rev, and says when Hub didn't finish", async () => {
+    const publishMultipleResources = vi.fn(async () => {
+      throw new Error('Canceled Publish');
+    });
+    const item = {
+      original: published(),
+      identifier: REV_ID,
+      poster,
+      frame,
+      layers: [],
+    };
+    await expect(
+      publishRevEdit({
+        userName: 'mallory',
+        identifierOperations: ops,
+        publishMultipleResources,
+        item,
+      })
+    ).rejects.toThrow('Only your own Revs can be edited.');
+    expect(publishMultipleResources).not.toHaveBeenCalled();
+    await expect(
+      publishRevEdit({
+        userName: 'alice',
+        identifierOperations: ops,
+        publishMultipleResources,
+        item,
+      })
+    ).rejects.toThrow(
+      "This Rev didn't finish saving. Save again to finish it."
+    );
   });
 });

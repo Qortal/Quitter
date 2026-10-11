@@ -98,6 +98,7 @@ vi.mock('../../utils/revReplies', async (importOriginal) => ({
 import { showError, showSuccess, useGlobal } from 'qapp-core';
 import { RevViewer } from '../../components/revs/RevViewer';
 import {
+  revEditTargetAtom,
   revSeenAtom,
   revViewerAtom,
   type RevViewerRequest,
@@ -119,6 +120,7 @@ import {
   type RevReply,
 } from '../../utils/revReplies';
 import { resetRevReplyCache } from '../../hooks/useRevReplies';
+import { searchQdnResources } from '../../utils/qdnResourceSearch';
 import { likePost, unlikePost } from '../../utils/postQdn';
 import {
   QORTAL_FULL_SCREEN_RELEASE_MS,
@@ -463,6 +465,66 @@ describe('RevViewer', () => {
       await screen.findByRole('menuitem', { name: 'Copy link' })
     ).toBeInTheDocument();
     expect(screen.queryByRole('menuitem', { name: 'Delete Rev' })).toBeNull();
+    expect(screen.queryByRole('menuitem', { name: 'Edit Rev' })).toBeNull();
+  });
+
+  it('opens your own Rev in the editor to change it', async () => {
+    const store = renderViewer(
+      { people: [{ name: 'ann', revs: [revs.a1.row] }] },
+      'ann'
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'More' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Edit Rev' }));
+    await waitFor(() => expect(store.get(revViewerAtom)).toBeNull());
+    expect(store.get(revEditTargetAtom)).toEqual({
+      row: revs.a1.row,
+      document: revs.a1.document,
+    });
+  });
+
+  it('pauses with its button, keeping the name and buttons up, until played again', async () => {
+    renderViewer();
+    const stage = screen.getByTestId('rev-viewer-stage');
+    stage.getBoundingClientRect = () =>
+      ({ left: 0, top: 0, width: 300, height: 600 }) as DOMRect;
+    const header = screen.getByTestId('rev-viewer-header');
+    await pause(60);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Pause' }));
+    const held = currentFill().style.transform;
+    await pause(250);
+    expect(currentFill().style.transform).toBe(held);
+    expect(header).not.toHaveAttribute('data-hidden');
+    expect(screen.getByRole('button', { name: 'Play' })).toBeInTheDocument();
+
+    // A tap in the middle plays it on.
+    fireEvent.pointerDown(stage, { pointerId: 1, clientX: 150, clientY: 300 });
+    fireEvent.pointerUp(stage, { pointerId: 1, clientX: 150, clientY: 300 });
+    await waitFor(() => expect(currentFill().style.transform).not.toBe(held));
+    expect(screen.getByRole('button', { name: 'Pause' })).toBeInTheDocument();
+
+    // So does Space, both ways.
+    fireEvent.keyDown(window, { key: ' ' });
+    expect(screen.getByRole('button', { name: 'Play' })).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: ' ' });
+    expect(screen.getByRole('button', { name: 'Pause' })).toBeInTheDocument();
+  });
+
+  it('keeps the name and buttons up while the mouse is over them', async () => {
+    renderViewer();
+    const stage = screen.getByTestId('rev-viewer-stage');
+    stage.getBoundingClientRect = () =>
+      ({ left: 0, top: 0, width: 300, height: 600 }) as DOMRect;
+    const header = screen.getByTestId('rev-viewer-header');
+    fireEvent.pointerEnter(header, { pointerType: 'mouse' });
+    // A tap in the middle would hide them otherwise.
+    fireEvent.pointerDown(stage, { pointerId: 1, clientX: 150, clientY: 300 });
+    fireEvent.pointerUp(stage, { pointerId: 1, clientX: 150, clientY: 300 });
+    await pause(320);
+    expect(header).not.toHaveAttribute('data-hidden');
+
+    fireEvent.pointerLeave(header, { pointerType: 'mouse' });
+    expect(header).toHaveAttribute('data-hidden', 'true');
   });
 
   it('opens a link sticker without moving on', async () => {
@@ -918,6 +980,55 @@ describe('RevViewer', () => {
     expect(releaseRev).toHaveBeenCalledWith('slow');
   });
 
+  it('lets you delete your own Rev that will not load, by what a search lists for it', async () => {
+    vi.mocked(searchQdnResources).mockImplementation(async (_lists, params) =>
+      params.service === 'IMAGE'
+        ? [
+            { name: 'ann', service: 'IMAGE', identifier: 'missing_m' },
+            { name: 'ann', service: 'IMAGE', identifier: 'missing_p' },
+          ]
+        : []
+    );
+    const store = renderViewer(
+      {
+        people: [
+          {
+            name: 'ann',
+            revs: [{ name: 'ann', identifier: 'missing', created: NOW }],
+          },
+        ],
+      },
+      'ann'
+    );
+    await screen.findByText("This Rev isn't available right now.");
+    fireEvent.click(screen.getByRole('button', { name: 'More' }));
+    expect(
+      await screen.findByRole('menuitem', { name: 'Delete Rev' })
+    ).toBeInTheDocument();
+    // There is nothing of it to edit.
+    expect(screen.queryByRole('menuitem', { name: 'Edit Rev' })).toBeNull();
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Delete Rev' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    await waitFor(() =>
+      expect(deleteResource).toHaveBeenCalledWith([
+        { name: 'ann', service: 'DOCUMENT', identifier: 'missing' },
+        { name: 'ann', service: 'IMAGE', identifier: 'missing_m' },
+        { name: 'ann', service: 'IMAGE', identifier: 'missing_p' },
+      ])
+    );
+    await waitFor(() => expect(store.get(revViewerAtom)).toBeNull());
+    expect(searchQdnResources).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        identifier: 'missing_',
+        prefix: true,
+        name: 'ann',
+      }),
+      { fresh: true }
+    );
+    vi.mocked(searchQdnResources).mockResolvedValue([]);
+  });
+
   it('says so over a video that stops loading, then moves on', async () => {
     const clip = videoRev('a1');
     vi.mocked(peekReadyRev).mockImplementation((identifier) =>
@@ -998,7 +1109,7 @@ describe('RevViewer', () => {
     }
   });
 
-  it('holds the Rev while Hub asks to delete it', async () => {
+  it('closes at once when you delete your own Rev, before Hub has answered', async () => {
     let answer: (value: boolean) => void = () => undefined;
     deleteResource.mockImplementationOnce(
       () => new Promise<boolean>((resolve) => (answer = resolve))
@@ -1012,20 +1123,15 @@ describe('RevViewer', () => {
       await screen.findByRole('menuitem', { name: 'Delete Rev' })
     );
     fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
-    await pause(60);
-    const held = currentFill().style.transform;
-    await pause(200);
-    expect(currentFill().style.transform).toBe(held);
-    // It can't be deleted twice meanwhile.
-    fireEvent.click(screen.getByRole('button', { name: 'More' }));
-    expect(
-      await screen.findByRole('menuitem', { name: 'Copy link' })
-    ).toBeInTheDocument();
-    expect(screen.queryByRole('menuitem', { name: 'Delete Rev' })).toBeNull();
-    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+    await waitFor(() => expect(store.get(revViewerAtom)).toBeNull());
+    expect(deleteResource).toHaveBeenCalledTimes(1);
+    expect(showSuccess).not.toHaveBeenCalledWith('Rev deleted');
 
     await act(async () => answer(true));
-    await waitFor(() => expect(store.get(revViewerAtom)).toBeNull());
+    await waitFor(() =>
+      expect(showSuccess).toHaveBeenCalledWith('Rev deleted')
+    );
+    expect(forgetRev).toHaveBeenCalledWith('a1');
   });
 
   it('keeps the Rev its size while the keyboard is up', async () => {

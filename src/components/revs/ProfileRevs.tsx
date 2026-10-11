@@ -6,25 +6,33 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { Button, CircularProgress, Typography } from '@mui/material';
+import {
+  Button,
+  CircularProgress,
+  ListItemIcon,
+  Menu,
+  MenuItem,
+  Typography,
+} from '@mui/material';
 import { styled } from '@mui/system';
 import AddRoundedIcon from '@mui/icons-material/AddRounded';
+import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded';
+import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
 import { useSetAtom, useStore } from 'jotai';
-import { showError, showSuccess, useGlobal } from 'qapp-core';
-import type { QortalMetadata } from 'qapp-core';
+import { useGlobal } from 'qapp-core';
 import { ConfirmDialog } from '../ConfirmDialog';
 import { LoaderState } from '../LoaderState';
 import { RevCalendar } from './RevCalendar';
 import { RevGrid } from './RevGrid';
 import { RevPendingNotice } from './RevPendingNotice';
-import { refreshRevTray } from '../../hooks/useRevTray';
+import { useDeleteRev } from '../../hooks/useDeleteRev';
 import {
   peekArchivedRevDocument,
   useUserRevArchive,
 } from '../../hooks/useUserRevArchive';
 import {
-  dropRevAtom,
   revEditorOpenAtom,
+  revEditTargetAtom,
   revOriginOf,
   revViewerAtom,
   type RevViewerRequest,
@@ -33,6 +41,7 @@ import {
   addMonths,
   archiveMonthBounds,
   clampMonth,
+  dayKey,
   groupRevsByDay,
   monthIndex,
   monthOf,
@@ -43,12 +52,7 @@ import {
   type CalendarMonth,
 } from '../../utils/revCalendar';
 import { sortRevRows } from '../../utils/revOrder';
-import {
-  fetchRevDocument,
-  revResources,
-  type RevRow,
-} from '../../utils/revQdn';
-import { forgetRev } from '../../utils/revReadiness';
+import type { RevRow } from '../../utils/revQdn';
 
 const Root = styled('div')(({ theme }) => ({
   display: 'flex',
@@ -64,6 +68,36 @@ const Toolbar = styled('div')(({ theme }) => ({
     padding: theme.spacing(0, 1.5),
   },
 }));
+
+// Names the day whose Revs the grid shows.
+const DayHeading = styled('div')(({ theme }) => ({
+  display: 'flex',
+  alignItems: 'baseline',
+  gap: theme.spacing(1),
+  margin: theme.spacing(0, 2, -0.5),
+  [theme.breakpoints.down('sm')]: {
+    margin: theme.spacing(0, 1.5, -0.5),
+  },
+  '& > strong': { fontSize: 16, fontWeight: 800 },
+  '& > span': {
+    fontSize: 13,
+    fontWeight: 600,
+    color: theme.palette.text.secondary,
+  },
+}));
+
+let dayHeadingFormat: Intl.DateTimeFormat | null = null;
+
+function dayHeading(time: number): string {
+  if (!dayHeadingFormat) {
+    dayHeadingFormat = new Intl.DateTimeFormat(undefined, {
+      weekday: 'long',
+      month: 'long',
+      day: 'numeric',
+    });
+  }
+  return dayHeadingFormat.format(new Date(time));
+}
 
 const Status = styled('div')(({ theme }) => ({
   display: 'flex',
@@ -94,14 +128,15 @@ function emptyMonthMessage(
 
 /**
  * A profile's Revs tab: every Rev the person has posted, on a month
- * calendar, with that month's Revs in a grid underneath.
+ * calendar, with one day's Revs in a grid underneath: the newest day, or
+ * the day tapped. Only that day's tiles load, however many Revs there are.
  */
 export function ProfileRevs({ userName }: { userName: string }) {
-  const { auth, lists } = useGlobal();
+  const { auth } = useGlobal();
   const own = Boolean(auth?.name) && auth?.name === userName;
-  const { rows, loading, error, refresh, removeRow } =
-    useUserRevArchive(userName);
+  const { rows, loading, error, refresh } = useUserRevArchive(userName);
   const openEditor = useSetAtom(revEditorOpenAtom);
+  const setEditTarget = useSetAtom(revEditTargetAtom);
   const setViewer = useSetAtom(revViewerAtom);
   const store = useStore();
 
@@ -126,8 +161,27 @@ export function ProfileRevs({ userName }: { userName: string }) {
     () => revsInMonth(rows, year, monthNumber),
     [rows, year, monthNumber]
   );
-  const monthRowsRef = useRef(monthRows);
-  monthRowsRef.current = monthRows;
+  // The day tapped on the calendar, while the month shown has it; else the
+  // month's newest day.
+  const [pickedDay, setPickedDay] = useState<{
+    name: string;
+    key: string;
+  } | null>(null);
+  const shownDay = useMemo(() => {
+    if (
+      pickedDay?.name === userName &&
+      monthRows.some((row) => dayKey(row.created) === pickedDay.key)
+    ) {
+      return pickedDay.key;
+    }
+    return monthRows[0] ? dayKey(monthRows[0].created) : null;
+  }, [pickedDay, userName, monthRows]);
+  const dayRows = useMemo(
+    () => (shownDay ? (revsByDay.get(shownDay) ?? []) : []),
+    [shownDay, revsByDay]
+  );
+  const dayRowsRef = useRef(dayRows);
+  dayRowsRef.current = dayRows;
 
   const changeMonth = useCallback(
     (step: number) =>
@@ -169,19 +223,22 @@ export function ProfileRevs({ userName }: { userName: string }) {
     [userName, setViewer]
   );
 
-  // A day plays from its first Rev to its last.
+  // A day plays from its first Rev to its last, and its Revs show below.
   const openDay = useCallback(
     (dayRevs: RevRow[], from: HTMLElement) => {
       const ordered = sortRevRows(dayRevs, 'oldest');
+      if (ordered[0]) {
+        setPickedDay({ name: userName, key: dayKey(ordered[0].created) });
+      }
       play(ordered, ordered[0]?.identifier, from);
     },
-    [play]
+    [play, userName]
   );
 
-  // A tile plays from that Rev on, through the rest of the month.
+  // A tile plays from that Rev on, through the rest of its day.
   const openRev = useCallback(
     (row: RevRow, from: HTMLElement) =>
-      play(sortRevRows(monthRowsRef.current, 'oldest'), row.identifier, from),
+      play(sortRevRows(dayRowsRef.current, 'oldest'), row.identifier, from),
     [play]
   );
 
@@ -189,7 +246,7 @@ export function ProfileRevs({ userName }: { userName: string }) {
   // someone else's) or its likes showing.
   const openSheet = useCallback(
     (row: RevRow, from: HTMLElement, sheet: 'replies' | 'likes') =>
-      play(sortRevRows(monthRowsRef.current, 'oldest'), row.identifier, from, {
+      play(sortRevRows(dayRowsRef.current, 'oldest'), row.identifier, from, {
         tab: sheet,
         focus: sheet === 'replies' && !own,
       }),
@@ -208,30 +265,34 @@ export function ProfileRevs({ userName }: { userName: string }) {
     });
   }, [own, store, refresh]);
 
-  const dropRev = useSetAtom(dropRevAtom);
+  const removeRev = useDeleteRev();
   const [confirming, setConfirming] = useState<RevRow | null>(null);
-  const askToDelete = useCallback((row: RevRow) => setConfirming(row), []);
+  // Your own Rev's options, from its ⋯ button or a long press on it.
+  const [menu, setMenu] = useState<{
+    row: RevRow;
+    anchor: HTMLElement;
+  } | null>(null);
+  const openMenu = useCallback(
+    (row: RevRow, anchor: HTMLElement) => setMenu({ row, anchor }),
+    []
+  );
 
-  const deleteRev = async () => {
+  const editRev = () => {
+    const row = menu?.row;
+    setMenu(null);
+    if (!row || !own) return;
+    setEditTarget({
+      row,
+      document: peekArchivedRevDocument(row) ?? undefined,
+    });
+  };
+
+  // Gone from the grid and calendar at once; back if it doesn't go through.
+  const deleteRev = () => {
     const row = confirming;
     setConfirming(null);
     if (!row || !own || row.name !== auth?.name) return;
-    try {
-      const document =
-        peekArchivedRevDocument(row) ??
-        (await fetchRevDocument(row.name, row.identifier));
-      if (!document) throw new Error('This Rev could not be found');
-      await lists.deleteResource(
-        revResources(document, row.identifier) as unknown as QortalMetadata[]
-      );
-      removeRow(row.identifier);
-      forgetRev(row.identifier);
-      dropRev(row.identifier);
-      showSuccess('Rev deleted');
-      refreshRevTray();
-    } catch {
-      showError("This Rev couldn't be deleted. Try again.");
-    }
+    void removeRev(row, peekArchivedRevDocument(row));
   };
 
   let content: ReactNode;
@@ -277,15 +338,25 @@ export function ProfileRevs({ userName }: { userName: string }) {
           onChangeMonth={changeMonth}
           onToday={goToToday}
           onOpenDay={openDay}
+          selectedDay={shownDay}
         />
-        {monthRows.length ? (
-          <RevGrid
-            rows={monthRows}
-            onOpen={openRev}
-            onLongPress={own ? askToDelete : undefined}
-            own={own}
-            onOpenSheet={openSheet}
-          />
+        {dayRows.length ? (
+          <>
+            <DayHeading data-testid="profile-revs-day">
+              <strong>{dayHeading(dayRows[0].created)}</strong>
+              <span>
+                {dayRows.length} {dayRows.length === 1 ? 'Rev' : 'Revs'}
+              </span>
+            </DayHeading>
+            <RevGrid
+              rows={dayRows}
+              onOpen={openRev}
+              onLongPress={own ? openMenu : undefined}
+              onMore={own ? openMenu : undefined}
+              own={own}
+              onOpenSheet={openSheet}
+            />
+          </>
         ) : (
           <div data-testid="profile-revs-month-empty">
             <LoaderState
@@ -320,6 +391,31 @@ export function ProfileRevs({ userName }: { userName: string }) {
           asks Hub straight away. */}
       <RevPendingNotice />
       {content}
+      <Menu
+        anchorEl={menu?.anchor}
+        open={Boolean(menu)}
+        onClose={() => setMenu(null)}
+      >
+        <MenuItem onClick={editRev}>
+          <ListItemIcon>
+            <EditOutlinedIcon fontSize="small" />
+          </ListItemIcon>
+          Edit Rev
+        </MenuItem>
+        <MenuItem
+          onClick={() => {
+            const row = menu?.row;
+            setMenu(null);
+            if (row) setConfirming(row);
+          }}
+          sx={{ color: 'error.main' }}
+        >
+          <ListItemIcon sx={{ color: 'inherit' }}>
+            <DeleteOutlineRoundedIcon fontSize="small" />
+          </ListItemIcon>
+          Delete Rev
+        </MenuItem>
+      </Menu>
       <ConfirmDialog
         open={Boolean(confirming)}
         title="Delete this Rev?"

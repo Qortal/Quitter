@@ -2,6 +2,7 @@ import { atom } from 'jotai';
 import { atomWithStorage } from 'jotai/utils';
 import { REV_MAX_ACTIVE } from '../../constants/revs';
 import { isHiddenUser } from '../../utils/contentFilters';
+import type { RevDocument } from '../../utils/revLayers';
 import { sortRevRows } from '../../utils/revOrder';
 import type { RevRow } from '../../utils/revQdn';
 import {
@@ -15,6 +16,16 @@ import { hiddenUsersAtom } from './settings';
 
 /** The Rev editor is open. Every "New Rev" button sets this. */
 export const revEditorOpenAtom = atom(false);
+
+/** One of your published Revs, to change in the editor. */
+export interface RevEditTarget {
+  row: RevRow;
+  /** As published, when it is at hand already. */
+  document?: RevDocument;
+}
+
+/** Opens the editor on a published Rev of yours, to change it in place. */
+export const revEditTargetAtom = atom<RevEditTarget | null>(null);
 
 /** A person whose active Revs are all fetched and ready to play. */
 export interface RevTrayEntry {

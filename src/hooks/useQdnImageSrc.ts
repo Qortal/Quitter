@@ -1,5 +1,16 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { qdnArbitraryUrl, waitForQdnResource } from '../utils/qdnAttachments';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
+import {
+  qdnArbitraryUrl,
+  qdnRepublishStamp,
+  subscribeQdnRepublished,
+  waitForQdnResource,
+} from '../utils/qdnAttachments';
 
 /** Tries again this many times, each after the node says it has the file. */
 const MAX_RETRIES = 2;
@@ -16,6 +27,8 @@ export function useQdnImageSrc(
   service: string,
   identifier: string
 ): { src: string; onError: () => void; failed: boolean } {
+  // Published again (an edited Rev's poster): its URL changes with it.
+  useSyncExternalStore(subscribeQdnRepublished, qdnRepublishStamp);
   const base = qdnArbitraryUrl(name, service, identifier);
   const [attempt, setAttempt] = useState(0);
   const [failed, setFailed] = useState(false);

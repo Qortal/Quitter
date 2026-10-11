@@ -27,13 +27,14 @@ vi.mock('../../hooks/useRevTray', () => ({
   refreshRevTray: vi.fn(),
 }));
 
-import { showSuccess, useGlobal } from 'qapp-core';
+import { showError, showSuccess, useGlobal } from 'qapp-core';
 import { ProfileRevs } from '../../components/revs/ProfileRevs';
 import { LONG_PRESS_MS } from '../../hooks/useLongPress';
 import { refreshRevTray } from '../../hooks/useRevTray';
 import { resetRevArchives } from '../../hooks/useUserRevArchive';
 import {
   revEditorOpenAtom,
+  revEditTargetAtom,
   revTrayEntriesAtom,
   revViewerAtom,
   type RevTrayEntry,
@@ -147,6 +148,7 @@ function renderRevs({
   const store = createTestStore();
   store.set(revViewerAtom, null);
   store.set(revEditorOpenAtom, false);
+  store.set(revEditTargetAtom, null);
   store.set(revTrayEntriesAtom, tray);
   const Wrapper = jotaiWrapper(store);
   const view = render(
@@ -178,6 +180,13 @@ const day = (key: string) =>
   screen
     .getByTestId('rev-calendar-days')
     .querySelector(`[data-day="${key}"]`) as HTMLElement | null;
+
+const dayName = (time: number) =>
+  new Intl.DateTimeFormat(undefined, {
+    weekday: 'long',
+    month: 'long',
+    day: 'numeric',
+  }).format(new Date(time));
 
 describe('ProfileRevs', () => {
   beforeEach(() => {
@@ -235,10 +244,24 @@ describe('ProfileRevs', () => {
     expect(day('2026-03-19')).not.toHaveAttribute('data-future');
   });
 
-  it("shows the month's Revs in the grid, newest first, and pages between months", async () => {
+  it("shows the newest day's Revs in the grid, then the day tapped, and pages between months", async () => {
     renderRevs();
     await screen.findByTestId('rev-grid');
-    expect(tileIds()).toEqual(['m10', 'm3b', 'm3a']);
+    // One day's tiles, not the whole month's.
+    expect(tileIds()).toEqual(['m10']);
+    expect(day('2026-03-10')).toHaveAttribute('data-selected', 'true');
+    expect(screen.getByTestId('profile-revs-day')).toHaveTextContent(
+      `${dayName(M10.created)}1 Rev`
+    );
+
+    // A day tapped shows its Revs below, newest first.
+    fireEvent.click(day('2026-03-03')!);
+    expect(tileIds()).toEqual(['m3b', 'm3a']);
+    expect(day('2026-03-03')).toHaveAttribute('data-selected', 'true');
+    expect(day('2026-03-10')).not.toHaveAttribute('data-selected');
+    expect(screen.getByTestId('profile-revs-day')).toHaveTextContent(
+      `${dayName(M3A.created)}2 Revs`
+    );
     // March is this month, so there is nothing after it.
     expect(screen.getByTestId('rev-calendar-next')).toBeDisabled();
     expect(screen.getByTestId('rev-calendar-prev')).toBeEnabled();
@@ -271,12 +294,14 @@ describe('ProfileRevs', () => {
     expect(screen.getByTestId('rev-calendar-title')).toHaveTextContent(
       titleOf(2)
     );
-    expect(tileIds()).toEqual(['m10', 'm3b', 'm3a']);
+    // Back in its month, the day tapped is shown again.
+    expect(tileIds()).toEqual(['m3b', 'm3a']);
   });
 
   it('marks video tiles with their length', async () => {
     renderRevs();
     await screen.findByTestId('rev-grid');
+    fireEvent.click(day('2026-03-03')!);
     expect(
       within(tile('m3b')).getByTestId('rev-tile-length')
     ).toHaveTextContent('0:42');
@@ -295,6 +320,7 @@ describe('ProfileRevs', () => {
     const layers = await within(tile('m10')).findByTestId('rev-tile-layers');
     expect(layers).toHaveTextContent('Hello from March');
     // A Rev with nothing on top keeps just its poster.
+    fireEvent.click(day('2026-03-03')!);
     await waitFor(() =>
       expect(fetchRevDocument).toHaveBeenCalledWith('ann', 'm3a')
     );
@@ -324,11 +350,11 @@ describe('ProfileRevs', () => {
       }
     }
     vi.stubGlobal('IntersectionObserver', FakeObserver);
-    renderRevs();
+    renderRevs({ rows: [M3B, M3A, F14] });
     await screen.findByTestId('rev-grid');
     expect(fetchRevDocument).not.toHaveBeenCalled();
     const [observer] = observers;
-    expect(observer.elements.size).toBe(3);
+    expect(observer.elements.size).toBe(2);
 
     act(() => {
       observer.callback(
@@ -434,12 +460,13 @@ describe('ProfileRevs', () => {
     expect(store.get(revEditorOpenAtom)).toBe(true);
   });
 
-  it('plays the month from the tile tapped, oldest first', async () => {
+  it('plays the day from the tile tapped, oldest first', async () => {
     const { store } = renderRevs();
     await screen.findByTestId('rev-grid');
+    fireEvent.click(day('2026-03-03')!);
     fireEvent.click(tile('m3b'));
     expect(store.get(revViewerAtom)).toEqual({
-      people: [{ name: 'ann', revs: [M3A, M3B, M10] }],
+      people: [{ name: 'ann', revs: [M3A, M3B] }],
       startIdentifier: 'm3b',
     });
   });
@@ -470,14 +497,15 @@ describe('ProfileRevs', () => {
     });
   });
 
-  it('plays a set within the month in the order it was shared', async () => {
+  it('plays a set within its day in the order it was shared', async () => {
     const { store } = renderRevs({ rows: [M10, S2, S1, S0, M3B, M3A, F14] });
     await screen.findByTestId('rev-grid');
+    fireEvent.click(day('2026-03-05')!);
     // Newest first, as the search lists them: a set in reverse.
-    expect(tileIds()).toEqual(['m10', 's2', 's1', 's0', 'm3b', 'm3a']);
+    expect(tileIds()).toEqual(['s2', 's1', 's0']);
     fireEvent.click(tile('s1'));
     expect(store.get(revViewerAtom)).toEqual({
-      people: [{ name: 'ann', revs: [M3A, M3B, S0, S1, S2, M10] }],
+      people: [{ name: 'ann', revs: [S0, S1, S2] }],
       startIdentifier: 's1',
     });
   });
@@ -488,22 +516,22 @@ describe('ProfileRevs', () => {
     const box = (left: number, top: number, size: number) =>
       ({ left, top, width: size, height: size }) as DOMRect;
 
-    const tapped = tile('m3b');
-    vi.spyOn(tapped, 'getBoundingClientRect').mockReturnValue(
-      box(20, 300, 120)
-    );
-    fireEvent.click(tapped);
-    expect(store.get(revViewerAtom)?.origin).toEqual({ x: 80, y: 360 });
-
     const tappedDay = day('2026-03-03')!;
     vi.spyOn(tappedDay, 'getBoundingClientRect').mockReturnValue(
       box(60, 140, 40)
     );
     fireEvent.click(tappedDay);
     expect(store.get(revViewerAtom)?.origin).toEqual({ x: 80, y: 160 });
+
+    const tapped = tile('m3b');
+    vi.spyOn(tapped, 'getBoundingClientRect').mockReturnValue(
+      box(20, 300, 120)
+    );
+    fireEvent.click(tapped);
+    expect(store.get(revViewerAtom)?.origin).toEqual({ x: 80, y: 360 });
   });
 
-  it('deletes your own Rev after a long press', async () => {
+  it('deletes your own Rev from the options a long press opens', async () => {
     vi.mocked(fetchRevDocument).mockImplementation(async (name, identifier) =>
       revDocument(name, identifier)
     );
@@ -519,6 +547,9 @@ describe('ProfileRevs', () => {
       () => new Promise((resolve) => setTimeout(resolve, LONG_PRESS_MS + 50))
     );
     fireEvent.pointerUp(tile('m10'), { pointerType: 'touch' });
+    fireEvent.click(
+      await screen.findByRole('menuitem', { name: 'Delete Rev' })
+    );
     expect(await screen.findByText('Delete this Rev?')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
@@ -536,9 +567,115 @@ describe('ProfileRevs', () => {
     expect(day('2026-03-10')?.tagName).toBe('SPAN');
   });
 
+  it('deletes your own Rev whose document no node has, by what a search lists for it', async () => {
+    // Posted from a node that dropped it: listed, but nothing can be fetched.
+    vi.mocked(fetchRevDocument).mockResolvedValue(null);
+    const { store } = renderRevs({ authName: 'ann' });
+    await screen.findByTestId('rev-grid');
+    const search = vi.mocked(useGlobal)().lists
+      .fetchResourcesResultsOnly as ReturnType<typeof vi.fn>;
+    search.mockImplementation(async (params: Record<string, unknown>) =>
+      params.service === 'VIDEO'
+        ? [{ name: 'ann', service: 'VIDEO', identifier: 'm10_m' }]
+        : [
+            { name: 'ann', service: 'IMAGE', identifier: 'm10_p' },
+            { name: 'ann', service: 'IMAGE', identifier: 'm10_i0' },
+            // Not this Rev's.
+            { name: 'ann', service: 'IMAGE', identifier: 'm10_extra' },
+            { name: 'bob', service: 'IMAGE', identifier: 'm10_d' },
+          ]
+    );
+
+    fireEvent.click(within(tile('m10')).getByTestId('rev-tile-more'));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Delete Rev' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
+
+    await waitFor(() =>
+      expect(deleteResource).toHaveBeenCalledWith([
+        { name: 'ann', service: 'DOCUMENT', identifier: 'm10' },
+        { name: 'ann', service: 'IMAGE', identifier: 'm10_p' },
+        { name: 'ann', service: 'IMAGE', identifier: 'm10_i0' },
+        { name: 'ann', service: 'VIDEO', identifier: 'm10_m' },
+      ])
+    );
+    expect(search).toHaveBeenCalledWith(
+      expect.objectContaining({
+        service: 'IMAGE',
+        identifier: 'm10_',
+        prefix: true,
+        name: 'ann',
+        exactMatchNames: true,
+      })
+    );
+    await waitFor(() => expect(tileIds()).toEqual(['m3b', 'm3a']));
+    expect(showSuccess).toHaveBeenCalledWith('Rev deleted');
+    expect(store.get(revViewerAtom)).toBeNull();
+  });
+
+  it('takes a Rev away as soon as you confirm, and brings it back if the delete fails', async () => {
+    vi.mocked(fetchRevDocument).mockImplementation(async (name, identifier) =>
+      revDocument(name, identifier)
+    );
+    vi.mocked(forgetRev).mockClear();
+    vi.mocked(showSuccess).mockClear();
+    renderRevs({ authName: 'ann' });
+    await screen.findByTestId('rev-grid');
+    expect(tileIds()).toEqual(['m10']);
+    await waitFor(() =>
+      expect(fetchRevDocument).toHaveBeenCalledWith('ann', 'm10')
+    );
+
+    // Hub is still asking.
+    let answer: (deleted: boolean) => void = () => undefined;
+    deleteResource.mockImplementationOnce(
+      () =>
+        new Promise<boolean>((resolve, reject) => {
+          answer = (deleted) =>
+            deleted ? resolve(true) : reject(new Error('declined'));
+        })
+    );
+    fireEvent.click(within(tile('m10')).getByTestId('rev-tile-more'));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Delete Rev' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(deleteResource).toHaveBeenCalled());
+    // Gone already: the grid shows the next newest day.
+    expect(tileIds()).toEqual(['m3b', 'm3a']);
+    expect(day('2026-03-10')?.tagName).toBe('SPAN');
+    expect(showSuccess).not.toHaveBeenCalled();
+
+    // Declined: it is back, and nothing was forgotten.
+    await act(async () => answer(false));
+    await waitFor(() => expect(tileIds()).toEqual(['m10']));
+    expect(day('2026-03-10')?.tagName).toBe('BUTTON');
+    expect(showError).toHaveBeenCalledWith(
+      "This Rev couldn't be deleted. Try again."
+    );
+    expect(forgetRev).not.toHaveBeenCalled();
+  });
+
+  it('edits your own Rev from the ⋯ on its tile', async () => {
+    const { store } = renderRevs({ authName: 'ann' });
+    await screen.findByTestId('rev-grid');
+    fireEvent.click(within(tile('m10')).getByTestId('rev-tile-more'));
+    // Opening the options doesn't play the Rev.
+    expect(store.get(revViewerAtom)).toBeNull();
+    expect(
+      screen.getByRole('menuitem', { name: 'Delete Rev' })
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Edit Rev' }));
+    expect(store.get(revEditTargetAtom)).toEqual({
+      row: M10,
+      document: undefined,
+    });
+    await waitFor(() =>
+      expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+    );
+  });
+
   it("does not offer to delete someone else's Rev", async () => {
     renderRevs();
     await screen.findByTestId('rev-grid');
+    expect(screen.queryByTestId('rev-tile-more')).not.toBeInTheDocument();
     fireEvent.pointerDown(tile('m10'), {
       pointerType: 'touch',
       clientX: 5,
@@ -592,7 +729,9 @@ describe('ProfileRevs', () => {
       ],
     });
     await screen.findByTestId('rev-grid');
-    expect(tileIds()).toEqual(['m19', 'm10', 'm3b', 'm3a']);
+    // The newest day is now the one the top bar found.
+    expect(tileIds()).toEqual(['m19']);
+    expect(day('2026-03-19')).toHaveAttribute('data-revs', '1');
   });
 
   it('keeps a set in order when the top bar adds it to the list', async () => {
@@ -608,7 +747,8 @@ describe('ProfileRevs', () => {
       ],
     });
     await screen.findByTestId('rev-grid');
-    expect(tileIds()).toEqual(['m10', 's2', 's1', 's0', 'm3b', 'm3a']);
+    fireEvent.click(day('2026-03-05')!);
+    expect(tileIds()).toEqual(['s2', 's1', 's0']);
   });
 
   it('offers to try again when the search fails', async () => {

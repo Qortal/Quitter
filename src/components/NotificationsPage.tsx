@@ -18,7 +18,14 @@ import AlternateEmailIcon from '@mui/icons-material/AlternateEmail';
 import FavoriteIcon from '@mui/icons-material/Favorite';
 import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutline';
 import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
-import { useState, useMemo, useEffect, useCallback, useRef } from 'react';
+import {
+  useState,
+  useMemo,
+  useEffect,
+  useCallback,
+  useLayoutEffect,
+  useRef,
+} from 'react';
 import { useAtom, useStore } from 'jotai';
 import { useGlobal } from 'qapp-core';
 import {
@@ -27,9 +34,15 @@ import {
 } from '../state/global/notifications';
 import { setLastViewedNotificationsTimestamp } from '../utils/notificationTimestamp';
 import { isPhoneWidth } from '../utils/notificationBell';
-import { scrollPageToTop } from '../utils/pageScroll';
+import {
+  pageScrollTop,
+  scrollPageToTop,
+  setPageScrollTop,
+} from '../utils/pageScroll';
 import { requestNotificationRefresh } from '../utils/homeFeedRefresh';
 import { prefersReducedMotion } from '../utils/revMotion';
+import { playTabEnter } from '../utils/tabEnter';
+import { useTabSwipe } from '../hooks/useTabSwipe';
 import { usePhoneLayout } from '../hooks/usePhoneLayout';
 import type { Notification } from '../state/global/notifications';
 import {
@@ -113,6 +126,15 @@ const BackButton = styled(IconButton)(({ theme }) => ({
 const NotificationsList = styled('div')({
   display: 'flex',
   flexDirection: 'column',
+});
+
+// Sideways swipes move between the filters; the page still scrolls up and
+// down. A short list still fills the screen, so it can be swiped.
+const TabPanel = styled('div')({
+  touchAction: 'pan-y pinch-zoom',
+  '@media (max-width: 1000px)': {
+    minHeight: 'calc(var(--torq-page-min-height) - 140px)',
+  },
 });
 
 const NotificationItem = styled('div', {
@@ -318,6 +340,15 @@ interface NotificationsPageProps {
 
 type NotificationTab = 'all' | 'followers' | 'mentions' | 'replies' | 'likes';
 
+/** In the order they appear, which is also the order a swipe moves through. */
+const NOTIFICATION_TABS: readonly { tab: NotificationTab; label: string }[] = [
+  { tab: 'all', label: 'All' },
+  { tab: 'followers', label: 'Followers' },
+  { tab: 'mentions', label: 'Mentions' },
+  { tab: 'replies', label: 'Replies' },
+  { tab: 'likes', label: 'Likes' },
+];
+
 export function NotificationsPage({
   onBack = () => {},
   onUserClick,
@@ -387,6 +418,35 @@ export function NotificationsPage({
       setActiveTab(newTab);
     }
   };
+
+  // Swipe the list sideways for the filter beside this one.
+  const tabIndex = NOTIFICATION_TABS.findIndex(
+    (entry) => entry.tab === activeTab
+  );
+  const [panel, setPanel] = useState<HTMLDivElement | null>(null);
+  const { settle } = useTabSwipe(panel, {
+    canGo: (direction) => NOTIFICATION_TABS[tabIndex + direction] != null,
+    onCommit: (direction) => {
+      const next = NOTIFICATION_TABS[tabIndex + direction];
+      if (next) setActiveTab(next.tab);
+    },
+    label: (direction) => NOTIFICATION_TABS[tabIndex + direction]?.label,
+  });
+
+  // Another filter starts at its newest notification, and comes in from
+  // the side it was swiped or tapped from.
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const shownTabRef = useRef(activeTab);
+  useLayoutEffect(() => {
+    settle();
+    const from = NOTIFICATION_TABS.findIndex(
+      (entry) => entry.tab === shownTabRef.current
+    );
+    if (shownTabRef.current === activeTab) return;
+    shownTabRef.current = activeTab;
+    if (pageScrollTop() > 0) setPageScrollTop(0);
+    if (from >= 0) playTabEnter(bodyRef.current, tabIndex - from);
+  }, [activeTab, settle, tabIndex]);
 
   const filteredNotifications = useMemo(() => {
     let filtered = notifications;
@@ -505,82 +565,89 @@ export function NotificationsPage({
         header={header}
         label="Refreshing notifications"
       >
-        <RevPendingNotice />
+        <TabPanel ref={setPanel} data-testid="notifications-tab-panel">
+          <div ref={bodyRef}>
+            <RevPendingNotice />
 
-        {(activeTab === 'mentions' || activeTab === 'replies') && (
-          <InfoBanner>
-            <InfoOutlinedIcon
-              sx={{
-                color: 'primary.main',
-                fontSize: '20px',
-                flexShrink: 0,
-              }}
-            />
-            <Typography
-              variant="body2"
-              sx={{
-                fontSize: '13px',
-                lineHeight: 1.5,
-                color: 'text.secondary',
-              }}
-            >
-              Only notifications from users you are following will appear here.
-            </Typography>
-          </InfoBanner>
-        )}
-
-        {isLoading && filteredNotifications.length === 0 ? (
-          <EmptyState>
-            <EmptyIcon>⏳</EmptyIcon>
-            <Typography variant="h5" fontWeight={700} sx={{ mb: 1 }}>
-              Loading notifications...
-            </Typography>
-          </EmptyState>
-        ) : filteredNotifications.length === 0 ? (
-          <EmptyState>
-            <EmptyIcon>🔔</EmptyIcon>
-            <Typography variant="h5" fontWeight={700} sx={{ mb: 1 }}>
-              No notifications yet
-            </Typography>
-            <Typography
-              variant="body1"
-              color="text.secondary"
-              sx={{ lineHeight: 1.6 }}
-            >
-              {emptyMessage(activeTab)}
-            </Typography>
-          </EmptyState>
-        ) : (
-          <NotificationsList>
-            {filteredNotifications.map((notification) => {
-              const fresh = notificationIsFresh(notification, seen);
-              const open = () => openNotification(notification);
-              return (
-                <NotificationItem
-                  key={notification.id}
-                  role="button"
-                  tabIndex={0}
-                  $fresh={fresh}
-                  data-seen={fresh ? 'false' : 'true'}
-                  onClick={open}
-                  onKeyDown={pressOnKey(open)}
+            {(activeTab === 'mentions' || activeTab === 'replies') && (
+              <InfoBanner>
+                <InfoOutlinedIcon
+                  sx={{
+                    color: 'primary.main',
+                    fontSize: '20px',
+                    flexShrink: 0,
+                  }}
+                />
+                <Typography
+                  variant="body2"
+                  sx={{
+                    fontSize: '13px',
+                    lineHeight: 1.5,
+                    color: 'text.secondary',
+                  }}
                 >
-                  <NotificationIcon type={notification.type} $fresh={fresh}>
-                    {getNotificationIcon(notification.type)}
-                  </NotificationIcon>
-                  <NotificationContent>
-                    <NotificationText $fresh={fresh}>
-                      <NotificationMessageText notification={notification} />
-                    </NotificationText>
-                    <NotificationTime>
-                      {formatNotificationTimestamp(notification.timestamp)}
-                    </NotificationTime>
-                  </NotificationContent>
-                </NotificationItem>
-              );
-            })}
-          </NotificationsList>
-        )}
+                  Only notifications from users you are following will appear
+                  here.
+                </Typography>
+              </InfoBanner>
+            )}
+
+            {isLoading && filteredNotifications.length === 0 ? (
+              <EmptyState>
+                <EmptyIcon>⏳</EmptyIcon>
+                <Typography variant="h5" fontWeight={700} sx={{ mb: 1 }}>
+                  Loading notifications...
+                </Typography>
+              </EmptyState>
+            ) : filteredNotifications.length === 0 ? (
+              <EmptyState>
+                <EmptyIcon>🔔</EmptyIcon>
+                <Typography variant="h5" fontWeight={700} sx={{ mb: 1 }}>
+                  No notifications yet
+                </Typography>
+                <Typography
+                  variant="body1"
+                  color="text.secondary"
+                  sx={{ lineHeight: 1.6 }}
+                >
+                  {emptyMessage(activeTab)}
+                </Typography>
+              </EmptyState>
+            ) : (
+              <NotificationsList>
+                {filteredNotifications.map((notification) => {
+                  const fresh = notificationIsFresh(notification, seen);
+                  const open = () => openNotification(notification);
+                  return (
+                    <NotificationItem
+                      key={notification.id}
+                      role="button"
+                      tabIndex={0}
+                      $fresh={fresh}
+                      data-seen={fresh ? 'false' : 'true'}
+                      onClick={open}
+                      onKeyDown={pressOnKey(open)}
+                    >
+                      <NotificationIcon type={notification.type} $fresh={fresh}>
+                        {getNotificationIcon(notification.type)}
+                      </NotificationIcon>
+                      <NotificationContent>
+                        <NotificationText $fresh={fresh}>
+                          <NotificationMessageText
+                            notification={notification}
+                          />
+                        </NotificationText>
+                        <NotificationTime>
+                          {formatNotificationTimestamp(notification.timestamp)}
+                        </NotificationTime>
+                      </NotificationContent>
+                    </NotificationItem>
+                  );
+                })}
+              </NotificationsList>
+            )}
+          </div>
+        </TabPanel>
       </PullToRefresh>
     </PageContainer>
   );

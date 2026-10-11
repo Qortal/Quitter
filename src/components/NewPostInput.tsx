@@ -1033,6 +1033,9 @@ export function NewPostInput({
       })
     : null;
   const pollModeLocked = Boolean(initialPoll && isValidPoll(initialPoll));
+  const pollOpen = pollOptions !== null;
+  const pollOpenRef = useRef(pollOpen);
+  pollOpenRef.current = pollOpen;
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
   const [showGifPicker, setShowGifPicker] = useState(false);
   const [showFormatToolbar, setShowFormatToolbar] = useState(() =>
@@ -1160,6 +1163,10 @@ export function NewPostInput({
   const seededAfterRichRef = useRef(false);
   /** Clicking a toolbar button blurs the field, so remember which one it was. */
   const lastFocusedFieldRef = useRef<'lead' | 'after'>('lead');
+  /** Set by Add poll, so the field comes back into view once the poll is in. */
+  const revealFieldForPollRef = useRef(false);
+  /** Holds the focused field above the phone keyboard again. */
+  const reholdKeyboardRef = useRef<() => void>(() => {});
   const paragraphHandledRef = useRef(false);
   const attachingQTubeRef = useRef(false);
   const attachingQuotedRef = useRef(false);
@@ -1367,15 +1374,24 @@ export function NewPostInput({
       if (next) pushReplyComposer();
       else popReplyComposer();
     };
+    // A poll makes the composer taller than the room above the keyboard, and
+    // holding all of it pushes the field, where the question goes, off the
+    // top. Hold just the field then.
+    const holdAboveKeyboard = () => {
+      if (window.innerWidth > 1000) return;
+      releaseKeyboardHold();
+      const field = contentEditableRef.current;
+      const held = pollOpenRef.current
+        ? field
+        : composerRootRef.current || field;
+      if (held) releaseKeyboardHold = holdElementAboveKeyboard(held);
+    };
     const handleFocus = () => {
       onFocusChange?.(true);
       setMobileDismissed(false);
       setMobileOpen(true);
       noteReply(true);
-      if (window.innerWidth > 1000) return;
-      releaseKeyboardHold();
-      const composer = composerRootRef.current || contentEditableRef.current;
-      if (composer) releaseKeyboardHold = holdElementAboveKeyboard(composer);
+      holdAboveKeyboard();
     };
 
     const handleBlur = () => {
@@ -1390,7 +1406,11 @@ export function NewPostInput({
       element.addEventListener('focus', handleFocus);
       element.addEventListener('blur', handleBlur);
       if (document.activeElement === element) noteReply(true);
+      reholdKeyboardRef.current = () => {
+        if (document.activeElement === element) holdAboveKeyboard();
+      };
       return () => {
+        reholdKeyboardRef.current = () => {};
         noteReply(false);
         releaseKeyboardHold();
         element.removeEventListener('focus', handleFocus);
@@ -3061,6 +3081,18 @@ export function NewPostInput({
     contentEditableRef.current?.focus();
   }, [expanded]);
 
+  // The poll's question is the post's text. On a phone the poll card left
+  // the view scrolled down past the field, so bring the field back into
+  // view, ready to type in.
+  useEffect(() => {
+    if (!pollOpen || !revealFieldForPollRef.current) return;
+    revealFieldForPollRef.current = false;
+    const field = contentEditableRef.current;
+    if (!field) return;
+    field.scrollIntoView?.({ block: 'nearest' });
+    reholdKeyboardRef.current();
+  }, [pollOpen]);
+
   const embedSource = useMemo(() => {
     const extra = detachedEmbeds.filter((url) => !text.includes(url));
     if (!extra.length) return text;
@@ -3766,6 +3798,14 @@ export function NewPostInput({
                     return;
                   }
                   setPollOptions(createEmptyPollDraft());
+                  revealFieldForPollRef.current = true;
+                  // Focus while the tap still counts, or a phone may not open
+                  // the keyboard for the question.
+                  const field = contentEditableRef.current;
+                  if (field && document.activeElement !== field) {
+                    field.focus({ preventScroll: true });
+                    setPlainTextCaret(field, Number.MAX_SAFE_INTEGER);
+                  }
                 }}
                 title={pollOptions ? 'Remove poll' : 'Add poll'}
                 aria-label={pollOptions ? 'Remove poll' : 'Add poll'}

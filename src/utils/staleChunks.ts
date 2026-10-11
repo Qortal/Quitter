@@ -36,6 +36,13 @@ export function isStaleChunkError(error: unknown): boolean {
   return STALE_CHUNK.some((pattern) => pattern.test(message));
 }
 
+/** The address of the module file a failed import names, if it does. */
+export function failedModuleUrl(error: unknown): string | null {
+  const message = error instanceof Error ? error.message : String(error);
+  const match = message.match(/https?:\/\/[^\s'"?#]+\.(?:m?js|tsx?)\b/);
+  return match ? match[0] : null;
+}
+
 /**
  * Where Torq is, as Hub would open it: Torq drops Hub's theme, lang and
  * identifier from its URL, and the node renders a URL without them in light

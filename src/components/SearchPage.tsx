@@ -34,6 +34,8 @@ import { useMentionSearch } from '../hooks/useMentionSearch';
 import { useHashtagTrends } from '../hooks/useHashtagTrends';
 import { suggestHashtags } from '../utils/hashtagTrends';
 import { followedUsersAtom } from '../state/global/follows';
+import { useTabSwipe } from '../hooks/useTabSwipe';
+import { playTabEnter } from '../utils/tabEnter';
 
 /** About the full phone header, so even the first layout leaves room for it. */
 const PHONE_HEADER_PX = 148;
@@ -194,7 +196,21 @@ const StyledToggleButtonGroup = styled(ToggleButtonGroup)(({ theme }) => ({
 
 const Content = styled('div')(({ theme }) => ({
   padding: theme.spacing(2),
+  // Sideways swipes move between Creators, Users and Hashtags; the page
+  // still scrolls up and down.
+  touchAction: 'pan-y pinch-zoom',
+  // A short tab still fills the screen, so it can be swiped.
+  '@media (max-width: 1000px)': {
+    minHeight: 'calc(var(--torq-page-min-height) - 160px)',
+  },
 }));
+
+/** In the order they appear, which is also the order a swipe moves through. */
+const SEARCH_TABS: readonly { type: SearchType; label: string }[] = [
+  { type: 'creators', label: 'Creators' },
+  { type: 'users', label: 'Users' },
+  { type: 'hashtags', label: 'Hashtags' },
+];
 
 interface SearchPageProps {
   onBack?: () => void;
@@ -364,17 +380,45 @@ export function SearchPage({
     setNameMenuOpen(false);
   }, [searchType, queryFromUrl]);
 
-  const handleSearchTypeChange = (
-    _event: React.MouseEvent<HTMLElement>,
-    newType: SearchType | null
-  ) => {
-    if (!newType || newType === searchType) return;
+  const goToType = (newType: SearchType) => {
+    if (newType === searchType) return;
     closeNameMenu();
     setInputValue('');
     // Switching tabs replaces the entry: Back leaves Discover instead of
     // stepping through every tab and search on the way out.
     navigate(`/search/${newType}`, { replace: true });
   };
+
+  const handleSearchTypeChange = (
+    _event: React.MouseEvent<HTMLElement>,
+    newType: SearchType | null
+  ) => {
+    if (newType) goToType(newType);
+  };
+
+  // Swipe the results sideways for the tab beside this one.
+  const tabIndex = SEARCH_TABS.findIndex((tab) => tab.type === searchType);
+  const [content, setContent] = useState<HTMLDivElement | null>(null);
+  const { settle } = useTabSwipe(content, {
+    canGo: (direction) => SEARCH_TABS[tabIndex + direction] != null,
+    onCommit: (direction) => {
+      const tab = SEARCH_TABS[tabIndex + direction];
+      if (tab) goToType(tab.type);
+    },
+    label: (direction) => SEARCH_TABS[tabIndex + direction]?.label,
+  });
+  // The new tab comes in from the side it was swiped or tapped from.
+  const tabBodyRef = useRef<HTMLDivElement>(null);
+  const shownTypeRef = useRef(searchType);
+  useLayoutEffect(() => {
+    settle();
+    const from = SEARCH_TABS.findIndex(
+      (tab) => tab.type === shownTypeRef.current
+    );
+    if (shownTypeRef.current === searchType) return;
+    shownTypeRef.current = searchType;
+    if (from >= 0) playTabEnter(tabBodyRef.current, tabIndex - from);
+  }, [searchType, settle, tabIndex]);
 
   const openNameSuggestions = (query: string) => {
     updateNameMenuPosition();
@@ -671,33 +715,35 @@ export function SearchPage({
       </Header>
       )}
 
-      <Content>
-        {searchType === 'creators' ? (
-          <TopCreators onUserClick={onUserClick} />
-        ) : searchType === 'users' ? (
-          <UserSearchResults onUserClick={onUserClick} />
-        ) : !inputValue.trim() ? (
-          <WhatsHappening
-            heading="Trending"
-            layout="page"
-            onTrendClick={openHashtag}
-          />
-        ) : (
-          <HashtagSearchResults
-            onUserClick={onUserClick}
-            onPostClick={onPostClick}
-            onLike={onLike}
-            onRetweet={onRetweet}
-            onReply={onReply}
-            onShare={onShare}
-            onEdit={onEdit}
-            onDelete={onDelete}
-            onPin={onPin}
-            pinnedPostIds={pinnedPostIds}
-            onFollow={onFollow}
-            onUnfollow={onUnfollow}
-          />
-        )}
+      <Content ref={setContent} data-testid="discover-tab-panel">
+        <div ref={tabBodyRef}>
+          {searchType === 'creators' ? (
+            <TopCreators onUserClick={onUserClick} />
+          ) : searchType === 'users' ? (
+            <UserSearchResults onUserClick={onUserClick} />
+          ) : !inputValue.trim() ? (
+            <WhatsHappening
+              heading="Trending"
+              layout="page"
+              onTrendClick={openHashtag}
+            />
+          ) : (
+            <HashtagSearchResults
+              onUserClick={onUserClick}
+              onPostClick={onPostClick}
+              onLike={onLike}
+              onRetweet={onRetweet}
+              onReply={onReply}
+              onShare={onShare}
+              onEdit={onEdit}
+              onDelete={onDelete}
+              onPin={onPin}
+              pinnedPostIds={pinnedPostIds}
+              onFollow={onFollow}
+              onUnfollow={onUnfollow}
+            />
+          )}
+        </div>
       </Content>
     </PageContainer>
   );

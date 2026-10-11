@@ -3,6 +3,7 @@ import { Box, Button, CircularProgress, Typography } from '@mui/material';
 import { styled } from '@mui/system';
 import type { EmojiClickData } from 'emoji-picker-react';
 import type EmojiPicker from 'emoji-picker-react';
+import { failedModuleUrl } from '../utils/staleChunks';
 
 type Picker = typeof EmojiPicker;
 type PickerProps = ComponentProps<Picker>;
@@ -11,12 +12,7 @@ let picker: Picker | null = null;
 let loading: Promise<Picker> | null = null;
 let failedUrl: string | null = null;
 
-/** The address of the module file a failed import names, if it does. */
-export function failedModuleUrl(error: unknown): string | null {
-  const message = error instanceof Error ? error.message : String(error);
-  const match = message.match(/https?:\/\/[^\s'"?#]+\.(?:m?js|tsx?)\b/);
-  return match ? match[0] : null;
-}
+export { failedModuleUrl };
 
 function importPicker(): Promise<typeof import('./EmojiPickerModule')> {
   if (!failedUrl) return import('./EmojiPickerModule');

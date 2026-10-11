@@ -15,6 +15,7 @@ import { installHiddenPublisherListFilter } from '../utils/hiddenFeed';
 import { rememberFeedScroll, scrollPageToTop } from '../utils/pageScroll';
 import { revealScrollChrome, useScrolledPast } from '../utils/scrollChrome';
 import { isStaleChunkError } from '../utils/staleChunks';
+import { playBackSwipeArrival } from '../utils/pageSwipe';
 import { useGlideToTop } from '../hooks/useGlideToTop';
 import { ensureQortalRequestWrapped } from '../utils/qdnMemoryCache';
 import { profileBasePath } from '../utils/profileTabs';
@@ -45,6 +46,7 @@ import { GroupsPage } from './GroupsPage';
 import { Sidebar, RightSidebar } from './Sidebar';
 import { BackgroundVideoHost, BackgroundVideoStack } from './BackgroundVideos';
 import { MobileNavigation } from './MobileNavigation';
+import { SwipeBackPage } from './SwipeBackPage';
 import { RevLayers } from './RevLayers';
 import { PostContent } from './NewPostInput';
 import {
@@ -741,6 +743,11 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
     !isSettingsPage &&
     !isBookmarksPage &&
     !isGroupsPage;
+  // Home uncovered by a page swiped away fades in, as other pages do.
+  const feedRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (isFeedPage) playBackSwipeArrival(feedRef.current);
+  }, [isFeedPage]);
 
   // Empty handler functions for now
   const handleNavigate = (page: string) => {
@@ -1772,7 +1779,7 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
 
         <CenterSection>
           {/* Keep the loaded feed mounted. Leaving it unmounts the list and a refetch can drop the newest posts. */}
-          <div hidden={!isFeedPage}>
+          <div ref={feedRef} hidden={!isFeedPage}>
             <RenderBoundary label="This page couldn’t be shown.">
               <Feed
                 active={isFeedPage}
@@ -1798,118 +1805,125 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
             </RenderBoundary>
           </div>
           {isFeedPage ? null : (
-            <RenderBoundary
+            // On a phone a swipe to the right, or in from the right edge,
+            // goes back, as the round Back button does.
+            <SwipeBackPage
               key={pageKey}
-              resetKey={location.pathname}
-              label="This page couldn’t be shown."
+              enabled={phoneLayout}
+              onBack={handleBackToHome}
             >
-              {isPostPage && params.postId && params.name ? (
-                <PostPage
-                  postId={params.postId}
-                  postName={params.name}
-                  focusReplyId={params.replyId}
-                  onBack={handleBackToHome}
-                  onNewReply={handleNewReply}
-                  onLike={handleLike}
-                  onRetweet={handleRetweet}
-                  onReply={handleReply}
-                  onShare={handleShare}
-                  onEdit={handleEdit}
-                  onDelete={handleDelete}
-                  onPin={handlePin}
-                  onPostClick={handlePostClick}
-                  onUserClick={handleUserClick}
-                  onHashtagClick={handleHashtagClick}
-                  onFollow={handleFollow}
-                  onUnfollow={handleUnfollow}
-                  userAvatar={userAvatar}
-                  userName={userName}
-                  isPublishing={isPublishing}
-                  isPinned={pinnedPostIds.has(params.postId)}
-                />
-              ) : isSearchPage ? (
-                <SearchPage
-                  onBack={handleBackToHome}
-                  onUserClick={handleUserClick}
-                  onPostClick={handlePostClick}
-                  onLike={handleLike}
-                  onRetweet={handleRetweet}
-                  onReply={handleReply}
-                  onShare={handleShare}
-                  onEdit={handleEdit}
-                  onDelete={handleDelete}
-                  onPin={handlePin}
-                  pinnedPostIds={pinnedPostIds}
-                  onFollow={handleFollow}
-                  onUnfollow={handleUnfollow}
-                />
-              ) : isNotificationsPage ? (
-                <NotificationsPage
-                  onBack={handleBackToHome}
-                  onUserClick={handleUserClick}
-                  onPostClick={handlePostClick}
-                />
-              ) : isBookmarksPage ? (
-                <BookmarksPage
-                  onBack={handleBackToHome}
-                  onLike={handleLike}
-                  onRetweet={handleRetweet}
-                  onReply={handleReply}
-                  onShare={handleShare}
-                  onEdit={handleEdit}
-                  onDelete={handleDelete}
-                  onPin={handlePin}
-                  onPostClick={handlePostClick}
-                  onUserClick={handleUserClick}
-                  onHashtagClick={handleHashtagClick}
-                  onFollow={handleFollow}
-                  onUnfollow={handleUnfollow}
-                />
-              ) : isSettingsPage ? (
-                <SettingsPage
-                  onBack={handleBackToHome}
-                  onBlockedUsers={() => navigate('/blocked')}
-                />
-              ) : isBlockedUsersPage ? (
-                <BlockedUsersPage
-                  onBack={() => navigate('/settings')}
-                  onUserClick={handleUserClick}
-                />
-              ) : isGroupsPage ? (
-                <GroupsPage
-                  onLike={handleLike}
-                  onRetweet={handleRetweet}
-                  onReply={handleReply}
-                  onShare={handleShare}
-                  onEdit={handleEdit}
-                  onDelete={handleDelete}
-                  onPin={handlePin}
-                  onPostClick={handlePostClick}
-                  onUserClick={handleUserClick}
-                  onHashtagClick={handleHashtagClick}
-                  onFollow={handleFollow}
-                  onUnfollow={handleUnfollow}
-                />
-              ) : isUserPage && params.userName ? (
-                <UserFeed
-                  userName={params.userName}
-                  onBack={handleBackToHome}
-                  onLike={handleLike}
-                  onRetweet={handleRetweet}
-                  onReply={handleReply}
-                  onShare={handleShare}
-                  onEdit={handleEdit}
-                  onDelete={handleDelete}
-                  onPin={handlePin}
-                  onPostClick={handlePostClick}
-                  onUserClick={handleUserClick}
-                  onHashtagClick={handleHashtagClick}
-                  pinnedPostIds={pinnedPostIds}
-                  onFollow={handleFollow}
-                  onUnfollow={handleUnfollow}
-                />
-              ) : null}
-            </RenderBoundary>
+              <RenderBoundary
+                resetKey={location.pathname}
+                label="This page couldn’t be shown."
+              >
+                {isPostPage && params.postId && params.name ? (
+                  <PostPage
+                    postId={params.postId}
+                    postName={params.name}
+                    focusReplyId={params.replyId}
+                    onBack={handleBackToHome}
+                    onNewReply={handleNewReply}
+                    onLike={handleLike}
+                    onRetweet={handleRetweet}
+                    onReply={handleReply}
+                    onShare={handleShare}
+                    onEdit={handleEdit}
+                    onDelete={handleDelete}
+                    onPin={handlePin}
+                    onPostClick={handlePostClick}
+                    onUserClick={handleUserClick}
+                    onHashtagClick={handleHashtagClick}
+                    onFollow={handleFollow}
+                    onUnfollow={handleUnfollow}
+                    userAvatar={userAvatar}
+                    userName={userName}
+                    isPublishing={isPublishing}
+                    isPinned={pinnedPostIds.has(params.postId)}
+                  />
+                ) : isSearchPage ? (
+                  <SearchPage
+                    onBack={handleBackToHome}
+                    onUserClick={handleUserClick}
+                    onPostClick={handlePostClick}
+                    onLike={handleLike}
+                    onRetweet={handleRetweet}
+                    onReply={handleReply}
+                    onShare={handleShare}
+                    onEdit={handleEdit}
+                    onDelete={handleDelete}
+                    onPin={handlePin}
+                    pinnedPostIds={pinnedPostIds}
+                    onFollow={handleFollow}
+                    onUnfollow={handleUnfollow}
+                  />
+                ) : isNotificationsPage ? (
+                  <NotificationsPage
+                    onBack={handleBackToHome}
+                    onUserClick={handleUserClick}
+                    onPostClick={handlePostClick}
+                  />
+                ) : isBookmarksPage ? (
+                  <BookmarksPage
+                    onBack={handleBackToHome}
+                    onLike={handleLike}
+                    onRetweet={handleRetweet}
+                    onReply={handleReply}
+                    onShare={handleShare}
+                    onEdit={handleEdit}
+                    onDelete={handleDelete}
+                    onPin={handlePin}
+                    onPostClick={handlePostClick}
+                    onUserClick={handleUserClick}
+                    onHashtagClick={handleHashtagClick}
+                    onFollow={handleFollow}
+                    onUnfollow={handleUnfollow}
+                  />
+                ) : isSettingsPage ? (
+                  <SettingsPage
+                    onBack={handleBackToHome}
+                    onBlockedUsers={() => navigate('/blocked')}
+                  />
+                ) : isBlockedUsersPage ? (
+                  <BlockedUsersPage
+                    onBack={() => navigate('/settings')}
+                    onUserClick={handleUserClick}
+                  />
+                ) : isGroupsPage ? (
+                  <GroupsPage
+                    onLike={handleLike}
+                    onRetweet={handleRetweet}
+                    onReply={handleReply}
+                    onShare={handleShare}
+                    onEdit={handleEdit}
+                    onDelete={handleDelete}
+                    onPin={handlePin}
+                    onPostClick={handlePostClick}
+                    onUserClick={handleUserClick}
+                    onHashtagClick={handleHashtagClick}
+                    onFollow={handleFollow}
+                    onUnfollow={handleUnfollow}
+                  />
+                ) : isUserPage && params.userName ? (
+                  <UserFeed
+                    userName={params.userName}
+                    onBack={handleBackToHome}
+                    onLike={handleLike}
+                    onRetweet={handleRetweet}
+                    onReply={handleReply}
+                    onShare={handleShare}
+                    onEdit={handleEdit}
+                    onDelete={handleDelete}
+                    onPin={handlePin}
+                    onPostClick={handlePostClick}
+                    onUserClick={handleUserClick}
+                    onHashtagClick={handleHashtagClick}
+                    pinnedPostIds={pinnedPostIds}
+                    onFollow={handleFollow}
+                    onUnfollow={handleUnfollow}
+                  />
+                ) : null}
+              </RenderBoundary>
+            </SwipeBackPage>
           )}
         </CenterSection>
 

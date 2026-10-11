@@ -65,10 +65,14 @@ import {
 } from '../../hooks/useRevLayerGestures';
 import { useSteadyHeight } from '../../hooks/useSteadyHeight';
 import { EmojiPickerLoader, preloadEmojiPicker } from '../EmojiPickerLoader';
-import { addOwnPendingRevsAtom } from '../../state/global/revs';
+import {
+  addOwnPendingRevsAtom,
+  type RevEditTarget,
+} from '../../state/global/revs';
 import { revEditorSeedAtom } from '../../state/global/revCompose';
 import { refreshRevTray } from '../../hooks/useRevTray';
-import { prepareRev } from '../../utils/revReadiness';
+import { rememberArchivedRevDocument } from '../../hooks/useUserRevArchive';
+import { forgetRev, prepareRev } from '../../utils/revReadiness';
 import {
   REV_BATCH_WARN_BYTES,
   REV_MAX_BATCH,
@@ -78,7 +82,12 @@ import {
   REV_STAGE_WIDTH,
 } from '../../constants/revs';
 import { clipboardImageFiles, isImageFile } from '../../utils/pastedImages';
-import { isGifFile, isVideoFile } from '../../utils/qdnAttachments';
+import {
+  isGifFile,
+  isVideoFile,
+  markQdnRepublished,
+  qdnArbitraryUrl,
+} from '../../utils/qdnAttachments';
 import {
   HUB_VIDEO_ACCEPT,
   hubPlaybackMime,
@@ -96,6 +105,7 @@ import {
   REV_POST_CARD_DEFAULT_VARIANT,
   restackRevLayer,
   sortRevLayers,
+  type RevDocument,
   type RevFrame,
   type RevImageLayer,
   type RevLayer,
@@ -139,8 +149,12 @@ import {
   type RevDraftFileResult,
 } from '../../utils/revDrafts';
 import {
+  fetchRevDocument,
   publishRevBatch,
+  publishRevEdit,
+  revFilename,
   type RevBatchItem,
+  type RevEditItem,
   type RevRow,
 } from '../../utils/revQdn';
 import {
@@ -862,6 +876,11 @@ interface BatchRev {
   kept: boolean;
   /** Writing it into the draft failed: its thumb is marked. */
   lost?: boolean;
+  /**
+   * Editing a published Rev: its drawing as published, under the strokes.
+   * Only its picture is on QDN, so new strokes go over it.
+   */
+  drawingBase?: HTMLImageElement | null;
 }
 
 /** Why the draft on this device couldn't be opened. */
@@ -881,7 +900,9 @@ type Ask =
        */
       reason: 'unsupported' | 'signed-out' | 'blocked' | 'unkept';
     }
-  | { kind: 'share-large'; count: number; bytes: number };
+  | { kind: 'share-large'; count: number; bytes: number }
+  // Closing a published Rev being edited, with changes not saved.
+  | { kind: 'discard-edit'; count: 1 };
 
 /** A Rev just taken out of the set, kept for a moment so it can be put back. */
 interface Removed {
@@ -1001,6 +1022,90 @@ function thumbOf(
   return { id, type: media.type, src: made || fallback, unkept: lost };
 }
 
+/**
+ * One of your published Revs, as the editor holds it, once every file of it
+ * is on this node. Its photo or video and its photos stay on QDN as they
+ * are: the editor shows them from there and uploads none of them again.
+ */
+async function openPublishedRev(
+  target: RevEditTarget
+): Promise<{ rev: BatchRev; document: RevDocument }> {
+  // A Rev whose document no node has can't be edited, only deleted.
+  if (
+    !target.document &&
+    !(await fetchRevDocument(target.row.name, target.row.identifier))
+  ) {
+    throw new Error(
+      "This Rev's files aren't on QDN any more, so it can't be edited. You can still delete it."
+    );
+  }
+  const ready = await prepareRev(target.row, { urgent: true });
+  const document = ready?.document ?? null;
+  if (!document) {
+    throw new Error(
+      "This Rev's files couldn't be fetched, so it can't be edited right now. Try again later, or delete it."
+    );
+  }
+  const { name, media } = document;
+  const url = (service: string, identifier: string) =>
+    qdnArbitraryUrl(name, service, identifier);
+  const mediaUrl = url(media.service, media.identifier);
+  // Stands in for the file, which is never sent again.
+  const file = new File([], revFilename('rev', media.mimeType), {
+    type: media.mimeType,
+  });
+  const shared = {
+    file,
+    url: mediaUrl,
+    mimeType: media.mimeType,
+    width: media.width,
+    height: media.height,
+  };
+  let picked: PickedMedia;
+  if (media.type === 'video') {
+    const still = await captureVideoFrame(mediaUrl).catch(() => null);
+    picked = {
+      ...shared,
+      type: 'video',
+      durationMs: media.durationMs ?? document.durationMs,
+      still,
+      stillUrl: still ? URL.createObjectURL(still) : null,
+    };
+  } else {
+    picked = { ...shared, type: 'image' };
+  }
+  let drawingBase: HTMLImageElement | null = null;
+  try {
+    drawingBase = document.drawing
+      ? await loadImage(url('IMAGE', document.drawing.identifier))
+      : null;
+  } catch {
+    releaseMedia(picked);
+    throw new Error("This Rev's drawing couldn't be opened. Try again.");
+  }
+  const photos = new Map<string, PickedPhoto>();
+  for (const layer of document.layers) {
+    if (layer.type !== 'image') continue;
+    photos.set(layer.id, {
+      file: new File([], 'rev-photo.jpg', { type: 'image/jpeg' }),
+      url: url('IMAGE', layer.identifier),
+    });
+  }
+  return {
+    document,
+    rev: {
+      id: newRevDraftId(),
+      media: picked,
+      edit: { frame: document.frame, layers: document.layers, strokes: [] },
+      photos,
+      likeEmoji: document.likeEmoji ?? null,
+      identifier: target.row.identifier,
+      kept: true,
+      drawingBase,
+    },
+  };
+}
+
 /** What the picker says about a draft on this device it couldn't open. */
 const TROUBLE_TEXT: Record<DraftTrouble, string> = {
   unreadable: "Your draft couldn't be opened on this device.",
@@ -1012,6 +1117,11 @@ const TROUBLE_TEXT: Record<DraftTrouble, string> = {
 interface RevEditorProps {
   open: boolean;
   onClose: () => void;
+  /**
+   * One of your published Revs, to change and save over itself. Its likes,
+   * replies, and link stay; it never touches the draft on this device.
+   */
+  editing?: RevEditTarget | null;
 }
 
 /**
@@ -1022,7 +1132,7 @@ interface RevEditorProps {
  * opens on it next time. Built for a phone held upright; on a desktop it
  * opens as a phone-shaped window.
  */
-export function RevEditor({ open, onClose }: RevEditorProps) {
+export function RevEditor({ open, onClose, editing = null }: RevEditorProps) {
   const { auth, identifierOperations } = useGlobal();
   const { publishMultipleResources } = usePublish();
   const { getMediaInfo } = useMediaInfo();
@@ -1030,8 +1140,9 @@ export function RevEditor({ open, onClose }: RevEditorProps) {
   const addOwnPending = useSetAtom(addOwnPendingRevsAtom);
   const authName = auth?.name ?? null;
 
-  // The draft belongs to the name the editor opened with.
-  const [draftName] = useState(authName);
+  // The draft belongs to the name the editor opened with. A published Rev
+  // being edited has none.
+  const [draftName] = useState(editing ? null : authName);
   const draftSavedRef = useRef<(saved: boolean) => void>(() => undefined);
   /** Keeps the name's draft, when this device `keeps` drafts. */
   const startAutosave = (keeps: boolean) =>
@@ -1045,7 +1156,10 @@ export function RevEditor({ open, onClose }: RevEditorProps) {
   // couldn't be opened (so nothing is saved over it), or the draft was
   // posted or thrown away.
   const autosaveRef = useRef<RevDraftAutosave | null>(autosave);
-  const [restoring, setRestoring] = useState(autosave !== null);
+  // Also while a published Rev being edited opens.
+  const [restoring, setRestoring] = useState(
+    autosave !== null || Boolean(editing)
+  );
   const [revs, setRevs] = useState<BatchRev[]>([]);
   const [active, setActive] = useState(0);
   const [canUndo, setCanUndo] = useState(false);
@@ -1123,6 +1237,13 @@ export function RevEditor({ open, onClose }: RevEditorProps) {
   const draftFailedRef = useRef(false);
   // A Rev that can't be kept is mentioned once.
   const warnedRef = useRef(false);
+  // Editing a published Rev: as it was published, and as it opened here, to
+  // tell whether anything changed.
+  const editedRef = useRef<{
+    document: RevDocument;
+    edit: EditState;
+    likeEmoji: string | null;
+  } | null>(null);
   // So is a photo layer's picture that can't be kept.
   const photoWarnedRef = useRef(false);
   // Picks take turns, after the draft is read, so none overwrites another.
@@ -1712,6 +1833,40 @@ export function RevEditor({ open, onClose }: RevEditorProps) {
     };
   }, [restoring, draftName, queueThumb]);
 
+  // A published Rev being edited opens as it is on QDN.
+  const editingRef = useRef(editing);
+  useEffect(() => {
+    const target = editingRef.current;
+    if (!target) return;
+    let alive = true;
+    openPublishedRev(target).then(
+      ({ rev, document }) => {
+        if (!alive || closingRef.current) {
+          releaseRev(rev);
+          return;
+        }
+        editedRef.current = {
+          document,
+          edit: rev.edit,
+          likeEmoji: rev.likeEmoji,
+        };
+        revsRef.current = [rev];
+        activeRef.current = 0;
+        setRevs([rev]);
+        setActive(0);
+        setRestoring(false);
+      },
+      (error: unknown) => {
+        if (!alive || closingRef.current) return;
+        showError(errorText(error, "This Rev couldn't be opened. Try again."));
+        leaveRef.current();
+      }
+    );
+    return () => {
+      alive = false;
+    };
+  }, []);
+
   // A photo or video GO's share sheet sent (useIframeListener): through the
   // same checks as a picked one, joining the draft as a new Rev while the
   // set has room. It waits for the draft, and for fingers on the stage to
@@ -1719,7 +1874,9 @@ export function RevEditor({ open, onClose }: RevEditorProps) {
   const seed = useAtomValue(revEditorSeedAtom);
   const setSeed = useSetAtom(revEditorSeedAtom);
   useEffect(() => {
-    if (!open || !seed || restoring || stageHeld) return;
+    // A published Rev being edited stays one Rev; the file waits for the
+    // next new one.
+    if (!open || !seed || restoring || stageHeld || editing) return;
     setSeed(null);
     if (publishing) {
       showError(
@@ -1742,7 +1899,16 @@ export function RevEditor({ open, onClose }: RevEditorProps) {
       );
     }
     void pickFiles([seed]);
-  }, [open, seed, restoring, stageHeld, publishing, setSeed, pickFiles]);
+  }, [
+    open,
+    seed,
+    restoring,
+    stageHeld,
+    publishing,
+    editing,
+    setSeed,
+    pickFiles,
+  ]);
 
   // A pasted picture works too while the picker is showing.
   const hasRevs = revs.length > 0;
@@ -2020,6 +2186,12 @@ export function RevEditor({ open, onClose }: RevEditorProps) {
     leaveRef.current();
   }, [authName, draftName]);
 
+  // Only its own name can change a published Rev.
+  const editingName = editing?.row.name;
+  useEffect(() => {
+    if (editingName && authName !== editingName) leaveRef.current();
+  }, [authName, editingName]);
+
   /**
    * Closing keeps the set as the name's draft, without asking. It waits a
    * moment for photos and videos picked just now to be kept, and asks only
@@ -2027,6 +2199,22 @@ export function RevEditor({ open, onClose }: RevEditorProps) {
    */
   const requestClose = async () => {
     if (publishing || closingRef.current || closeWaitingRef.current) return;
+    if (editing) {
+      // Asks only when something changed; Undo back to the start counts as
+      // nothing.
+      const rev = revsRef.current[0];
+      const start = editedRef.current;
+      if (
+        rev &&
+        start &&
+        (rev.edit !== start.edit || rev.likeEmoji !== start.likeEmoji)
+      ) {
+        setAsk({ kind: 'discard-edit', count: 1 });
+      } else {
+        leave();
+      }
+      return;
+    }
     const writes = [...writesRef.current.values(), ...photoWritesRef.current];
     if (writes.length && revsRef.current.length) {
       closeWaitingRef.current = true;
@@ -2222,7 +2410,8 @@ export function RevEditor({ open, onClose }: RevEditorProps) {
       state.frame,
       state.strokes,
       { width: REV_STAGE_WIDTH / 2, height: REV_STAGE_HEIGHT / 2 },
-      await compositePhotos(rev, false)
+      await compositePhotos(rev, false),
+      rev.drawingBase
     );
   };
 
@@ -2865,6 +3054,124 @@ export function RevEditor({ open, onClose }: RevEditorProps) {
     }
   };
 
+  /**
+   * The published Rev being edited, ready to publish again: a new poster,
+   * the drawing only when it was drawn on, and only the photos added here.
+   */
+  const prepareEditItem = async (
+    rev: BatchRev,
+    row: RevRow,
+    original: RevDocument
+  ): Promise<RevEditItem> => {
+    const { media: shown, edit: state } = rev;
+    const still =
+      shown.type === 'image'
+        ? await loadImage(shown.url)
+        : await videoStill(shown, true);
+    if (!still) {
+      throw new Error(
+        "This video's picture couldn't be read yet. Let it play for a moment, then save again."
+      );
+    }
+    const poster = await renderRevPoster(
+      still,
+      { width: shown.width, height: shown.height },
+      state.frame,
+      state.strokes,
+      await compositePhotos(rev, true),
+      rev.drawingBase
+    );
+    const drawing = state.strokes.length
+      ? await exportDrawing(state.strokes, rev.drawingBase)
+      : undefined;
+    return {
+      original,
+      identifier: row.identifier,
+      place:
+        row.batchId !== undefined && row.batchIndex !== undefined
+          ? { batchId: row.batchId, batchIndex: row.batchIndex }
+          : null,
+      poster: { file: poster.blob, width: poster.width, height: poster.height },
+      // Left out, the published drawing stays as it is.
+      ...(drawing !== undefined && {
+        drawing: drawing && {
+          file: drawing.blob,
+          width: drawing.width,
+          height: drawing.height,
+        },
+      }),
+      frame: state.frame,
+      layers: state.layers,
+      photos: photosOf(rev)
+        .filter(({ layer }) => !layer.identifier)
+        .map(({ layer, photo }) => ({
+          layerId: layer.id,
+          file: photo.file,
+          width: layer.width,
+          height: layer.height,
+        })),
+      likeEmoji: rev.likeEmoji,
+    };
+  };
+
+  /** Saves the published Rev being edited over itself, with one approval. */
+  const saveEdit = async (name: string) => {
+    const target = editing;
+    const original = editedRef.current?.document;
+    if (!target || !original || !revsRef.current[0]) return;
+    setAsk(null);
+    setPublishing(true);
+    closeTools();
+    try {
+      await takeMissingStills();
+      const rev = revsRef.current[0];
+      const item = await prepareEditItem(rev, target.row, original);
+      // Silent and still while Qortal asks.
+      holdVideo(true);
+      const document = await publishRevEdit({
+        userName: name,
+        identifierOperations,
+        publishMultipleResources,
+        item,
+      });
+      // Pictures shown already load again: the poster, a new drawing, and
+      // photos added here.
+      const kept = new Set(
+        item.layers.flatMap((layer) =>
+          layer.type === 'image' && layer.identifier ? [layer.identifier] : []
+        )
+      );
+      markQdnRepublished([
+        { name, service: 'IMAGE', identifier: document.poster.identifier },
+        ...(item.drawing && document.drawing
+          ? [
+              {
+                name,
+                service: 'IMAGE',
+                identifier: document.drawing.identifier,
+              },
+            ]
+          : []),
+        ...document.layers.flatMap((layer) =>
+          layer.type === 'image' && !kept.has(layer.identifier)
+            ? [{ name, service: 'IMAGE', identifier: layer.identifier }]
+            : []
+        ),
+      ]);
+      // Its tile shows it at once, and it is fetched again before it plays.
+      rememberArchivedRevDocument(target.row, document);
+      forgetRev(target.row.identifier);
+      void prepareRev(target.row, { soon: true });
+      showSuccess('Rev updated');
+      leave();
+    } catch (error) {
+      holdVideo(false);
+      showError(errorText(error, "This Rev couldn't be saved. Try again."));
+    } finally {
+      if (mountedRef.current && !closingRef.current) setPublishing(false);
+    }
+  };
+
   /** Shares every Rev of the set, in its order, with one approval. */
   const share = async (sizeConfirmed = false) => {
     const start = revsRef.current;
@@ -2880,6 +3187,10 @@ export function RevEditor({ open, onClose }: RevEditorProps) {
     const name = auth?.name;
     if (!name) {
       showError('A Qortal name is required to post a Rev');
+      return;
+    }
+    if (editing) {
+      await saveEdit(name);
       return;
     }
     // A big set is a long upload, and a big download for everyone who
@@ -2916,6 +3227,9 @@ export function RevEditor({ open, onClose }: RevEditorProps) {
         }
       }
       setProgress(null);
+      // The video holds still while Qortal asks and uploads, which can take
+      // minutes; it was already silent from the moment Share was tapped.
+      holdVideo(true);
       const published = await publishRevBatch({
         userName: name,
         identifierOperations,
@@ -2973,6 +3287,7 @@ export function RevEditor({ open, onClose }: RevEditorProps) {
       if (typeof index === 'number' && index !== activeRef.current) {
         if (revsRef.current[index]) switchTo(index);
       }
+      holdVideo(false);
       showError(
         errorText(
           error,
@@ -3077,6 +3392,13 @@ export function RevEditor({ open, onClose }: RevEditorProps) {
           onConfirm: closeKeeping,
         };
       }
+      case 'discard-edit':
+        return {
+          ...losing,
+          title: 'Discard your changes?',
+          message: 'Your Rev stays as it was posted.',
+          onConfirm: leave,
+        };
       case 'share-large':
         return {
           title: `Share ${question.count} Revs?`,
@@ -3107,7 +3429,7 @@ export function RevEditor({ open, onClose }: RevEditorProps) {
           },
         },
       }}
-      aria-label="New Rev"
+      aria-label={editing ? 'Edit Rev' : 'New Rev'}
       data-testid="rev-editor"
     >
       <input
@@ -3149,7 +3471,7 @@ export function RevEditor({ open, onClose }: RevEditorProps) {
               <CircularProgress
                 size={44}
                 sx={{ color: '#fff' }}
-                aria-label="Opening your draft"
+                aria-label={editing ? 'Opening your Rev' : 'Opening your draft'}
               />
             </Opening>
           ) : (
@@ -3202,11 +3524,18 @@ export function RevEditor({ open, onClose }: RevEditorProps) {
               layers={stacked}
               photoSrc={(layer) => current.photos.get(layer.id)?.url}
               backdropSrc={media.type === 'video' ? media.stillUrl : undefined}
-              videoProps={{ autoPlay: true, loop: true, muted }}
+              // Silent while posting: Qortal's approval and the upload cover
+              // the editor, and the sound would play on behind them.
+              videoProps={{
+                autoPlay: true,
+                loop: true,
+                muted: muted || publishing,
+              }}
               drawing={
                 <RevDrawCanvas
                   strokes={edit.strokes}
                   canvasRef={drawCanvasRef}
+                  base={current.drawingBase}
                 />
               }
               layerProps={(layer): LayerBoxProps => ({
@@ -3319,33 +3648,36 @@ export function RevEditor({ open, onClose }: RevEditorProps) {
                 </RemovedNote>
               </BarRow>
             )}
-            <StripRow>
-              <RevBatchStrip
-                items={revs.map((rev) => thumbOf(rev, thumbs))}
-                active={active}
-                max={REV_MAX_BATCH}
-                disabled={publishing}
-                adding={checking}
-                onSelect={selectRev}
-                onAdd={() => inputRef.current?.click()}
-                onRemove={removeRev}
-                onReorder={moveRev}
-              />
-              <IconButton
-                aria-label="Discard draft"
-                title="Discard draft"
-                disabled={publishing}
-                onClick={() =>
-                  setAsk({
-                    kind: 'discard',
-                    count: revs.length,
-                    drafts: autosaveRef.current !== null,
-                  })
-                }
-              >
-                <DeleteOutlineIcon />
-              </IconButton>
-            </StripRow>
+            {/* A published Rev being edited stays one Rev. */}
+            {!editing && (
+              <StripRow>
+                <RevBatchStrip
+                  items={revs.map((rev) => thumbOf(rev, thumbs))}
+                  active={active}
+                  max={REV_MAX_BATCH}
+                  disabled={publishing}
+                  adding={checking}
+                  onSelect={selectRev}
+                  onAdd={() => inputRef.current?.click()}
+                  onRemove={removeRev}
+                  onReorder={moveRev}
+                />
+                <IconButton
+                  aria-label="Discard draft"
+                  title="Discard draft"
+                  disabled={publishing}
+                  onClick={() =>
+                    setAsk({
+                      kind: 'discard',
+                      count: revs.length,
+                      drafts: autosaveRef.current !== null,
+                    })
+                  }
+                >
+                  <DeleteOutlineIcon />
+                </IconButton>
+              </StripRow>
+            )}
             <BarRow>
               <LikeChoice
                 aria-label={`Like button: ${likeEmoji ?? 'heart'}`}
@@ -3385,9 +3717,13 @@ export function RevEditor({ open, onClose }: RevEditorProps) {
                     <>
                       {progress
                         ? `Preparing ${progress.done + 1} of ${progress.total}`
-                        : 'Posting'}
+                        : editing
+                          ? 'Saving'
+                          : 'Posting'}
                       <CircularProgress size={16} thickness={5} />
                     </>
+                  ) : editing ? (
+                    'Save Rev'
                   ) : revs.length > 1 ? (
                     `Share ${revs.length} Revs`
                   ) : (
@@ -3426,6 +3762,7 @@ export function RevEditor({ open, onClose }: RevEditorProps) {
               stageAreaRef={stageAreaRef}
               canvasRef={drawCanvasRef}
               strokes={edit.strokes}
+              base={current.drawingBase}
               onStroke={(stroke) =>
                 change((current) => ({
                   ...current,

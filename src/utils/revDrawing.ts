@@ -100,16 +100,22 @@ function drawStroke(context: CanvasRenderingContext2D, stroke: RevStroke) {
   context.restore();
 }
 
-/** Clears the canvas and draws the strokes, scaled from stage pixels. */
+/**
+ * Clears the canvas and draws the strokes, scaled from stage pixels. A
+ * `base` (a published Rev's drawing, being edited) fills the canvas under
+ * them, so the eraser takes it off too.
+ */
 export function renderStrokes(
   context: CanvasRenderingContext2D,
   strokes: RevStroke[],
-  scale = 1
+  scale = 1,
+  base?: CanvasImageSource | null
 ) {
   const { canvas } = context;
   context.save();
   context.setTransform(1, 0, 0, 1, 0, 0);
   context.clearRect(0, 0, canvas.width, canvas.height);
+  if (base) context.drawImage(base, 0, 0, canvas.width, canvas.height);
   context.restore();
   context.save();
   context.scale(scale, scale);
@@ -122,17 +128,21 @@ export function hasVisibleStrokes(strokes: RevStroke[]): boolean {
   return strokes.some((stroke) => stroke.brush !== 'eraser');
 }
 
-/** The drawing as a transparent PNG the size of the stage, or null. */
+/**
+ * The drawing as a transparent PNG the size of the stage, or null. A `base`
+ * goes under the strokes, as renderStrokes draws it.
+ */
 export async function exportDrawing(
-  strokes: RevStroke[]
+  strokes: RevStroke[],
+  base?: CanvasImageSource | null
 ): Promise<{ blob: Blob; width: number; height: number } | null> {
-  if (!hasVisibleStrokes(strokes)) return null;
+  if (!hasVisibleStrokes(strokes) && !base) return null;
   const canvas = document.createElement('canvas');
   canvas.width = REV_STAGE_WIDTH;
   canvas.height = REV_STAGE_HEIGHT;
   const context = canvas.getContext('2d');
   if (!context) return null;
-  renderStrokes(context, strokes);
+  renderStrokes(context, strokes, 1, base);
   const blob = await new Promise<Blob | null>((resolve) =>
     canvas.toBlob(resolve, 'image/png')
   );

@@ -889,4 +889,37 @@ describe('RevEditor', () => {
     expect(vi.mocked(renderRevPoster).mock.lastCall![0]).toBe(video);
     expect(showError).not.toHaveBeenCalled();
   });
+
+  it('silences and holds a video while it posts, and plays it again if posting fails', async () => {
+    let fail: (error: Error) => void = () => {};
+    vi.mocked(publishRevBatch).mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          fail = reject;
+        })
+    );
+    renderEditor(<RevEditor open onClose={vi.fn()} />);
+    choose(new File(['clip'], 'clip.mp4', { type: 'video/mp4' }));
+    await screen.findByRole('button', { name: 'Add text' });
+    const video = document.querySelector('video')!;
+    Object.defineProperty(video, 'readyState', { value: 4 });
+    const pause = vi.fn();
+    const play = vi.fn(() => Promise.resolve());
+    video.pause = pause;
+    video.play = play;
+    fireEvent.click(screen.getByRole('button', { name: 'Play sound' }));
+    expect(video.muted).toBe(false);
+
+    fireEvent.click(screen.getByTestId('rev-share'));
+    // Qortal's approval and the upload cover the editor: no sound behind them.
+    await waitFor(() => expect(publishRevBatch).toHaveBeenCalled());
+    expect(video.muted).toBe(true);
+    expect(pause).toHaveBeenCalled();
+    expect(play).not.toHaveBeenCalled();
+
+    fail(new Error('Declined'));
+    await waitFor(() => expect(showError).toHaveBeenCalledWith('Declined'));
+    expect(play).toHaveBeenCalled();
+    await waitFor(() => expect(video.muted).toBe(false));
+  });
 });

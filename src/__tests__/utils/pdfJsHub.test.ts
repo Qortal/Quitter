@@ -35,4 +35,19 @@ describe('pdfJsHub', () => {
         .pdfjsWorker?.WorkerMessageHandler
     ).toEqual({ id: 'fake-handler' });
   });
+
+  it('tries the PDF engine again after a failed download', async () => {
+    vi.resetModules();
+    vi.doMock('../../utils/pdfJsEngine', () => {
+      throw new Error('Failed to fetch dynamically imported module');
+    });
+    const hub = await import('../../utils/pdfJsHub');
+    await expect(hub.loadPdfJs()).rejects.toThrow();
+
+    // The node is back: Retry loads it.
+    vi.doUnmock('../../utils/pdfJsEngine');
+    hub.resetPdfjsMainThreadHandlerCache();
+    const pdfjs = await hub.loadPdfJs();
+    expect(pdfjs.getDocument).toBeTypeOf('function');
+  });
 });

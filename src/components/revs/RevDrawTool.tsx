@@ -54,14 +54,20 @@ const Canvas = styled('canvas')({
 interface RevDrawCanvasProps {
   strokes: RevStroke[];
   canvasRef: RefObject<HTMLCanvasElement | null>;
+  /** A published Rev's drawing, being edited: under the strokes. */
+  base?: CanvasImageSource | null;
 }
 
 /** The drawing on the stage, under the stickers. Redrawn when it changes. */
-export function RevDrawCanvas({ strokes, canvasRef }: RevDrawCanvasProps) {
+export function RevDrawCanvas({
+  strokes,
+  canvasRef,
+  base,
+}: RevDrawCanvasProps) {
   useEffect(() => {
     const context = canvasRef.current?.getContext('2d');
-    if (context) renderStrokes(context, strokes);
-  }, [strokes, canvasRef]);
+    if (context) renderStrokes(context, strokes, 1, base);
+  }, [strokes, canvasRef, base]);
 
   return (
     <Canvas
@@ -184,6 +190,8 @@ interface RevDrawToolProps {
   stageAreaRef: RefObject<HTMLElement | null>;
   canvasRef: RefObject<HTMLCanvasElement | null>;
   strokes: RevStroke[];
+  /** A published Rev's drawing, being edited: under the strokes. */
+  base?: CanvasImageSource | null;
   onStroke: (stroke: RevStroke) => void;
   onUndo: () => void;
   canUndo: boolean;
@@ -195,6 +203,7 @@ export function RevDrawTool({
   stageAreaRef,
   canvasRef,
   strokes,
+  base,
   onStroke,
   onUndo,
   canUndo,
@@ -227,7 +236,7 @@ export function RevDrawTool({
       const context = canvasRef.current?.getContext('2d');
       const live = liveRef.current;
       if (context && live) {
-        renderStrokes(context, [...strokesRef.current, live.stroke]);
+        renderStrokes(context, [...strokesRef.current, live.stroke], 1, base);
       }
     });
   };
@@ -263,7 +272,7 @@ export function RevDrawTool({
     liveRef.current = null;
     if (event.type === 'pointercancel') {
       const context = canvasRef.current?.getContext('2d');
-      if (context) renderStrokes(context, strokesRef.current);
+      if (context) renderStrokes(context, strokesRef.current, 1, base);
       return;
     }
     onStroke(live.stroke);

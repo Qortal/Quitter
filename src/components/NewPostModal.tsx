@@ -1,4 +1,11 @@
-import { forwardRef, useState, type ReactElement, type Ref } from 'react';
+import {
+  forwardRef,
+  useEffect,
+  useRef,
+  useState,
+  type ReactElement,
+  type Ref,
+} from 'react';
 import {
   Dialog,
   DialogContent,
@@ -104,6 +111,10 @@ const TitleLead = styled('span')(({ theme }) => ({
   gap: theme.spacing(1),
   minWidth: 0,
   overflow: 'hidden',
+  // Room for the avatar's gold Rev ring, which draws 4px outside it and
+  // would otherwise be clipped at the top and bottom.
+  padding: '4px 0',
+  margin: '-4px 0',
 }));
 
 const MentionName = styled('span')(({ theme }) => ({
@@ -184,6 +195,15 @@ export function NewPostModal({
   // when the window is resized or a tablet turned across the breakpoint. The
   // layout itself still follows the width through the CSS media queries.
   const [phone] = useState(livePhone);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  // Hidden while Qortal asks to publish and uploads, a video or song
+  // playing in the draft would carry on behind it.
+  useEffect(() => {
+    if (!hidden) return;
+    dialogRef.current
+      ?.querySelectorAll<HTMLMediaElement>('video, audio')
+      .forEach((media) => media.pause());
+  }, [hidden]);
   const handlePost = async (content: PostContent) => {
     await onPost(content);
     // Don't close immediately - let the parent handle closing on success
@@ -197,6 +217,7 @@ export function NewPostModal({
 
   return (
     <StyledDialog
+      ref={dialogRef}
       open={open && !hidden}
       keepMounted
       onClose={onClose}
@@ -218,7 +239,7 @@ export function NewPostModal({
               name={replyToUsername}
               alt=""
               revRingTap
-              sx={{ width: 28, height: 28, fontSize: 14 }}
+              sx={{ width: 28, height: 28, fontSize: 14, flexShrink: 0 }}
             />
             <MentionName>@{replyToUsername}</MentionName>
           </TitleLead>

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useCallback, useState, type ReactNode } from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { useTabSwipe } from '../../hooks/useTabSwipe';
-import type { SwipeDirection } from '../../utils/tabSwipe';
+import { isSwipeClaimed, type SwipeDirection } from '../../utils/tabSwipe';
 import {
   resetPostNavigationSuppress,
   shouldIgnorePostNavigation,
@@ -13,15 +13,17 @@ function Panel({
   canGo = () => true,
   onCommit,
   onPostClick = () => {},
+  label,
   children,
 }: {
   canGo?: (direction: SwipeDirection) => boolean;
   onCommit: (direction: SwipeDirection) => void;
   onPostClick?: () => void;
+  label?: (direction: SwipeDirection) => string | undefined;
   children?: ReactNode;
 }) {
   const [node, setNode] = useState<HTMLDivElement | null>(null);
-  useTabSwipe(node, { canGo, onCommit });
+  useTabSwipe(node, { canGo, onCommit, label });
   const ref = useCallback((element: HTMLDivElement | null) => {
     // jsdom lays nothing out: give the panel a phone's width.
     if (element) Object.defineProperty(element, 'clientWidth', { value: 390 });
@@ -137,7 +139,7 @@ describe('useTabSwipe', () => {
     expect(onCommit).not.toHaveBeenCalled();
 
     act(() => {
-      vi.advanceTimersByTime(160);
+      vi.advanceTimersByTime(220);
     });
     expect(onCommit).toHaveBeenCalledWith(1);
     // Nothing is left on the content once it rests.
@@ -153,16 +155,19 @@ describe('useTabSwipe', () => {
     render(<Panel onCommit={onCommit} />);
     swipe(screen.getByTestId('post'), { from: 100, to: 250 });
     act(() => {
-      vi.advanceTimersByTime(160);
+      vi.advanceTimersByTime(220);
     });
     expect(onCommit).toHaveBeenCalledWith(-1);
   });
 
-  it('follows the finger while it moves', () => {
+  it('follows the finger while it moves, fading a little', () => {
     render(<Panel onCommit={() => {}} />);
     const panel = screen.getByTestId('panel');
     swipe(panel, { to: 240, release: false });
-    expect(panel.style.transform).toBe('translate3d(-30px, 0, 0)');
+    expect(panel.style.transform).toBe('translate3d(-60px, 0, 0)');
+    const opacity = Number(panel.style.opacity);
+    expect(opacity).toBeLessThan(1);
+    expect(opacity).toBeGreaterThan(0.85);
   });
 
   it('gives only a little and springs back where there is no tab', () => {
@@ -421,7 +426,92 @@ describe('useTabSwipe', () => {
     swipe(panel, { to: 150, release: false });
     expect(onCommit).toHaveBeenCalledTimes(1);
     // The new swipe moves the content from where the finger is.
-    expect(panel.style.opacity).toBe('');
-    expect(panel.style.transform).toBe('translate3d(-72px, 0, 0)');
+    expect(panel.style.opacity).not.toBe('0');
+    expect(panel.style.transform).toBe('translate3d(-150px, 0, 0)');
+  });
+
+  it('leaves a swipe back past the first tab to the window around it', () => {
+    const onCommit = vi.fn();
+    render(
+      <div data-swipe-back="on">
+        <Panel canGo={(direction) => direction === 1} onCommit={onCommit} />
+      </div>
+    );
+    const panel = screen.getByTestId('panel');
+    swipe(panel, { from: 100, to: 250, release: false });
+    expect(isSwipeClaimed(1)).toBe(false);
+    expect(panel.style.transform).toBe('');
+    liftAt(panel, 250);
+    act(() => {
+      vi.advanceTimersByTime(500);
+    });
+    expect(onCommit).not.toHaveBeenCalled();
+  });
+
+  it('keeps a swipe back to the tab before, so the window stays', () => {
+    const onCommit = vi.fn();
+    render(
+      <div data-swipe-back="on">
+        <Panel onCommit={onCommit} />
+      </div>
+    );
+    const panel = screen.getByTestId('panel');
+    swipe(panel, { from: 100, to: 250, release: false });
+    expect(isSwipeClaimed(1)).toBe(true);
+    liftAt(panel, 250);
+    expect(isSwipeClaimed(1)).toBe(false);
+    act(() => {
+      vi.advanceTimersByTime(220);
+    });
+    expect(onCommit).toHaveBeenCalledWith(-1);
+  });
+
+  it('names the tab that way beside the content as it moves', () => {
+    render(
+      <Panel
+        onCommit={() => {}}
+        label={(direction) => (direction === 1 ? 'Replies' : 'Posts')}
+      />
+    );
+    const panel = screen.getByTestId('panel');
+    swipe(panel, { to: 260, release: false });
+    const peek = document.querySelector<HTMLElement>('[data-swipe-peek]');
+    expect(peek?.textContent).toBe('Replies');
+    expect(peek?.getAttribute('aria-hidden')).toBe('true');
+    expect(Number(peek?.style.opacity)).toBeGreaterThan(0);
+
+    // Back the other way, it names the tab before.
+    moveTo(panel, 360);
+    expect(peek?.textContent).toBe('Posts');
+
+    liftAt(panel, 360);
+    act(() => {
+      vi.advanceTimersByTime(400);
+    });
+    expect(document.querySelector('[data-swipe-peek]')).toBeNull();
+  });
+
+  it('fills the name in once letting go would open the tab', () => {
+    render(<Panel onCommit={() => {}} label={() => 'Replies'} />);
+    const panel = screen.getByTestId('panel');
+    swipe(panel, { to: 270, release: false });
+    const peek = document.querySelector<HTMLElement>('[data-swipe-peek]');
+    const resting = peek?.style.backgroundColor;
+    moveTo(panel, 150);
+    expect(peek?.style.backgroundColor).not.toBe(resting);
+    expect(peek?.style.scale).toBe('1.06');
+    liftAt(panel, 150);
+  });
+
+  it('names no tab where there is none', () => {
+    render(
+      <Panel
+        canGo={(direction) => direction === -1}
+        onCommit={() => {}}
+        label={() => 'Replies'}
+      />
+    );
+    swipe(screen.getByTestId('panel'), { to: 150, release: false });
+    expect(document.querySelector('[data-swipe-peek]')).toBeNull();
   });
 });

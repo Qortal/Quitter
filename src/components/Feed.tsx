@@ -25,6 +25,7 @@ import {
 import {
   memo,
   useCallback,
+  useLayoutEffect,
   useMemo,
   useState,
   useEffect,
@@ -58,7 +59,10 @@ import {
   feedLoadAheadTiming,
   type FeedLoadAhead,
 } from '../utils/feedPrefetch';
-import { pageScrollTop } from '../utils/pageScroll';
+import { pageScrollTop, setPageScrollTop } from '../utils/pageScroll';
+import { useTabSwipe } from '../hooks/useTabSwipe';
+import { playTabEnter } from '../utils/tabEnter';
+import type { SwipeDirection } from '../utils/tabSwipe';
 import {
   primeFeedCounts,
   searchResourcesOverHttp,
@@ -259,7 +263,17 @@ const PostsContainer = styled('div')(({ theme }) => ({
   flexDirection: 'column',
   padding: theme.spacing(2, 0),
   overflowAnchor: 'auto', // CSS scroll anchoring to prevent jumps during content loading
+  // Sideways swipes move between Everything and Following; the page still
+  // scrolls up and down.
+  touchAction: 'pan-y pinch-zoom',
 }));
+
+// What the posts box holds, which comes in from the side when the feed
+// changes.
+const FeedPanelBody = styled('div')({
+  display: 'flex',
+  flexDirection: 'column',
+});
 
 const NO_NAMES: string[] = [];
 
@@ -400,6 +414,11 @@ export function Feed({
   const [feedFilter, setFeedFilterState] = useState<'all' | 'following'>(
     savedFilter
   );
+  const feedFilterRef = useRef(feedFilter);
+  feedFilterRef.current = feedFilter;
+  // Set when the reader picks the other feed, by a tap or a swipe, rather
+  // than their saved choice arriving.
+  const feedChangedRef = useRef(false);
 
   // Update local state when saved preference changes or authentication status changes
   useEffect(() => {
@@ -416,6 +435,7 @@ export function Feed({
       // Don't allow changing to 'following' if not authenticated
       if (!isAuthenticated && newFilter === 'following') return;
 
+      if (newFilter !== feedFilterRef.current) feedChangedRef.current = true;
       setFeedFilterState(newFilter);
       if (userKey) {
         setFeedFilterPreferences((prev) => ({
@@ -426,6 +446,51 @@ export function Feed({
     },
     [userKey, setFeedFilterPreferences, isAuthenticated]
   );
+
+  // Swipe the posts sideways for the other feed: left for Following, right
+  // for Everything.
+  const followingLabel = subscriptionsEnabled
+    ? 'Following & Subs'
+    : 'Following';
+  const [postsNode, setPostsNode] = useState<HTMLDivElement | null>(null);
+  const filterRef = useRef<HTMLDivElement>(null);
+  const { settle: settleFeedSwipe } = useTabSwipe(postsNode, {
+    canGo: (direction: SwipeDirection) =>
+      direction === 1
+        ? feedFilter === 'all' && isAuthenticated
+        : feedFilter === 'following',
+    onCommit: (direction) =>
+      setFeedFilter(direction === 1 ? 'following' : 'all'),
+    label: (direction) => (direction === 1 ? followingLabel : 'Everything'),
+  });
+
+  const feedBodyRef = useRef<HTMLDivElement>(null);
+  const shownFilterRef = useRef(feedFilter);
+  useLayoutEffect(() => {
+    settleFeedSwipe();
+    if (shownFilterRef.current === feedFilter) return;
+    shownFilterRef.current = feedFilter;
+    const picked = feedChangedRef.current;
+    feedChangedRef.current = false;
+    if (!picked) return;
+    // It comes in from the side it was swiped or tapped from.
+    playTabEnter(feedBodyRef.current, feedFilter === 'following' ? 1 : -1);
+    // The other feed starts at its first post: from far down the page, the
+    // filter goes back up to just under the header.
+    const filter = filterRef.current;
+    if (!filter) return;
+    const header = document.querySelector<HTMLElement>(
+      '[data-testid="feed-top-panel"]'
+    );
+    const scrollTop = pageScrollTop();
+    const filterTop = Math.round(
+      filter.getBoundingClientRect().top +
+        scrollTop -
+        (header?.offsetHeight ?? 0)
+    );
+    if (scrollTop > filterTop) setPageScrollTop(Math.max(0, filterTop));
+  }, [feedFilter, settleFeedSwipe]);
+
   const [searchPrefix, setSearchPrefix] = useState<string | null>(null);
   const [replySearchPrefix, setReplySearchPrefix] = useState<string | null>(
     null
@@ -472,6 +537,10 @@ export function Feed({
   const pollNewPosts = active && pageVisible;
 
   const postsRef = useRef<HTMLDivElement | null>(null);
+  const attachPosts = useCallback((element: HTMLDivElement | null) => {
+    postsRef.current = element;
+    setPostsNode(element);
+  }, []);
   const loadAheadRef = useRef<FeedLoadAhead | null>(null);
   const listStateRef = useRef({ items: 0, loading: true });
 
@@ -992,7 +1061,7 @@ export function Feed({
             onFocusChange={onInputFocusChange}
           />
         )}
-        <FilterContainer data-testid="feed-filter">
+        <FilterContainer ref={filterRef} data-testid="feed-filter">
           <StyledToggleButtonGroup
             value={feedFilter}
             exclusive
@@ -1015,37 +1084,73 @@ export function Feed({
             </StyledToggleButton>
           </StyledToggleButtonGroup>
         </FilterContainer>
-        <PostsContainer ref={postsRef}>
-          {feedFilter === 'following' ? (
-            <>
+        <PostsContainer ref={attachPosts} data-testid="feed-posts">
+          <FeedPanelBody ref={feedBodyRef}>
+            {feedFilter === 'following' ? (
+              <>
+                <ResourceListDisplay
+                  styles={{
+                    gap: 20,
+                  }}
+                  retryAttempts={3}
+                  listName={LIST_POSTS_FEED_FOLLOWING_SUB}
+                  direction="VERTICAL"
+                  disableVirtualization
+                  disablePagination
+                  disableScrollTracker
+                  returnType="JSON"
+                  loaderList={loaderList}
+                  entityParams={undefined}
+                  search={{
+                    service: 'DOCUMENT',
+                    limit: 20,
+                    reverse: true,
+                    identifier: 'placeholder-quitter',
+                  }}
+                  listItem={listItem}
+                  loaderItem={loaderItem}
+                  filterDuplicateIdentifiers={FEED_FILTER_DUPLICATES}
+                  secondaryDataSources={secondaryDataSources}
+                  searchNewData={
+                    pollNewPosts && followingIntervalSearch
+                      ? {
+                          interval: isMobileGoClient() ? 40000 : 20000,
+                          intervalSearch: followingIntervalSearch,
+                        }
+                      : undefined
+                  }
+                  onNewData={onNewData}
+                  onResults={onListResults}
+                  ref={helperListMethodsRef}
+                />
+              </>
+            ) : (
               <ResourceListDisplay
                 styles={{
                   gap: 20,
                 }}
                 retryAttempts={3}
-                listName={LIST_POSTS_FEED_FOLLOWING_SUB}
+                listName={LIST_POSTS_FEED}
                 direction="VERTICAL"
                 disableVirtualization
                 disablePagination
                 disableScrollTracker
                 returnType="JSON"
                 loaderList={loaderList}
-                entityParams={undefined}
-                search={{
-                  service: 'DOCUMENT',
-                  limit: 20,
-                  reverse: true,
-                  identifier: 'placeholder-quitter',
+                entityParams={{
+                  entityType: ENTITY_POST,
+                  parentId: ENTITY_ROOT,
                 }}
+                search={search}
                 listItem={listItem}
                 loaderItem={loaderItem}
                 filterDuplicateIdentifiers={FEED_FILTER_DUPLICATES}
                 secondaryDataSources={secondaryDataSources}
                 searchNewData={
-                  pollNewPosts && followingIntervalSearch
+                  pollNewPosts && intervalSearch
                     ? {
                         interval: isMobileGoClient() ? 40000 : 20000,
-                        intervalSearch: followingIntervalSearch,
+                        intervalSearch,
                       }
                     : undefined
                 }
@@ -1053,42 +1158,8 @@ export function Feed({
                 onResults={onListResults}
                 ref={helperListMethodsRef}
               />
-            </>
-          ) : (
-            <ResourceListDisplay
-              styles={{
-                gap: 20,
-              }}
-              retryAttempts={3}
-              listName={LIST_POSTS_FEED}
-              direction="VERTICAL"
-              disableVirtualization
-              disablePagination
-              disableScrollTracker
-              returnType="JSON"
-              loaderList={loaderList}
-              entityParams={{
-                entityType: ENTITY_POST,
-                parentId: ENTITY_ROOT,
-              }}
-              search={search}
-              listItem={listItem}
-              loaderItem={loaderItem}
-              filterDuplicateIdentifiers={FEED_FILTER_DUPLICATES}
-              secondaryDataSources={secondaryDataSources}
-              searchNewData={
-                pollNewPosts && intervalSearch
-                  ? {
-                      interval: isMobileGoClient() ? 40000 : 20000,
-                      intervalSearch,
-                    }
-                  : undefined
-              }
-              onNewData={onNewData}
-              onResults={onListResults}
-              ref={helperListMethodsRef}
-            />
-          )}
+            )}
+          </FeedPanelBody>
         </PostsContainer>
       </PullToRefresh>
     </FeedContainer>

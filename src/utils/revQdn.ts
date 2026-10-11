@@ -36,6 +36,7 @@ import {
   revPhotoIdentifier,
   type RevDocument,
   type RevFrame,
+  type RevImageLayer,
   type RevLayer,
   type RevMediaType,
 } from './revLayers';
@@ -712,6 +713,255 @@ export async function publishRevBatch({
     document,
     ...(batchId && { batchId, batchIndex: index }),
   }));
+}
+
+// The files a Rev publishes beside its document: `_m`, `_p`, `_d`, `_i<n>`.
+const REV_FILE_SUFFIX = /^(?:m|p|d|i\d{1,2})$/;
+
+/**
+ * What a Rev published, found by searching its identifier rather than
+ * reading its document: for a Rev whose document no node has, such as one
+ * posted from a node that dropped it before passing it on. Searches list
+ * resources whose data is gone, so its photo or video, poster, drawing and
+ * photos are found too. Already deleted ones aren't listed.
+ */
+export async function findRevResources(
+  lists: Lists,
+  name: string,
+  identifier: string
+): Promise<{ name: string; service: string; identifier: string }[]> {
+  const found = [{ name, service: 'DOCUMENT', identifier }];
+  const prefix = `${identifier}_`;
+  for (const service of ['IMAGE', 'VIDEO']) {
+    const resources = await searchQdnResources(
+      lists,
+      {
+        service,
+        identifier: prefix,
+        prefix: true,
+        name,
+        exactMatchNames: true,
+        mode: 'ALL',
+        limit: 20,
+      },
+      { fresh: true }
+    );
+    for (const resource of resources) {
+      const source = resource as Record<string, unknown>;
+      const id = source.identifier;
+      if (
+        source.name !== name ||
+        typeof id !== 'string' ||
+        !id.startsWith(prefix) ||
+        !REV_FILE_SUFFIX.test(id.slice(prefix.length)) ||
+        found.some((item) => item.identifier === id && item.service === service)
+      ) {
+        continue;
+      }
+      found.push({ name, service, identifier: id });
+    }
+  }
+  return found;
+}
+
+/** An empty resource: how QDN takes something back. */
+const DELETED_DATA64 = 'RA==';
+
+/** A published Rev, changed in the editor, ready to publish again. */
+export interface RevEditItem {
+  /** The Rev as it is published now. */
+  original: RevDocument;
+  identifier: string;
+  /** Its place in a set shared together, which it keeps. */
+  place?: RevBatchPlace | null;
+  poster: { file: Blob; width: number; height: number };
+  /**
+   * A new drawing, or null to take the drawing off. Left out, the
+   * published one stays as it is.
+   */
+  drawing?: { file: Blob; width: number; height: number } | null;
+  frame: RevFrame;
+  /**
+   * Photo layers kept from the published Rev carry their identifiers; new
+   * ones have none yet.
+   */
+  layers: RevLayer[];
+  /** Pictures for the new photo layers. */
+  photos?: RevBatchPhoto[];
+  /** How long a photo stays on screen. Videos keep their own length. */
+  durationMs?: number;
+  likeEmoji?: string | null;
+}
+
+export interface PublishRevEditParams {
+  userName: string;
+  identifierOperations: Pick<RevIdentifierOperations, 'hashString'>;
+  publishMultipleResources: PublishMultipleResources;
+  item: RevEditItem;
+}
+
+/**
+ * Publish an edited Rev over the one it was, with one approval. Its photo
+ * or video is kept as it is, so nothing large is uploaded again; its
+ * identifier, link, likes, and replies stay. Pictures it no longer uses are
+ * taken back in the same request.
+ */
+export async function publishRevEdit({
+  userName,
+  identifierOperations,
+  publishMultipleResources,
+  item,
+}: PublishRevEditParams): Promise<RevDocument> {
+  const { original, identifier } = item;
+  if (!userName || original.name !== userName) {
+    throw new Error('Only your own Revs can be edited.');
+  }
+  const pictures = new Map(
+    (item.photos ?? []).map((photo) => [photo.layerId, photo])
+  );
+  // Kept photos keep their names; each new one takes the first free one.
+  const taken = new Set(
+    item.layers.flatMap((layer) =>
+      layer.type === 'image' && layer.identifier ? [layer.identifier] : []
+    )
+  );
+  let place = 0;
+  const freeIdentifier = () => {
+    while (taken.has(revPhotoIdentifier(identifier, place))) place += 1;
+    const next = revPhotoIdentifier(identifier, place);
+    taken.add(next);
+    return next;
+  };
+  const uploads: { layer: RevImageLayer; photo: RevBatchPhoto }[] = [];
+  const layers = item.layers.flatMap((layer): RevLayer[] => {
+    if (layer.type !== 'image' || layer.identifier) return [layer];
+    const picture = pictures.get(layer.id);
+    if (!picture) return [];
+    const named: RevImageLayer = {
+      ...layer,
+      identifier: freeIdentifier(),
+      width: picture.width,
+      height: picture.height,
+    };
+    uploads.push({ layer: named, photo: picture });
+    return [named];
+  });
+  const drawing =
+    item.drawing === undefined
+      ? original.drawing
+      : item.drawing && {
+          service: 'IMAGE' as const,
+          identifier: revDrawingIdentifier(identifier),
+          width: item.drawing.width,
+          height: item.drawing.height,
+        };
+  const document = normalizeRevDocument(
+    {
+      version: REV_DOCUMENT_VERSION,
+      name: userName,
+      // It keeps the day it was posted on.
+      createdAt: original.createdAt,
+      media: original.media,
+      poster: {
+        ...original.poster,
+        width: item.poster.width,
+        height: item.poster.height,
+      },
+      frame: item.frame,
+      ...(drawing && { drawing }),
+      durationMs:
+        original.media.type === 'video'
+          ? original.durationMs
+          : (item.durationMs ?? original.durationMs),
+      layers,
+      mentions: extractRevMentions(layers),
+      ...(item.likeEmoji && { likeEmoji: item.likeEmoji }),
+    },
+    userName,
+    identifier
+  );
+  if (!document) {
+    throw new Error("This Rev couldn't be saved. Try again.");
+  }
+
+  const posterType = item.poster.file.type || 'image/jpeg';
+  const posterFilename = revFilename('rev-poster', posterType);
+  const files = [
+    {
+      name: userName,
+      service: 'IMAGE' as const,
+      identifier: document.poster.identifier,
+      file: asFile(item.poster.file, posterFilename, posterType),
+      title: REV_TITLE,
+      filename: posterFilename,
+    },
+    ...(item.drawing && document.drawing
+      ? [
+          {
+            name: userName,
+            service: 'IMAGE' as const,
+            identifier: document.drawing.identifier,
+            file: asFile(item.drawing.file, 'rev-drawing.png', 'image/png'),
+            title: REV_TITLE,
+            filename: 'rev-drawing.png',
+          },
+        ]
+      : []),
+    ...uploads.map(({ layer, photo }) => {
+      const type = photo.file.type || 'image/jpeg';
+      const filename = revFilename('rev-photo', type);
+      return {
+        name: userName,
+        service: 'IMAGE' as const,
+        identifier: layer.identifier,
+        file: asFile(photo.file, filename, type),
+        title: REV_TITLE,
+        filename,
+      };
+    }),
+  ];
+  // Pictures the edit stopped using.
+  const used = new Set(
+    revResources(document, identifier).map((resource) => resource.identifier)
+  );
+  const unused = revResources(original, identifier).filter(
+    (resource) => resource.service === 'IMAGE' && !used.has(resource.identifier)
+  );
+  const description = buildRevDescription(
+    { type: document.media.type, durationMs: document.durationMs },
+    await revMentionMarkers(identifierOperations, document.mentions),
+    item.place,
+    extractRevHashtags(document.layers)
+  );
+
+  // The document goes last, so no viewer finds it before its pictures.
+  try {
+    await publishMultipleResources([
+      ...files,
+      ...unused.map((resource) => ({
+        ...resource,
+        service: 'IMAGE' as const,
+        data64: DELETED_DATA64,
+      })),
+      {
+        name: userName,
+        service: 'DOCUMENT' as const,
+        identifier,
+        base64: await objectToBase64(document),
+        title: REV_TITLE,
+        description,
+        filename: 'rev.json',
+      },
+    ] as Parameters<PublishMultipleResources>[0]);
+  } catch (error) {
+    // Hub's dialog has already said what went wrong. Saving again
+    // overwrites the same Rev.
+    throw Object.assign(
+      new Error("This Rev didn't finish saving. Save again to finish it."),
+      { cause: error }
+    );
+  }
+  return document;
 }
 
 /** Link that opens this Rev in this copy of Torq (a test copy links to itself). */

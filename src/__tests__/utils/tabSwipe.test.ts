@@ -1,7 +1,13 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   canTabSwipeFrom,
+  claimSwipe,
+  insideSwipeBack,
+  isSwipeClaimed,
+  releaseSwipe,
+  swipeArmed,
   swipeAxis,
+  swipeFade,
   swipeOutcome,
   swipeShift,
 } from '../../utils/tabSwipe';
@@ -22,16 +28,59 @@ describe('swipeAxis', () => {
 });
 
 describe('swipeShift', () => {
-  it('follows at half speed up to a limit', () => {
-    expect(swipeShift(-40, true)).toBe(-20);
-    expect(swipeShift(60, true)).toBe(30);
-    expect(swipeShift(-400, true)).toBe(-72);
+  it('follows the finger all the way, up to the width', () => {
+    expect(swipeShift(-40, true)).toBe(-40);
+    expect(swipeShift(60, true, 390)).toBe(60);
+    expect(swipeShift(-400, true, 390)).toBe(-390);
   });
 
   it('gives only a little where there is no tab', () => {
     expect(Math.abs(swipeShift(-40, false))).toBeLessThan(20);
     expect(Math.abs(swipeShift(-1000, false))).toBeLessThanOrEqual(28);
     expect(swipeShift(-1000, false)).toBeLessThan(0);
+  });
+});
+
+describe('swipeFade', () => {
+  it('fades a little as the content moves away', () => {
+    expect(swipeFade(0, 390)).toBe(1);
+    expect(swipeFade(-195, 390)).toBeCloseTo(0.75);
+    expect(swipeFade(390, 390)).toBeCloseTo(0.5);
+    expect(swipeFade(-800, 390)).toBeCloseTo(0.5);
+  });
+});
+
+describe('swipeArmed', () => {
+  it('is armed past a share of the width, either way', () => {
+    expect(swipeArmed(-40, 390)).toBe(false);
+    expect(swipeArmed(-90, 390)).toBe(true);
+    expect(swipeArmed(90, 390)).toBe(true);
+    // A narrow box still needs a real swipe.
+    expect(swipeArmed(-50, 200)).toBe(false);
+  });
+});
+
+describe('swipe claims', () => {
+  it('holds a claim for one finger until it is released', () => {
+    expect(isSwipeClaimed(7)).toBe(false);
+    claimSwipe(7);
+    expect(isSwipeClaimed(7)).toBe(true);
+    expect(isSwipeClaimed(8)).toBe(false);
+    releaseSwipe(7);
+    expect(isSwipeClaimed(7)).toBe(false);
+  });
+});
+
+describe('insideSwipeBack', () => {
+  afterEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  it('finds a window that closes with a swipe around the node', () => {
+    document.body.innerHTML =
+      '<div data-swipe-back="on"><div id="inner"></div></div><div id="outside"></div>';
+    expect(insideSwipeBack(document.getElementById('inner')!)).toBe(true);
+    expect(insideSwipeBack(document.getElementById('outside')!)).toBe(false);
   });
 });
 

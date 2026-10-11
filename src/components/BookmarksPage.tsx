@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { styled } from '@mui/system';
 import { pinnedHeaderFill } from '../styles/theme/theme';
 import { scrollAwayHeader } from '../styles/scrollAway';
@@ -37,6 +37,10 @@ import { ScrollAwayHeader } from './ScrollAwayHeader';
 import { useBookmarksList } from '../hooks/useBookmarks';
 import { useCachedFetchPublish } from '../hooks/useCachedFetchPublish';
 import { rememberAncestryNode } from '../utils/replyAncestry';
+import { useTabSwipe } from '../hooks/useTabSwipe';
+import { playTabEnter } from '../utils/tabEnter';
+import { prefersReducedMotion } from '../utils/revMotion';
+import { pageScrollTop, setPageScrollTop } from '../utils/pageScroll';
 import {
   UNFILED_FOLDER_ACCENT,
   bookmarkFolderAccent,
@@ -227,6 +231,15 @@ const PostsContainer = styled('div')(({ theme }) => ({
   padding: theme.spacing(2, 0),
 }));
 
+// Sideways swipes move between folders; the page still scrolls up and down.
+// A short folder still fills the screen, so it can be swiped.
+const FolderPanel = styled('div')({
+  touchAction: 'pan-y pinch-zoom',
+  '@media (max-width: 1000px)': {
+    minHeight: 'calc(var(--torq-page-min-height) - 220px)',
+  },
+});
+
 const BookmarkRow = styled('div')({
   display: 'flex',
   alignItems: 'stretch',
@@ -338,6 +351,56 @@ export function BookmarksPage({
       setFolderFilter('all');
     }
   }, [folderFilter, store.folders]);
+
+  // Swipe the bookmarks sideways for the folder beside this one, in the
+  // order the folders show.
+  const folderTabs = useMemo(
+    () => [
+      { id: 'all', label: 'All' },
+      { id: 'unfiled', label: 'Unfiled' },
+      ...store.folders.map((folder) => ({ id: folder.id, label: folder.name })),
+    ],
+    [store.folders]
+  );
+  const folderIndex = folderTabs.findIndex((tab) => tab.id === folderFilter);
+  const [panel, setPanel] = useState<HTMLDivElement | null>(null);
+  const { settle } = useTabSwipe(panel, {
+    canGo: (direction) => folderTabs[folderIndex + direction] != null,
+    onCommit: (direction) => {
+      const tab = folderTabs[folderIndex + direction];
+      if (tab) setFolderFilter(tab.id);
+    },
+    label: (direction) => folderTabs[folderIndex + direction]?.label,
+  });
+
+  // Another folder starts at its first bookmark and comes in from the side
+  // it was swiped or tapped from; its card scrolls into view.
+  const gridRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const shownFolderRef = useRef(folderFilter);
+  useLayoutEffect(() => {
+    settle();
+    const from = folderTabs.findIndex(
+      (tab) => tab.id === shownFolderRef.current
+    );
+    if (shownFolderRef.current === folderFilter) return;
+    shownFolderRef.current = folderFilter;
+    if (pageScrollTop() > 0) setPageScrollTop(0);
+    if (from >= 0 && folderIndex >= 0) {
+      playTabEnter(listRef.current, folderIndex - from);
+    }
+    const grid = gridRef.current;
+    const card = grid?.querySelector<HTMLElement>('[aria-pressed="true"]');
+    if (!grid || !card || grid.scrollWidth <= grid.clientWidth) return;
+    const gridBox = grid.getBoundingClientRect();
+    const cardBox = card.getBoundingClientRect();
+    if (typeof grid.scrollBy !== 'function') return;
+    grid.scrollBy({
+      left:
+        cardBox.left + cardBox.width / 2 - (gridBox.left + gridBox.width / 2),
+      behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+    });
+  }, [folderFilter, folderIndex, folderTabs, settle]);
 
   useEffect(() => {
     let cancelled = false;
@@ -578,7 +641,7 @@ export function BookmarksPage({
             </Tooltip>
           </HeaderActions>
         </HeaderTop>
-        <FolderGrid>
+        <FolderGrid ref={gridRef}>
           {renderFolderCard('all', 'All', store.bookmarks.length)}
           {renderFolderCard(
             'unfiled',
@@ -603,62 +666,64 @@ export function BookmarksPage({
         </FolderGrid>
       </ScrollAwayHeader>
 
-      <PostsContainer>
-        {isLoading ? (
-          <LoaderItem />
-        ) : visibleBookmarks.length === 0 ? (
-          <EmptyState>
-            <EmptyGlow $accent={emptyAccent}>
-              <BookmarkFolderMark
-                size={84}
-                accent={emptyAccent}
-                variant={
-                  folderFilter === 'all'
-                    ? 'all'
-                    : folderFilter === 'unfiled'
-                      ? 'unfiled'
-                      : 'folder'
+      <FolderPanel ref={setPanel} data-testid="bookmarks-folder-panel">
+        <PostsContainer ref={listRef}>
+          {isLoading ? (
+            <LoaderItem />
+          ) : visibleBookmarks.length === 0 ? (
+            <EmptyState>
+              <EmptyGlow $accent={emptyAccent}>
+                <BookmarkFolderMark
+                  size={84}
+                  accent={emptyAccent}
+                  variant={
+                    folderFilter === 'all'
+                      ? 'all'
+                      : folderFilter === 'unfiled'
+                        ? 'unfiled'
+                        : 'folder'
+                  }
+                />
+              </EmptyGlow>
+              <Typography variant="h6" fontWeight={750} color="text.primary">
+                {folderFilter === 'all'
+                  ? 'No bookmarks yet'
+                  : 'This folder is empty'}
+              </Typography>
+              <Typography variant="body2">
+                {folderFilter === 'all'
+                  ? 'Use the three dots on a post to save it here.'
+                  : 'Use the folder icon next to the three dots to file a bookmark here.'}
+              </Typography>
+            </EmptyState>
+          ) : (
+            visibleBookmarks.map((bookmark) => (
+              <BookmarkCard
+                key={bookmark.id}
+                bookmark={bookmark}
+                post={posts[bookmark.id]}
+                folders={store.folders}
+                onRemove={() =>
+                  toggleBookmark(bookmark.postName, bookmark.postIdentifier)
                 }
+                onMove={(folderId) => moveToFolder(bookmark.id, folderId)}
+                onLike={onLike}
+                onRetweet={onRetweet}
+                onReply={onReply}
+                onShare={onShare}
+                onEdit={onEdit}
+                onDelete={onDelete}
+                onPin={onPin}
+                onPostClick={onPostClick}
+                onUserClick={onUserClick}
+                onHashtagClick={onHashtagClick}
+                onFollow={onFollow}
+                onUnfollow={onUnfollow}
               />
-            </EmptyGlow>
-            <Typography variant="h6" fontWeight={750} color="text.primary">
-              {folderFilter === 'all'
-                ? 'No bookmarks yet'
-                : 'This folder is empty'}
-            </Typography>
-            <Typography variant="body2">
-              {folderFilter === 'all'
-                ? 'Use the three dots on a post to save it here.'
-                : 'Use the folder icon next to the three dots to file a bookmark here.'}
-            </Typography>
-          </EmptyState>
-        ) : (
-          visibleBookmarks.map((bookmark) => (
-            <BookmarkCard
-              key={bookmark.id}
-              bookmark={bookmark}
-              post={posts[bookmark.id]}
-              folders={store.folders}
-              onRemove={() =>
-                toggleBookmark(bookmark.postName, bookmark.postIdentifier)
-              }
-              onMove={(folderId) => moveToFolder(bookmark.id, folderId)}
-              onLike={onLike}
-              onRetweet={onRetweet}
-              onReply={onReply}
-              onShare={onShare}
-              onEdit={onEdit}
-              onDelete={onDelete}
-              onPin={onPin}
-              onPostClick={onPostClick}
-              onUserClick={onUserClick}
-              onHashtagClick={onHashtagClick}
-              onFollow={onFollow}
-              onUnfollow={onUnfollow}
-            />
-          ))
-        )}
-      </PostsContainer>
+            ))
+          )}
+        </PostsContainer>
+      </FolderPanel>
 
       <Dialog
         open={!!folderDialog}

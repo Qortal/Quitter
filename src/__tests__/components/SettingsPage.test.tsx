@@ -145,17 +145,20 @@ describe('SettingsPage', () => {
     renderSettings();
 
     expect(screen.queryByText('First Torq')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Torq 1.5.0' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Torq 1.6.1' }));
     const dialog = screen.getByRole('dialog', { name: /What's new in Torq/ });
-    expect(dialog).toHaveTextContent('You are on Torq 1.5.0');
-    expect(screen.getAllByTestId('changelog-release')).toHaveLength(8);
+    expect(dialog).toHaveTextContent('You are on Torq 1.6.1');
+    expect(screen.getAllByTestId('changelog-release')).toHaveLength(10);
     expect(screen.getByText('Revs')).toBeInTheDocument();
     expect(
       screen.getByText('Cards, side panel, and replies')
     ).toBeInTheDocument();
-    expect(screen.getByText('Latest · 1.5.0')).toBeInTheDocument();
+    expect(screen.getByText('Latest · 1.6.1')).toBeInTheDocument();
     // The newest release is open.
-    expect(screen.getByText('Revs by hashtag')).toBeInTheDocument();
+    expect(screen.getByText(/Retry now works too/)).toBeInTheDocument();
+    expect(
+      screen.getByText('Swipe to go back, swipe between tabs, and edit your Revs')
+    ).toBeInTheDocument();
     expect(screen.getByText('Edits, photos, and replies')).toBeInTheDocument();
     expect(screen.getByText('First Torq')).toBeInTheDocument();
     expect(screen.getByText(/20 September 2026/)).toBeInTheDocument();
@@ -163,7 +166,7 @@ describe('SettingsPage', () => {
 
   it('keeps older releases short until you open them', () => {
     renderSettings();
-    fireEvent.click(screen.getByRole('button', { name: 'Torq 1.5.0' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Torq 1.6.1' }));
 
     const note = /Photos that showed in Quitter now load in Torq/;
     expect(screen.queryByText(note)).not.toBeInTheDocument();

@@ -23,12 +23,13 @@ import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutline';
 import CloseIcon from '@mui/icons-material/Close';
 import KeyboardArrowUpIcon from '@mui/icons-material/KeyboardArrowUp';
 import MoreHorizIcon from '@mui/icons-material/MoreHoriz';
+import PauseIcon from '@mui/icons-material/Pause';
+import PlayArrowIcon from '@mui/icons-material/PlayArrow';
 import VolumeOffIcon from '@mui/icons-material/VolumeOff';
 import VolumeUpIcon from '@mui/icons-material/VolumeUp';
 import { atom, useAtom, useAtomValue, useSetAtom, useStore } from 'jotai';
 import { useNavigate } from 'react-router-dom';
 import { showError, showSuccess, useGlobal } from 'qapp-core';
-import type { QortalMetadata } from 'qapp-core';
 import { ConfirmDialog } from '../ConfirmDialog';
 import { ImageViewer } from '../ImageViewer';
 import { LikeHeart } from '../LikeHeart';
@@ -48,12 +49,11 @@ import { useShownOnScreen } from '../../hooks/useShownOnScreen';
 import { useSteadyHeight } from '../../hooks/useSteadyHeight';
 import { useRevLike } from '../../hooks/useRevLike';
 import { useRevReplies, useWaitingRevReplies } from '../../hooks/useRevReplies';
-import { refreshRevTray } from '../../hooks/useRevTray';
-import { forgetArchivedRev } from '../../hooks/useUserRevArchive';
+import { useDeleteRev } from '../../hooks/useDeleteRev';
 import { likeBurstAtom } from '../../state/global/likes';
 import {
-  dropRevAtom,
   markRevSeenAtom,
+  revEditTargetAtom,
   revSeenAtom,
   revTrayEntriesAtom,
   revClosingPoint,
@@ -72,11 +72,7 @@ import { compactCount } from '../../utils/compactCount';
 import { qortalAvatarViewerSources } from '../../utils/mentionSearch';
 import { formatNotificationTimestamp } from '../../utils/notifications';
 import { qdnArbitraryUrl } from '../../utils/qdnAttachments';
-import {
-  buildTorqRevLink,
-  revPosterIdentifier,
-  revResources,
-} from '../../utils/revQdn';
+import { buildTorqRevLink, revPosterIdentifier } from '../../utils/revQdn';
 import { openContentLink } from '../../utils/openContentLink';
 import { parseTorqPostLink } from '../../utils/quitterCompat';
 import { revPostPath } from '../../utils/revPostCard';
@@ -88,7 +84,6 @@ import {
 import { hiddenUsersAtom } from '../../state/global/settings';
 import type { RevStageActions } from './revStageContext';
 import {
-  forgetRev,
   peekReadyRev,
   prepareRev,
   releaseRev,
@@ -586,13 +581,14 @@ function startPosition(
  * device, and once the viewer closes a summary asks for them all at once.
  */
 export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
-  const { auth, lists } = useGlobal();
+  const { auth } = useGlobal();
   const navigate = useNavigate();
   const phone = usePhoneLayout();
   const seen = useAtomValue(revSeenAtom);
   const markSeen = useSetAtom(markRevSeenAtom);
   const setTrayEntries = useSetAtom(revTrayEntriesAtom);
-  const dropRev = useSetAtom(dropRevAtom);
+  const removeRev = useDeleteRev();
+  const setEditTarget = useSetAtom(revEditTargetAtom);
   const [hiddenUsers, setHiddenUsers] = useAtom(hiddenUsersAtom);
   const likeBursts = useAtomValue(likeBurstAtom);
   const store = useStore();
@@ -651,6 +647,11 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
   // How far the photo or video on its way has come, 0 to 100.
   const [percent, setPercent] = useState(0);
   const [held, setHeld] = useState(false);
+  // Paused with the Pause button or Space, until played again. Unlike a
+  // finger held down, it keeps the name and buttons up.
+  const [stopped, setStopped] = useState(false);
+  // The mouse is over the name and buttons or the reply bar: they stay up.
+  const [chromeHovered, setChromeHovered] = useState(false);
   // What a drag is doing once it has picked a direction.
   const [dragKind, setDragKind] = useState<'close' | 'reply' | 'turn' | null>(
     null
@@ -665,9 +666,8 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
   const [linkOpened, setLinkOpened] = useState(false);
   // The heart button waits for Qortal; the Rev holds still meanwhile.
   const [likeAsking, setLikeAsking] = useState(false);
-  // So does a poll vote waiting for Hub (how many are), and a delete.
+  // So does a poll vote waiting for Hub (how many are).
   const [busyStickers, setBusyStickers] = useState(0);
-  const [deleting, setDeleting] = useState(false);
   const [bursts, setBursts] = useState<RevHeartBurstItem[]>([]);
   const [sheet, setSheet] = useState<{
     tab: RevSheetTab;
@@ -761,11 +761,11 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
   );
   const paused =
     held ||
+    stopped ||
     dragKind !== null ||
     linkOpened ||
     likeAsking ||
     busyStickers > 0 ||
-    deleting ||
     sheetOpen ||
     Boolean(menuAnchor) ||
     confirmDelete ||
@@ -1309,7 +1309,7 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
         event.preventDefault();
         // After a link sticker, Space plays the Rev on, as a tap does.
         if (linkOpened) setLinkOpened(false);
-        else setHeld((value) => !value);
+        else setStopped((value) => !value);
       } else return;
       event.stopPropagation();
     };
@@ -1439,6 +1439,8 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
         tapRef.current = null;
         if (zone === 'back') previous();
         else if (zone === 'forward') next();
+        // Paused with the button, a tap in the middle plays it on.
+        else if (stopped) setStopped(false);
         else if (chromeShownRef.current) hideChrome();
         else revealChrome(CHROME_SHOW_MS);
       }, DOUBLE_TAP_MS),
@@ -1741,26 +1743,23 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
     }
   };
 
-  const deleteRev = async () => {
-    setConfirmDelete(false);
-    if (!current || deleting) return;
+  // Your own Rev opens in the editor, to change it in place.
+  const editRev = () => {
+    setMenuAnchor(null);
+    if (!current) return;
     const { row: rev, document } = current;
-    // Held still while Hub asks, and until it has closed once deleted.
-    setDeleting(true);
-    try {
-      await lists.deleteResource(
-        revResources(document, rev.identifier) as unknown as QortalMetadata[]
-      );
-      forgetRev(rev.identifier);
-      forgetArchivedRev(rev.identifier);
-      dropRev(rev.identifier);
-      showSuccess('Rev deleted');
-      refreshRevTray();
-      closeAnimated();
-    } catch {
-      if (aliveRef.current) setDeleting(false);
-      showError("This Rev couldn't be deleted. Try again.");
-    }
+    closeAnimated(() => setEditTarget({ row: rev, document }));
+  };
+
+  // The Revs close at once, and it goes from everywhere while Hub asks. It
+  // comes back if the delete doesn't go through. One that can't be fetched
+  // is found by searching for what it published.
+  const deleteRev = () => {
+    setConfirmDelete(false);
+    const rev = current?.row ?? (unavailable ? row : null);
+    if (!rev) return;
+    void removeRev(rev, current?.document);
+    closeAnimated();
   };
 
   const openProfile = (name: string) =>
@@ -1807,7 +1806,21 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
   // While a Rev plays, the name, buttons, and reply bar step aside unless
   // called back, or a menu from them is open.
   const chromeHidden = held || dragKind === 'close' || dragKind === 'reply';
-  const keepChrome = Boolean(menuAnchor) || confirmDelete || avatarOpen;
+  const keepChrome =
+    Boolean(menuAnchor) ||
+    confirmDelete ||
+    avatarOpen ||
+    stopped ||
+    chromeHovered;
+  // Hovering the name and buttons, or the reply bar, keeps them up.
+  const hoverProps = {
+    onPointerEnter: (event: ReactPointerEvent) => {
+      if (event.pointerType === 'mouse') setChromeHovered(true);
+    },
+    onPointerLeave: (event: ReactPointerEvent) => {
+      if (event.pointerType === 'mouse') setChromeHovered(false);
+    },
+  };
   const immersive = !chromeShown && !keepChrome;
   const barHidden =
     held ||
@@ -1962,6 +1975,7 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
             data-testid="rev-viewer-header"
             // Moving through the buttons by keyboard keeps them up.
             onFocus={() => revealChrome(CHROME_SHOW_MS * 2)}
+            {...hoverProps}
           >
             <ButtonBase
               aria-label={`View ${person.name} avatar`}
@@ -1988,6 +2002,17 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
               <When>{formatNotificationTimestamp(createdAt)}</When>
             )}
             <span style={{ flex: 1 }} />
+            {/* A phone pauses with a finger held down. */}
+            {!phone && (
+              <IconButton
+                key={stopped ? 'play' : 'pause'}
+                data-pop
+                aria-label={stopped ? 'Play' : 'Pause'}
+                onClick={() => setStopped((value) => !value)}
+              >
+                {stopped ? <PlayArrowIcon /> : <PauseIcon />}
+              </IconButton>
+            )}
             {media?.type === 'video' && (
               <IconButton
                 key={muted ? 'muted' : 'sound'}
@@ -2018,6 +2043,7 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
           ref={barRef}
           data-hidden={barHidden ? 'true' : undefined}
           data-testid="rev-viewer-bar"
+          {...hoverProps}
         >
           <ReplyPill
             aria-label={own ? 'Replies' : `Reply to ${person.name}`}
@@ -2131,7 +2157,9 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
         open={Boolean(menuAnchor)}
         onClose={() => setMenuAnchor(null)}
       >
-        {own && current && !deleting && (
+        {own && current && <MenuItem onClick={editRev}>Edit Rev</MenuItem>}
+        {/* Also one of yours that can't be fetched, so it can be cleared away. */}
+        {own && (current || unavailable) && (
           <MenuItem
             onClick={() => {
               setMenuAnchor(null);
