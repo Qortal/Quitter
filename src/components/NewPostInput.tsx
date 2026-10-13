@@ -116,7 +116,11 @@ import {
   isValidPoll,
   normalizePoll,
   pollEndsAt,
+  pollVoterRules,
+  pollWeighting,
   type PollDraftOption,
+  type PollVoterRules,
+  type PollWeighting,
   type PostPoll,
 } from '../utils/polls';
 import {
@@ -1025,11 +1029,19 @@ export function NewPostInput({
   const [pollEndsAtValue, setPollEndsAt] = useState<number | null>(() =>
     pollEndsAt(initialPoll)
   );
+  const [pollRules, setPollRules] = useState<PollVoterRules | null>(() =>
+    pollVoterRules(initialPoll)
+  );
+  const [pollWeighs, setPollWeighs] = useState<PollWeighting>(() =>
+    pollWeighting(initialPoll)
+  );
   const poll = pollOptions
     ? normalizePoll(pollOptions, {
         anonymous: pollAnonymous,
         voteKey: pollVoteKey,
         endsAt: pollEndsAtValue,
+        voterRules: pollRules,
+        weighting: pollWeighs,
       })
     : null;
   const pollModeLocked = Boolean(initialPoll && isValidPoll(initialPoll));
@@ -1229,6 +1241,8 @@ export function NewPostInput({
       setPollAnonymous(isAnonymousPoll(initialPoll));
       setPollVoteKey(isAnonymousPoll(initialPoll) ? initialPoll.voteKey : null);
       setPollEndsAt(pollEndsAt(initialPoll));
+      setPollRules(pollVoterRules(initialPoll));
+      setPollWeighs(pollWeighting(initialPoll));
       // Set visibility based on editingPostGroupId
       if (!subscriptionsEnabled) {
         setVisibility('public');
@@ -1582,6 +1596,8 @@ export function NewPostInput({
         setPollAnonymous(false);
         setPollVoteKey(null);
         setPollEndsAt(null);
+        setPollRules(null);
+        setPollWeighs('votes');
         setQuotedPost(null);
         setQuotedPreview(null);
         setPlainLinks([]);
@@ -3182,6 +3198,8 @@ export function NewPostInput({
     setPollAnonymous(false);
     setPollVoteKey(null);
     setPollEndsAt(null);
+    setPollRules(null);
+    setPollWeighs('votes');
     setQuotedPost(null);
     setQuotedPreview(null);
     setPlainLinks([]);
@@ -3416,6 +3434,11 @@ export function NewPostInput({
               onChange={setPollOptions}
               endsAt={pollEndsAtValue}
               onEndsAtChange={setPollEndsAt}
+              voterRules={pollRules}
+              onVoterRulesChange={setPollRules}
+              weighting={pollWeighs}
+              onWeightingChange={setPollWeighs}
+              rulesLocked={pollModeLocked}
             />
           )}
 
@@ -3795,6 +3818,8 @@ export function NewPostInput({
                     setPollAnonymous(false);
                     setPollVoteKey(null);
                     setPollEndsAt(null);
+                    setPollRules(null);
+                    setPollWeighs('votes');
                     return;
                   }
                   setPollOptions(createEmptyPollDraft());

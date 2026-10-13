@@ -107,7 +107,7 @@ function Where() {
 }
 
 describe('Discover tabs', () => {
-  it('moves between Creators, Users and Hashtags with sideways swipes', async () => {
+  it('moves between Creators, Users, Hashtags and SuperLiked with sideways swipes', async () => {
     render(
       <MemoryRouter initialEntries={['/search/creators']}>
         <ThemeProvider theme={createTheme()}>
@@ -126,9 +126,13 @@ describe('Discover tabs', () => {
     await slideOut();
     expect(screen.getByTestId('where').textContent).toBe('/search/hashtags');
 
-    // Hashtags is the last tab: the content only gives a little.
     swipe(panel, 700, 300);
     await slideOut();
-    expect(screen.getByTestId('where').textContent).toBe('/search/hashtags');
+    expect(screen.getByTestId('where').textContent).toBe('/search/superliked');
+
+    // SuperLiked is the last tab: the content only gives a little.
+    swipe(panel, 700, 300);
+    await slideOut();
+    expect(screen.getByTestId('where').textContent).toBe('/search/superliked');
   });
 });

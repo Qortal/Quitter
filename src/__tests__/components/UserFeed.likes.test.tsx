@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ThemeProvider, createTheme } from '@mui/material/styles';
 import { MemoryRouter } from 'react-router-dom';
 import { createStore, Provider } from 'jotai';
@@ -288,6 +288,9 @@ describe('UserFeed likes tab', () => {
             json: async () => ({ name: 'alice', owner: 'Qalice' }),
           };
         }
+        if (url === '/names/primary/Qalice') {
+          return { ok: true, json: async () => ({ name: 'alice' }) };
+        }
         if (url === '/groups/owner/Qalice') {
           return {
             ok: true,
@@ -384,7 +387,8 @@ describe('UserFeed likes tab', () => {
     expect(screen.queryByTestId('profile-follow-row')).not.toBeInTheDocument();
   });
 
-  it('shows subscribers next to followers when a subscription is active', async () => {
+  /** Simon James is the primary name on Qsimon, Simon Alt a second name on it. */
+  function stubSimonAccount() {
     resetGroupMetadataCache();
     identifierOps.current = {
       hashString: async () => 'hash',
@@ -403,6 +407,15 @@ describe('UserFeed likes tab', () => {
             ok: true,
             json: async () => ({ name: 'Simon James', owner: 'Qsimon' }),
           };
+        }
+        if (url === '/names/Simon%20Alt') {
+          return {
+            ok: true,
+            json: async () => ({ name: 'Simon Alt', owner: 'Qsimon' }),
+          };
+        }
+        if (url === '/names/primary/Qsimon') {
+          return { ok: true, json: async () => ({ name: 'Simon James' }) };
         }
         if (url === '/groups/owner/Qsimon') {
           return {
@@ -428,6 +441,10 @@ describe('UserFeed likes tab', () => {
         return { ok: false, status: 404, json: async () => ({}) };
       })
     );
+  }
+
+  it('shows subscribers next to followers when a subscription is active', async () => {
+    stubSimonAccount();
     render(
       <Provider>
         <MemoryRouter initialEntries={['/user/Simon%20James']}>
@@ -443,6 +460,29 @@ describe('UserFeed likes tab', () => {
     expect(subscribers.parentElement?.textContent).toMatch(
       /Followers\s*·\s*5 Subscribers/
     );
+  });
+
+  it("leaves the primary name's subscribers off a second name on the account", async () => {
+    stubSimonAccount();
+    render(
+      <Provider>
+        <MemoryRouter initialEntries={['/user/Simon%20Alt']}>
+          <ThemeProvider theme={createTheme()}>
+            <UserFeed userName="Simon Alt" />
+          </ThemeProvider>
+        </MemoryRouter>
+      </Provider>
+    );
+
+    await waitFor(() =>
+      expect(fetch).toHaveBeenCalledWith('/groups/owner/Qsimon')
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(checkGroupHasSubscription).not.toHaveBeenCalled();
+    expect(
+      screen.queryByTestId('profile-subscriber-count')
+    ).not.toBeInTheDocument();
+    expect(screen.queryByTestId('profile-subscribe-7')).not.toBeInTheDocument();
   });
 });
 

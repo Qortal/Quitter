@@ -3,10 +3,11 @@ import type { ReplyResourceMeta } from '../hooks/replyThread';
 import { primeReplyChildren } from './listReplyChildren';
 import { primeQdnSearch } from './qdnResourceSearch';
 import { qdnSearchTtlMs } from './qdnMemoryCache';
+import { primeSuperLikeRows, superLikePostHash } from './superLikes';
 
 /**
- * Likes, reposts and replies for every post in the loaded feed, in three
- * searches instead of three or more per post.
+ * Likes, reposts, replies and SuperLikes for every post in the loaded feed,
+ * in four searches instead of four or more per post.
  *
  * Each of those identifiers carries the hash of the post it belongs to, and
  * none of them can be older than that post. So every reply, like and repost
@@ -22,6 +23,8 @@ export type FeedCountRow = {
   created?: number;
   updated?: number;
   size?: number;
+  /** SuperLikes are searched with their metadata, which holds the payment. */
+  metadata?: { title?: string; description?: string } | null;
 };
 
 export type FeedCountItem = {
@@ -57,7 +60,7 @@ export const FEED_COUNT_WAIT_MS = 6_000;
  */
 const RELEASE_PER_TASK = 4;
 
-type Kind = 'reply' | 'like' | 'repost';
+type Kind = 'reply' | 'like' | 'repost' | 'superlike';
 
 const deleted = (row: FeedCountRow) => row.size === 32;
 const rowTime = (row: FeedCountRow) => row.updated || row.created || 0;
@@ -87,7 +90,12 @@ function releaseTurns() {
 
 function freshState(): State {
   return {
-    rows: { reply: new Map(), like: new Map(), repost: new Map() },
+    rows: {
+      reply: new Map(),
+      like: new Map(),
+      repost: new Map(),
+      superlike: new Map(),
+    },
     coveredFrom: Infinity,
     coveredUntil: 0,
   };
@@ -136,6 +144,7 @@ function likePostHash(identifier: string, likePrefix: string): string | null {
  * a reply by identifier (Core returns every publish; the newest counts),
  * a like and a repost by author and identifier (Core's LATEST mode).
  * A like's identifier is the same for everyone, so that is one per author.
+ * Each SuperLike has an identifier of its own.
  */
 function rowKey(kind: Kind, row: FeedCountRow): string {
   if (kind === 'reply') return row.identifier || '';
@@ -146,7 +155,8 @@ async function fetchKind(
   deps: FeedCountDeps,
   identifier: string,
   after: number,
-  before?: number
+  before?: number,
+  withMetadata = false
 ): Promise<{ rows: FeedCountRow[]; floor: number }> {
   const rows: FeedCountRow[] = [];
   let cursor = before;
@@ -161,6 +171,7 @@ async function fetchKind(
       reverse: 'true',
       excludeblocked: 'true',
     };
+    if (withMetadata) params.includemetadata = 'true';
     if (cursor !== undefined) params.before = String(cursor);
     const batch = await deps.search(params);
     rows.push(...batch);
@@ -176,6 +187,18 @@ async function fetchKind(
   return { rows, floor: cursor ?? after + 1 };
 }
 
+function groupOf(
+  kind: Kind,
+  identifier: string,
+  prefixes: Record<Kind, string>
+): string | null {
+  if (kind === 'like') return likePostHash(identifier, prefixes.like);
+  if (kind === 'superlike') {
+    return superLikePostHash(identifier, prefixes.superlike);
+  }
+  return builtParentHash(identifier, prefixes[kind]);
+}
+
 function remember(
   kind: Kind,
   rows: FeedCountRow[],
@@ -184,10 +207,7 @@ function remember(
   const store = state.rows[kind];
   for (const row of rows) {
     const identifier = row.identifier || '';
-    const group =
-      kind === 'like'
-        ? likePostHash(identifier, prefixes.like)
-        : builtParentHash(identifier, prefixes[kind]);
+    const group = groupOf(kind, identifier, prefixes);
     if (!group) continue;
     const key = rowKey(kind, row);
     // A reply that was later deleted drops out of its parent's own search
@@ -203,10 +223,7 @@ function groups(kind: Kind, prefixes: Record<Kind, string>) {
   for (const row of state.rows[kind].values()) {
     if (kind !== 'reply' && deleted(row)) continue;
     const identifier = row.identifier || '';
-    const group =
-      kind === 'like'
-        ? likePostHash(identifier, prefixes.like)
-        : builtParentHash(identifier, prefixes[kind]);
+    const group = groupOf(kind, identifier, prefixes);
     if (!group) continue;
     const list = byParent.get(group);
     if (list) list.push(row);
@@ -226,12 +243,16 @@ async function run(items: FeedCountItem[], deps: FeedCountDeps) {
         item.identifier.startsWith(deps.replyPrefix))
   );
   if (posts.length === 0) return;
-  const likePrefix = await deps.hash('like');
-  if (!likePrefix) return;
+  const [likePrefix, superLikePrefix] = await Promise.all([
+    deps.hash('like'),
+    deps.hash('superlike'),
+  ]);
+  if (!likePrefix || !superLikePrefix) return;
   const prefixes: Record<Kind, string> = {
     reply: deps.replyPrefix,
     like: likePrefix,
     repost: deps.repostPrefix,
+    superlike: superLikePrefix,
   };
 
   const from = Math.min(...posts.map((post) => post.created));
@@ -252,7 +273,13 @@ async function run(items: FeedCountItem[], deps: FeedCountDeps) {
     const results = await Promise.all(
       (Object.keys(prefixes) as Kind[]).map(async (kind) => ({
         kind,
-        ...(await fetchKind(deps, prefixes[kind], range.after, range.before)),
+        ...(await fetchKind(
+          deps,
+          prefixes[kind],
+          range.after,
+          range.before,
+          kind === 'superlike'
+        )),
       }))
     );
     for (const result of results) {
@@ -271,6 +298,7 @@ async function run(items: FeedCountItem[], deps: FeedCountDeps) {
   const replies = groups('reply', prefixes);
   const likes = groups('like', prefixes);
   const reposts = groups('repost', prefixes);
+  const superLikes = groups('superlike', prefixes);
   // Cache lifetime is wall-clock time, whatever clock the ranges used.
   const expires = Date.now() + qdnSearchTtlMs();
 
@@ -314,6 +342,7 @@ async function run(items: FeedCountItem[], deps: FeedCountDeps) {
       },
       reposts.get(hash) || []
     );
+    primeSuperLikeRows(identifier, superLikes.get(hash) || [], expires);
   }
 }
 

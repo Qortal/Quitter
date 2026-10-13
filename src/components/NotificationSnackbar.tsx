@@ -10,6 +10,7 @@ import PersonRemoveIcon from '@mui/icons-material/PersonRemove';
 import ReplyIcon from '@mui/icons-material/Reply';
 import AlternateEmailIcon from '@mui/icons-material/AlternateEmail';
 import FavoriteIcon from '@mui/icons-material/Favorite';
+import AutoAwesomeRoundedIcon from '@mui/icons-material/AutoAwesomeRounded';
 import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutline';
 import {
   visibleNotificationsAtom,
@@ -35,11 +36,14 @@ import { usePhoneLayout } from '../hooks/usePhoneLayout';
 import { useGlobal } from 'qapp-core';
 import { QortalAvatar } from './QortalAvatar';
 import { NotificationMessageText } from './NotificationMessageText';
+import { SUPER_GOLD } from './superlikes/superLikeStyle';
 
 function typeColor(theme: Theme, type: Notification['type']): string {
   switch (type) {
     case 'like':
       return '#f91880';
+    case 'superlike':
+      return SUPER_GOLD;
     case 'reply':
     case 'rev-reply':
       return theme.palette.success.main;
@@ -382,6 +386,8 @@ function getNotificationIcon(type: Notification['type']) {
       return <ReplyIcon />;
     case 'like':
       return <FavoriteIcon />;
+    case 'superlike':
+      return <AutoAwesomeRoundedIcon />;
     case 'post':
       return <ChatBubbleOutlineIcon />;
   }
@@ -401,6 +407,8 @@ function getNotificationTypeLabel(type: Notification['type']): string {
       return 'New reply';
     case 'like':
       return 'New like';
+    case 'superlike':
+      return 'New SuperLike';
     case 'post':
       return 'New post';
   }

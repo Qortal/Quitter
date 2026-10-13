@@ -293,6 +293,46 @@ describe('LikedBy', () => {
     expect(getComputedStyle(preview).whiteSpace).toBe('pre-line');
   });
 
+  it('shows a SuperLike reply in gold, but only for a checked payment from its author', async () => {
+    useMediaQuery.mockReturnValue(false);
+    const comment = (
+      identifier: string,
+      userName: string,
+      text: string
+    ): ReplyPreview => ({
+      identifier,
+      userName,
+      timestamp: 10,
+      text,
+      isEncrypted: false,
+      superLikeSignature: 'SIG',
+      replies: [],
+    });
+    render(
+      <ThemeProvider theme={createTheme()}>
+        <ReactionUsers
+          kind="reply"
+          count={2}
+          users={[{ userName: 'bob', timestamp: 1 }]}
+          superLikes={{ SIG: { name: 'bob', emoji: '🔥', amount: 10 } }}
+          comments={[
+            comment('reply-bob', 'bob', 'Loved it'),
+            // Copies bob's tag, but the payment wasn't his.
+            comment('reply-eve', 'eve', 'Me too'),
+          ]}
+        />
+      </ThemeProvider>
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '2 comments' }));
+    const bob = await screen.findByTestId('reply-comment-reply-bob');
+    expect(
+      within(bob).getByLabelText('SuperLike 🔥, 10 QORT')
+    ).toBeInTheDocument();
+    const eve = screen.getByTestId('reply-comment-reply-eve');
+    expect(within(eve).queryByTestId('comment-superlike-mark')).toBeNull();
+  });
+
   it('closes the mobile comments sheet when dragged down', async () => {
     useMediaQuery.mockReturnValue(false);
     render(

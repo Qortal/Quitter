@@ -12,6 +12,7 @@ const showError = vi.hoisted(() => vi.fn());
 vi.mock('qapp-core', () => ({
   showError,
   showSuccess: vi.fn(),
+  useGlobal: () => ({ auth: { name: 'alice', address: 'QAlice' } }),
 }));
 
 vi.mock('../../hooks/useMediaInfo', () => ({
@@ -127,6 +128,29 @@ describe('NewPostInput poll', () => {
       { id: 'opt_1', text: 'Coffee' },
       { id: 'opt_2', text: 'Tea' },
     ]);
+  });
+
+  it('publishes who can vote and minter weight with the poll', async () => {
+    const onPost = vi.fn();
+    renderComposer(onPost);
+
+    fireEvent.click(screen.getByTitle('Add poll'));
+    fireEvent.change(screen.getByLabelText('Poll option 1'), {
+      target: { value: 'Coffee' },
+    });
+    fireEvent.change(screen.getByLabelText('Poll option 2'), {
+      target: { value: 'Tea' },
+    });
+    fireEvent.click(screen.getByTestId('poll-level-picker'));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Level 3+' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'Minter weight' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Post' }));
+
+    const content = onPost.mock.calls[0][0] as {
+      poll: { voterRules?: unknown; weighting?: unknown };
+    };
+    expect(content.poll.voterRules).toEqual({ minLevel: 3 });
+    expect(content.poll.weighting).toBe('minting');
   });
 
   describe('the text field for the question', () => {

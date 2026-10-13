@@ -27,7 +27,6 @@ import BlockIcon from '@mui/icons-material/Block';
 import VisibilityOffIcon from '@mui/icons-material/VisibilityOff';
 import VisibilityIcon from '@mui/icons-material/Visibility';
 import PersonAddIcon from '@mui/icons-material/PersonAdd';
-import PersonRemoveIcon from '@mui/icons-material/PersonRemove';
 import BookmarkIcon from '@mui/icons-material/Bookmark';
 import BookmarkBorderIcon from '@mui/icons-material/BookmarkBorder';
 import PlayCircleIcon from '@mui/icons-material/PlayCircle';
@@ -67,6 +66,17 @@ import {
   optimisticEditsAtom,
 } from '../utils/optimisticEdit';
 import { likeBurstAtom } from '../state/global/likes';
+import { useSuperLikes, useSuperLikeShine } from '../hooks/useSuperLikes';
+import { SuperLikeButton } from './superlikes/SuperLikeButton';
+import { SuperLikers } from './superlikes/SuperLikers';
+import { SuperLikeDialog } from './superlikes/SuperLikeDialog';
+import { superLikedCardRules } from './superlikes/superLikeStyle';
+import { SuperLikeReplyBadge } from './superlikes/SuperLikeReplyBadge';
+import {
+  readSuperLikeReplyTag,
+  superLikeMarkFor,
+  superLikeMarks,
+} from '../utils/superLikes';
 import { repostBusyAtom } from '../state/global/reposts';
 import { useUnrepost } from '../hooks/useUnrepost';
 import { useDidTurnOff } from './Vanish';
@@ -297,6 +307,7 @@ const PostContainer = styled('div', {
     borderRadius: theme.spacing(2),
     minHeight: 'auto',
   },
+  ...superLikedCardRules(theme),
 }));
 
 const PostContent = styled('div', {
@@ -799,7 +810,6 @@ export function Post({
   onUserClick,
   onHashtagClick,
   onFollow,
-  onUnfollow,
   isPinned = false,
   isReplyInThread = false,
   repliesBelow = false,
@@ -1028,6 +1038,48 @@ export function Post({
     isLoading: isLoadingLikers,
   } = useLikes(likeIdentifier, isVisible);
 
+  // SuperLikes are public, so a private group post has none.
+  const superLikeAllowed = !post.data?.groupId && !post.data?.encryptedContent;
+  const superLikes = useSuperLikes(
+    likeIdentifier,
+    originalPostAuthor,
+    isVisible && superLikeAllowed
+  );
+  const superLiked = superLikeAllowed && superLikes.supporters.length > 0;
+  const superLikeShine = useSuperLikeShine(likeIdentifier);
+  // Replies that carry this post's SuperLikes show gold in its hover list.
+  const superLikeReplyMarks = useMemo(
+    () =>
+      superLikeMarks(
+        superLikes.supporters.flatMap((supporter) => supporter.superLikes)
+      ),
+    [superLikes.supporters]
+  );
+  // This reply is itself a SuperLike's message: its parent's checked
+  // SuperLikes must include the payment it names, from its author.
+  const superLikeTag = isRepost ? null : readSuperLikeReplyTag(post.data);
+  const superLikeParent = superLikeTag ? readReplyLocation(post.data) : null;
+  const parentSuperLikes = useSuperLikes(
+    superLikeParent?.identifier ?? '',
+    superLikeParent?.name ?? '',
+    Boolean(superLikeParent) && isVisible
+  );
+  const superLikeReply =
+    superLikeTag && superLikeParent
+      ? superLikeMarkFor(
+          superLikeMarks(
+            parentSuperLikes.supporters.flatMap(
+              (supporter) => supporter.superLikes
+            )
+          ),
+          superLikeTag.signature,
+          post.qortalMetadata.name
+        )
+      : null;
+  const [superLikeOpen, setSuperLikeOpen] = useState(false);
+  // The sheet mounts on first use and stays, so it can animate closed.
+  const [superLikeUsed, setSuperLikeUsed] = useState(false);
+
   // Disable repost button if:
   // 1. No auth.name (not logged in)
   // 2. It's the original author's post (including if you're viewing your own original post)
@@ -1098,12 +1150,16 @@ export function Post({
 
   // Check if the post author is one of the user's own names
   const isOwnName = userNames.includes(originalPostAuthor);
+  const canSuperLike =
+    superLikeAllowed && Boolean(auth?.name) && !isOwnName && !cannotLike;
+  // It appears once you like the post, and stays once you've SuperLiked it.
+  const showSuperLikeButton =
+    canSuperLike && (hasLiked || superLikes.viewerSuperLiked);
   const isFollowingAuthor = useIsFollowingFromList(originalPostAuthor);
+  // Already following: the menu has nothing to offer, unfollowing lives on
+  // the profile.
   const canFollowAuthor = Boolean(
-    auth?.name &&
-      !isOwnName &&
-      !isPublicNode &&
-      (isFollowingAuthor ? onUnfollow : onFollow)
+    auth?.name && !isOwnName && !isPublicNode && !isFollowingAuthor && onFollow
   );
   const canBlockAuthor = Boolean(
     auth?.name && !isOwnName && !isPublicNode && hasFetched
@@ -1143,15 +1199,11 @@ export function Post({
   const showOtherUserMenu =
     canFollowAuthor || canBlockAuthor || canBookmark || canHideAuthor;
 
-  const handleFollowToggle = (event: React.MouseEvent) => {
+  const handleFollow = (event: React.MouseEvent) => {
     event.stopPropagation();
     handleBlockMenuClose();
     if (!originalPostAuthor) return;
-    if (isFollowingAuthor) {
-      onUnfollow?.(originalPostAuthor);
-    } else {
-      onFollow?.(originalPostAuthor);
-    }
+    onFollow?.(originalPostAuthor);
   };
 
   const handleHideToggle = (event: React.MouseEvent) => {
@@ -1992,6 +2044,9 @@ export function Post({
       data-feed-anchor={feedAnchor || undefined}
       onPointerDown={handlePostPointerDown}
       onClick={handlePostClick}
+      data-superliked={superLiked ? '' : undefined}
+      data-superlike-reply={superLikeReply ? '' : undefined}
+      data-superlike-shine={superLiked && superLikeShine ? '' : undefined}
       $inThread={isReplyInThread}
       $wide={wide}
       $threadDepth={threadDepth}
@@ -2406,18 +2461,11 @@ export function Post({
                     </MenuItem>
                   ) : null}
                   {canFollowAuthor ? (
-                    <MenuItem onClick={handleFollowToggle}>
+                    <MenuItem onClick={handleFollow}>
                       <ListItemIcon>
-                        {isFollowingAuthor ? (
-                          <PersonRemoveIcon fontSize="small" />
-                        ) : (
-                          <PersonAddIcon fontSize="small" />
-                        )}
+                        <PersonAddIcon fontSize="small" />
                       </ListItemIcon>
-                      <ListItemText>
-                        {isFollowingAuthor ? 'Unfollow' : 'Follow'} @
-                        {originalPostAuthor}
-                      </ListItemText>
+                      <ListItemText>Follow @{originalPostAuthor}</ListItemText>
                     </MenuItem>
                   ) : null}
                   {canHideAuthor ? (
@@ -2537,6 +2585,12 @@ export function Post({
         {(!post.data?.encryptedContent ||
           (activeDecrypted && !decryptionFailed)) && (
           <>
+            {superLikeReply ? (
+              <SuperLikeReplyBadge
+                mark={superLikeReply}
+                recipient={superLikeParent?.name || ''}
+              />
+            ) : null}
             {(hasLeadText || needsShowMore) &&
               (hasRichPostText ? (
                 <Box sx={{ mb: displayAttachments.length ? 0.5 : 1 }}>
@@ -2832,6 +2886,7 @@ export function Post({
                 alsoLiked={likers}
                 alsoReposted={repostUsers}
                 pollChoices={pollChoices}
+                superLikes={superLikeReplyMarks}
                 onOpenChange={setReplyPeekOpen}
                 onOpenThread={() => {
                   if (onOpenReply && isReplyInThread) {
@@ -3004,6 +3059,16 @@ export function Post({
                   />
                 </ActionButton>
               </LikedBy>
+              {canSuperLike ? (
+                <SuperLikeButton
+                  shown={showSuperLikeButton}
+                  active={superLikes.viewerSuperLiked}
+                  onClick={() => {
+                    setSuperLikeUsed(true);
+                    setSuperLikeOpen(true);
+                  }}
+                />
+              ) : null}
             </ActionGroup>
 
             <ActionGroup>
@@ -3025,7 +3090,28 @@ export function Post({
             </ActionGroup>
           </PostActions>
         )}
+
+        {superLiked ? (
+          <SuperLikers
+            supporters={superLikes.supporters}
+            total={superLikes.total}
+            onUserClick={onUserClick}
+          />
+        ) : null}
       </PostContent>
+
+      {superLikeUsed && canSuperLike ? (
+        <SuperLikeDialog
+          open={superLikeOpen}
+          target={{
+            postId: likeIdentifier,
+            author: originalPostAuthor,
+            snippet: (post.data?.text || '').replace(/\s+/g, ' ').slice(0, 120),
+            isReply: Boolean(readReplyLocation(post.data)),
+          }}
+          onClose={() => setSuperLikeOpen(false)}
+        />
+      ) : null}
 
       <ImageViewer
         open={selectedImageIndex !== null}

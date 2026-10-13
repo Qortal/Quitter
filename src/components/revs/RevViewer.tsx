@@ -647,8 +647,8 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
   // How far the photo or video on its way has come, 0 to 100.
   const [percent, setPercent] = useState(0);
   const [held, setHeld] = useState(false);
-  // Paused with the Pause button or Space, until played again. Unlike a
-  // finger held down, it keeps the name and buttons up.
+  // Paused with the Pause button or Space, until played again. The name and
+  // buttons step aside as while playing, and a moving mouse brings them back.
   const [stopped, setStopped] = useState(false);
   // The mouse is over the name and buttons or the reply bar: they stay up.
   const [chromeHovered, setChromeHovered] = useState(false);
@@ -1308,8 +1308,10 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
       else if (event.key === ' ') {
         event.preventDefault();
         // After a link sticker, Space plays the Rev on, as a tap does.
+        // Either way the Rev shows on its own until the mouse moves.
         if (linkOpened) setLinkOpened(false);
         else setStopped((value) => !value);
+        hideChrome();
       } else return;
       event.stopPropagation();
     };
@@ -1323,6 +1325,7 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
     avatarOpen,
     sheetOpen,
     linkOpened,
+    hideChrome,
   ]);
 
   // Next photo in the row, decoded before it is needed.
@@ -1807,11 +1810,7 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
   // called back, or a menu from them is open.
   const chromeHidden = held || dragKind === 'close' || dragKind === 'reply';
   const keepChrome =
-    Boolean(menuAnchor) ||
-    confirmDelete ||
-    avatarOpen ||
-    stopped ||
-    chromeHovered;
+    Boolean(menuAnchor) || confirmDelete || avatarOpen || chromeHovered;
   // Hovering the name and buttons, or the reply bar, keeps them up.
   const hoverProps = {
     onPointerEnter: (event: ReactPointerEvent) => {

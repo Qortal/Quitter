@@ -1,5 +1,6 @@
 import { atom } from 'jotai';
 import type { PostPoll } from '../../utils/polls';
+import type { SuperLikeReplyTag } from '../../utils/superLikes';
 import {
   commentMediaLabelFor,
   commentPreviewMedia,
@@ -30,6 +31,8 @@ export interface OptimisticReply {
   mediaKinds?: CommentMediaKind[];
   images?: string[];
   poll?: PostPoll;
+  /** The reply carries a SuperLike's message. */
+  superLike?: SuperLikeReplyTag;
   publishedId?: string;
 }
 
@@ -45,6 +48,7 @@ export function createOptimisticReply(input: {
   plainLinks?: string[];
   media?: Array<{ type: string; preview?: string }>;
   poll?: PostPoll | null;
+  superLike?: SuperLikeReplyTag;
 }): OptimisticReply {
   const media = input.media || [];
   const images = media
@@ -88,6 +92,7 @@ export function createOptimisticReply(input: {
     ...(mediaKinds.length > 0 ? { mediaKinds } : {}),
     ...(images.length > 0 ? { images } : {}),
     ...(hasPoll && input.poll ? { poll: input.poll } : {}),
+    ...(input.superLike ? { superLike: input.superLike } : {}),
   };
 }
 

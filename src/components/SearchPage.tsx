@@ -23,9 +23,11 @@ import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import PersonIcon from '@mui/icons-material/Person';
 import TagIcon from '@mui/icons-material/Tag';
 import LeaderboardIcon from '@mui/icons-material/Leaderboard';
+import AutoAwesomeRoundedIcon from '@mui/icons-material/AutoAwesomeRounded';
 import { UserSearchResults } from './search/UserSearchResults';
 import { HashtagSearchResults } from './search/HashtagSearchResults';
 import { TopCreators } from './search/TopCreators';
+import { SuperLikedPosts } from './search/SuperLikedPosts';
 import { WhatsHappening } from './WhatsHappening';
 import { MentionAutocomplete } from './MentionAutocomplete';
 import { HashtagSuggestions } from './search/HashtagSuggestions';
@@ -158,6 +160,12 @@ const SearchButton = styled(Button)({
 });
 
 const StyledToggleButtonGroup = styled(ToggleButtonGroup)(({ theme }) => ({
+  // Four tabs only just fit a narrow phone; past that the row scrolls.
+  [theme.breakpoints.down('sm')]: {
+    overflowX: 'auto',
+    scrollbarWidth: 'none',
+    '&::-webkit-scrollbar': { display: 'none' },
+  },
   '& .MuiToggleButton-root': {
     border: `1px solid ${theme.palette.divider}`,
     color: theme.palette.text.secondary,
@@ -166,9 +174,12 @@ const StyledToggleButtonGroup = styled(ToggleButtonGroup)(({ theme }) => ({
     fontWeight: 500,
     gap: theme.spacing(1),
     [theme.breakpoints.down('sm')]: {
-      padding: theme.spacing(0.75, 1),
-      fontSize: 13,
+      padding: theme.spacing(0.75, 0.75),
+      fontSize: 12.5,
       gap: theme.spacing(0.5),
+      flex: '1 0 auto',
+      whiteSpace: 'nowrap',
+      '& .MuiSvgIcon-root': { fontSize: 16 },
     },
     '&.Mui-selected': {
       backgroundColor: theme.palette.primary.main,
@@ -196,7 +207,7 @@ const StyledToggleButtonGroup = styled(ToggleButtonGroup)(({ theme }) => ({
 
 const Content = styled('div')(({ theme }) => ({
   padding: theme.spacing(2),
-  // Sideways swipes move between Creators, Users and Hashtags; the page
+  // Sideways swipes move between the tabs; the page
   // still scrolls up and down.
   touchAction: 'pan-y pinch-zoom',
   // A short tab still fills the screen, so it can be swiped.
@@ -210,6 +221,7 @@ const SEARCH_TABS: readonly { type: SearchType; label: string }[] = [
   { type: 'creators', label: 'Creators' },
   { type: 'users', label: 'Users' },
   { type: 'hashtags', label: 'Hashtags' },
+  { type: 'superliked', label: 'SuperLiked' },
 ];
 
 interface SearchPageProps {
@@ -228,7 +240,7 @@ interface SearchPageProps {
   onUnfollow?: (userName: string) => void;
 }
 
-type SearchType = 'creators' | 'users' | 'hashtags';
+type SearchType = 'creators' | 'users' | 'hashtags' | 'superliked';
 
 export function SearchPage({
   onBack,
@@ -253,7 +265,9 @@ export function SearchPage({
     ? 'hashtags'
     : location.pathname.endsWith('/users')
       ? 'users'
-      : 'creators';
+      : location.pathname.endsWith('/superliked')
+        ? 'superliked'
+        : 'creators';
 
   // Local input state (not submitted to URL yet)
   const queryFromUrl = searchParams.get('q') || '';
@@ -561,7 +575,7 @@ export function SearchPage({
 
         <HeaderDetails $open={!compactHashtag}>
         <div>
-        {searchType !== 'creators' ? (
+        {searchType === 'users' || searchType === 'hashtags' ? (
         <SearchSection>
           <Box ref={userFieldRef} sx={{ flex: 1, minWidth: 0 }}>
           <TextField
@@ -655,7 +669,9 @@ export function SearchPage({
         </SearchSection>
         ) : (
           <Typography variant="body2" color="text.secondary">
-            See who is active across Torq.
+            {searchType === 'superliked'
+              ? 'Posts people sent QORT to, the latest SuperLiked first.'
+              : 'See who is active across Torq.'}
           </Typography>
         )}
 
@@ -677,6 +693,10 @@ export function SearchPage({
           <ToggleButton value="hashtags">
             <TagIcon fontSize="small" />
             Hashtags
+          </ToggleButton>
+          <ToggleButton value="superliked">
+            <AutoAwesomeRoundedIcon fontSize="small" />
+            SuperLiked
           </ToggleButton>
         </StyledToggleButtonGroup>
         </div>
@@ -721,6 +741,26 @@ export function SearchPage({
             <TopCreators onUserClick={onUserClick} />
           ) : searchType === 'users' ? (
             <UserSearchResults onUserClick={onUserClick} />
+          ) : searchType === 'superliked' ? (
+            <SuperLikedPosts
+              onUserClick={onUserClick}
+              onPostClick={onPostClick}
+              onLike={onLike}
+              onRetweet={onRetweet}
+              onReply={onReply}
+              onShare={onShare}
+              onEdit={onEdit}
+              onDelete={onDelete}
+              onPin={onPin}
+              onHashtagClick={(tag) =>
+                navigate(
+                  `/search/hashtags?q=${encodeURIComponent(tag.replace(/^#/, ''))}`,
+                  { replace: true }
+                )
+              }
+              onFollow={onFollow}
+              onUnfollow={onUnfollow}
+            />
           ) : !inputValue.trim() ? (
             <WhatsHappening
               heading="Trending"

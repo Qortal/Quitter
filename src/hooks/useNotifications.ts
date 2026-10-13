@@ -17,6 +17,7 @@ import {
 import { useFollowedNamesDB } from './useFollowingListDB';
 import { ENTITY_POST, ENTITY_REPLY, ENTITY_ROOT } from '../constants/qdn';
 import { loadLikeNotifications } from '../utils/likeNotifications';
+import { loadSuperLikeNotifications } from '../utils/superLikeNotifications';
 import { prefetchNotificationPosts } from '../utils/notificationPosts';
 import {
   sameNotifications,
@@ -415,6 +416,28 @@ export function useNotifications(): {
         allNotifications.push(...likeNotifications);
       } catch (err) {
         console.error('Error fetching likes:', err);
+      }
+
+      try {
+        const superLikeNotifications = await loadSuperLikeNotifications({
+          userName: auth.name,
+          replyPrefix: replyPrefix || '',
+          hash: (value) =>
+            cachedHashString(
+              identifierOperations,
+              value,
+              EnumCollisionStrength.HIGH
+            ),
+        });
+        for (const notification of superLikeNotifications) {
+          const existing = existingNotificationsMap.get(notification.id);
+          allNotifications.push({
+            ...notification,
+            unread: existing ? existing.unread : true,
+          });
+        }
+      } catch (err) {
+        console.error('Error fetching SuperLikes:', err);
       }
 
       // Create a map of all fetched notifications by ID to handle duplicates

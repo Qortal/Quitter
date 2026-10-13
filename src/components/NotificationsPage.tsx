@@ -16,6 +16,7 @@ import PersonRemoveIcon from '@mui/icons-material/PersonRemove';
 import ReplyIcon from '@mui/icons-material/Reply';
 import AlternateEmailIcon from '@mui/icons-material/AlternateEmail';
 import FavoriteIcon from '@mui/icons-material/Favorite';
+import AutoAwesomeRoundedIcon from '@mui/icons-material/AutoAwesomeRounded';
 import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutline';
 import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
 import {
@@ -27,6 +28,8 @@ import {
   useRef,
 } from 'react';
 import { useAtom, useStore } from 'jotai';
+import { SuperLikeNotificationQuote } from './superlikes/SuperLikeNotificationQuote';
+import { SUPER_GOLD } from './superlikes/superLikeStyle';
 import { useGlobal } from 'qapp-core';
 import {
   visibleNotificationsAtom,
@@ -173,6 +176,7 @@ const NotificationIcon = styled('div', {
     reply: theme.palette.success.main,
     'rev-reply': theme.palette.success.main,
     like: '#f91880',
+    superlike: SUPER_GOLD,
     post: theme.palette.primary.main,
   };
   return {
@@ -469,7 +473,9 @@ export function NotificationsPage({
               notification.type === 'reply' || notification.type === 'rev-reply'
             );
           case 'likes':
-            return notification.type === 'like';
+            return (
+              notification.type === 'like' || notification.type === 'superlike'
+            );
           default:
             return true;
         }
@@ -495,6 +501,8 @@ export function NotificationsPage({
         return <ReplyIcon />;
       case 'like':
         return <FavoriteIcon />;
+      case 'superlike':
+        return <AutoAwesomeRoundedIcon />;
       case 'post':
         return <ChatBubbleOutlineIcon />;
     }
@@ -509,7 +517,7 @@ export function NotificationsPage({
       case 'replies':
         return "When someone replies to your posts or Revs, you'll see it here.";
       case 'likes':
-        return "When someone likes your posts, you'll see it here.";
+        return "When someone likes or SuperLikes your posts, you'll see it here.";
       default:
         return "When someone follows you, unfollows you, mentions you, replies, or likes your posts, you'll see it here.";
     }
@@ -637,6 +645,11 @@ export function NotificationsPage({
                             notification={notification}
                           />
                         </NotificationText>
+                        {notification.type === 'superlike' ? (
+                          <SuperLikeNotificationQuote
+                            notification={notification}
+                          />
+                        ) : null}
                         <NotificationTime>
                           {formatNotificationTimestamp(notification.timestamp)}
                         </NotificationTime>

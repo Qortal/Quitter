@@ -94,6 +94,9 @@ describe('ProfileSubscribeButtons', () => {
         if (url === '/names/Simon%20James') {
           return { ok: true, json: async () => ({ name: 'Simon James', owner: 'Qsimon' }) };
         }
+        if (url === '/names/primary/Qsimon') {
+          return { ok: true, json: async () => ({ name: 'Simon James' }) };
+        }
         if (url === '/groups/owner/Qsimon') {
           return {
             ok: true,
@@ -212,6 +215,9 @@ describe('ProfileSubscribeButtons', () => {
       vi.fn(async (url: string) => {
         if (url === '/names/Simon%20James') {
           return { ok: true, json: async () => ({ name: 'Simon James', owner: 'Qsimon' }) };
+        }
+        if (url === '/names/primary/Qsimon') {
+          return { ok: true, json: async () => ({ name: 'Simon James' }) };
         }
         if (url === '/groups/owner/Qsimon') {
           return {

@@ -265,6 +265,12 @@ export interface PublishReplyParams {
   richText?: string;
   richTextAfter?: string;
   plainLinks?: string[];
+  /** More fields for a public reply, such as a SuperLike's tag. */
+  extraData?: Record<string, unknown>;
+  /** False leaves out the marker the parent's author is notified by. */
+  notifyParent?: boolean;
+  /** Other resources to publish in the same approval. */
+  alsoPublish?: any[];
 }
 
 export interface PublishRepostParams {
@@ -1217,6 +1223,9 @@ export async function publishReply({
   richText,
   richTextAfter,
   plainLinks,
+  extraData,
+  notifyParent = true,
+  alsoPublish = [],
 }: PublishReplyParams): Promise<string> {
   try {
     if (!userName) {
@@ -1577,6 +1586,7 @@ export async function publishReply({
           richTextAfter: publishedRichTextAfter,
         }),
         ...(keptPlainLinks && { plainLinks: keptPlainLinks }),
+        ...(extraData || {}),
         // Add location reference to the original post being replied to
         location: {
           name: replyToPostName,
@@ -1619,10 +1629,12 @@ export async function publishReply({
 
     // Add reply indicator with hashed name of the person being replied to
     let replyString = '';
-    const hashedReplyToName = await identifierOperations.hashString(
-      replyToPostName,
-      EnumCollisionStrength.HIGH
-    );
+    const hashedReplyToName = notifyParent
+      ? await identifierOperations.hashString(
+          replyToPostName,
+          EnumCollisionStrength.HIGH
+        )
+      : null;
 
     if (hashedReplyToName) {
       replyString = `~rply${hashedReplyToName}~`;
@@ -1662,7 +1674,7 @@ export async function publishReply({
       replyResource.description = descriptionParts.join(',');
     }
 
-    resources.push(replyResource);
+    resources.push(replyResource, ...alsoPublish);
 
     // Publish all resources (videos + reply metadata) in a single transaction
     await publishMultipleResources(resources);

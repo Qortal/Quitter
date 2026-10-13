@@ -1,4 +1,4 @@
-import { useRef, useState, type ChangeEvent } from 'react';
+import { useRef, useState, type ChangeEvent, type ReactNode } from 'react';
 import {
   Box,
   ButtonBase,
@@ -13,6 +13,8 @@ import AddPhotoAlternateOutlinedIcon from '@mui/icons-material/AddPhotoAlternate
 import ChevronRightRoundedIcon from '@mui/icons-material/ChevronRightRounded';
 import CloseIcon from '@mui/icons-material/Close';
 import ScheduleRoundedIcon from '@mui/icons-material/ScheduleRounded';
+import HowToVoteOutlinedIcon from '@mui/icons-material/HowToVoteOutlined';
+import BarChartRoundedIcon from '@mui/icons-material/BarChartRounded';
 import VisibilityOffOutlinedIcon from '@mui/icons-material/VisibilityOffOutlined';
 import { showError } from 'qapp-core';
 import {
@@ -26,10 +28,13 @@ import {
   nextPollOptionId,
   pollOptionImageUrl,
   type PollDraftOption,
+  type PollVoterRules,
+  type PollWeighting,
 } from '../utils/polls';
 import { compressImage, fileToBase64 } from '../utils/postQdn';
 import { formatPollDuration, formatPollEnd } from '../utils/pollEnd';
 import { PollEndPicker } from './PollEndPicker';
+import { PollVoterRulesFields } from './PollVoterRulesFields';
 
 /** Shrink a picked photo to a choice tile, stored like a post photo. */
 export async function pollImageFromFile(file: File | Blob) {
@@ -42,6 +47,99 @@ export async function pollImageFromFile(file: File | Blob) {
   return { src: await fileToBase64(compressed) };
 }
 
+function SettingHeading({
+  icon,
+  title,
+  hint,
+}: {
+  icon: ReactNode;
+  title: string;
+  hint: string;
+}) {
+  return (
+    <Box
+      sx={{
+        alignItems: 'flex-start',
+        display: 'flex',
+        gap: 1.25,
+        mb: 1,
+        '& > svg': { color: 'text.secondary', fontSize: 20, mt: '1px' },
+      }}
+    >
+      {icon}
+      <Box sx={{ minWidth: 0 }}>
+        <Typography sx={{ fontSize: 13, fontWeight: 650 }}>{title}</Typography>
+        <Typography sx={{ color: 'text.secondary', fontSize: 12 }}>
+          {hint}
+        </Typography>
+      </Box>
+    </Box>
+  );
+}
+
+const WEIGHTINGS: Array<{ value: PollWeighting; label: string }> = [
+  { value: 'votes', label: 'Votes' },
+  { value: 'minting', label: 'Minter weight' },
+];
+
+/** Two side-by-side choices: one vote each, or weighed by blocks minted. */
+function WeightingSwitch({
+  value,
+  disabled,
+  onChange,
+}: {
+  value: PollWeighting;
+  disabled?: boolean;
+  onChange: (value: PollWeighting) => void;
+}) {
+  return (
+    <Box
+      role="radiogroup"
+      aria-label="Results by"
+      sx={{
+        bgcolor: 'action.hover',
+        borderRadius: '12px',
+        display: 'grid',
+        gap: 0.5,
+        gridTemplateColumns: '1fr 1fr',
+        opacity: disabled ? 0.6 : 1,
+        p: 0.5,
+      }}
+    >
+      {WEIGHTINGS.map((option) => {
+        const active = option.value === value;
+        return (
+          <ButtonBase
+            key={option.value}
+            role="radio"
+            aria-checked={active}
+            disabled={disabled}
+            onClick={() => onChange(option.value)}
+            sx={(theme) => ({
+              bgcolor: active ? 'background.paper' : 'transparent',
+              borderRadius: '9px',
+              boxShadow: active
+                ? theme.palette.mode === 'dark'
+                  ? '0 1px 4px rgba(0, 0, 0, 0.5)'
+                  : '0 1px 4px rgba(0, 0, 0, 0.12)'
+                : 'none',
+              color: active ? 'primary.main' : 'text.secondary',
+              fontFamily: 'inherit',
+              fontSize: 13,
+              fontWeight: 700,
+              minHeight: 36,
+              transition:
+                'background-color 160ms ease, box-shadow 160ms ease, color 160ms ease',
+            })}
+          >
+            {option.label}
+          </ButtonBase>
+        );
+      })}
+    </Box>
+  );
+}
+
 export function PollComposer({
   options,
   onChange,
@@ -50,6 +148,11 @@ export function PollComposer({
   onAnonymousChange,
   endsAt = null,
   onEndsAtChange,
+  voterRules = null,
+  onVoterRulesChange,
+  weighting = 'votes',
+  onWeightingChange,
+  rulesLocked = false,
 }: {
   options: PollDraftOption[];
   onChange: (options: PollDraftOption[]) => void;
@@ -59,6 +162,13 @@ export function PollComposer({
   /** When voting closes, or null for a poll that stays open. */
   endsAt?: number | null;
   onEndsAtChange?: (endsAt: number | null) => void;
+  /** Who may vote, or null for anyone. */
+  voterRules?: PollVoterRules | null;
+  onVoterRulesChange?: (rules: PollVoterRules | null) => void;
+  weighting?: PollWeighting;
+  onWeightingChange?: (weighting: PollWeighting) => void;
+  /** A published poll keeps its voting rules, so votes already cast stay fair. */
+  rulesLocked?: boolean;
 }) {
   // A photo finishes shrinking after the user may have typed more.
   const optionsRef = useRef(options);
@@ -340,6 +450,70 @@ export function PollComposer({
           </Box>
         )}
       </Box>
+      {onVoterRulesChange ? (
+        <Box
+          data-testid="poll-who-can-vote"
+          sx={{
+            borderTop: '1px solid',
+            borderColor: 'divider',
+            px: { xs: 1.5, sm: 2 },
+            py: 1.25,
+          }}
+        >
+          <SettingHeading
+            icon={<HowToVoteOutlinedIcon />}
+            title="Who can vote"
+            hint={
+              voterRules
+                ? 'Votes from anyone else are not counted.'
+                : 'Anyone with a Qortal name.'
+            }
+          />
+          <PollVoterRulesFields
+            rules={voterRules}
+            onChange={onVoterRulesChange}
+            disabled={rulesLocked}
+          />
+        </Box>
+      ) : null}
+      {onWeightingChange ? (
+        <Box
+          data-testid="poll-results-by"
+          sx={{
+            borderTop: '1px solid',
+            borderColor: 'divider',
+            px: { xs: 1.5, sm: 2 },
+            py: 1.25,
+          }}
+        >
+          <SettingHeading
+            icon={<BarChartRoundedIcon />}
+            title="Results by"
+            hint={
+              weighting === 'minting'
+                ? 'Each vote counts by the blocks its voter has minted, as in Qortal’s own polls.'
+                : 'Each vote counts once.'
+            }
+          />
+          <WeightingSwitch
+            value={weighting}
+            disabled={rulesLocked}
+            onChange={onWeightingChange}
+          />
+        </Box>
+      ) : null}
+      {rulesLocked && (onVoterRulesChange || onWeightingChange) ? (
+        <Typography
+          sx={{
+            color: 'text.secondary',
+            fontSize: 12,
+            pb: 1.25,
+            px: { xs: 1.5, sm: 2 },
+          }}
+        >
+          Voting rules stay as they were published.
+        </Typography>
+      ) : null}
       {onEndsAtChange ? (
         <>
           <ButtonBase

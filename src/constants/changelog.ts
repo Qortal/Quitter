@@ -3,7 +3,7 @@
  * Add a new release at the top when the app changes in a way people will notice.
  * Keep `version` in package.json the same as TORQ_VERSION.
  */
-export const TORQ_VERSION = '1.6.1';
+export const TORQ_VERSION = '1.7.0';
 
 export interface TorqReleaseSection {
   /** A short heading, such as "Video and files". */
@@ -28,6 +28,67 @@ export function releaseSections(release: TorqRelease): TorqReleaseSection[] {
 }
 
 export const TORQ_CHANGELOG: TorqRelease[] = [
+  {
+    version: '1.7.0',
+    date: '13 October 2026',
+    title: 'SuperLikes, and who can vote in a poll',
+    summary:
+      'Send QORT to the author of a post or reply you love, with an emoji and a message. SuperLiked posts get a gold edge and show who SuperLiked them, and Discover has a new SuperLiked tab. Polls can now be limited to a group or a minting level, and counted by minter weight.',
+    sections: [
+      {
+        title: 'SuperLike a post',
+        notes: [
+          'Like a post or reply and a ✦ springs up beside the like count. Tap it to SuperLike: pick an emoji (the heart unless you choose another), an amount of QORT, and a message if you like.',
+          'Hub asks you to approve the payment to the author, then the SuperLike. Your SuperLike shows on the post the moment the payment is approved.',
+          'If the second approval is declined, your payment isn’t lost: tap ✦ again and Finish SuperLike publishes it without paying twice.',
+          'You can SuperLike the same post again. The ✦ stays filled once you have.',
+        ],
+      },
+      {
+        title: 'On SuperLiked posts',
+        notes: [
+          'A SuperLiked post gets a soft gold edge along the bottom, round its corners.',
+          'Under it, each person who SuperLiked it has a small avatar wearing the emoji they chose. Hover one to see what they sent and their messages; on a phone, tap it.',
+          'Someone who sends more than one still has one avatar, with their newest emoji and their total.',
+          'A SuperLike’s message is also posted as your reply, marked in gold with the emoji and amount. People can reply to it and like it, and it shows when you hover the reply count, like any other reply.',
+          'Only SuperLikes whose payment reached the author count, so they can’t be faked.',
+        ],
+      },
+      {
+        title: 'Discover and notifications',
+        notes: [
+          'Discover has a SuperLiked tab: posts people sent QORT to, the most recently SuperLiked first.',
+          'When someone SuperLikes your post, a gold notification shows who, the emoji, the amount and their message. It sits under Likes in Notifications, and Hub or GO alerts you too when notifications are on.',
+        ],
+      },
+      {
+        title: 'Polls',
+        notes: [
+          'Who can vote: limit a poll to the members of one of your public groups, to accounts at a minting level or above, or both. Search your groups when you have many. Votes from anyone else aren’t counted.',
+          'The poll shows everyone who can vote, and tells someone who can’t why, such as their level.',
+          'Results by Minter weight counts each vote by the blocks its voter has minted, as Qortal’s own polls do. One vote each is still the default.',
+        ],
+      },
+      {
+        title: 'Also',
+        notes: [
+          'The ⋯ menu on a post no longer offers Follow for someone you already follow. Unfollow them from their profile.',
+        ],
+      },
+    ],
+  },
+  {
+    version: '1.6.2',
+    date: '11 October 2026',
+    title: 'A clear view when you pause a Rev',
+    summary:
+      'In Hub, pausing a Rev with Space now shows the Rev on its own. Move the mouse to bring the name and buttons back.',
+    notes: [
+      'In Hub, Space pauses a Rev with the name, buttons and reply bar out of the way, so the photo or video is all you see. Move the mouse and they come back for a moment; hover over them and they stay.',
+      'Long answers on a Rev poll now wrap onto a second line instead of being cut off, and the vote share always shows in full.',
+      "A second name on an account no longer shows the main name's subscribers, Subscribe button or Sub Posts on its profile.",
+    ],
+  },
   {
     version: '1.6.1',
     date: '11 October 2026',

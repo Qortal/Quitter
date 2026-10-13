@@ -112,6 +112,7 @@ describe('useMentionNotificationRegistration', () => {
       'quitter-reply-alice',
       'quitter-rev-mention-alice',
       'quitter-rev-reply-alice',
+      'quitter-superlike-alice',
     ]);
 
     const [postMention, postReply, revMention, revReply] = notifications;
@@ -181,6 +182,7 @@ describe('useMentionNotificationRegistration', () => {
       'quitter-reply-alice',
       'quitter-rev-mention-alice',
       'quitter-rev-reply-alice',
+      'quitter-superlike-alice',
       'quitter-following-posts-alice',
     ]);
     expect(notifications[0]).toEqual({
@@ -213,7 +215,7 @@ describe('useMentionNotificationRegistration', () => {
         mode: 'ALL',
       },
     });
-    expect(notifications[4].filters).toEqual({
+    expect(notifications[5].filters).toEqual({
       service: 'DOCUMENT',
       identifier: 'POST:ROOT',
       excludeBlocked: true,
@@ -231,6 +233,7 @@ describe('useMentionNotificationRegistration', () => {
     expect(notifications.map((item) => item.notificationId)).toEqual([
       'quitter-mention-alice',
       'quitter-reply-alice',
+      'quitter-superlike-alice',
     ]);
 
     await waitFor(() =>
@@ -249,6 +252,7 @@ describe('useMentionNotificationRegistration', () => {
       'quitter-reply-alice',
       'quitter-rev-mention-alice',
       'quitter-rev-reply-alice',
+      'quitter-superlike-alice',
     ]);
     await waitFor(() =>
       expect(qortalRequest).toHaveBeenLastCalledWith({
@@ -264,6 +268,7 @@ describe('useMentionNotificationRegistration', () => {
     expect(withoutRevs.map((item) => item.notificationId)).toEqual([
       'quitter-mention-alice',
       'quitter-reply-alice',
+      'quitter-superlike-alice',
     ]);
     await waitFor(() =>
       expect(qortalRequest).toHaveBeenLastCalledWith({
@@ -272,6 +277,27 @@ describe('useMentionNotificationRegistration', () => {
       })
     );
     expect(qortalRequest).toHaveBeenCalledTimes(2);
+  });
+
+  it('adds a SuperLike alert that opens the SuperLiked post in Torq', async () => {
+    register();
+    const notifications = await addedNotifications();
+
+    expect(byId(notifications, 'quitter-superlike-alice')).toEqual({
+      notificationId: 'quitter-superlike-alice',
+      link: 'qortal://APP/Torq/superlike/{name}/{identifier}',
+      image: IMAGE,
+      message: expect.objectContaining({
+        en: '{name} SuperLiked your post',
+      }),
+      filters: {
+        service: 'DOCUMENT',
+        identifier: 'HASHsuperlike',
+        description: '~slHASHalice~',
+        excludeBlocked: true,
+        mode: 'ALL',
+      },
+    });
   });
 
   it('asks Hub once while the Revs setting stays the same', async () => {
@@ -305,6 +331,7 @@ describe('useMentionNotificationRegistration', () => {
         'quitter-mention-alice',
         'quitter-reply-alice',
         kept,
+        'quitter-superlike-alice',
       ]);
     }
   );
@@ -395,9 +422,18 @@ describe('useMentionNotificationRegistration against Hub', () => {
         'quitter-reply-alice',
         'quitter-rev-mention-alice',
         'quitter-rev-reply-alice',
+        'quitter-superlike-alice',
       ],
     ],
-    ['off, on, off', true, ['quitter-mention-alice', 'quitter-reply-alice']],
+    [
+      'off, on, off',
+      true,
+      [
+        'quitter-mention-alice',
+        'quitter-reply-alice',
+        'quitter-superlike-alice',
+      ],
+    ],
   ])(
     'ends with the right alerts when Revs go %s before Hub answers',
     async (_order, startHidden, expected) => {

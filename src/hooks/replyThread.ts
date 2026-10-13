@@ -7,6 +7,10 @@ import {
 } from '../utils/commentPreviewMedia';
 import type { PostPoll } from '../utils/polls';
 import { onQdnCacheReset } from '../utils/qdnResourceSearch';
+import {
+  readSuperLikeReplyTag,
+  type SuperLikeReplyTag,
+} from '../utils/superLikes';
 
 /** Load the reply tree for the open post, not only while the hover list is open. */
 export function inlineReplyThreadEnabled(
@@ -123,6 +127,9 @@ export interface ReplyPreview {
   isEncrypted: boolean;
   /** Listed on QDN, but its text has not arrived: still loading, or the node could not download it. */
   bodyState?: 'loading' | 'unavailable';
+  /** The payment of the SuperLike this reply says it carries. It shows as
+   *  one only when the post's checked SuperLikes include that payment. */
+  superLikeSignature?: string;
   replies: ReplyPreview[];
 }
 
@@ -139,6 +146,7 @@ export function summarizeReplyBody(data: unknown): {
   mediaLabel?: string;
   mediaKinds?: CommentMediaKind[];
   isEncrypted: boolean;
+  superLikeSignature?: string;
 } {
   const body =
     data && typeof data === 'object' ? (data as Record<string, unknown>) : {};
@@ -179,6 +187,7 @@ export function summarizeReplyBody(data: unknown): {
     : commentMediaLabelFor(mediaKinds);
 
   const written = raw.trim();
+  const superLike = readSuperLikeReplyTag(body);
   return {
     text: preview.text,
     // Only paragraphs are worth a second copy: the one-line text loses them.
@@ -186,6 +195,7 @@ export function summarizeReplyBody(data: unknown): {
     ...(mediaLabel ? { mediaLabel } : {}),
     ...(mediaKinds.length > 0 ? { mediaKinds } : {}),
     isEncrypted: false,
+    ...(superLike ? { superLikeSignature: superLike.signature } : {}),
   };
 }
 
@@ -549,6 +559,7 @@ function toOptimisticPreview(item: {
   mediaLabel?: string;
   mediaKinds?: CommentMediaKind[];
   publishedId?: string;
+  superLike?: { signature: string };
 }): ReplyPreview {
   return {
     identifier: item.publishedId || item.id,
@@ -559,6 +570,7 @@ function toOptimisticPreview(item: {
     mediaLabel: item.mediaLabel,
     ...(item.mediaKinds ? { mediaKinds: item.mediaKinds } : {}),
     isEncrypted: false,
+    ...(item.superLike ? { superLikeSignature: item.superLike.signature } : {}),
     replies: [],
   };
 }
@@ -591,6 +603,7 @@ export function mergeOptimisticComments(
     mediaLabel?: string;
     mediaKinds?: CommentMediaKind[];
     publishedId?: string;
+    superLike?: { signature: string };
   }>,
   parentId: string
 ): ReplyPreview[] {
@@ -647,6 +660,7 @@ export function toOptimisticConversationPost(item: {
   parentName?: string;
   poll?: PostPoll;
   images?: string[];
+  superLike?: SuperLikeReplyTag;
 }) {
   const parentName = item.parentName?.trim() || '';
   const images = (item.images || []).filter((src) => src.trim());
@@ -669,6 +683,7 @@ export function toOptimisticConversationPost(item: {
       ...(item.plainLinks?.length ? { plainLinks: item.plainLinks } : {}),
       ...(item.poll ? { poll: item.poll } : {}),
       ...(images.length > 0 ? { images: images.map((src) => ({ src })) } : {}),
+      ...(item.superLike ? { superLike: item.superLike } : {}),
       location: {
         identifier: item.parentId,
         service: 'DOCUMENT',
@@ -725,6 +740,9 @@ export function replyPreviewsFromBranches(
       mediaLabel: summary.mediaLabel,
       ...(summary.mediaKinds ? { mediaKinds: summary.mediaKinds } : {}),
       isEncrypted: summary.isEncrypted,
+      ...(summary.superLikeSignature
+        ? { superLikeSignature: summary.superLikeSignature }
+        : {}),
       replies,
     });
   }
@@ -758,6 +776,7 @@ function sameReplyPreviews(
       item.bodyState === other.bodyState &&
       item.mediaLabel === other.mediaLabel &&
       item.isEncrypted === other.isEncrypted &&
+      item.superLikeSignature === other.superLikeSignature &&
       (item.mediaKinds || []).join() === (other.mediaKinds || []).join() &&
       sameReplyPreviews(item.replies, other.replies)
     );

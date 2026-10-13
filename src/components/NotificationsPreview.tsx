@@ -5,6 +5,7 @@ import PersonRemoveIcon from '@mui/icons-material/PersonRemove';
 import ReplyIcon from '@mui/icons-material/Reply';
 import AlternateEmailIcon from '@mui/icons-material/AlternateEmail';
 import FavoriteIcon from '@mui/icons-material/Favorite';
+import AutoAwesomeRoundedIcon from '@mui/icons-material/AutoAwesomeRounded';
 import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutline';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import { useAtomValue } from 'jotai';
@@ -15,6 +16,7 @@ import {
   type Notification,
 } from '../state/global/notifications';
 import { accentWash } from '../styles/theme/theme';
+import { SUPER_GOLD } from './superlikes/superLikeStyle';
 import {
   formatNotificationTimestamp,
   previewNotifications,
@@ -91,6 +93,7 @@ const PreviewIcon = styled('div', {
     reply: theme.palette.success.main,
     'rev-reply': theme.palette.success.main,
     like: '#f91880',
+    superlike: SUPER_GOLD,
   };
   return {
     width: 32,
@@ -149,6 +152,7 @@ function notificationIcon(type: Notification['type']) {
     return <AlternateEmailIcon />;
   }
   if (type === 'like') return <FavoriteIcon />;
+  if (type === 'superlike') return <AutoAwesomeRoundedIcon />;
   if (type === 'post') return <ChatBubbleOutlineIcon />;
   return <ReplyIcon />;
 }

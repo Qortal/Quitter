@@ -10,3 +10,5 @@ export const POLL_MIN_DURATION_MS = 5 * 60_000;
 export const POLL_MAX_DURATION_DAYS = 30;
 /** End times snap to this many minutes. */
 export const POLL_END_MINUTE_STEP = 5;
+/** Qortal minting levels run from 0 to 10. */
+export const POLL_MAX_LEVEL = 10;

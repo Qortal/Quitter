@@ -145,19 +145,27 @@ describe('SettingsPage', () => {
     renderSettings();
 
     expect(screen.queryByText('First Torq')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Torq 1.6.1' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Torq 1.7.0' }));
     const dialog = screen.getByRole('dialog', { name: /What's new in Torq/ });
-    expect(dialog).toHaveTextContent('You are on Torq 1.6.1');
-    expect(screen.getAllByTestId('changelog-release')).toHaveLength(10);
+    expect(dialog).toHaveTextContent('You are on Torq 1.7.0');
+    expect(screen.getAllByTestId('changelog-release')).toHaveLength(12);
     expect(screen.getByText('Revs')).toBeInTheDocument();
     expect(
       screen.getByText('Cards, side panel, and replies')
     ).toBeInTheDocument();
-    expect(screen.getByText('Latest · 1.6.1')).toBeInTheDocument();
+    expect(screen.getByText('Latest · 1.7.0')).toBeInTheDocument();
     // The newest release is open.
-    expect(screen.getByText(/Retry now works too/)).toBeInTheDocument();
     expect(
-      screen.getByText('Swipe to go back, swipe between tabs, and edit your Revs')
+      screen.getByText(/springs up beside the like count/)
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText('A clear view when you pause a Rev')
+    ).toBeInTheDocument();
+    expect(screen.getByText('PDF previews')).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        'Swipe to go back, swipe between tabs, and edit your Revs'
+      )
     ).toBeInTheDocument();
     expect(screen.getByText('Edits, photos, and replies')).toBeInTheDocument();
     expect(screen.getByText('First Torq')).toBeInTheDocument();
@@ -166,14 +174,16 @@ describe('SettingsPage', () => {
 
   it('keeps older releases short until you open them', () => {
     renderSettings();
-    fireEvent.click(screen.getByRole('button', { name: 'Torq 1.6.1' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Torq 1.7.0' }));
 
     const note = /Photos that showed in Quitter now load in Torq/;
     expect(screen.queryByText(note)).not.toBeInTheDocument();
-    const [older] = screen.getAllByRole('button', {
-      name: 'Show all 3 changes',
-    });
-    fireEvent.click(older);
+    const release = screen
+      .getByText('Edits, photos, and replies')
+      .closest('[data-testid="changelog-release"]') as HTMLElement;
+    fireEvent.click(
+      within(release).getByRole('button', { name: 'Show all 3 changes' })
+    );
     expect(screen.getByText(note)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Show less' }));
     expect(screen.queryByText(note)).not.toBeInTheDocument();
@@ -372,7 +382,9 @@ describe('SettingsPage', () => {
       'true'
     );
     expect(
-      screen.getByText('Right panel notifications').closest('[data-desktop-only]')
+      screen
+        .getByText('Right panel notifications')
+        .closest('[data-desktop-only]')
     ).toHaveAttribute('data-desktop-only', 'true');
     expect(
       screen.getByText('Name switcher on Home').closest('[data-desktop-only]')
@@ -412,7 +424,9 @@ describe('SettingsPage', () => {
   it('can keep the side panels on screen while scrolling', () => {
     const { store } = renderSettings();
 
-    expect(screen.getByLabelText('Toggle hide side panels on scroll')).toBeChecked();
+    expect(
+      screen.getByLabelText('Toggle hide side panels on scroll')
+    ).toBeChecked();
     fireEvent.click(screen.getByLabelText('Toggle hide side panels on scroll'));
     expect(store.get(sidePanelsHideOnScrollAtom)).toBe(false);
   });
@@ -470,9 +484,7 @@ describe('SettingsPage', () => {
     expect(
       screen.getByRole('listbox', { name: 'Username suggestions' })
     ).toBeInTheDocument();
-    fireEvent.mouseDown(
-      screen.getByRole('option', { name: /Qortal Justin/i })
-    );
+    fireEvent.mouseDown(screen.getByRole('option', { name: /Qortal Justin/i }));
 
     expect(store.get(hiddenUsersAtom)).toEqual(['Qortal Justin']);
     expect(screen.getByLabelText('Add a username')).toHaveValue('');
@@ -507,7 +519,9 @@ describe('SettingsPage', () => {
       [trendingEnabledAtom, false],
     ]);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Save Settings to QDN' }));
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Save Settings to QDN' })
+    );
 
     await waitFor(() => {
       expect(publishSettingsToQdn).toHaveBeenCalledWith(

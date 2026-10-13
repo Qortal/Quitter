@@ -11,6 +11,7 @@ import {
   revReplyMarker,
   revReplyNotificationPrefix,
 } from '../utils/revReplies';
+import { superLikeAuthorMarker } from '../utils/superLikes';
 
 declare const qortalRequest: (params: any) => Promise<any>;
 
@@ -23,6 +24,8 @@ const REV_MENTION_NOTIFICATION_ID = (userName: string) =>
   `quitter-rev-mention-${userName}`;
 const REV_REPLY_NOTIFICATION_ID = (userName: string) =>
   `quitter-rev-reply-${userName}`;
+const SUPER_LIKE_NOTIFICATION_ID = (userName: string) =>
+  `quitter-superlike-${userName}`;
 
 type NotificationMessage = Record<string, string>;
 
@@ -84,6 +87,21 @@ const REV_REPLY_NOTIFICATION_MESSAGE: NotificationMessage = {
   es: '{name} respondió a tu Rev',
   ja: '{name} があなたの Rev に返信しました',
   zh: '{name} 回复了你的 Rev',
+};
+
+const SUPER_LIKE_NOTIFICATION_MESSAGE: NotificationMessage = {
+  en: '{name} SuperLiked your post',
+  de: '{name} hat deinem Beitrag ein SuperLike geschickt',
+  ar: 'أرسل {name} SuperLike إلى منشورك',
+  fi: '{name} lähetti julkaisullesi SuperLiken',
+  it: '{name} ha inviato un SuperLike al tuo post',
+  et: '{name} saatis sinu postitusele SuperLike’i',
+  ru: '{name} отправил(а) SuperLike вашей публикации',
+  fr: '{name} a envoyé un SuperLike à votre publication',
+  pt: '{name} enviou um SuperLike à tua publicação',
+  es: '{name} envió un SuperLike a tu publicación',
+  ja: '{name} があなたの投稿に SuperLike を送りました',
+  zh: '{name} 给你的帖子发送了 SuperLike',
 };
 
 const FOLLOWING_POST_NOTIFICATION_MESSAGE: NotificationMessage = {
@@ -169,6 +187,7 @@ export async function updateFollowingPostsNotification(
  * - main posts from users they follow
  * - replies to their posts
  * - replies to their Revs
+ * - SuperLikes on their posts and replies
  * The two Rev alerts are left out while Revs are off in Settings. Turning
  * Revs off or on asks again: the alerts are added, then any that no longer
  * apply are removed by id.
@@ -219,6 +238,13 @@ export function useMentionNotificationRegistration() {
         const revPrefix = withRevs
           ? await revSearchPrefix(identifierOperations).catch(() => null)
           : null;
+        if (cancelled) return;
+        if (requested()) return;
+
+        // Every SuperLike starts with this, whatever post it is on.
+        const superLikePrefix = await identifierOperations
+          .hashString('superlike', EnumCollisionStrength.HIGH)
+          .catch(() => null);
         if (cancelled) return;
         if (requested()) return;
 
@@ -306,6 +332,23 @@ export function useMentionNotificationRegistration() {
               service: SERVICE_DOCUMENT,
               identifier: revReplyPrefix,
               description: revReplyMarker(hashedName),
+              excludeBlocked: true,
+              mode: 'ALL' as const,
+            },
+          });
+        }
+
+        if (superLikePrefix) {
+          notifications.push({
+            notificationId: SUPER_LIKE_NOTIFICATION_ID(userName),
+            // SuperLikes are Torq's own; the link opens the post they are on.
+            link: `qortal://APP/${currentQortalAppName()}/superlike/{name}/{identifier}`,
+            image: '/arbitrary/THUMBNAIL/Quitter/qortal_avatar?async=true',
+            message: SUPER_LIKE_NOTIFICATION_MESSAGE,
+            filters: {
+              service: SERVICE_DOCUMENT,
+              identifier: superLikePrefix,
+              description: superLikeAuthorMarker(hashedName),
               excludeBlocked: true,
               mode: 'ALL' as const,
             },

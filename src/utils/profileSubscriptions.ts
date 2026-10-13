@@ -1,5 +1,5 @@
 import { checkGroupHasSubscription } from 'qapp-core';
-import { fetchGroupInfo } from './groupMetadata';
+import { fetchGroupInfo, fetchPrimaryName } from './groupMetadata';
 import { subscribersInGroups } from './subscriberCount';
 
 const MAX_SUBSCRIPTIONS = 12;
@@ -67,7 +67,13 @@ async function closedGroupIds(userName: string): Promise<number[]> {
   const nameData = (await nameResponse.json()) as { owner?: unknown };
   const owner = typeof nameData?.owner === 'string' ? nameData.owner : '';
   if (!owner) return [];
-  const groupsResponse = await fetch(`/groups/owner/${owner}`);
+  const [primaryName, groupsResponse] = await Promise.all([
+    fetchPrimaryName(owner),
+    fetch(`/groups/owner/${owner}`),
+  ]);
+  // Subscriptions are published under the owner's primary name, so the
+  // account's other names do not share its subscriptions or subscribers.
+  if (primaryName.toLowerCase() !== userName.toLowerCase()) return [];
   if (!groupsResponse.ok) return [];
   const payload = (await groupsResponse.json()) as
     | Array<{ groupId?: unknown; isOpen?: unknown }>

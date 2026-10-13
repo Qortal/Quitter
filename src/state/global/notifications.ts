@@ -13,6 +13,7 @@ export interface Notification {
     | 'reply'
     | 'rev-reply'
     | 'like'
+    | 'superlike'
     | 'post';
   userName: string;
   /** People included in a combined like notification, newest first. */
@@ -26,6 +27,10 @@ export interface Notification {
   /** The Rev a rev-mention or rev-reply opens. */
   revName?: string;
   revIdentifier?: string;
+  /** A SuperLike's emoji, QORT and document (its message is read on demand). */
+  emoji?: string;
+  amount?: number;
+  superLikeIdentifier?: string;
 }
 
 // Atom to store all notifications

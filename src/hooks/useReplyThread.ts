@@ -104,6 +104,7 @@ function bodyFields(body: ReplyBody) {
     mediaLabel: body.mediaLabel,
     mediaKinds: body.mediaKinds,
     isEncrypted: body.isEncrypted,
+    superLikeSignature: body.superLikeSignature,
     bodyState: undefined,
   };
 }

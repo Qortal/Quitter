@@ -444,6 +444,9 @@ describe('UserFeed tabs', () => {
             json: async () => ({ name: 'alice', owner: 'Qalice' }),
           };
         }
+        if (url === '/names/primary/Qalice') {
+          return { ok: true, json: async () => ({ name: 'alice' }) };
+        }
         if (url === '/groups/owner/Qalice') {
           return {
             ok: true,

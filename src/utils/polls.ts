@@ -1,4 +1,8 @@
-import { MAX_POLL_OPTION_LENGTH, MIN_POLL_OPTIONS } from '../constants/polls';
+import {
+  MAX_POLL_OPTION_LENGTH,
+  MIN_POLL_OPTIONS,
+  POLL_MAX_LEVEL,
+} from '../constants/polls';
 import { isAnonVoteKey } from './anonPoll';
 import { postImageDisplayUrl } from './postImageUrl';
 
@@ -13,12 +17,28 @@ export interface PollOption {
   image?: PollImage;
 }
 
+/** Who may vote. Votes from anyone else are left out of the results. */
+export interface PollVoterRules {
+  /** Only members of this public group. */
+  groupId?: number;
+  /** The group's name when the poll was made, so readers needn't look it up. */
+  groupName?: string;
+  /** Only accounts at this minting level or above. */
+  minLevel?: number;
+}
+
+/** 'minting' shares the results out by blocks minted, as Qortal's own polls do. */
+export type PollWeighting = 'votes' | 'minting';
+
 export interface PostPoll {
   options: PollOption[];
   anonymous?: boolean;
   voteKey?: string;
   /** When voting closes, in ms since 1970. Votes published later don't count. */
   endsAt?: number;
+  voterRules?: PollVoterRules;
+  /** Left out for one vote each, the default. */
+  weighting?: 'minting';
 }
 
 export interface PollDraftOption {
@@ -74,6 +94,8 @@ export function normalizePoll(
     anonymous?: boolean;
     voteKey?: string | null;
     endsAt?: number | null;
+    voterRules?: PollVoterRules | null;
+    weighting?: PollWeighting;
   }
 ): PostPoll | null {
   const cleaned = options
@@ -99,11 +121,78 @@ export function normalizePoll(
 
   if (unique.length < MIN_POLL_OPTIONS) return null;
   const endsAt = readEndsAt(settings?.endsAt);
-  const ending = endsAt ? { endsAt } : {};
-  if (!settings?.anonymous) return { options: unique, ...ending };
+  const voterRules = readVoterRules(settings?.voterRules);
+  const extras = {
+    ...(endsAt ? { endsAt } : {}),
+    ...(voterRules ? { voterRules } : {}),
+    ...(settings?.weighting === 'minting'
+      ? { weighting: 'minting' as const }
+      : {}),
+  };
+  if (!settings?.anonymous) return { options: unique, ...extras };
   const voteKey = settings.voteKey?.trim() || '';
   if (!isAnonVoteKey(voteKey)) return null;
-  return { options: unique, anonymous: true, voteKey, ...ending };
+  return { options: unique, anonymous: true, voteKey, ...extras };
+}
+
+function readVoterRules(value: unknown): PollVoterRules | null {
+  if (!value || typeof value !== 'object') return null;
+  const record = value as {
+    groupId?: unknown;
+    groupName?: unknown;
+    minLevel?: unknown;
+  };
+  const rules: PollVoterRules = {};
+  const groupId = Number(record.groupId);
+  if (Number.isSafeInteger(groupId) && groupId > 0) {
+    rules.groupId = groupId;
+    const groupName = readText(record.groupName);
+    if (groupName) rules.groupName = groupName;
+  }
+  const minLevel = Number(record.minLevel);
+  if (
+    Number.isInteger(minLevel) &&
+    minLevel >= 1 &&
+    minLevel <= POLL_MAX_LEVEL
+  ) {
+    rules.minLevel = minLevel;
+  }
+  return rules.groupId || rules.minLevel ? rules : null;
+}
+
+/** Who may vote on a poll, or null when anyone can. */
+export function pollVoterRules(
+  poll: { voterRules?: unknown } | null | undefined
+): PollVoterRules | null {
+  return readVoterRules(poll?.voterRules);
+}
+
+export function pollWeighting(
+  poll: { weighting?: unknown } | null | undefined
+): PollWeighting {
+  return poll?.weighting === 'minting' ? 'minting' : 'votes';
+}
+
+function groupLabel(rules: PollVoterRules) {
+  return rules.groupName || `group #${rules.groupId}`;
+}
+
+/** "Everyone", "Level 3+", "Qortal Devs", or "Level 3+ in Qortal Devs". */
+export function pollVoterRulesSummary(rules: PollVoterRules | null): string {
+  if (!rules) return 'Everyone';
+  const level = rules.minLevel ? `Level ${rules.minLevel}+` : '';
+  if (!rules.groupId) return level;
+  return level ? `${level} in ${groupLabel(rules)}` : groupLabel(rules);
+}
+
+/** The line a poll shows readers about who may vote, or '' when anyone can. */
+export function pollVoterRulesSentence(rules: PollVoterRules | null): string {
+  if (!rules) return '';
+  const level = rules.minLevel ? `Level ${rules.minLevel}+ ` : '';
+  if (rules.groupId) {
+    return `Only ${level}members of ${groupLabel(rules)} can vote`;
+  }
+  return `Only ${level}accounts can vote`;
 }
 
 function readEndsAt(value: unknown): number | null {
@@ -137,7 +226,8 @@ function countOf(value: number, unit: string) {
 export function pollTimeLeftLabel(endsAt: number, now = Date.now()): string {
   const left = endsAt - now;
   if (left <= 0) return 'Final results';
-  if (left >= DAY_MS) return `${countOf(Math.floor(left / DAY_MS), 'day')} left`;
+  if (left >= DAY_MS)
+    return `${countOf(Math.floor(left / DAY_MS), 'day')} left`;
   if (left >= HOUR_MS) {
     return `${countOf(Math.floor(left / HOUR_MS), 'hour')} left`;
   }
@@ -161,7 +251,8 @@ export function pollImageChars(poll: PostPoll | null | undefined): number {
   if (!poll) return 0;
   return poll.options.reduce(
     (sum, option) =>
-      sum + (typeof option.image?.src === 'string' ? option.image.src.length : 0),
+      sum +
+      (typeof option.image?.src === 'string' ? option.image.src.length : 0),
     0
   );
 }

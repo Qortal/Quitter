@@ -28,6 +28,7 @@ import {
   useMediaQuery,
 } from '@mui/material';
 import { styled } from '@mui/system';
+import { alpha } from '@mui/material/styles';
 import AddCommentOutlinedIcon from '@mui/icons-material/AddCommentOutlined';
 import AttachFileOutlinedIcon from '@mui/icons-material/AttachFileOutlined';
 import AudiotrackOutlinedIcon from '@mui/icons-material/AudiotrackOutlined';
@@ -54,6 +55,12 @@ import {
 import type { ReplyPreview } from '../hooks/useReplyThread';
 import type { Liker } from '../hooks/useLikes';
 import { WithRevRing } from './WithRevRing';
+import {
+  formatSuperLikeQort,
+  superLikeMarkFor,
+  type SuperLikeMark,
+} from '../utils/superLikes';
+import { SUPER_GOLD, superGoldText } from './superlikes/superLikeStyle';
 
 export type ReactionKind = 'like' | 'repost' | 'reply';
 
@@ -596,6 +603,7 @@ function CommentNode({
   likedNames,
   repostedNames,
   pollChoices,
+  superLikes,
 }: {
   comment: ReplyPreview;
   compact?: boolean;
@@ -606,8 +614,15 @@ function CommentNode({
   likedNames?: Set<string>;
   repostedNames?: Set<string>;
   pollChoices?: Record<string, string>;
+  superLikes?: Record<string, SuperLikeMark>;
 }) {
   const preview = commentPreviewText(comment);
+  // A reply that carries a SuperLike the post's checked payments include.
+  const superLike = superLikeMarkFor(
+    superLikes,
+    comment.superLikeSignature,
+    comment.userName
+  );
   const mediaKinds = commentMediaKinds(comment);
   const pollChoice = pollChoiceFor(pollChoices, comment.userName);
   const canReply =
@@ -640,14 +655,17 @@ function CommentNode({
                 }
               : undefined
           }
+          data-superlike-reply={superLike ? '' : undefined}
           sx={{
             borderRadius: 1.5,
             border: '1px solid',
-            borderColor: 'divider',
+            borderColor: superLike ? alpha(SUPER_GOLD, 0.55) : 'divider',
             backgroundColor: (theme) =>
-              theme.palette.mode === 'dark'
-                ? 'rgba(255, 255, 255, 0.04)'
-                : 'rgba(0, 0, 0, 0.03)',
+              superLike
+                ? alpha(SUPER_GOLD, theme.palette.mode === 'dark' ? 0.1 : 0.08)
+                : theme.palette.mode === 'dark'
+                  ? 'rgba(255, 255, 255, 0.04)'
+                  : 'rgba(0, 0, 0, 0.03)',
             px: 1,
             py: 0.75,
             cursor: canOpen ? 'pointer' : 'default',
@@ -705,6 +723,40 @@ function CommentNode({
               </Typography>
             </CommentAccountButton>
             {pollChoice ? <PollChoiceMark text={pollChoice} /> : null}
+            {superLike ? (
+              <Box
+                component="span"
+                data-testid="comment-superlike-mark"
+                aria-label={`SuperLike ${superLike.emoji}${
+                  superLike.amount != null
+                    ? `, ${formatSuperLikeQort(superLike.amount)} QORT`
+                    : ''
+                }`}
+                sx={{
+                  alignItems: 'center',
+                  alignSelf: 'center',
+                  bgcolor: (theme) =>
+                    alpha(
+                      SUPER_GOLD,
+                      theme.palette.mode === 'dark' ? 0.18 : 0.14
+                    ),
+                  borderRadius: 999,
+                  color: superGoldText,
+                  display: 'inline-flex',
+                  flexShrink: 0,
+                  fontSize: 12,
+                  fontWeight: 750,
+                  gap: 0.375,
+                  px: 0.75,
+                  py: 0.125,
+                }}
+              >
+                <span aria-hidden>{superLike.emoji}</span>
+                {superLike.amount != null
+                  ? formatSuperLikeQort(superLike.amount)
+                  : null}
+              </Box>
+            ) : null}
             <Box sx={{ flex: 1 }} />
             <ReactionBadges
               liked={
@@ -803,6 +855,7 @@ function CommentNode({
               likedNames={likedNames}
               repostedNames={repostedNames}
               pollChoices={pollChoices}
+              superLikes={superLikes}
             />
           ))}
         </Box>
@@ -821,6 +874,7 @@ function CommentThread({
   likedNames,
   repostedNames,
   pollChoices,
+  superLikes,
 }: {
   comments: ReplyPreview[];
   compact?: boolean;
@@ -831,6 +885,7 @@ function CommentThread({
   likedNames?: Set<string>;
   repostedNames?: Set<string>;
   pollChoices?: Record<string, string>;
+  superLikes?: Record<string, SuperLikeMark>;
 }) {
   return (
     <Box
@@ -863,6 +918,7 @@ function CommentThread({
           likedNames={likedNames}
           repostedNames={repostedNames}
           pollChoices={pollChoices}
+          superLikes={superLikes}
         />
       ))}
     </Box>
@@ -888,6 +944,8 @@ interface ReactionUsersProps {
   alsoReposted?: ReactionUser[];
   alsoCommented?: ReactionUser[];
   pollChoices?: Record<string, string>;
+  /** The post's checked SuperLikes by payment: replies carrying one show gold. */
+  superLikes?: Record<string, SuperLikeMark>;
   /** The conversation is already on the page, so hover should not repeat it. */
   showPreview?: boolean;
   /** Own-post preview: the icon and the count both open who reacted. */
@@ -1049,6 +1107,7 @@ export function ReactionUsers({
   alsoReposted,
   alsoCommented,
   pollChoices,
+  superLikes,
   showPreview = true,
   openOnPress = false,
   inModal = false,
@@ -1214,6 +1273,7 @@ export function ReactionUsers({
       likedNames={likedNames}
       repostedNames={repostedNames}
       pollChoices={pollChoices}
+      superLikes={superLikes}
     />
   ) : kind === 'reply' ? (
     <QuickReplyPrompt

@@ -155,6 +155,8 @@ import { revViewerAtom } from '../state/global/revs';
 import { useRevComposeLink } from '../hooks/useRevComposeLink';
 import { fetchRevReply } from '../utils/revReplies';
 import { parseRevLinkPath } from '../utils/revQdn';
+import { parseSuperLikeLinkPath } from '../utils/superLikeNotifications';
+import { fetchSuperLikeTarget } from '../utils/superLikes';
 import {
   handleFollowUser,
   handleUnfollowUser,
@@ -674,6 +676,32 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
     setRevViewerRequest,
     navigate,
   ]);
+
+  // A SuperLike alert names the SuperLike; open the post it is on.
+  const superLikeLink = parseSuperLikeLinkPath(location.pathname);
+  const superLikeLinkName = superLikeLink?.name ?? '';
+  const superLikeLinkId = superLikeLink?.identifier ?? '';
+  useEffect(() => {
+    if (!superLikeLinkName || !superLikeLinkId) return;
+    let alive = true;
+    void fetchSuperLikeTarget(superLikeLinkName, superLikeLinkId).then(
+      (target) => {
+        if (!alive) return;
+        if (target) {
+          navigate(
+            `/post/${encodeURIComponent(target.author)}/${encodeURIComponent(target.postId)}`,
+            { replace: true }
+          );
+        } else {
+          showError("This SuperLike isn't available right now.");
+          navigate('/', { replace: true });
+        }
+      }
+    );
+    return () => {
+      alive = false;
+    };
+  }, [superLikeLinkName, superLikeLinkId, navigate]);
 
   // qortal://APP/Torq/rev/new and GO's share sheet: the Rev editor.
   useRevComposeLink({

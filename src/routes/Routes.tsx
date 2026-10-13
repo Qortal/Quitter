@@ -43,6 +43,11 @@ const router = createBrowserRouter(
           ...appRoute,
         },
         {
+          // A SuperLike alert: opens the post the SuperLike is on.
+          path: 'superlike/:name/:identifier',
+          ...appRoute,
+        },
+        {
           path: 'user/:userName/replies',
           ...appRoute,
         },
@@ -76,6 +81,10 @@ const router = createBrowserRouter(
         },
         {
           path: 'search/hashtags',
+          ...appRoute,
+        },
+        {
+          path: 'search/superliked',
           ...appRoute,
         },
         {

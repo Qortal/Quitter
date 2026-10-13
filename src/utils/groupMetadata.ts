@@ -36,7 +36,7 @@ async function readJson(response: Response): Promise<unknown> {
   return response.json();
 }
 
-async function fetchPrimaryName(address: string): Promise<string> {
+export async function fetchPrimaryName(address: string): Promise<string> {
   if (!address) {
     return '';
   }

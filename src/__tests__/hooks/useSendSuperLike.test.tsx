@@ -1,0 +1,134 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, renderHook } from '@testing-library/react';
+
+const SIG = 'A'.repeat(20) + '1'.repeat(40) + 'b'.repeat(28);
+
+const publishReply = vi.hoisted(() => vi.fn(async () => 'REPLY_ID'));
+
+vi.mock('qapp-core', () => ({
+  useGlobal: vi.fn(() => ({
+    auth: { name: 'bob' },
+    identifierOperations: {
+      hashString: async (value: string) =>
+        `H${value}`.padEnd(14, 'x').slice(0, 14),
+    },
+    lists: { addNewResources: vi.fn() },
+  })),
+  usePublish: () => ({ publishMultipleResources: vi.fn() }),
+  EnumCollisionStrength: { HIGH: 14 },
+}));
+
+vi.mock('../../utils/postQdn', () => ({ publishReply }));
+
+import { useSendSuperLike } from '../../hooks/useSuperLikes';
+import { createStore, jotaiWrapper } from '../../test/jotaiTestHelpers';
+import { optimisticRepliesAtom } from '../../state/global/optimisticReplies';
+import { resetSuperLikeCaches } from '../../utils/superLikes';
+
+const qortalRequest = vi.fn(async (request: { action: string }) =>
+  request.action === 'SEND_COIN' ? { signature: SIG } : true
+);
+
+function setup() {
+  const store = createStore();
+  const view = renderHook(() => useSendSuperLike(), {
+    wrapper: jotaiWrapper(store),
+  });
+  return { store, ...view };
+}
+
+const input = (message: string) => ({
+  postId: 'POST_0',
+  author: 'dave',
+  amount: 5,
+  emoji: '🔥',
+  message,
+});
+
+const actions = () =>
+  qortalRequest.mock.calls.map(([request]) => request.action);
+
+beforeEach(() => {
+  resetSuperLikeCaches();
+  publishReply.mockClear();
+  publishReply.mockImplementation(async () => 'REPLY_ID');
+  qortalRequest.mockClear();
+  vi.stubGlobal('qortalRequest', qortalRequest);
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => new Response(JSON.stringify({ owner: 'Qdave' })))
+  );
+});
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe('useSendSuperLike', () => {
+  it('publishes a message as a reply, with the SuperLike in the same approval', async () => {
+    const { result, store } = setup();
+
+    await act(() => result.current.send(input('Loved it')));
+
+    expect(actions()).toEqual(['SEND_COIN']);
+    expect(publishReply).toHaveBeenCalledTimes(1);
+    expect(publishReply).toHaveBeenCalledWith(
+      expect.objectContaining({
+        text: 'Loved it',
+        userName: 'bob',
+        replyToPostIdentifier: 'POST_0',
+        replyToPostName: 'dave',
+        notifyParent: false,
+        extraData: {
+          superLike: expect.objectContaining({
+            signature: SIG,
+            emoji: '🔥',
+            amount: 5,
+          }),
+        },
+        alsoPublish: [
+          expect.objectContaining({
+            service: 'DOCUMENT',
+            name: 'bob',
+            title: '🔥',
+            description: expect.stringContaining(`~sig${SIG}~`),
+          }),
+        ],
+      })
+    );
+    const [optimistic] = store.get(optimisticRepliesAtom);
+    expect(optimistic).toMatchObject({
+      parentId: 'POST_0',
+      parentName: 'dave',
+      userName: 'bob',
+      publishedId: 'REPLY_ID',
+      superLike: { signature: SIG },
+    });
+  });
+
+  it('publishes only the SuperLike when there is no message', async () => {
+    const { result, store } = setup();
+
+    await act(() => result.current.send(input('  ')));
+
+    expect(actions()).toEqual(['SEND_COIN', 'PUBLISH_QDN_RESOURCE']);
+    expect(publishReply).not.toHaveBeenCalled();
+    expect(store.get(optimisticRepliesAtom)).toEqual([]);
+  });
+
+  it('keeps the payment when the reply is declined, and never pays twice', async () => {
+    const { result, store } = setup();
+    publishReply.mockRejectedValueOnce(new Error('User declined request'));
+
+    await act(async () => {
+      await expect(result.current.send(input('Loved it'))).rejects.toThrow(
+        'User declined request'
+      );
+    });
+    expect(store.get(optimisticRepliesAtom)).toEqual([]);
+    expect(result.current.unfinishedByPost.POST_0?.signature).toBe(SIG);
+
+    await act(() => result.current.send(input('Loved it')));
+    expect(actions()).toEqual(['SEND_COIN']);
+    expect(publishReply).toHaveBeenCalledTimes(2);
+    expect(result.current.unfinishedByPost.POST_0).toBeUndefined();
+  });
+});

@@ -482,7 +482,7 @@ describe('RevViewer', () => {
     });
   });
 
-  it('pauses with its button, keeping the name and buttons up, until played again', async () => {
+  it('pauses with its button until played again', async () => {
     renderViewer();
     const stage = screen.getByTestId('rev-viewer-stage');
     stage.getBoundingClientRect = () =>
@@ -508,6 +508,33 @@ describe('RevViewer', () => {
     expect(screen.getByRole('button', { name: 'Play' })).toBeInTheDocument();
     fireEvent.keyDown(window, { key: ' ' });
     expect(screen.getByRole('button', { name: 'Pause' })).toBeInTheDocument();
+  });
+
+  it('pauses with Space with the name and buttons out of the way until the mouse moves', async () => {
+    renderViewer();
+    const stage = screen.getByTestId('rev-viewer-stage');
+    const header = screen.getByTestId('rev-viewer-header');
+    const bar = screen.getByTestId('rev-viewer-bar');
+    await pause(60);
+    expect(header).not.toHaveAttribute('data-hidden');
+
+    fireEvent.keyDown(window, { key: ' ' });
+    const held = currentFill().style.transform;
+    expect(screen.getByRole('button', { name: 'Play' })).toBeInTheDocument();
+    expect(header).toHaveAttribute('data-hidden', 'true');
+    expect(bar).toHaveAttribute('data-hidden', 'true');
+
+    // Moving the mouse brings them back, still paused.
+    fireEvent.pointerMove(stage, { pointerType: 'mouse', clientX: 150 });
+    expect(header).not.toHaveAttribute('data-hidden');
+    expect(bar).not.toHaveAttribute('data-hidden');
+    await pause(150);
+    expect(currentFill().style.transform).toBe(held);
+
+    // Space again plays on, out of the way too.
+    fireEvent.keyDown(window, { key: ' ' });
+    expect(screen.getByRole('button', { name: 'Pause' })).toBeInTheDocument();
+    expect(header).toHaveAttribute('data-hidden', 'true');
   });
 
   it('keeps the name and buttons up while the mouse is over them', async () => {

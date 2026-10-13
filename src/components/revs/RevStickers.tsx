@@ -248,10 +248,13 @@ const Choice = styled(Tappable)({
   justifyContent: 'space-between',
   gap: 20,
   minHeight: 112,
-  padding: '0 40px',
-  borderRadius: 999,
+  padding: '18px 40px',
+  boxSizing: 'border-box',
+  // Half the one-line height: a pill on one line, rounded when it wraps.
+  borderRadius: 56,
   fontSize: 46,
   fontWeight: 750,
+  lineHeight: 1.2,
   '&[data-mine="true"]': { boxShadow: 'inset 0 0 0 5px currentColor' },
 });
 
@@ -263,10 +266,16 @@ const ChoiceFill = styled('span')({
   pointerEvents: 'none',
 });
 
+// A long choice wraps instead of being cut off.
 const ChoiceText = styled('span')({
   position: 'relative',
-  overflow: 'hidden',
-  textOverflow: 'ellipsis',
+  minWidth: 0,
+  overflowWrap: 'anywhere',
+});
+
+const ChoiceShare = styled('span')({
+  position: 'relative',
+  flexShrink: 0,
   whiteSpace: 'nowrap',
 });
 
@@ -350,7 +359,9 @@ function LivePoll({
               />
             )}
             <ChoiceText>{option.text}</ChoiceText>
-            {showResults && <ChoiceText>{Math.round(share * 100)}%</ChoiceText>}
+            {showResults && (
+              <ChoiceShare>{Math.round(share * 100)}%</ChoiceShare>
+            )}
           </Choice>
         );
       })}

@@ -58,6 +58,11 @@ describe('reply paragraphs', () => {
 
   it('adds no body when the reply is already one line', () => {
     expect(summarizeReplyBody({ text: 'Just one line' }).body).toBeUndefined();
+    const signature = 'A'.repeat(20) + '1'.repeat(40) + 'b'.repeat(28);
+    expect(
+      summarizeReplyBody({ text: 'Loved it', superLike: { signature } })
+        .superLikeSignature
+    ).toBe(signature);
     expect(
       createOptimisticReply({ parentId: 'P', userName: 'a', text: 'One line' })
         .body

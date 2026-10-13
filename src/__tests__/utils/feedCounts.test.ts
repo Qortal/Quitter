@@ -8,6 +8,11 @@ import {
 } from '../../utils/feedCounts';
 import { readCachedReplyChildren } from '../../utils/listReplyChildren';
 import {
+  loadPostSuperLikes,
+  resetSuperLikeCaches,
+  superLikeDescription,
+} from '../../utils/superLikes';
+import {
   resetQdnResourceCaches,
   searchQdnResources,
 } from '../../utils/qdnResourceSearch';
@@ -93,6 +98,7 @@ describe('primeFeedCounts', () => {
   beforeEach(() => {
     resetFeedCounts();
     resetQdnResourceCaches();
+    resetSuperLikeCaches();
     lists.fetchResourcesResultsOnly.mockClear();
   });
 
@@ -105,7 +111,7 @@ describe('primeFeedCounts', () => {
 
     await primeFeedCounts(items, deps);
 
-    expect(search).toHaveBeenCalledTimes(3);
+    expect(search).toHaveBeenCalledTimes(4);
     expect(
       readCachedReplyChildren('REPLY', p1)?.map((row) => row.identifier)
     ).toEqual([r1]);
@@ -142,7 +148,7 @@ describe('primeFeedCounts', () => {
     search.mockClear();
     await primeFeedCounts(items, deps);
 
-    expect(search).toHaveBeenCalledTimes(3);
+    expect(search).toHaveBeenCalledTimes(4);
     for (const [params] of search.mock.calls) {
       expect(params.after).toBe('999');
       expect(params.before).toBe('2001');
@@ -203,6 +209,50 @@ describe('primeFeedCounts', () => {
 
     expect(readCachedReplyChildren('REPLY', recent.identifier)).toEqual([]);
     expect(readCachedReplyChildren('REPLY', old.identifier)).toBeUndefined();
+  });
+
+  it('hands each post the SuperLikes found for it, with their metadata', async () => {
+    const { p1, p2, search, deps, items } = await world();
+    const prefix = await hash('superlike');
+    const signature = 'A'.repeat(20) + '1'.repeat(40) + 'b'.repeat(28);
+    const superLike = {
+      name: 'bob',
+      identifier: `${prefix}${await hash(p1)}r4nd0m00`,
+      created: 1400,
+      metadata: {
+        title: '🔥',
+        description: superLikeDescription({
+          authorHash: 'x',
+          signature,
+          postId: p1,
+          author: 'alice',
+        }),
+      },
+    };
+    search.mockImplementation(async (params: Record<string, string>) =>
+      params.identifier === prefix ? [superLike] : []
+    );
+    const loaded = vi.fn(async () => new Response('', { status: 404 }));
+    vi.stubGlobal('fetch', loaded);
+
+    await primeFeedCounts(items, deps);
+
+    const superLikeSearch = search.mock.calls.find(
+      ([params]) => params.identifier === prefix
+    )?.[0];
+    expect(superLikeSearch?.includemetadata).toBe('true');
+    // The cards ask Core about the payment, but never search for themselves.
+    await loadPostSuperLikes(p1, 'alice', hash);
+    await loadPostSuperLikes(p2, 'bob', hash);
+    expect(
+      loaded.mock.calls.filter(([url]) =>
+        String(url).includes('/arbitrary/resources/search')
+      )
+    ).toEqual([]);
+    expect(
+      loaded.mock.calls.some(([url]) => String(url).includes(signature))
+    ).toBe(true);
+    vi.unstubAllGlobals();
   });
 
   it('drops a repost its author took back', async () => {

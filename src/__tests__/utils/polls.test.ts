@@ -13,6 +13,10 @@ import {
   pollImageChars,
   pollOptionImageUrl,
   pollTimeLeftLabel,
+  pollVoterRules,
+  pollVoterRulesSentence,
+  pollVoterRulesSummary,
+  pollWeighting,
   readVoteOptionId,
 } from '../../utils/polls';
 
@@ -212,5 +216,65 @@ describe('poll pictures and end time', () => {
     expect(isPollClosed({ endsAt: now }, now)).toBe(true);
     expect(isPollClosed({ endsAt: now + 1 }, now)).toBe(false);
     expect(isPollClosed({}, now)).toBe(false);
+  });
+});
+
+describe('who can vote and minter weight', () => {
+  const options = [
+    { id: 'opt_1', text: 'Yes' },
+    { id: 'opt_2', text: 'No' },
+  ];
+
+  it('keeps the voter rules and weighting it is given', () => {
+    expect(
+      normalizePoll(options, {
+        voterRules: { groupId: 12, groupName: 'Qortal Devs', minLevel: 3 },
+        weighting: 'minting',
+      })
+    ).toEqual({
+      options,
+      voterRules: { groupId: 12, groupName: 'Qortal Devs', minLevel: 3 },
+      weighting: 'minting',
+    });
+  });
+
+  it('leaves out the defaults and anything broken', () => {
+    expect(
+      normalizePoll(options, {
+        voterRules: { groupId: -1, minLevel: 11 },
+        weighting: 'votes',
+      })
+    ).toEqual({ options });
+    expect(pollVoterRules({ voterRules: { minLevel: 0 } })).toBeNull();
+    expect(pollVoterRules({ voterRules: { minLevel: 2.5 } })).toBeNull();
+    expect(pollWeighting({ weighting: 'stake' })).toBe('votes');
+  });
+
+  it('says who may vote', () => {
+    expect(pollVoterRulesSummary(null)).toBe('Everyone');
+    expect(pollVoterRulesSummary({ minLevel: 3 })).toBe('Level 3+');
+    expect(
+      pollVoterRulesSummary({ groupId: 4, groupName: 'Devs', minLevel: 3 })
+    ).toBe('Level 3+ in Devs');
+    expect(pollVoterRulesSentence({ minLevel: 3 })).toBe(
+      'Only Level 3+ accounts can vote'
+    );
+    expect(pollVoterRulesSentence({ groupId: 4, groupName: 'Devs' })).toBe(
+      'Only members of Devs can vote'
+    );
+    expect(
+      pollVoterRulesSentence({ groupId: 4, groupName: 'Devs', minLevel: 5 })
+    ).toBe('Only Level 5+ members of Devs can vote');
+  });
+
+  it('keeps the rules on an anon poll', () => {
+    const voteKey = createAnonVoteKey();
+    expect(
+      normalizePoll(options, {
+        anonymous: true,
+        voteKey,
+        voterRules: { minLevel: 1 },
+      })
+    ).toMatchObject({ anonymous: true, voterRules: { minLevel: 1 } });
   });
 });

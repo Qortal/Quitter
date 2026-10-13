@@ -150,14 +150,14 @@ describe('Post follow menu', () => {
     expect(onUnfollow).not.toHaveBeenCalled();
   });
 
-  it('offers Unfollow when that account is already followed', () => {
-    const { onFollow, onUnfollow } = renderPost({ following: true });
+  it('leaves Follow out when that account is already followed', () => {
+    renderPost({ following: true });
 
     openOtherUserMenu();
 
-    fireEvent.click(screen.getByText('Unfollow @bob'));
-    expect(onUnfollow).toHaveBeenCalledWith('bob');
-    expect(onFollow).not.toHaveBeenCalled();
+    expect(screen.queryByText('Follow @bob')).toBeNull();
+    expect(screen.queryByText('Unfollow @bob')).toBeNull();
+    expect(screen.getByText('Hide @bob')).toBeTruthy();
   });
 
   it('offers Hide for another account and stores them locally', () => {

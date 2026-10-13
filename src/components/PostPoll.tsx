@@ -7,22 +7,32 @@ import {
   useTheme,
 } from '@mui/material';
 import CheckRoundedIcon from '@mui/icons-material/CheckRounded';
+import HowToVoteOutlinedIcon from '@mui/icons-material/HowToVoteOutlined';
 import ImageOutlinedIcon from '@mui/icons-material/ImageOutlined';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useSetAtom } from 'jotai';
+import { showError } from 'qapp-core';
+import { useGroupOwnerName } from '../hooks/useGroupOwnerName';
+import { usePollVoterChecks } from '../hooks/usePollVoterChecks';
 import { usePollVotes } from '../hooks/usePollVotes';
 import { publishedPollChoicesAtom } from '../state/global/polls';
 import { pollChoiceMap, samePollChoices } from '../utils/pollChoice';
+import { tallyPollVotes, type VoterAccount } from '../utils/pollEligibility';
 import { AnonPollVotes } from './AnonPollVotes';
 import { ImageViewer } from './ImageViewer';
 import { PollVoters } from './PollVoters';
+import { PollGroupAvatar } from './PollVoterRulesFields';
 import {
   isAnonymousPoll,
   pollEndsAt,
   pollHasImages,
   pollOptionImageUrl,
   pollTimeLeftLabel,
+  pollVoterRules,
+  pollVoterRulesSentence,
+  pollWeighting,
   type PollOption,
+  type PollVoterRules,
   type PostPoll as PostPollData,
 } from '../utils/polls';
 
@@ -303,6 +313,72 @@ function ImageChoiceGrid({
   );
 }
 
+/** Why the reader can't vote, such as "You can't vote: you're Level 1." */
+function ineligibleReason(
+  me: VoterAccount | undefined,
+  rules: PollVoterRules,
+  members: Set<string> | null
+): string {
+  const reasons: string[] = [];
+  if (me && rules.minLevel && me.level < rules.minLevel) {
+    reasons.push(`you're Level ${me.level}`);
+  }
+  if (me && rules.groupId && members && !members.has(me.address)) {
+    const group = rules.groupName || `group #${rules.groupId}`;
+    reasons.push(reasons.length ? `not in ${group}` : `you're not in ${group}`);
+  }
+  return reasons.length
+    ? `You can't vote: ${reasons.join(' and ')}.`
+    : "You can't vote in this poll.";
+}
+
+function VoterRulesNote({
+  rules,
+  note,
+}: {
+  rules: PollVoterRules;
+  note: string;
+}) {
+  const ownerName = useGroupOwnerName(rules.groupId);
+  return (
+    <Box
+      data-testid="poll-voter-rules"
+      sx={{
+        alignItems: 'center',
+        display: 'flex',
+        gap: 1,
+        minWidth: 0,
+        px: 0.5,
+      }}
+    >
+      {rules.groupId ? (
+        <PollGroupAvatar
+          groupId={rules.groupId}
+          groupName={rules.groupName || ''}
+          ownerName={ownerName}
+          size={24}
+        />
+      ) : (
+        <HowToVoteOutlinedIcon
+          sx={{ color: 'text.secondary', flexShrink: 0, fontSize: 20 }}
+        />
+      )}
+      <Box sx={{ minWidth: 0 }}>
+        <Typography
+          sx={{ fontSize: 13, fontWeight: 650, overflowWrap: 'anywhere' }}
+        >
+          {pollVoterRulesSentence(rules)}
+        </Typography>
+        {note ? (
+          <Typography sx={{ color: 'text.secondary', fontSize: 12 }}>
+            {note}
+          </Typography>
+        ) : null}
+      </Box>
+    </Box>
+  );
+}
+
 export function PostPoll({
   postId,
   poll,
@@ -340,13 +416,63 @@ export function PostPoll({
     groupId,
     endsAt
   );
+  const rules = useMemo(() => pollVoterRules(poll), [poll]);
+  const weighting = pollWeighting(poll);
+  const voterNames = useMemo(
+    () => votes.map((entry) => entry.userName),
+    [votes]
+  );
+  const checks = usePollVoterChecks({
+    rules,
+    weighting,
+    names: voterNames,
+    shouldFetch,
+  });
+  // Rules and weighting count only the votes that qualify, each by its share.
+  const tally = useMemo(
+    () =>
+      rules || weighting === 'minting'
+        ? tallyPollVotes(votes, {
+            rules,
+            weighting,
+            accounts: checks.accounts,
+            members: checks.members,
+          })
+        : null,
+    [checks.accounts, checks.members, rules, votes, weighting]
+  );
+  const countedVotes = tally ? tally.votes : votes;
+  const voteCount = tally ? tally.votes.length : total;
+  const shareOf = (optionId: string) =>
+    (tally ? tally.shares[optionId] : counts[optionId]) || 0;
+  const totalShare = tally ? tally.totalShare : total;
+  const checkingVoters = Boolean(tally && tally.pending > 0);
+  const cannotVote = checks.myCheck === 'ineligible';
+  const checkingMe = checks.myCheck === 'checking';
+  const rulesNote = cannotVote
+    ? ineligibleReason(checks.me, rules!, checks.members)
+    : '';
+  const castVote = (optionId: string) => {
+    if (cannotVote) {
+      showError(rulesNote);
+      return;
+    }
+    if (checkingMe) return;
+    void vote(optionId);
+  };
   // Picture choices stay large until the reader votes, as on X.
   const showResults = imagePoll
-    ? Boolean(myOptionId || closed || (isAuthor && !isLoading))
-    : Boolean(myOptionId || (isAuthor && !isLoading) || total > 0 || closed);
-  const topCount = Math.max(0, ...poll.options.map((o) => counts[o.id] || 0));
+    ? Boolean(myOptionId || closed || cannotVote || (isAuthor && !isLoading))
+    : Boolean(
+        myOptionId ||
+          (isAuthor && !isLoading) ||
+          voteCount > 0 ||
+          closed ||
+          cannotVote
+      );
+  const topShare = Math.max(0, ...poll.options.map((o) => shareOf(o.id)));
   const isWinner = (optionId: string) =>
-    closed && topCount > 0 && (counts[optionId] || 0) === topCount;
+    closed && topShare > 0 && shareOf(optionId) === topShare;
   const pictures = useMemo(
     () =>
       poll.options
@@ -362,12 +488,12 @@ export function PostPoll({
   const publishChoices = useSetAtom(publishedPollChoicesAtom);
   useEffect(() => {
     if (!postId || anonymous) return;
-    const next = pollChoiceMap(poll, votes);
+    const next = pollChoiceMap(poll, countedVotes);
     publishChoices((current) => {
       if (samePollChoices(current[postId], next)) return current;
       return { ...current, [postId]: next };
     });
-  }, [anonymous, poll, postId, publishChoices, votes]);
+  }, [anonymous, countedVotes, poll, postId, publishChoices]);
 
   return (
     <Box
@@ -391,23 +517,30 @@ export function PostPoll({
         width: '100%',
       }}
     >
+      {rules ? <VoterRulesNote rules={rules} note={rulesNote} /> : null}
       {imagePoll && !showResults ? (
         <ImageChoiceGrid
           options={poll.options}
-          disabled={isVoting || closed}
-          onVote={(optionId) => void vote(optionId)}
+          disabled={isVoting || closed || checkingMe}
+          onVote={castVote}
           onOpenImage={openPicture}
         />
       ) : null}
       {(imagePoll && !showResults ? [] : poll.options).map((option) => {
-        const count = counts[option.id] || 0;
-        const percent = total > 0 ? Math.round((count / total) * 100) : 0;
-        const selected = myOptionId === option.id;
+        const count =
+          (tally ? tally.counts[option.id] : counts[option.id]) || 0;
+        const percent =
+          totalShare > 0
+            ? Math.round((shareOf(option.id) / totalShare) * 100)
+            : 0;
+        // A reader outside the rules has no counted vote to mark.
+        const selected = !cannotVote && myOptionId === option.id;
         const winner = isWinner(option.id);
         const thumbnail = imagePoll ? pollOptionImageUrl(option) : '';
-        const voters =
-          votersByOption?.[option.id] ||
-          votes.filter((vote) => vote.optionId === option.id);
+        const voters = tally
+          ? tally.votersByOption[option.id] || []
+          : votersByOption?.[option.id] ||
+            votes.filter((vote) => vote.optionId === option.id);
         const row = (
           <Box
             key={option.id}
@@ -430,11 +563,12 @@ export function PostPoll({
               transition: 'border-color 180ms ease, transform 180ms ease',
               zIndex: 1,
               '&:hover, &:focus-within': {
-                borderColor: closed
-                  ? selected
-                    ? 'primary.main'
-                    : 'divider'
-                  : 'primary.main',
+                borderColor:
+                  closed || cannotVote
+                    ? selected
+                      ? 'primary.main'
+                      : 'divider'
+                    : 'primary.main',
                 transform: showResults ? 'none' : 'translateY(-1px)',
                 zIndex: 5,
               },
@@ -447,13 +581,18 @@ export function PostPoll({
                   : `Vote for ${option.text}`
               }
               component="button"
-              disabled={isVoting || closed}
-              onClick={() => void vote(option.id)}
+              disabled={isVoting || closed || checkingMe}
+              onClick={() => castVote(option.id)}
               type="button"
               sx={{
                 bgcolor: 'transparent',
                 border: 0,
-                cursor: closed ? 'default' : isVoting ? 'wait' : 'pointer',
+                cursor:
+                  closed || cannotVote
+                    ? 'default'
+                    : isVoting || checkingMe
+                      ? 'wait'
+                      : 'pointer',
                 inset: 0,
                 p: 0,
                 position: 'absolute',
@@ -599,20 +738,24 @@ export function PostPoll({
           px: 0.5,
         }}
       >
-        {isLoading ? (
+        {isLoading || checkingVoters ? (
           <>
             <CircularProgress size={14} thickness={5} />
-            Loading votes…
-            {total > 0 ? ` · ${total} so far` : ''}
+            {isLoading ? 'Loading votes…' : 'Checking voters…'}
+            {voteCount > 0 ? ` · ${voteCount} so far` : ''}
           </>
         ) : (
           <>
             {anonymous ? 'Anonymous poll · ' : ''}
-            {total === 0
+            {voteCount === 0
               ? 'No votes yet'
-              : `${total} ${total === 1 ? 'vote' : 'votes'}`}
+              : `${voteCount} ${voteCount === 1 ? 'vote' : 'votes'}`}
+            {weighting === 'minting' ? ' · By minter weight' : ''}
+            {tally && tally.excluded > 0
+              ? ` · ${tally.excluded} not counted`
+              : ''}
             {endsAt !== null ? ` · ${pollTimeLeftLabel(endsAt, now)}` : ''}
-            {myOptionId && !closed
+            {myOptionId && !closed && !cannotVote
               ? ' · Tap another choice to change your vote'
               : ''}
           </>
