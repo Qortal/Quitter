@@ -18,6 +18,13 @@ const UI_THEME_STORAGE_KEY = 'torq-ui-theme-v2';
 // index.html and by the listener for Hub's changes.
 const HUB_THEME_STORAGE_KEY = 'torq-hub-theme';
 const HUB_LANG_STORAGE_KEY = 'torq-hub-lang';
+// The last theme and language Hub gave Torq on this device, for a tab that
+// lost its own (GO's WebView recreated, a new tab opened on a deep address).
+// Every Q-App from one node shares this storage, hence the prefix.
+const HUB_THEME_LAST_KEY = 'torq-hub-theme-last';
+const HUB_LANG_LAST_KEY = 'torq-hub-lang-last';
+// A language goes into URLs as is, so only a language code.
+const HUB_LANG_PATTERN = /^[\w-]{1,20}$/;
 
 export type HubFrameTheme = 'dark' | 'light';
 
@@ -61,11 +68,27 @@ function writeSession(key: string, value: string) {
   }
 }
 
+function readLocal(key: string): string | null {
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writeLocal(key: string, value: string) {
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    // Storage blocked: this tab still has its own copy.
+  }
+}
+
 /**
- * Hub's dark or light, as Hub opened this frame or last said. Never the
- * node's `_qdnTheme`: a URL without `?theme=` (a reload after Torq tidied its
- * URL) gets "light" from the node whatever Hub shows. Keep in sync with the
- * boot script in index.html.
+ * Hub's dark or light, as Hub opened this frame or last said, else as Hub
+ * last told Torq on this device. Never the node's `_qdnTheme`: a URL without
+ * `?theme=` (a reload after Torq tidied its URL) gets "light" from the node
+ * whatever Hub shows. Keep in sync with the boot script in index.html.
  */
 export function readHubFrameTheme(): HubFrameTheme {
   if (typeof window === 'undefined') return 'dark';
@@ -75,6 +98,8 @@ export function readHubFrameTheme(): HubFrameTheme {
   if (isHubFrameTheme(fromUrl)) return fromUrl;
   const stored = readSession(HUB_THEME_STORAGE_KEY);
   if (isHubFrameTheme(stored)) return stored;
+  const last = readLocal(HUB_THEME_LAST_KEY);
+  if (isHubFrameTheme(last)) return last;
   return 'dark';
 }
 
@@ -82,10 +107,12 @@ export function readHubFrameTheme(): HubFrameTheme {
 export function readHubLang(): string {
   if (typeof window === 'undefined') return 'en';
   const win = hubWindow();
+  const last = readLocal(HUB_LANG_LAST_KEY);
   return (
     win.__torqHubLang ||
     readSearchParam('lang') ||
     readSession(HUB_LANG_STORAGE_KEY) ||
+    (last && HUB_LANG_PATTERN.test(last) ? last : '') ||
     win._qdnLang ||
     'en'
   );
@@ -105,17 +132,18 @@ export function rememberHubFrameTheme(theme: HubFrameTheme) {
   // q-apps.js adds _qdnTheme and _qdnLang to the links it builds.
   win._qdnTheme = theme;
   writeSession(HUB_THEME_STORAGE_KEY, theme);
+  writeLocal(HUB_THEME_LAST_KEY, theme);
 }
 
 /** Hub changed its language: Torq loaded again must open in it too. */
 export function rememberHubLang(lang: string) {
   if (typeof window === 'undefined') return;
-  // It goes into URLs as is, so only a language code.
-  if (!/^[\w-]{1,20}$/.test(lang)) return;
+  if (!HUB_LANG_PATTERN.test(lang)) return;
   const win = hubWindow();
   win.__torqHubLang = lang;
   win._qdnLang = lang;
   writeSession(HUB_LANG_STORAGE_KEY, lang);
+  writeLocal(HUB_LANG_LAST_KEY, lang);
 }
 
 export function readStoredUiTheme(): TorqUiThemeId {

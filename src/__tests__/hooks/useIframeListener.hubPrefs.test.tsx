@@ -64,6 +64,8 @@ describe("useIframe and Hub's theme and language", () => {
     delete hubWindow.__torqHubTheme;
     delete hubWindow.__torqHubLang;
     window.sessionStorage.clear();
+    window.localStorage.removeItem('torq-hub-theme-last');
+    window.localStorage.removeItem('torq-hub-lang-last');
   });
 
   it("opens in Hub's remembered language, not the node's default", () => {
@@ -88,11 +90,14 @@ describe("useIframe and Hub's theme and language", () => {
     expect(readHubFrameTheme()).toBe('light');
     expect(hubWindow._qdnTheme).toBe('light');
     expect(window.sessionStorage.getItem('torq-hub-theme')).toBe('light');
+    // And for a tab that lost its own, on this device.
+    expect(window.localStorage.getItem('torq-hub-theme-last')).toBe('light');
 
     post({ action: 'LANGUAGE_CHANGED', language: 'de' });
     expect(changeLanguage).toHaveBeenLastCalledWith('de');
     expect(readHubLang()).toBe('de');
     expect(window.sessionStorage.getItem('torq-hub-lang')).toBe('de');
+    expect(window.localStorage.getItem('torq-hub-lang-last')).toBe('de');
 
     // Torq has no Japanese, but a reload still asks for what Hub shows.
     post({ action: 'LANGUAGE_CHANGED', language: 'ja' });
@@ -102,5 +107,6 @@ describe("useIframe and Hub's theme and language", () => {
     // Anything but dark or light is ignored.
     post({ action: 'THEME_CHANGED', theme: 'sepia' });
     expect(readHubFrameTheme()).toBe('light');
+    expect(window.localStorage.getItem('torq-hub-theme-last')).toBe('light');
   });
 });

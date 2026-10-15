@@ -60,6 +60,8 @@ describe('hubBoot', () => {
     delete qdnWindow.__torqHubLang;
     delete qdnWindow.__torqHubIdentifier;
     window.sessionStorage.clear();
+    window.localStorage.removeItem('torq-hub-theme-last');
+    window.localStorage.removeItem('torq-hub-lang-last');
     window.localStorage.removeItem(UI_THEME_STORAGE_KEY);
     window.localStorage.removeItem(COLOR_MODE_STORAGE_KEY);
     window.history.pushState({}, '', '/');
@@ -100,6 +102,31 @@ describe('hubBoot', () => {
     expect(readHubFrameTheme()).toBe('dark');
   });
 
+  it('falls back to the theme Hub last gave Torq on this device, after the URL and this tab', () => {
+    // GO recreated its WebView, or a new tab opened on a deep address: no
+    // ?theme= and nothing kept for this tab. The node says light.
+    qdnWindow._qdnTheme = 'light';
+    window.history.pushState({}, '', '/render/APP/Torq/settings');
+    window.localStorage.setItem('torq-hub-theme-last', 'light');
+    expect(readHubFrameTheme()).toBe('light');
+    window.localStorage.setItem('torq-hub-theme-last', 'dark');
+    expect(readHubFrameTheme()).toBe('dark');
+
+    // This tab's own memory beats the device's.
+    window.sessionStorage.setItem('torq-hub-theme', 'light');
+    expect(readHubFrameTheme()).toBe('light');
+
+    // And the URL beats both.
+    window.history.pushState({}, '', '/render/APP/Torq/settings?theme=dark');
+    expect(readHubFrameTheme()).toBe('dark');
+
+    // Anything but dark or light is not a theme.
+    window.history.pushState({}, '', '/render/APP/Torq/settings');
+    window.sessionStorage.clear();
+    window.localStorage.setItem('torq-hub-theme-last', 'sepia');
+    expect(readHubFrameTheme()).toBe('dark');
+  });
+
   it('reads Hub language and identifier the same way', () => {
     qdnWindow._qdnLang = 'en';
     expect(readHubLang()).toBe('en');
@@ -109,6 +136,17 @@ describe('hubBoot', () => {
     expect(readHubLang()).toBe('fr');
     qdnWindow.__torqHubLang = 'de';
     expect(readHubLang()).toBe('de');
+
+    // What Hub last gave Torq on this device comes after this tab's.
+    delete qdnWindow.__torqHubLang;
+    window.history.pushState({}, '', '/render/APP/Torq/');
+    window.localStorage.setItem('torq-hub-lang-last', 'it');
+    expect(readHubLang()).toBe('ru');
+    window.sessionStorage.clear();
+    expect(readHubLang()).toBe('it');
+    // It goes into URLs as is.
+    window.localStorage.setItem('torq-hub-lang-last', 'it&identifier=x');
+    expect(readHubLang()).toBe('en');
 
     expect(readHubIdentifier()).toBe('');
     qdnWindow.__torqHubIdentifier = null;
@@ -123,15 +161,18 @@ describe('hubBoot', () => {
     expect(readHubFrameTheme()).toBe('light');
     expect(qdnWindow._qdnTheme).toBe('light');
     expect(window.sessionStorage.getItem('torq-hub-theme')).toBe('light');
+    expect(window.localStorage.getItem('torq-hub-theme-last')).toBe('light');
 
     rememberHubLang('de');
     expect(readHubLang()).toBe('de');
     expect(qdnWindow._qdnLang).toBe('de');
     expect(window.sessionStorage.getItem('torq-hub-lang')).toBe('de');
+    expect(window.localStorage.getItem('torq-hub-lang-last')).toBe('de');
 
     // It goes into URLs as is.
     rememberHubLang('de&identifier=x');
     expect(readHubLang()).toBe('de');
+    expect(window.localStorage.getItem('torq-hub-lang-last')).toBe('de');
   });
 
   it('paints the document chrome and pins asset URLs to the QDN render base', () => {
@@ -308,13 +349,93 @@ describe('hubBoot', () => {
     expect(qdnWindow.__torqHubIdentifier).toBeNull();
   });
 
-  it('opens dark in index.html when neither the URL nor this tab knows the theme', () => {
+  it('opens dark in index.html when neither the URL, this tab nor this device knows the theme', () => {
     qdnWindow._qdnTheme = 'light';
     window.history.pushState({}, '', '/render/APP/Torq/');
     runIndexBootScript();
     expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
     expect(qdnWindow.__torqHubLang).toBe('en');
     expect(window.sessionStorage.getItem('torq-hub-theme')).toBe('dark');
+    // A guess is not something Hub said.
+    expect(window.localStorage.getItem('torq-hub-theme-last')).toBeNull();
+    expect(window.localStorage.getItem('torq-hub-lang-last')).toBeNull();
+  });
+
+  it("opens in index.html in the theme Hub last gave Torq on this device when the tab's is gone", () => {
+    // Hub opens Torq in light, in Italian, on this device.
+    window.history.pushState({}, '', '/render/APP/Torq/?theme=light&lang=it');
+    runIndexBootScript();
+    expect(window.localStorage.getItem('torq-hub-theme-last')).toBe('light');
+    expect(window.localStorage.getItem('torq-hub-lang-last')).toBe('it');
+
+    // GO's WebView is recreated on a deep address: no ?theme=, no tab
+    // memory, and the node says light and English.
+    window.sessionStorage.clear();
+    delete qdnWindow.__torqHubTheme;
+    delete qdnWindow.__torqHubLang;
+    qdnWindow._qdnTheme = 'light';
+    qdnWindow._qdnLang = 'en';
+    window.localStorage.setItem('torq-hub-theme-last', 'dark');
+    window.history.pushState({}, '', '/render/APP/Torq/settings');
+    runIndexBootScript();
+    const root = document.documentElement;
+    expect(root.getAttribute('data-theme')).toBe('dark');
+    expect(root.style.background).toBe(cssBackground('#0E0F14'));
+    expect(qdnWindow._qdnTheme).toBe('dark');
+    expect(qdnWindow._qdnLang).toBe('it');
+    // This tab keeps it from now on.
+    expect(window.sessionStorage.getItem('torq-hub-theme')).toBe('dark');
+    expect(window.sessionStorage.getItem('torq-hub-lang')).toBe('it');
+  });
+
+  it("puts the URL first in index.html, then this tab's memory, then the device's", () => {
+    window.localStorage.setItem('torq-hub-theme-last', 'light');
+    window.localStorage.setItem('torq-hub-lang-last', 'it');
+    window.sessionStorage.setItem('torq-hub-theme', 'dark');
+    window.sessionStorage.setItem('torq-hub-lang', 'fr');
+    qdnWindow._qdnTheme = 'light';
+    window.history.pushState({}, '', '/render/APP/Torq/settings');
+    runIndexBootScript();
+    expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
+    expect(qdnWindow.__torqHubLang).toBe('fr');
+    // Only what Hub said goes to the device's memory.
+    expect(window.localStorage.getItem('torq-hub-theme-last')).toBe('light');
+    expect(window.localStorage.getItem('torq-hub-lang-last')).toBe('it');
+
+    window.history.pushState(
+      {},
+      '',
+      '/render/APP/Torq/settings?theme=light&lang=de'
+    );
+    runIndexBootScript();
+    expect(document.documentElement.getAttribute('data-theme')).toBe('light');
+    expect(qdnWindow.__torqHubLang).toBe('de');
+    expect(window.localStorage.getItem('torq-hub-theme-last')).toBe('light');
+    expect(window.localStorage.getItem('torq-hub-lang-last')).toBe('de');
+  });
+
+  it("keeps Hub's own theme on this device in index.html, not the one picked in Settings", () => {
+    window.localStorage.setItem(UI_THEME_STORAGE_KEY, JSON.stringify('white'));
+    window.history.pushState({}, '', '/render/APP/Torq/?theme=dark');
+    runIndexBootScript();
+    expect(document.documentElement.getAttribute('data-theme')).toBe('light');
+    expect(window.localStorage.getItem('torq-hub-theme-last')).toBe('dark');
+
+    window.localStorage.setItem(UI_THEME_STORAGE_KEY, JSON.stringify('x'));
+    window.localStorage.setItem(COLOR_MODE_STORAGE_KEY, JSON.stringify('dark'));
+    window.history.pushState({}, '', '/render/APP/Torq/?theme=light');
+    runIndexBootScript();
+    expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
+    expect(window.localStorage.getItem('torq-hub-theme-last')).toBe('light');
+  });
+
+  it("ignores in index.html a device theme or language that isn't one", () => {
+    window.localStorage.setItem('torq-hub-theme-last', 'sepia');
+    window.localStorage.setItem('torq-hub-lang-last', 'de"><script>');
+    window.history.pushState({}, '', '/render/APP/Torq/');
+    runIndexBootScript();
+    expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
+    expect(qdnWindow.__torqHubLang).toBe('en');
   });
 
   it('fits the app to the iframe when GO or Hub is the parent', () => {
