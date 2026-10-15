@@ -291,4 +291,16 @@ describe('SocialApp floating chrome', () => {
     fireEvent.click(screen.getByLabelText('Create post'));
     expect(screen.getByTestId('composer')).toBeInTheDocument();
   });
+
+  it('keeps the feed as wide as its column while it loads, and hides it on other pages', async () => {
+    const router = renderApp(['/']);
+    // The column centres what it holds: without a width of its own the feed
+    // is only as wide as a loader, then widens when posts come in.
+    const slot = screen.getByTestId('feed').parentElement as HTMLElement;
+    expect(slot).toHaveStyle({ width: '100%' });
+    expect(slot).toBeVisible();
+
+    await act(() => router.navigate('/notifications'));
+    expect(screen.getByTestId('feed').parentElement).not.toBeVisible();
+  });
 });

@@ -381,6 +381,13 @@ const CenterSection = styled('div')(({ theme }) => ({
   },
 }));
 
+// The centre column centres its children, so a child without a width is only
+// as wide as its content: while the feed loads, its top bar and first cards
+// were a narrow strip that widened once posts came in.
+const FeedSlot = styled('div')({
+  width: '100%',
+});
+
 const PinnedVideos = styled('div')(({ theme }) => ({
   position: 'relative',
   zIndex: 4,
@@ -1807,7 +1814,7 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
 
         <CenterSection>
           {/* Keep the loaded feed mounted. Leaving it unmounts the list and a refetch can drop the newest posts. */}
-          <div ref={feedRef} hidden={!isFeedPage}>
+          <FeedSlot ref={feedRef} hidden={!isFeedPage}>
             <RenderBoundary label="This page couldn’t be shown.">
               <Feed
                 active={isFeedPage}
@@ -1831,7 +1838,7 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
                 onInputFocusChange={handleInputFocusChange}
               />
             </RenderBoundary>
-          </div>
+          </FeedSlot>
           {isFeedPage ? null : (
             // On a phone a swipe to the right, or in from the right edge,
             // goes back, as the round Back button does.
