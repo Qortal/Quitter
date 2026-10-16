@@ -1,14 +1,21 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   listReplyChildren,
   loadCachedReplyChildren,
+  primeReplyChildren,
+  readCachedReplyChildren,
   repliesUnderPrefix,
 } from '../../utils/listReplyChildren';
 import { resetQdnResourceCaches } from '../../utils/qdnResourceSearch';
+import { qdnSearchTtlMs } from '../../utils/qdnMemoryCache';
 
 describe('listReplyChildren', () => {
   beforeEach(() => {
     resetQdnResourceCaches();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it('searches one hop under the immediate parent and sorts oldest first', async () => {
@@ -105,6 +112,60 @@ describe('listReplyChildren', () => {
     expect(lists.fetchResourcesResultsOnly).toHaveBeenCalledWith(
       expect.objectContaining({ limit: 20, reverse: true, mode: 'ALL' })
     );
+  });
+
+  it('searches a parent again once its list is stale, so new replies show', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const identifierOperations = {
+      buildSearchPrefix: vi.fn(async () => 'REPLY_POST_1_'),
+    };
+    const rows = [{ name: 'Torq', identifier: 'REPLY_POST_1_a', created: 5 }];
+    const lists = {
+      fetchResourcesResultsOnly: vi.fn(async () => [...rows]),
+    };
+    const params = { identifierOperations, lists, parentId: 'POST_1' };
+
+    await loadCachedReplyChildren(params);
+    // Someone else replies while the session is open.
+    rows.push({ name: 'Tribal', identifier: 'REPLY_POST_1_b', created: 9 });
+    expect(await loadCachedReplyChildren(params)).toHaveLength(1);
+
+    vi.setSystemTime(Date.now() + qdnSearchTtlMs() + 1);
+    expect(readCachedReplyChildren('REPLY', 'POST_1')).toBeUndefined();
+    const fresh = await loadCachedReplyChildren(params);
+
+    expect(fresh.map((item) => item.identifier)).toEqual([
+      'REPLY_POST_1_a',
+      'REPLY_POST_1_b',
+    ]);
+  });
+
+  it('keeps a fresh list of its own over a feed-wide one until it expires', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const identifierOperations = {
+      buildSearchPrefix: vi.fn(async () => 'REPLY_POST_1_'),
+    };
+    const lists = {
+      fetchResourcesResultsOnly: vi.fn(async () => [
+        { name: 'Torq', identifier: 'REPLY_POST_1_a', created: 5 },
+      ]),
+    };
+    const feedWide = [
+      { name: 'Torq', identifier: 'REPLY_POST_1_a', created: 5 },
+      { name: 'Tribal', identifier: 'REPLY_POST_1_b', created: 9 },
+    ];
+
+    await loadCachedReplyChildren({
+      identifierOperations,
+      lists,
+      parentId: 'POST_1',
+    });
+    primeReplyChildren('REPLY', 'POST_1', feedWide, Date.now() + 60_000);
+    expect(readCachedReplyChildren('REPLY', 'POST_1')).toHaveLength(1);
+
+    vi.setSystemTime(Date.now() + qdnSearchTtlMs() + 1);
+    primeReplyChildren('REPLY', 'POST_1', feedWide, Date.now() + 60_000);
+    expect(readCachedReplyChildren('REPLY', 'POST_1')).toHaveLength(2);
   });
 
   it('keeps paging until the newest replies on a long thread are included', async () => {

@@ -247,22 +247,28 @@ export function SuperLikedPosts({
     <Box data-testid="superliked-posts">
       <List>
         {posts.map((post) => (
-          <PostWrapper
+          // Each post in a row of its own: a post from someone you hid or
+          // blocked hides its parent, which must not be the whole list.
+          <div
             key={`${post.qortalMetadata.name}-${post.qortalMetadata.identifier}`}
-            post={post}
-            onLike={onLike}
-            onRetweet={onRetweet}
-            onReply={onReply}
-            onShare={onShare}
-            onEdit={onEdit}
-            onDelete={onDelete}
-            onPin={onPin}
-            onClick={onPostClick}
-            onUserClick={onUserClick}
-            onHashtagClick={onHashtagClick}
-            onFollow={onFollow}
-            onUnfollow={onUnfollow}
-          />
+            data-testid="superliked-row"
+          >
+            <PostWrapper
+              post={post}
+              onLike={onLike}
+              onRetweet={onRetweet}
+              onReply={onReply}
+              onShare={onShare}
+              onEdit={onEdit}
+              onDelete={onDelete}
+              onPin={onPin}
+              onClick={onPostClick}
+              onUserClick={onUserClick}
+              onHashtagClick={onHashtagClick}
+              onFollow={onFollow}
+              onUnfollow={onUnfollow}
+            />
+          </div>
         ))}
       </List>
       {hasMore ? (

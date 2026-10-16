@@ -12,6 +12,7 @@ import {
   onQdnCacheReset,
   searchQdnResources,
 } from './qdnResourceSearch';
+import { qdnSearchTtlMs } from './qdnMemoryCache';
 
 type IdentifierOperations = {
   buildSearchPrefix: (
@@ -157,8 +158,13 @@ export function keepLatestReplyVersions(
 type ReplyListEntry = {
   promise: Promise<ReplyResourceMeta[]>;
   value?: ReplyResourceMeta[];
-  /** Lists seeded from a feed-wide search expire. A parent's own search stays. */
+  /**
+   * When the next reader searches again. Others keep replying, so no list
+   * holds for the whole session. A search still running has none.
+   */
   expires?: number;
+  /** The parent's own search, which a feed-wide search does not replace. */
+  own?: boolean;
 };
 
 const fullReplyLists = new Map<string, ReplyListEntry>();
@@ -180,7 +186,7 @@ function liveReplyList(key: string): ReplyListEntry | undefined {
  * Seed one parent's reply list from a search known to hold all of its
  * replies, such as every reply made since the parent was posted. An empty
  * list is kept too, so a reply with no replies costs no search. A list the
- * parent's own search loaded, or is loading, wins.
+ * parent's own search loaded, or is loading, wins until it expires.
  */
 export function primeReplyChildren(
   entityType: string,
@@ -191,7 +197,7 @@ export function primeReplyChildren(
   if (!parentId) return;
   const key = replyListKey(entityType, parentId);
   const existing = liveReplyList(key);
-  if (existing && existing.expires === undefined) return;
+  if (existing?.own) return;
   const sorted = sortReplyMetas(metas);
   const value =
     sorted.length > CONVERSATION_AUTO_EXPAND_LIMIT
@@ -233,7 +239,7 @@ export function loadCachedReplyChildren(params: {
   const existing = liveReplyList(cacheKey);
   if (existing) return existing.promise;
 
-  const entry = {} as ReplyListEntry;
+  const entry = { own: true } as ReplyListEntry;
   Object.assign(entry, {
     promise: (async () => {
       const seen = new Set<string>();
@@ -269,15 +275,16 @@ export function loadCachedReplyChildren(params: {
         sorted.length > CONVERSATION_AUTO_EXPAND_LIMIT
           ? sorted.slice(sorted.length - CONVERSATION_AUTO_EXPAND_LIMIT)
           : sorted;
-      // An empty first search must not stick for the session. A busy node
-      // or a prefix that was not ready yet would hide replies hover already
-      // found, and every later open would trust that empty list.
+      // An empty search is not kept at all. A busy node or a prefix that was
+      // not ready yet would hide replies hover already found, and every open
+      // until it expired would trust that empty list.
       if (metas.length === 0) {
         if (fullReplyLists.get(cacheKey) === entry) {
           fullReplyLists.delete(cacheKey);
         }
       } else {
         entry.value = metas;
+        entry.expires = Date.now() + qdnSearchTtlMs();
       }
       return metas;
     })(),

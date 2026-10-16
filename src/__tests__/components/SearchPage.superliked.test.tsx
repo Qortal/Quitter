@@ -19,16 +19,22 @@ vi.mock('../../hooks/useCreatorRanks', () => ({
   useCreatorRanks: () => ({ creators: [], isLoading: false, error: null }),
 }));
 
+const mockHidden = vi.hoisted(() => ({ authors: new Set<string>() }));
+
 vi.mock('../../components/PostWrapper', () => ({
   PostWrapper: ({
     post,
   }: {
     post: { qortalMetadata: { name: string; identifier: string } };
-  }) => (
-    <div data-testid="superliked-post">
-      {post.qortalMetadata.name}/{post.qortalMetadata.identifier}
-    </div>
-  ),
+  }) =>
+    // A post from someone the viewer hid renders only the hidden marker.
+    mockHidden.authors.has(post.qortalMetadata.name) ? (
+      <span data-torq-hidden-post="" hidden />
+    ) : (
+      <div data-testid="superliked-post">
+        {post.qortalMetadata.name}/{post.qortalMetadata.identifier}
+      </div>
+    ),
 }));
 
 vi.mock('../../utils/postQdn', async (importOriginal) => ({
@@ -46,6 +52,7 @@ import {
   superLikeDescription,
 } from '../../utils/superLikes';
 import { resetFeedCounts } from '../../utils/feedCounts';
+import { HIDDEN_POST_MARKER } from '../../utils/contentFilters';
 
 const sig = (char: string) => char.repeat(20) + '1'.repeat(40) + 'b'.repeat(28);
 
@@ -81,6 +88,7 @@ const owners: Record<string, string> = {
 };
 
 beforeEach(() => {
+  mockHidden.authors.clear();
   resetSuperLikeCaches();
   resetFeedCounts();
   vi.stubGlobal(
@@ -169,6 +177,28 @@ describe("Discover's SuperLiked tab", () => {
     await waitFor(() =>
       expect(screen.getAllByTestId('superliked-post')).toHaveLength(2)
     );
+  });
+
+  it('keeps the other posts when one is from someone you hid', async () => {
+    mockHidden.authors.add('dave');
+    renderAt('/search/superliked');
+
+    await waitFor(() =>
+      expect(
+        screen.getAllByTestId('superliked-post').map((post) => post.textContent)
+      ).toEqual(['erin/POST_new'])
+    );
+    // The page hides the hidden marker's parent. That has to be the post's
+    // own row: when it was the list, one hidden post blanked the whole tab.
+    const marker = screen
+      .getByTestId('superliked-posts')
+      .querySelector(`[${HIDDEN_POST_MARKER}]`);
+    expect(marker?.parentElement?.getAttribute('data-testid')).toBe(
+      'superliked-row'
+    );
+    expect(
+      marker?.parentElement?.querySelector('[data-testid="superliked-post"]')
+    ).toBeNull();
   });
 });
 

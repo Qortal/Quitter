@@ -177,6 +177,8 @@ const StyledToggleButtonGroup = styled(ToggleButtonGroup)(({ theme }) => ({
       padding: theme.spacing(0.75, 0.75),
       fontSize: 12.5,
       gap: theme.spacing(0.5),
+      // fullWidth makes each tab 100% wide, which here put one tab per screen.
+      width: 'auto',
       flex: '1 0 auto',
       whiteSpace: 'nowrap',
       '& .MuiSvgIcon-root': { fontSize: 16 },

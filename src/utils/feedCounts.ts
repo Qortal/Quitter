@@ -51,6 +51,13 @@ const PAGE = 200;
 const MAX_PAGES = 10;
 /** New replies and likes are picked up at most this often. */
 const REFRESH_MS = 30_000;
+/**
+ * How far back a refresh searches again. Core lists a publish only once it
+ * has the transaction, a minute or more after the time it carries, so a reply
+ * timed before the last search can turn up after it. A short overlap lost such
+ * replies for good, and the batch kept handing their parents lists without them.
+ */
+export const LATE_ARRIVAL_MS = 10 * 60_000;
 /** How long the cards' wait for a running batch may last. */
 export const FEED_COUNT_WAIT_MS = 6_000;
 /**
@@ -264,7 +271,7 @@ async function run(items: FeedCountItem[], deps: FeedCountDeps) {
       ranges.push({ after: from - 1, before: state.coveredFrom + 1 });
     }
     if (now - state.coveredUntil >= REFRESH_MS) {
-      ranges.push({ after: state.coveredUntil - REFRESH_MS });
+      ranges.push({ after: state.coveredUntil - LATE_ARRIVAL_MS });
     }
   }
   let coveredFrom =

@@ -173,6 +173,39 @@ describe('primeFeedCounts', () => {
     );
   });
 
+  it('finds a reply Core listed only after the search it was timed before', async () => {
+    const { r1, search, deps, items } = await world();
+    let clock = 1_000_000;
+    const timed = { ...deps, now: () => clock };
+    // Signed 50 s before the first search, but not in a block until after it.
+    const late = {
+      name: 'Tribal',
+      identifier: `${REPLY}${await hash(r1)}-late-v1`,
+      created: clock - 50_000,
+    };
+    const base = search.getMockImplementation()!;
+    let listed = false;
+    search.mockImplementation(async (params: Record<string, string>) => {
+      const found = await base(params);
+      return listed &&
+        params.identifier === REPLY &&
+        late.created > Number(params.after)
+        ? [late, ...found]
+        : found;
+    });
+
+    await primeFeedCounts(items, timed);
+    expect(readCachedReplyChildren('REPLY', r1)).toHaveLength(1);
+
+    listed = true;
+    clock += 60_000;
+    await primeFeedCounts(items, timed);
+
+    expect(
+      readCachedReplyChildren('REPLY', r1)?.map((row) => row.identifier)
+    ).toContain(late.identifier);
+  });
+
   it('leaves a post newer than the last search to its own card', async () => {
     const { deps, items } = await world();
     const brandNew = {

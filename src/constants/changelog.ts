@@ -3,7 +3,7 @@
  * Add a new release at the top when the app changes in a way people will notice.
  * Keep `version` in package.json the same as TORQ_VERSION.
  */
-export const TORQ_VERSION = '1.7.0';
+export const TORQ_VERSION = '1.7.1';
 
 export interface TorqReleaseSection {
   /** A short heading, such as "Video and files". */
@@ -28,6 +28,21 @@ export function releaseSections(release: TorqRelease): TorqReleaseSection[] {
 }
 
 export const TORQ_CHANGELOG: TorqRelease[] = [
+  {
+    version: '1.7.1',
+    date: '16 October 2026',
+    title: 'New replies show up, and SuperLiked fills in',
+    summary:
+      'Replies other people post now appear without restarting Torq, the SuperLiked tab no longer comes up empty for people who hide or block someone, and Torq keeps Hub’s light or dark mode when it reopens.',
+    notes: [
+      'A reply someone posts under a reply, such as their SuperLike message, now shows in the thread and in the reply count. Torq used to remember each reply list until it was restarted.',
+      'Replies, likes and reposts that take a minute or two to reach the network are no longer missed while you scroll the feed.',
+      'Discover’s SuperLiked tab showed nothing at all if one of its posts was from someone you hid or blocked. Now only that post is left out.',
+      'On a phone, Discover’s four tabs fit side by side again instead of one tab filling the row.',
+      'When Torq reopens on its own, such as after GO restarts it or a link opens it in a new tab, it keeps Hub’s light or dark mode and language. A light Hub could get a dark Torq.',
+      'The home feed is full width while its posts load, instead of starting as a narrow strip.',
+    ],
+  },
   {
     version: '1.7.0',
     date: '13 October 2026',
