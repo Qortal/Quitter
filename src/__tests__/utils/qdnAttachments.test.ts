@@ -176,6 +176,11 @@ describe('qdnAttachments', () => {
     );
     expect(humanizeAttachmentFilename('notes.pdf')).toBe('notes.pdf');
     expect(humanizeAttachmentLabel('Meeting Notes')).toBe('Meeting Notes');
+    expect(defaultAttachmentTitle('GO 3.0 v0.0.19')).toBe('GO 3.0 v0.0.19');
+    expect(defaultAttachmentTitle('GO 3.0')).toBe('GO 3.0');
+    expect(humanizeAttachmentFilename('go-3.0-v0.0.19.apk')).toBe(
+      'Go 3.0 v0.0.19.apk'
+    );
     const described = buildQshareDescription({
       title: 'Notes',
       postText: 'Here is a file',

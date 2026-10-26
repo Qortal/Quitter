@@ -3,7 +3,7 @@
  * Add a new release at the top when the app changes in a way people will notice.
  * Keep `version` in package.json the same as TORQ_VERSION.
  */
-export const TORQ_VERSION = '1.7.1';
+export const TORQ_VERSION = '1.7.3';
 
 export interface TorqReleaseSection {
   /** A short heading, such as "Video and files". */
@@ -28,6 +28,54 @@ export function releaseSections(release: TorqRelease): TorqReleaseSection[] {
 }
 
 export const TORQ_CHANGELOG: TorqRelease[] = [
+  {
+    version: '1.7.3',
+    date: '26 October 2026',
+    title: 'Q-Shop cards, and replies from people you hid',
+    summary:
+      'Shops, products, collections and names for sale shared from Q-Shop or Q-Shop+ show as cards with pictures, prices and ratings. Replies from people you hid fold into a row you can open, and their SuperLike messages always show.',
+    sections: [
+      {
+        title: 'Q-Shop and Q-Shop+ links',
+        notes: [
+          'A shared shop shows its logo, description, star rating, where it is and ships to, what it takes as payment, and how many products it has.',
+          'A shared product shows its picture beside the title, the QORT price first with other prices smaller, the old price on a sale, and its auction’s starting bid and end date.',
+          'A shared collection shows its picture, description, how many products it has and the lowest price.',
+          'A shared name for sale shows its avatar, the seller, the price, or the leading bid and end date of its auction, and what is published under it.',
+          'Links naming Q-Shop work the same as Q-Shop+ ones, and open in the app they name.',
+        ],
+      },
+      {
+        title: 'Replies',
+        notes: [
+          'A reply from someone you hid now shows as a small “Reply from someone you hid” row with Show, in the thread and when you hover the comment count, instead of a loading ghost that disappears.',
+          'A SuperLike’s message always shows, even from someone you hid, once its payment checks out.',
+          'Replies on a post you made under any of your names show in full, even from people you hid. Before, only the name you were using counted.',
+          'A reply that quotes a post with five or more photos shows six of them in Hub, with “+N” for the rest. On a phone it still shows four.',
+        ],
+      },
+      {
+        title: 'Profiles and articles',
+        notes: [
+          'A website or Q-App link in a bio shows as a small card with its icon and title.',
+          'SubWire articles with more than ten pictures now show all of them. The eleventh picture onwards didn’t load before.',
+          'A Qortal link written as code in a SubWire article now opens in a new tab.',
+        ],
+      },
+    ],
+  },
+  {
+    version: '1.7.2',
+    date: '24 October 2026',
+    title: 'Vote tags deeper in threads, and full file titles',
+    summary:
+      'Replies to replies under a poll show what their author voted, shared files keep the version number in their title, and the likes and comments lists no longer get cut off at the top of the screen.',
+    notes: [
+      'Under a poll, replies to replies now show what their author voted, as direct replies already did. Before, the tag disappeared below the first level of the thread.',
+      'A shared file keeps its whole title. A Q-Share link titled “GO 3.0 v0.0.19” showed as “GO 3.0 v0.0”, because Torq took the “.19” for a file extension. Posts you have already made show the full title too.',
+      'Hover a like, repost or comment count on a post near the top of the screen and its list now opens downwards, instead of being cut off under the header. If there is no room either way, the list scrolls.',
+    ],
+  },
   {
     version: '1.7.1',
     date: '16 October 2026',

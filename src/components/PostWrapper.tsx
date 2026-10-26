@@ -3,13 +3,16 @@ import { RenderBoundary } from './RenderBoundary';
 import { useOriginalPostData } from '../hooks/useOriginalPostData';
 import { LoaderItem } from './LoaderState';
 import { HiddenPostRow } from './HiddenPostRow';
+import { HiddenReplyRow } from './HiddenReplyRow';
+import { SuperLikeReplyCheck } from './superlikes/SuperLikeReplyCheck';
+import { readSuperLikeReplyTag } from '../utils/superLikes';
+import { useOwnNames } from '../hooks/useOwnNames';
 import { useAtomValue } from 'jotai';
-import { memo, useMemo } from 'react';
+import { memo, useCallback, useMemo, useState } from 'react';
 import {
   applyOptimisticEdit,
   optimisticEditsAtom,
 } from '../utils/optimisticEdit';
-import { useGlobal } from 'qapp-core';
 import { hiddenUsersAtom, hiddenWordsAtom } from '../state/global/settings';
 import { Vanishing } from './Vanish';
 import { useRemovalPhase } from '../hooks/useRemovedSnapshot';
@@ -21,18 +24,20 @@ import {
   postIsFromHiddenUser,
 } from '../utils/contentFilters';
 
-function shouldHideDisplayPost(
+/** Why a post is kept off screen: a hidden word, a hidden person, or not. */
+function hiddenReason(
   post: PostData,
   hiddenWords: string[],
   hiddenUsers: string[],
   ignoreHiddenUserFilter = false,
-  viewerName?: string | null
-) {
-  if (postContainsHiddenWord(post.data?.text, hiddenWords)) return true;
-  if (ignoreHiddenUserFilter) return false;
-  if (!postIsFromHiddenUser(post, hiddenUsers)) return false;
-  // Keep comments on the viewer's own posts even when the author is hidden.
-  return !isReplyUnderUser(post, viewerName);
+  ownNames: string[] = []
+): 'word' | 'user' | null {
+  if (postContainsHiddenWord(post.data?.text, hiddenWords)) return 'word';
+  if (ignoreHiddenUserFilter) return null;
+  if (!postIsFromHiddenUser(post, hiddenUsers)) return null;
+  // Keep comments on the viewer's own posts, under any of their names,
+  // even when the author is hidden.
+  return isReplyUnderUser(post, ownNames) ? null : 'user';
 }
 
 interface PostWrapperProps {
@@ -101,8 +106,9 @@ function PostCard(props: PostWrapperProps) {
     post.qortalMetadata?.identifier
   );
   const blockedNames = useAtomValue(blockedNamesAtom);
-  const { auth } = useGlobal();
-  const viewerName = auth?.name || null;
+  const ownNames = useOwnNames();
+  const [showHiddenReply, setShowHiddenReply] = useState(false);
+  const revealHiddenReply = useCallback(() => setShowHiddenReply(true), []);
   const optimisticEdits = useAtomValue(optimisticEditsAtom);
   const editedPost = useMemo(
     () => applyOptimisticEdit(post, optimisticEdits),
@@ -129,16 +135,30 @@ function PostCard(props: PostWrapperProps) {
     return <HiddenPostRow />;
   }
 
-  if (
-    !ignoreContentFilter &&
-    shouldHideDisplayPost(
-      editedPost,
-      hiddenWords,
-      hiddenUsers,
-      ignoreHiddenUserFilter,
-      viewerName
-    )
-  ) {
+  const hiddenBefore = ignoreContentFilter
+    ? null
+    : hiddenReason(
+        editedPost,
+        hiddenWords,
+        hiddenUsers,
+        ignoreHiddenUserFilter || showHiddenReply,
+        ownNames
+      );
+  if (hiddenBefore === 'user' && otherProps.isReplyInThread) {
+    return (
+      <>
+        <HiddenReplyRow onShow={revealHiddenReply} />
+        {/* A SuperLike's message opens itself once its payment checks out. */}
+        {readSuperLikeReplyTag(editedPost.data) ? (
+          <SuperLikeReplyCheck
+            post={editedPost}
+            onConfirmed={revealHiddenReply}
+          />
+        ) : null}
+      </>
+    );
+  }
+  if (hiddenBefore) {
     return <HiddenPostRow />;
   }
 
@@ -171,16 +191,19 @@ function PostCard(props: PostWrapperProps) {
       : originalPostData || editedPost;
   const displayPost = applyOptimisticEdit(mergedPost, optimisticEdits);
 
-  if (
-    !ignoreContentFilter &&
-    shouldHideDisplayPost(
-      displayPost,
-      hiddenWords,
-      hiddenUsers,
-      ignoreHiddenUserFilter,
-      viewerName
-    )
-  ) {
+  const hiddenAfter = ignoreContentFilter
+    ? null
+    : hiddenReason(
+        displayPost,
+        hiddenWords,
+        hiddenUsers,
+        ignoreHiddenUserFilter || showHiddenReply,
+        ownNames
+      );
+  if (hiddenAfter === 'user' && otherProps.isReplyInThread) {
+    return <HiddenReplyRow onShow={revealHiddenReply} />;
+  }
+  if (hiddenAfter) {
     return <HiddenPostRow />;
   }
 

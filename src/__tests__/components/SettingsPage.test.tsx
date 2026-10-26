@@ -145,18 +145,21 @@ describe('SettingsPage', () => {
     renderSettings();
 
     expect(screen.queryByText('First Torq')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Torq 1.7.1' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Torq 1.7.3' }));
     const dialog = screen.getByRole('dialog', { name: /What's new in Torq/ });
-    expect(dialog).toHaveTextContent('You are on Torq 1.7.1');
-    expect(screen.getAllByTestId('changelog-release')).toHaveLength(13);
+    expect(dialog).toHaveTextContent('You are on Torq 1.7.3');
+    expect(screen.getAllByTestId('changelog-release')).toHaveLength(15);
     expect(screen.getByText('Revs')).toBeInTheDocument();
     expect(
       screen.getByText('Cards, side panel, and replies')
     ).toBeInTheDocument();
-    expect(screen.getByText('Latest · 1.7.1')).toBeInTheDocument();
+    expect(screen.getByText('Latest · 1.7.3')).toBeInTheDocument();
     // The newest release is open.
     expect(
-      screen.getByText(/such as their SuperLike message, now shows/)
+      screen.getByText(/A shared shop shows its logo/)
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText('Vote tags deeper in threads, and full file titles')
     ).toBeInTheDocument();
     expect(
       screen.getByText('SuperLikes, and who can vote in a poll')
@@ -177,7 +180,7 @@ describe('SettingsPage', () => {
 
   it('keeps older releases short until you open them', () => {
     renderSettings();
-    fireEvent.click(screen.getByRole('button', { name: 'Torq 1.7.1' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Torq 1.7.3' }));
 
     const note = /Photos that showed in Quitter now load in Torq/;
     expect(screen.queryByText(note)).not.toBeInTheDocument();

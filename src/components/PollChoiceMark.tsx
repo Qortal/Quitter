@@ -1,12 +1,16 @@
-import { createContext, useContext, type ReactNode } from 'react';
+import { createContext, useContext, useMemo, type ReactNode } from 'react';
 import { alpha, Box, Tooltip } from '@mui/material';
 import { useAtomValue } from 'jotai';
 import { publishedPollChoicesAtom } from '../state/global/polls';
 import { pollChoiceFor } from '../utils/pollChoice';
 
-const PollChoicePostContext = createContext<string | null>(null);
+/** Poll post ids around a reply, nearest first. */
+const PollChoicePostContext = createContext<readonly string[]>([]);
 
-/** Replies under this post can read the poll choice each author published. */
+/**
+ * Replies under this post can read the poll choice each author published.
+ * Nested replies keep the posts above, so a vote in the top poll still shows.
+ */
 export function PollChoicePost({
   postId,
   children,
@@ -14,18 +18,26 @@ export function PollChoicePost({
   postId: string;
   children: ReactNode;
 }) {
+  const outer = useContext(PollChoicePostContext);
+  const postIds = useMemo(
+    () => [postId, ...outer.filter((id) => id !== postId)],
+    [outer, postId]
+  );
   return (
-    <PollChoicePostContext.Provider value={postId}>
+    <PollChoicePostContext.Provider value={postIds}>
       {children}
     </PollChoicePostContext.Provider>
   );
 }
 
 export function usePollChoiceLabel(userName?: string | null): string | null {
-  const postId = useContext(PollChoicePostContext);
+  const postIds = useContext(PollChoicePostContext);
   const maps = useAtomValue(publishedPollChoicesAtom);
-  if (!postId) return null;
-  return pollChoiceFor(maps[postId], userName);
+  for (const postId of postIds) {
+    const choice = pollChoiceFor(maps[postId], userName);
+    if (choice) return choice;
+  }
+  return null;
 }
 
 export function PollChoiceMark({ text }: { text: string }) {

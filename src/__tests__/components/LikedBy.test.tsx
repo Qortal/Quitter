@@ -12,9 +12,8 @@ import { ThemeProvider, createTheme } from '@mui/material/styles';
 const useMediaQuery = vi.fn();
 
 vi.mock('@mui/material', async () => {
-  const actual = await vi.importActual<typeof import('@mui/material')>(
-    '@mui/material'
-  );
+  const actual =
+    await vi.importActual<typeof import('@mui/material')>('@mui/material');
   return {
     ...actual,
     useMediaQuery: (query: unknown) => useMediaQuery(query),
@@ -22,6 +21,8 @@ vi.mock('@mui/material', async () => {
 });
 
 import { LikedBy, ReactionUsers } from '../../components/LikedBy';
+import { Provider, createStore } from 'jotai';
+import { hiddenUsersAtom } from '../../state/global/settings';
 import type { ReplyPreview } from '../../hooks/useReplyThread';
 
 const renderLikedBy = (canHover: boolean, onUserClick = vi.fn()) => {
@@ -61,10 +62,14 @@ describe('LikedBy', () => {
       </ThemeProvider>
     );
 
-    expect(screen.getByRole('progressbar', { name: 'Loading likes' })).toBeInTheDocument();
+    expect(
+      screen.getByRole('progressbar', { name: 'Loading likes' })
+    ).toBeInTheDocument();
     expect(screen.getByText('Heart')).toBeInTheDocument();
     expect(screen.queryByText('0')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Loading likes' })).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Loading likes' })
+    ).toBeInTheDocument();
   });
 
   it('draws a loading ring for comments and reposts', () => {
@@ -80,8 +85,12 @@ describe('LikedBy', () => {
       </ThemeProvider>
     );
 
-    expect(screen.getByRole('progressbar', { name: 'Loading comments' })).toBeInTheDocument();
-    expect(screen.getByRole('progressbar', { name: 'Loading reposts' })).toBeInTheDocument();
+    expect(
+      screen.getByRole('progressbar', { name: 'Loading comments' })
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('progressbar', { name: 'Loading reposts' })
+    ).toBeInTheDocument();
     expect(screen.getByText('Comment')).toBeInTheDocument();
     expect(screen.getByText('Repost')).toBeInTheDocument();
   });
@@ -104,8 +113,12 @@ describe('LikedBy', () => {
     );
 
     fireEvent.click(screen.getByText('Heart'));
-    expect(await screen.findByTestId('like-accounts-sheet')).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Liked by 2 people' })).toBeInTheDocument();
+    expect(
+      await screen.findByTestId('like-accounts-sheet')
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('heading', { name: 'Liked by 2 people' })
+    ).toBeInTheDocument();
   });
 
   it('opens who liked from the count on your own post', async () => {
@@ -123,13 +136,17 @@ describe('LikedBy', () => {
     );
 
     fireEvent.click(screen.getByRole('button', { name: 'Liked by 2 people' }));
-    expect(await screen.findByTestId('like-accounts-sheet')).toBeInTheDocument();
+    expect(
+      await screen.findByTestId('like-accounts-sheet')
+    ).toBeInTheDocument();
   });
 
   it('does not underline the like count on hover', () => {
     renderLikedBy(true);
     const count = screen.getByRole('button', { name: 'Liked by 2 people' });
-    const className = count.className.split(' ').find((name) => name.startsWith('css-'));
+    const className = count.className
+      .split(' ')
+      .find((name) => name.startsWith('css-'));
     const css = [...document.querySelectorAll('style')]
       .map((style) => style.textContent || '')
       .join('\n');
@@ -157,7 +174,9 @@ describe('LikedBy', () => {
       </ThemeProvider>
     );
     const count = screen.getByRole('button', { name: '2 comments' });
-    const className = count.className.split(' ').find((name) => name.startsWith('css-'));
+    const className = count.className
+      .split(' ')
+      .find((name) => name.startsWith('css-'));
     const css = [...document.querySelectorAll('style')]
       .map((style) => style.textContent || '')
       .join('\n');
@@ -190,9 +209,13 @@ describe('LikedBy', () => {
       .map((style) => style.textContent || '')
       .join('\n');
     const root = screen.getByTestId('reply-accounts-hover');
-    const rootClass = root.className.split(' ').find((name) => name.startsWith('css-'));
+    const rootClass = root.className
+      .split(' ')
+      .find((name) => name.startsWith('css-'));
     const count = screen.getByRole('button', { name: '2 comments' });
-    const countClass = count.className.split(' ').find((name) => name.startsWith('css-'));
+    const countClass = count.className
+      .split(' ')
+      .find((name) => name.startsWith('css-'));
     const rootHover = css
       .split('}')
       .find((chunk) => chunk.includes(`${rootClass}:hover`));
@@ -235,6 +258,45 @@ describe('LikedBy', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /@alice/i }));
     expect(onUserClick).toHaveBeenCalledWith('alice');
+  });
+
+  it('drops the popup below the count when the top of the screen would cut it', async () => {
+    const box = (top: number, height: number) =>
+      ({
+        top,
+        bottom: top + height,
+        left: 400,
+        right: 440,
+        width: 40,
+        height,
+        x: 400,
+        y: top,
+        toJSON: () => ({}),
+      }) as DOMRect;
+    const rect = vi
+      .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+      .mockReturnValue(box(60, 32));
+    const height = vi
+      .spyOn(HTMLElement.prototype, 'offsetHeight', 'get')
+      .mockReturnValue(320);
+    try {
+      renderLikedBy(true);
+      fireEvent.mouseEnter(screen.getByTestId('like-accounts-hover'));
+      const panel = await screen.findByTestId('like-accounts-panel');
+      expect(panel).toHaveAttribute('data-placement', 'below');
+      expect(panel).toHaveStyle({ top: '100%' });
+
+      fireEvent.mouseLeave(screen.getByTestId('like-accounts-hover'));
+      rect.mockReturnValue(box(600, 32));
+      fireEvent.mouseEnter(screen.getByTestId('like-accounts-hover'));
+      expect(await screen.findByTestId('like-accounts-panel')).toHaveAttribute(
+        'data-placement',
+        'above'
+      );
+    } finally {
+      rect.mockRestore();
+      height.mockRestore();
+    }
   });
 
   it('opens a sheet on click when hover is unavailable', async () => {
@@ -492,7 +554,9 @@ describe('LikedBy', () => {
     );
 
     fireEvent.mouseEnter(screen.getByTestId('reply-accounts-hover'));
-    expect(screen.queryByTestId('reply-accounts-panel')).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId('reply-accounts-panel')
+    ).not.toBeInTheDocument();
     expect(screen.queryByText('Already shown below')).not.toBeInTheDocument();
   });
 
@@ -537,6 +601,84 @@ describe('LikedBy', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /@bob/i }));
     expect(onUserClick).toHaveBeenCalledWith('bob');
+  });
+
+  it('folds a reply from someone you hid unless the post is yours', () => {
+    const comments: ReplyPreview[] = [
+      {
+        identifier: 'reply-a',
+        userName: 'bob',
+        timestamp: 10,
+        text: 'From a hidden person',
+        isEncrypted: false,
+        replies: [],
+      },
+    ];
+    const renderFor = (postAuthor: string) => {
+      const store = createStore();
+      store.set(hiddenUsersAtom, ['bob']);
+      return render(
+        <Provider store={store}>
+          <ThemeProvider theme={createTheme()}>
+            <ReactionUsers
+              kind="reply"
+              count={1}
+              users={[{ userName: 'bob', timestamp: 1 }]}
+              comments={comments}
+              postAuthor={postAuthor}
+              ownNames={['alice', 'Torq']}
+            />
+          </ThemeProvider>
+        </Provider>
+      );
+    };
+
+    useMediaQuery.mockReturnValue(true);
+    const view = renderFor('dave');
+    fireEvent.mouseEnter(screen.getByTestId('reply-accounts-hover'));
+    expect(screen.queryByText('From a hidden person')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Show' }));
+    expect(screen.getByText('From a hidden person')).toBeInTheDocument();
+    view.unmount();
+
+    renderFor('torq');
+    fireEvent.mouseEnter(screen.getByTestId('reply-accounts-hover'));
+    expect(screen.getByText('From a hidden person')).toBeInTheDocument();
+    expect(screen.queryByTestId('hidden-reply')).not.toBeInTheDocument();
+  });
+
+  it("shows a hidden person's SuperLike message on someone else's post", () => {
+    const store = createStore();
+    store.set(hiddenUsersAtom, ['bob']);
+    useMediaQuery.mockReturnValue(true);
+    render(
+      <Provider store={store}>
+        <ThemeProvider theme={createTheme()}>
+          <ReactionUsers
+            kind="reply"
+            count={1}
+            users={[{ userName: 'bob', timestamp: 1 }]}
+            comments={[
+              {
+                identifier: 'reply-a',
+                userName: 'bob',
+                timestamp: 10,
+                text: 'Paid to say this',
+                isEncrypted: false,
+                superLikeSignature: 'SIG',
+                replies: [],
+              },
+            ]}
+            superLikes={{ SIG: { name: 'bob', emoji: '🔥', amount: 10 } }}
+            postAuthor="dave"
+            ownNames={['alice']}
+          />
+        </ThemeProvider>
+      </Provider>
+    );
+    fireEvent.mouseEnter(screen.getByTestId('reply-accounts-hover'));
+    expect(screen.getByText('Paid to say this')).toBeInTheDocument();
+    expect(screen.queryByTestId('hidden-reply')).not.toBeInTheDocument();
   });
 
   it('lists a reply whose text has not downloaded yet', () => {
@@ -631,7 +773,10 @@ describe('LikedBy', () => {
 
     fireEvent.mouseEnter(screen.getByTestId('reply-accounts-hover'));
     expect(screen.getByTestId('poll-choice')).toHaveTextContent('Sunrise');
-    expect(screen.getByTestId('poll-choice')).toHaveAttribute('aria-label', 'Voted Sunrise');
+    expect(screen.getByTestId('poll-choice')).toHaveAttribute(
+      'aria-label',
+      'Voted Sunrise'
+    );
     expect(screen.getByText('Nested reply')).toBeInTheDocument();
     expect(screen.getAllByTestId('poll-choice')).toHaveLength(1);
   });
@@ -749,9 +894,13 @@ describe('LikedBy', () => {
     expect(screen.getByText('Look')).toBeInTheDocument();
     expect(screen.queryByText(/use-embed/)).not.toBeInTheDocument();
     expect(screen.queryByText('Started a poll')).not.toBeInTheDocument();
-    expect(screen.getByTestId('comment-media-video')).toHaveTextContent('Video');
+    expect(screen.getByTestId('comment-media-video')).toHaveTextContent(
+      'Video'
+    );
     expect(screen.getByTestId('comment-media-gif')).toHaveTextContent('GIF');
-    expect(screen.getByTestId('comment-media-image')).toHaveTextContent('Photo');
+    expect(screen.getByTestId('comment-media-image')).toHaveTextContent(
+      'Photo'
+    );
     expect(screen.getByTestId('comment-media-poll')).toHaveTextContent('Poll');
   });
 
@@ -836,7 +985,9 @@ describe('LikedBy', () => {
 
     fireEvent.mouseEnter(screen.getByTestId('reply-accounts-hover'));
     expect(screen.getByText('Write a quick reply')).toBeInTheDocument();
-    expect(screen.queryByTestId('reply-quick-compose-icon')).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId('reply-quick-compose-icon')
+    ).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId('reply-quick-compose'));
     expect(onQuickReply).toHaveBeenCalledTimes(1);
@@ -867,7 +1018,9 @@ describe('LikedBy', () => {
     );
 
     fireEvent.mouseEnter(screen.getByTestId('reply-accounts-hover'));
-    fireEvent.click(screen.getByRole('button', { name: 'Write a quick reply' }));
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Write a quick reply' })
+    );
     expect(onQuickReply).toHaveBeenCalledTimes(1);
   });
 

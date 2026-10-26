@@ -2,8 +2,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   loadQAsset,
   loadQFund,
+  nameAuctionState,
+  nameAuctionTerms,
+  nameComesWith,
   parseRichQAppLink,
   qblogPostIdentifier,
+  qshopCollectionStats,
+  qshopDescriptionText,
+  qshopProductCount,
+  qshopProductPrices,
+  qshopRatingFromRows,
   resetRichQAppCache,
 } from '../../utils/qappRichLinks';
 
@@ -203,5 +211,309 @@ describe('loaders', () => {
       issuer: 'Jason',
       avatar: '/arbitrary/IMAGE/Jason/asset6_Q-Asset_aavatar',
     });
+  });
+});
+
+describe('Q-Shop+ links', () => {
+  it('reads shop and product links of Q-Shop+, keeping the app to open', () => {
+    expect(
+      parseRichQAppLink(
+        'qortal://APP/Q-Shop+/Biohackers%20Corner/q-store-general-bhc'
+      )
+    ).toEqual({
+      kind: 'qshop-store',
+      url: 'qortal://APP/Q-Shop+/Biohackers%20Corner/q-store-general-bhc',
+      app: 'Q-Shop+',
+      user: 'Biohackers Corner',
+      storeId: 'q-store-general-bhc',
+    });
+    expect(
+      parseRichQAppLink(
+        'qortal://APP/Q-Shop+/Biohackers%20Corner/q-store-general-bhc/q-store-product-bhc-wqazMQpHaL/q-store-catalogue-bhc-H9X2iZOp9B'
+      )
+    ).toMatchObject({
+      kind: 'qshop-product',
+      app: 'Q-Shop+',
+      productId: 'q-store-product-bhc-wqazMQpHaL',
+      catalogueId: 'q-store-catalogue-bhc-H9X2iZOp9B',
+    });
+  });
+
+  it('reads a shared collection', () => {
+    expect(
+      parseRichQAppLink(
+        'qortal://APP/Q-Shop+/Biohackers%20Corner/q-store-general-bhc?collection=Ey5s5Kkxsg'
+      )
+    ).toEqual({
+      kind: 'qshop-collection',
+      url: 'qortal://APP/Q-Shop+/Biohackers%20Corner/q-store-general-bhc?collection=Ey5s5Kkxsg',
+      app: 'Q-Shop+',
+      user: 'Biohackers Corner',
+      storeId: 'q-store-general-bhc',
+      collectionId: 'Ey5s5Kkxsg',
+    });
+    expect(
+      parseRichQAppLink(
+        'qortal://APP/Q-Shop+/Biohackers%20Corner/q-store-general-bhc?collection='
+      )
+    ).toMatchObject({ kind: 'qshop-store' });
+  });
+
+  it("counts a collection's products for sale and its lowest price", () => {
+    const index = {
+      products: {
+        a: { status: 'AVAILABLE', priceQort: 90 },
+        b: { status: 'OUT_OF_STOCK', priceQort: 40 },
+        c: { status: 'RETIRED', priceQort: 5 },
+        d: { status: 'AVAILABLE', priceQort: 20 },
+        e: { status: 'AVAILABLE', priceQort: 300 },
+      },
+      deletedProducts: { d: 1 },
+    };
+    expect(
+      qshopCollectionStats(['a', 'b', 'c', 'd', 'gone', 'a'], index)
+    ).toEqual({ productCount: 2, fromQort: 40 });
+    expect(qshopCollectionStats(['a'], null)).toEqual({
+      productCount: null,
+      fromQort: null,
+    });
+  });
+});
+
+describe('Q-Shop ratings', () => {
+  it("counts each reviewer's latest review, never the owner's or another shop's", () => {
+    const rating = qshopRatingFromRows(
+      [
+        {
+          name: 'Ann',
+          identifier: 'q-store-review-bhc-aaaaaaaaaa-20',
+          created: 1,
+        },
+        {
+          name: 'Ann',
+          identifier: 'q-store-review-bhc-bbbbbbbbbb-50',
+          created: 2,
+        },
+        {
+          name: 'Ben',
+          identifier: 'q-store-review-bhc-cccccccccc-40',
+          created: 3,
+        },
+        {
+          name: 'Shop Owner',
+          identifier: 'q-store-review-bhc-dddddddddd-10',
+          created: 4,
+        },
+        {
+          name: 'Cy',
+          identifier: 'q-store-review-bhc-2-eeeeeeeeee-10',
+          created: 5,
+        },
+        {
+          name: 'Di',
+          identifier: 'q-store-review-bhc-ffffffffff-90',
+          created: 6,
+        },
+      ],
+      'bhc',
+      'Shop Owner'
+    );
+    expect(rating).toEqual({ average: 4.5, count: 2 });
+    expect(qshopRatingFromRows([], 'bhc', 'Shop Owner')).toBeNull();
+  });
+
+  it('counts products for sale', () => {
+    expect(
+      qshopProductCount({
+        products: {
+          a: { status: 'AVAILABLE' },
+          b: { status: 'OUT_OF_STOCK' },
+          c: { status: 'RETIRED' },
+          d: { status: 'AVAILABLE' },
+        },
+        deletedProducts: { d: 1 },
+      })
+    ).toBe(2);
+    expect(qshopProductCount(null)).toBeNull();
+  });
+});
+
+describe('Q-Shop prices', () => {
+  const store = { acceptedAssets: [{ id: 88, name: 'BHC Coin' }] };
+
+  it('leads with QORT, then the shop currency and named Q-Assets', () => {
+    expect(
+      qshopProductPrices(
+        {
+          price: [
+            { currency: 'qort', value: 90 },
+            { currency: 'ASSET:88', value: 2100 },
+            { currency: 'ASSET:5', value: 1 },
+          ],
+          fiatPrice: { currency: 'USD', value: 18 },
+        },
+        store
+      )
+    ).toEqual({
+      price: [
+        { currency: 'QORT', value: 90 },
+        { currency: 'USD', value: 18, fiat: true },
+        { currency: 'BHC Coin', value: 2100 },
+      ],
+    });
+  });
+
+  it('shows a sale against the price it was typed in', () => {
+    expect(
+      qshopProductPrices(
+        {
+          price: [{ currency: 'qort', value: 80 }],
+          compareAt: { currency: 'QORT', value: 100 },
+        },
+        null
+      ).was
+    ).toEqual({ price: { currency: 'QORT', value: 100 }, percentOff: 20 });
+    expect(
+      qshopProductPrices(
+        {
+          price: [{ currency: 'qort', value: 80 }],
+          compareAt: { currency: 'QORT', value: 60 },
+        },
+        null
+      ).was
+    ).toBeUndefined();
+  });
+
+  it('leaves video and file lines out of a description', () => {
+    expect(
+      qshopDescriptionText(
+        'Video: Ghee AD.mp4 (qortal://VIDEO/Biohackers%20Corner/qwb-ghee-ad-xu0d1f)\nIcelandic ghee.\nPDF: Label (qortal://APP/Q-Share/share/x/y)'
+      )
+    ).toBe('Icelandic ghee.');
+  });
+});
+
+describe('Q-Shop names for sale', () => {
+  it('reads a name link in Q-Shop+ and in Q-Shop', () => {
+    expect(parseRichQAppLink('qortal://APP/Q-Shop+/names/skiing')).toEqual({
+      kind: 'qshop-name',
+      url: 'qortal://APP/Q-Shop+/names/skiing',
+      app: 'Q-Shop+',
+      name: 'skiing',
+    });
+    expect(
+      parseRichQAppLink('qortal://APP/Q-Shop/names/Simon%20James')
+    ).toMatchObject({ kind: 'qshop-name', app: 'Q-Shop', name: 'Simon James' });
+    expect(parseRichQAppLink('qortal://APP/Q-Shop+/names')).toBeNull();
+  });
+
+  it('reads every Q-Shop link the same once Q-Shop+ is merged into Q-Shop', () => {
+    const base = 'qortal://APP/Q-Shop/Biohackers%20Corner/q-store-general-bhc';
+    expect(parseRichQAppLink(base)).toMatchObject({
+      kind: 'qshop-store',
+      app: 'Q-Shop',
+    });
+    expect(parseRichQAppLink(`${base}?collection=Ey5s5Kkxsg`)).toMatchObject({
+      kind: 'qshop-collection',
+      app: 'Q-Shop',
+    });
+    expect(
+      parseRichQAppLink(
+        `${base}/q-store-product-bhc-wqazMQpHaL/q-store-catalogue-bhc-H9X2iZOp9B`
+      )
+    ).toMatchObject({ kind: 'qshop-product', app: 'Q-Shop' });
+  });
+
+  const owner = 'QfX9KhXnoB78v2D36j7nocKaYtzUYcyQyH';
+  const listing = {
+    name: 'skiing',
+    identifier: 'q-store-nameauction',
+    metadata: {
+      title: 'Name auction',
+      description: `nameauc:8I55J451;s:1000;e:100000;b:1;n:50;x:5;o:${owner}`,
+    },
+  };
+  const bid = (who: string, amount: number, created: number, extra = {}) => ({
+    name: who,
+    identifier: `q-store-namebid-8I55J451-${who.slice(0, 6)}${created}`,
+    created,
+    metadata: { description: `bid:${amount};to:skiing` },
+    ...extra,
+  });
+
+  it("reads an auction's terms, and none from a cancelled listing", () => {
+    expect(nameAuctionTerms(listing)).toMatchObject({
+      uid: '8I55J451',
+      owner,
+      start: 1000,
+      end: 100000,
+      startingBid: 1,
+      buyNow: 50,
+      extendMinutes: 5,
+    });
+    expect(
+      nameAuctionTerms({
+        ...listing,
+        metadata: { title: 'deleted', description: 'deleted' },
+      })
+    ).toBeNull();
+  });
+
+  it('counts bids by Q-Shop+ rules and moves the end for a late one', () => {
+    const terms = nameAuctionTerms(listing)!;
+    const state = nameAuctionState(
+      terms,
+      [
+        bid('Early', 5, 500),
+        bid('Ann', 2, 2000),
+        bid('Ben', 2.05, 3000),
+        bid('Cy', 3, 4000),
+        bid('skiing', 9, 5000),
+        bid('Edit', 20, 6000, { updated: 7000 }),
+        bid('Late', 4, 99000),
+      ],
+      'skiing',
+      50000
+    );
+    expect(state).toMatchObject({
+      phase: 'live',
+      high: 4,
+      bids: 3,
+      end: 99000 + 5 * 60_000,
+    });
+  });
+
+  it('ends an auction at a buy-now bid', () => {
+    const terms = nameAuctionTerms(listing)!;
+    expect(
+      nameAuctionState(
+        terms,
+        [bid('Ann', 2, 2000), bid('Ben', 60, 3000), bid('Cy', 70, 4000)],
+        'skiing',
+        5000
+      )
+    ).toMatchObject({ phase: 'ended', high: 60, bids: 2, end: 3000 });
+  });
+
+  it('says what comes with a name', () => {
+    expect(
+      nameComesWith([
+        { service: 'WEBSITE' },
+        { service: 'WEBSITE', identifier: 'default' },
+        { service: 'VIDEO', identifier: 'a' },
+        { service: 'VIDEO', identifier: 'b' },
+        { service: 'DOCUMENT', identifier: 'post' },
+        { service: 'THUMBNAIL', identifier: 'qortal_avatar' },
+      ])
+    ).toEqual(['a website', '2 videos']);
+    expect(nameComesWith([])).toEqual([]);
+    expect(
+      nameComesWith(
+        Array.from({ length: 100 }, (_, index) => ({
+          service: 'FILE',
+          identifier: `f${index}`,
+        }))
+      )
+    ).toEqual(['100+ files']);
   });
 });

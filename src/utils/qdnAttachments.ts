@@ -374,14 +374,20 @@ export function fileWithName(file: File, filename: string): File {
   });
 }
 
+/** v2, v0.0.19 or 3.0.1: release numbers people put in titles. */
+const VERSION_TOKEN = /^(?:v\d{1,3}|v?\d+(?:\.\d+)+)$/i;
+
 const KEEP_NAME_TOKENS =
   /^(h264|h265|x264|x265|1080p|720p|480p|2160p|4k|mp3|mp4|pdf|aiff|wav)$/i;
 
 function attachmentStem(filename: string): { stem: string; ext: string } {
   const name = String(filename || '').trim();
   const ext = fileExtension(name);
-  const stem = ext ? name.slice(0, name.lastIndexOf('.')) : name;
-  return { stem, ext };
+  // A dotted number ends a version ("GO 3.0 v0.0.19"), not a file type.
+  if (!/^[a-z0-9]+$/.test(ext) || !/[a-z]/.test(ext)) {
+    return { stem: name, ext: '' };
+  }
+  return { stem: name.slice(0, name.lastIndexOf('.')), ext };
 }
 
 function stripTechnicalPrefix(stem: string): string {
@@ -399,7 +405,7 @@ function stripTechnicalPrefix(stem: string): string {
 function isNoiseToken(token: string): boolean {
   if (KEEP_NAME_TOKENS.test(token)) return false;
   if (/^(19|20)\d{2}$/.test(token)) return false;
-  if (/^v\d{1,3}$/i.test(token)) return false;
+  if (VERSION_TOKEN.test(token)) return false;
   if (/^[0-9a-f]{8,}$/i.test(token)) return true;
   if (/^\d{6,}$/.test(token)) return true;
   if (token.length >= 6 && token.length <= 12 && /\d/.test(token) && /[a-z]/i.test(token)) {
@@ -420,7 +426,7 @@ function splitCamel(token: string): string[] {
 }
 
 function presentToken(token: string): string {
-  if (/^v\d{1,3}$/i.test(token)) return token.toLowerCase();
+  if (VERSION_TOKEN.test(token)) return token.toLowerCase();
   if (/[A-Z]/.test(token)) return token;
   return token.charAt(0).toUpperCase() + token.slice(1);
 }

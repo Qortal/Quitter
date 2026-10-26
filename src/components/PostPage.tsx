@@ -12,7 +12,8 @@ import { useGlobal } from 'qapp-core';
 import { subscriptionsEnabledAtom } from '../state/global/settings';
 import { useRemovalPhase } from '../hooks/useRemovedSnapshot';
 import { LoaderItem } from './LoaderState';
-import { sameUserName } from '../utils/contentFilters';
+import { isOwnName } from '../utils/contentFilters';
+import { useOwnNames } from '../hooks/useOwnNames';
 import { useConversationRoot } from '../hooks/useConversationRoot';
 import { useConversationThread } from '../hooks/useConversationThread';
 import { ReplyThread } from './ReplyThread';
@@ -283,7 +284,8 @@ export function PostPage({
     [focusId]
   );
   const groupId = subscriptionsEnabled ? heroPost?.data?.groupId : undefined;
-  const showHiddenRepliesOnMyPost = sameUserName(auth?.name, heroName);
+  const ownNames = useOwnNames();
+  const showHiddenRepliesOnMyPost = isOwnName(heroName, ownNames);
 
   const thread = useConversationThread(heroId, groupId, {
     enabled: Boolean(heroPost && conversation.hasResource),

@@ -133,7 +133,7 @@ const ThreadBranch = styled('div')({
 
 const CardAnchor = styled('div')({
   position: 'relative',
-  '&[data-branch="open"] [data-torq-post-card], &[data-branch="closed"] [data-torq-post-card]':
+  '&[data-branch="open"] [data-torq-post-card], &[data-branch="closed"] [data-torq-post-card], &[data-branch="open"] [data-torq-hidden-reply], &[data-branch="closed"] [data-torq-hidden-reply]':
     {
       paddingBottom: 42,
     },

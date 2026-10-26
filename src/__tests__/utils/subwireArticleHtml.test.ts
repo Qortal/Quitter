@@ -22,6 +22,34 @@ describe('Subwire article html', () => {
     expect(html).not.toContain('<script');
   });
 
+  it('restores each picture past the tenth from its own token', () => {
+    const images = Array.from({ length: 13 }, (_, index) => ({
+      src: `IMG${index}`,
+    }));
+    const markdown = restoreSubwireImages(
+      '![a](subwire-image://1)\n\n![b](subwire-image://10)\n\n![c](subwire-image://12)\n\n![d](subwire-image://40)',
+      images
+    );
+    const html = renderSubwireArticleHtml(markdown);
+    const srcs = Array.from(html.matchAll(/src="([^"]+)"/g), (m) => m[1]);
+    expect(srcs).toEqual([
+      'data:image/webp;base64,IMG1',
+      'data:image/webp;base64,IMG10',
+      'data:image/webp;base64,IMG12',
+    ]);
+    // A token with no picture behind it stays out of the page.
+    expect(html).not.toContain('subwire-image://40"');
+  });
+
+  it('opens a Qortal link written as code', () => {
+    const html = renderSubwireArticleHtml(
+      'Find it at **`qortal://APP/Q-Shop+`** or `qortal://APP/Q-Shop+`.'
+    );
+    const hrefs = Array.from(html.matchAll(/href="([^"]+)"/g), (m) => m[1]);
+    expect(hrefs).toEqual(['qortal://APP/Q-Shop+', 'qortal://APP/Q-Shop+']);
+    expect(html).toContain('<code>qortal://APP/Q-Shop+</code></a>');
+  });
+
   it('links bare, bracketed, and markdown URLs with a real href', () => {
     const html = renderSubwireArticleHtml(
       [

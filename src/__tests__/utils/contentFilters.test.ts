@@ -4,6 +4,7 @@ import {
   addHiddenWords,
   currentHiddenUserQuery,
   isHiddenUser,
+  isOwnName,
   isReplyUnderUser,
   parseHiddenUserInput,
   parseHiddenWordInput,
@@ -83,13 +84,19 @@ describe('contentFilters', () => {
   it('treats a reply whose parent author is the viewer as under that user', () => {
     expect(sameUserName('Alice', 'alice')).toBe(true);
     expect(
-      isReplyUnderUser(
-        { data: { location: { name: 'alice' } } },
-        'Alice'
-      )
+      isReplyUnderUser({ data: { location: { name: 'alice' } } }, 'Alice')
     ).toBe(true);
     expect(
       isReplyUnderUser({ data: { location: { name: 'bob' } } }, 'alice')
     ).toBe(false);
+    expect(
+      isReplyUnderUser({ data: { location: { name: 'torq' } } }, [
+        'alice',
+        'Torq',
+      ])
+    ).toBe(true);
+    expect(isOwnName('TORQ', ['alice', 'Torq'])).toBe(true);
+    expect(isOwnName('bob', ['alice', 'Torq'])).toBe(false);
+    expect(isOwnName(undefined, ['alice'])).toBe(false);
   });
 });

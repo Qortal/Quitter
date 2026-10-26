@@ -14,10 +14,7 @@ export function parseHiddenWordInput(value: string): string[] {
     .filter((word) => word.length > 0 && word.length <= MAX_HIDDEN_WORD_LENGTH);
 }
 
-export function addHiddenWords(
-  current: string[],
-  input: string
-): string[] {
+export function addHiddenWords(current: string[], input: string): string[] {
   const next = [...current];
   const seen = new Set(current.map((word) => word.toLowerCase()));
 
@@ -64,10 +61,7 @@ export function stripLastHiddenUserToken(input: string): string {
     .join(', ');
 }
 
-export function addHiddenUsers(
-  current: string[],
-  input: string
-): string[] {
+export function addHiddenUsers(current: string[], input: string): string[] {
   const next = [...current];
   const seen = new Set(current.map((name) => name.toLowerCase()));
 
@@ -109,12 +103,21 @@ export function isHiddenUser(
   );
 }
 
-/** Direct reply whose parent author is `userName`. */
+/** One of the names the viewer posts as, such as another name they own. */
+export function isOwnName(
+  name: string | null | undefined,
+  ownNames: readonly (string | null | undefined)[]
+): boolean {
+  return ownNames.some((own) => sameUserName(name, own));
+}
+
+/** Direct reply whose parent author is `userName`, or one of several names. */
 export function isReplyUnderUser(
   post: { data?: { location?: { name?: string } } },
-  userName?: string | null
+  userName?: string | null | readonly (string | null | undefined)[]
 ): boolean {
-  return sameUserName(post.data?.location?.name, userName);
+  const names = Array.isArray(userName) ? userName : [userName];
+  return isOwnName(post.data?.location?.name, names);
 }
 
 export function postIsFromHiddenUser(
@@ -146,8 +149,6 @@ export function postContainsHiddenWord(
     }
 
     const escaped = needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    return new RegExp(`(^|[^a-z0-9_])${escaped}([^a-z0-9_]|$)`, 'i').test(
-      text
-    );
+    return new RegExp(`(^|[^a-z0-9_])${escaped}([^a-z0-9_]|$)`, 'i').test(text);
   });
 }

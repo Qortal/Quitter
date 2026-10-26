@@ -34,21 +34,20 @@ function linkHtml(href: string, label: string): string {
   return `<a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(contentLinkTitle(href))}">${label}</a>`;
 }
 
-/** Turn Subwire image tokens back into data URLs, matching Subwire's reader. */
+/**
+ * Turn Subwire image tokens back into data URLs, matching Subwire's reader.
+ * Each token is read whole: replacing `subwire-image://1` as text also hit
+ * the start of `subwire-image://10` and up, so pictures past the tenth broke.
+ */
 export function restoreSubwireImages(
   content: string,
   images: SubwireContentImage[] = []
 ): string {
-  let restored = content;
-  images.forEach((image, index) => {
-    const src = String(image?.src || '').replace(/\s+/g, '');
-    if (!src) return;
-    const dataUrl = src.startsWith('data:')
-      ? src
-      : `data:image/webp;base64,${src}`;
-    restored = restored.split(`subwire-image://${index}`).join(dataUrl);
+  return content.replace(/subwire-image:\/\/(\d+)/g, (token, index) => {
+    const src = String(images[Number(index)]?.src || '').replace(/\s+/g, '');
+    if (!src) return token;
+    return src.startsWith('data:') ? src : `data:image/webp;base64,${src}`;
   });
-  return restored;
 }
 
 function inlineMarkdown(raw: string): string {
@@ -80,9 +79,12 @@ function inlineMarkdown(raw: string): string {
     (_, url: string) => hold(linkHtml(url, escapeHtml(url)))
   );
 
-  value = value.replace(/`([^`]+)`/g, (_, code) =>
-    hold(`<code>${escapeHtml(code)}</code>`)
-  );
+  value = value.replace(/`([^`]+)`/g, (_, code: string) => {
+    const html = `<code>${escapeHtml(code)}</code>`;
+    // A Qortal link written as code still opens, as it would in a post.
+    const url = code.trim();
+    return hold(/^qortal:\/\/\S+$/i.test(url) ? linkHtml(url, html) : html);
+  });
 
   value = value.replace(BARE_URL_RE, (match: string) => {
     let trail = URL_TRAIL_RE.exec(match)?.[0] || '';

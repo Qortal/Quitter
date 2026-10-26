@@ -33,14 +33,33 @@ export type RichQAppLink =
   | {
       kind: 'qshop-product';
       url: string;
+      /** As the link names it: Q-Shop or Q-Shop+. */
+      app: string;
       user: string;
       storeId: string;
       productId: string;
       catalogueId: string;
     }
-  | { kind: 'qshop-store'; url: string; user: string; storeId: string };
+  | {
+      kind: 'qshop-store';
+      url: string;
+      app: string;
+      user: string;
+      storeId: string;
+    }
+  | {
+      kind: 'qshop-collection';
+      url: string;
+      app: string;
+      user: string;
+      storeId: string;
+      collectionId: string;
+    }
+  | { kind: 'qshop-name'; url: string; app: string; name: string };
 
 const APP_LINK_RE = /^qortal:\/\/APP\/([^/?#\s]+)(?:\/([^?#\s]*))?/i;
+/** Q-Shop, its Q-Shop+ build, and older names for the same app. */
+const QSHOP_APPS = new Set(['q-shop', 'q-shop+', 'qshops', 'q-store']);
 const QBLOG_RESERVED = new Set([
   'post',
   'profile',
@@ -148,20 +167,42 @@ export function parseRichQAppLink(input: string): RichQAppLink | null {
     return null;
   }
 
-  if (app === 'q-shop' || app === 'qshops' || app === 'q-store') {
+  if (QSHOP_APPS.has(app)) {
+    // Q-Shop+ writes its name with a literal `+`, so links name the build to open.
+    const shopApp = decodeLinkPart(match[1]);
+    // A name for sale: Q-Shop+ matches `/names/<name>` before any shop.
+    if (parts[0]?.toLowerCase() === 'names') {
+      return parts[1]
+        ? { kind: 'qshop-name', url, app: shopApp, name: parts[1] }
+        : null;
+    }
     const [user, storeId, productId, catalogueId] = parts;
     if (!user || !storeId?.startsWith('q-store-')) return null;
     if (productId && catalogueId) {
       return {
         kind: 'qshop-product',
         url,
+        app: shopApp,
         user,
         storeId,
         productId,
         catalogueId,
       };
     }
-    return { kind: 'qshop-store', url, user, storeId };
+    // Q-Shop+ opens a shop on one of its collections with `?collection=<id>`.
+    const collection = /[?&]collection=([^&#\s]+)/.exec(url);
+    const collectionId = collection ? decodeLinkPart(collection[1]).trim() : '';
+    if (collectionId) {
+      return {
+        kind: 'qshop-collection',
+        url,
+        app: shopApp,
+        user,
+        storeId,
+        collectionId,
+      };
+    }
+    return { kind: 'qshop-store', url, app: shopApp, user, storeId };
   }
 
   return null;
@@ -885,22 +926,316 @@ export function loadMusicPlaylist(
   });
 }
 
+// Q-Shop and Q-Shop+ share one data layout (Q-Apps+ docs/apps/Q-Shop+.md,
+// Data contract): a shop is STORE `q-store-general-<shortStoreId>`, its
+// product list DOCUMENT `<storeId>-datacontainer`, products sit ten to a
+// DOCUMENT catalogue, and reviews are DOCUMENT
+// `q-store-review-<shortStoreId>-<uid>-<rating×10>`.
+
+export interface QShopRating {
+  /** 0.5 to 5 */
+  average: number;
+  count: number;
+}
+
+export interface QShopStoreDetails {
+  title: string;
+  /** The seller's short line for lists (Q-Shop+), or empty. */
+  tagline: string;
+  description: string;
+  logo?: string;
+  location: string;
+  shipsTo: string;
+  /** QORT, then ARRR and the shop's Q-Assets when it takes them. */
+  payments: string[];
+  /** Products for sale, or null when the list could not be read. */
+  productCount: number | null;
+  rating: QShopRating | null;
+}
+
+export interface QShopPrice {
+  /** "QORT", "ARRR", a Q-Asset's name, or a currency code such as "USD". */
+  currency: string;
+  value: number;
+  /** A shop currency (USD), not a coin: shown with its symbol. */
+  fiat?: boolean;
+}
+
 export interface QShopProductDetails {
   title: string;
   description: string;
   image?: string;
-  price: Array<{ currency: string; value: number }>;
+  /** The QORT price first, then what else it is priced or paid in. */
+  price: QShopPrice[];
+  /** The price before a sale, and the percent off. */
+  was?: { price: QShopPrice; percentOff: number };
   available: boolean;
+  auction?: {
+    start: number;
+    end: number;
+    startingBid: number;
+  };
   storeTitle: string;
   storeLogo?: string;
+  rating: QShopRating | null;
 }
 
 type QShopStore = {
   title?: string;
   description?: string;
+  metaDescription?: string;
   logo?: string;
+  location?: string;
   shipsTo?: string;
+  shortStoreId?: string;
+  supportedCoins?: string[];
+  foreignCoins?: Record<string, string>;
+  acceptedAssets?: Array<{ id?: number | string; name?: string }>;
 };
+
+type QShopProduct = {
+  title?: string;
+  description?: string;
+  price?: Array<{ currency?: string; value?: number | string }>;
+  priceQort?: number | string;
+  fiatPrice?: { currency?: string; value?: number | string };
+  compareAt?: { currency?: string; value?: number | string };
+  auction?: {
+    start?: number;
+    end?: number;
+    startingBid?: number | string;
+  };
+  images?: string[];
+  mainImageIndex?: number;
+  status?: string;
+};
+
+function shortStoreIdOf(storeId: string, store?: QShopStore | null): string {
+  return (
+    String(store?.shortStoreId || '').trim() ||
+    storeId.replace(/^q-store-general-/, '')
+  );
+}
+
+function dataImage(value: unknown): string | undefined {
+  return typeof value === 'string' && value.startsWith('data:image/')
+    ? value
+    : undefined;
+}
+
+function loadShopJson(user: string, storeId: string) {
+  return cached(`qshop-store-json:${user}:${storeId}`, () =>
+    rawJson<QShopStore>('STORE', user, storeId)
+  );
+}
+
+type QShopIndex = {
+  products?: Record<
+    string,
+    { status?: string; priceQort?: number | string } | null
+  >;
+  deletedProducts?: Record<string, unknown> | null;
+  collectionsId?: string;
+};
+
+/** The shop's product list: small, with no pictures. */
+function loadShopIndex(user: string, storeId: string) {
+  return cached(`qshop-index:${user}:${storeId}`, () =>
+    rawJson<QShopIndex>('DOCUMENT', user, `${storeId}-datacontainer`).catch(
+      () => null
+    )
+  );
+}
+
+/**
+ * Q-Shop's rule: each reviewer counts once (their latest review) and the
+ * owner's own reviews never. The stars are read from the identifier, so no
+ * review is fetched. A prefix also matches `my-shop-2` for `my-shop`, so
+ * the shop part is compared exactly.
+ */
+export function qshopRatingFromRows(
+  rows: Array<{
+    name?: string;
+    identifier?: string;
+    created?: number;
+    updated?: number;
+  }>,
+  shortStoreId: string,
+  owner: string
+): QShopRating | null {
+  const shop = `q-store-review-${shortStoreId}`;
+  const latest = new Map<string, { rating: number; at: number }>();
+  for (const row of rows) {
+    const name = row.name || '';
+    const parts = (row.identifier || '').split('-');
+    if (!name || name === owner || parts.length < 3) continue;
+    if (parts.slice(0, -2).join('-') !== shop) continue;
+    const rating = Number(parts[parts.length - 1]) / 10;
+    if (!Number.isFinite(rating) || rating <= 0 || rating > 5) continue;
+    const at = row.updated || row.created || 0;
+    const previous = latest.get(name);
+    if (!previous || at > previous.at) latest.set(name, { rating, at });
+  }
+  if (latest.size === 0) return null;
+  let sum = 0;
+  latest.forEach((review) => {
+    sum += review.rating;
+  });
+  return { average: sum / latest.size, count: latest.size };
+}
+
+function loadQShopRating(
+  user: string,
+  shortStoreId: string
+): Promise<QShopRating | null> {
+  return cached(`qshop-rating:${user}:${shortStoreId}`, async () => {
+    const rows = await searchCore({
+      service: 'DOCUMENT',
+      identifier: `q-store-review-${shortStoreId}-`,
+      prefix: 'true',
+      mode: 'ALL',
+      limit: '100',
+      reverse: 'true',
+    });
+    return qshopRatingFromRows(rows, shortStoreId, user);
+  });
+}
+
+/** The ids of the products for sale: not retired, not deleted. */
+function productsForSale(index: unknown): string[] | null {
+  if (!index || typeof index !== 'object') return null;
+  const { products, deletedProducts } = index as QShopIndex;
+  if (!products || typeof products !== 'object') return null;
+  const deleted =
+    deletedProducts && typeof deletedProducts === 'object'
+      ? deletedProducts
+      : {};
+  return Object.entries(products)
+    .filter(([id, row]) => row && row.status !== 'RETIRED' && !(id in deleted))
+    .map(([id]) => id);
+}
+
+/** Products for sale: not retired, not deleted. */
+export function qshopProductCount(index: unknown): number | null {
+  return productsForSale(index)?.length ?? null;
+}
+
+/** What a shop takes besides QORT: ARRR with a payout address, its Q-Assets. */
+function shopPayments(store: QShopStore): string[] {
+  const payments = ['QORT'];
+  for (const coin of store.supportedCoins || []) {
+    const code = String(coin).toUpperCase();
+    if (code === 'QORT' || payments.includes(code)) continue;
+    if (store.foreignCoins && !store.foreignCoins[code]) continue;
+    payments.push(code);
+  }
+  for (const asset of store.acceptedAssets || []) {
+    const name = String(asset?.name || '').trim();
+    if (name && !payments.includes(name)) payments.push(name);
+  }
+  return payments;
+}
+
+export function loadQShopStore(
+  user: string,
+  storeId: string
+): Promise<QShopStoreDetails | null> {
+  return cached(`qshop-store:${user}:${storeId}`, async () => {
+    const store = await loadShopJson(user, storeId);
+    if (!store) return null;
+    const shortStoreId = shortStoreIdOf(storeId, store);
+    const [rating, index] = await Promise.all([
+      loadQShopRating(user, shortStoreId).catch(() => null),
+      loadShopIndex(user, storeId),
+    ]);
+    const description = String(store.description || '').trim();
+    const tagline = String(store.metaDescription || '').trim();
+    return {
+      title: String(store.title || '').trim() || storeId,
+      tagline: tagline === description ? '' : tagline,
+      description,
+      logo: dataImage(store.logo),
+      location: String(store.location || '').trim(),
+      shipsTo: String(store.shipsTo || '').trim(),
+      payments: shopPayments(store),
+      productCount: qshopProductCount(index),
+      rating,
+    };
+  });
+}
+
+/**
+ * Q-Shop+ writes a description's videos and files into the plain text as
+ * "Video: <title> (qortal://…)". A card shows the words, not those lines.
+ */
+export function qshopDescriptionText(description: string): string {
+  return description
+    .split('\n')
+    .filter(
+      (line) => !/^(?:Video|PDF|File): .*\(qortal:\/\/\S+\)\s*$/.test(line)
+    )
+    .join('\n')
+    .trim();
+}
+
+function priceIn(
+  currency: string,
+  store: QShopStore | null
+): { label: string; fiat?: boolean } | null {
+  const code = currency.toUpperCase();
+  if (code === 'QORT' || code === 'ARRR') return { label: code };
+  const asset = /^ASSET:(\d+)$/.exec(code);
+  if (asset) {
+    const named = (store?.acceptedAssets || []).find(
+      (item) => String(item?.id) === asset[1]
+    );
+    return named?.name ? { label: String(named.name) } : null;
+  }
+  return null;
+}
+
+export function qshopProductPrices(
+  product: QShopProduct,
+  store: QShopStore | null
+): { price: QShopPrice[]; was?: { price: QShopPrice; percentOff: number } } {
+  const coins: QShopPrice[] = [];
+  for (const item of product.price || []) {
+    const value = Number(item?.value);
+    const currency = priceIn(String(item?.currency || ''), store);
+    if (!currency || !Number.isFinite(value)) continue;
+    if (coins.some((coin) => coin.currency === currency.label)) continue;
+    coins.push({ currency: currency.label, value });
+  }
+  if (!coins.length && product.priceQort != null) {
+    const value = Number(product.priceQort);
+    if (Number.isFinite(value)) coins.push({ currency: 'QORT', value });
+  }
+  const fiatValue = Number(product.fiatPrice?.value);
+  const fiatCode = String(product.fiatPrice?.currency || '').toUpperCase();
+  const fiat: QShopPrice | null =
+    fiatCode && Number.isFinite(fiatValue)
+      ? { currency: fiatCode, value: fiatValue, fiat: true }
+      : null;
+  // QORT leads; a shop currency, ARRR and Q-Assets follow.
+  const qort = coins.filter((coin) => coin.currency === 'QORT');
+  const rest = coins.filter((coin) => coin.currency !== 'QORT');
+  const price = [...qort, ...(fiat ? [fiat] : []), ...rest];
+
+  // A sale names the price before it in the currency the price is typed in.
+  const before = Number(product.compareAt?.value);
+  const beforeCode = String(product.compareAt?.currency || '').toUpperCase();
+  const now = price.find((item) => item.currency === beforeCode);
+  if (!now || !Number.isFinite(before) || before <= now.value) {
+    return { price };
+  }
+  return {
+    price,
+    was: {
+      price: { ...now, value: before },
+      percentOff: Math.round((1 - now.value / before) * 100),
+    },
+  };
+}
 
 export function loadQShopProduct(
   user: string,
@@ -910,60 +1245,431 @@ export function loadQShopProduct(
 ): Promise<QShopProductDetails | null> {
   return cached(`qshop:${user}:${catalogueId}:${productId}`, async () => {
     const [catalogue, store] = await Promise.all([
-      rawJson<{
-        products?: Record<
-          string,
-          {
-            title?: string;
-            description?: string;
-            price?: Array<{ currency?: string; value?: number | string }>;
-            priceQort?: number | string;
-            images?: string[];
-            mainImageIndex?: number;
-            status?: string;
-          }
-        >;
-      }>('DOCUMENT', user, catalogueId),
-      rawJson<QShopStore>('STORE', user, storeId),
+      rawJson<{ products?: Record<string, QShopProduct> }>(
+        'DOCUMENT',
+        user,
+        catalogueId
+      ),
+      loadShopJson(user, storeId),
     ]);
     const product = catalogue?.products?.[productId];
     if (!product) return null;
+    const rating = await loadQShopRating(
+      user,
+      shortStoreIdOf(storeId, store)
+    ).catch(() => null);
     const images = (product.images || []).filter((image) =>
       String(image).startsWith('data:image/')
     );
-    const price = (product.price || [])
-      .map((item) => ({
-        currency: String(item.currency || '').toUpperCase(),
-        value: Number(item.value),
-      }))
-      .filter((item) => item.currency && Number.isFinite(item.value));
-    if (!price.length && product.priceQort != null) {
-      price.push({ currency: 'QORT', value: Number(product.priceQort) });
-    }
+    const start = Number(product.auction?.start);
+    const end = Number(product.auction?.end);
+    const startingBid = Number(product.auction?.startingBid);
+    const auction =
+      Number.isFinite(start) && Number.isFinite(end) && end > 0
+        ? {
+            start,
+            end,
+            startingBid: Number.isFinite(startingBid) ? startingBid : 0,
+          }
+        : undefined;
     return {
       title: product.title || 'Product',
-      description: product.description || '',
+      description: qshopDescriptionText(product.description || ''),
       image: images[product.mainImageIndex || 0] || images[0],
-      price,
-      available: !product.status || product.status === 'AVAILABLE',
-      storeTitle: store?.title || storeId,
-      storeLogo: store?.logo?.startsWith('data:image/')
-        ? store.logo
-        : undefined,
+      ...qshopProductPrices(product, store),
+      // An auction's product is stored out of stock, so the original can't sell it at a price.
+      available:
+        Boolean(auction) || !product.status || product.status === 'AVAILABLE',
+      auction,
+      storeTitle: String(store?.title || '').trim() || storeId,
+      storeLogo: dataImage(store?.logo),
+      rating,
     };
   });
 }
 
-export function loadQShopStore(
+export interface QShopCollectionDetails {
+  title: string;
+  description: string;
+  image?: string;
+  /** Its products still for sale, or null when the shop's list could not be read. */
+  productCount: number | null;
+  /** The lowest of their QORT prices. */
+  fromQort: number | null;
+  storeTitle: string;
+  storeLogo?: string;
+  rating: QShopRating | null;
+}
+
+/**
+ * One collection's products still for sale, and the lowest QORT price among
+ * them, from the shop's product list (no catalogue is read).
+ */
+export function qshopCollectionStats(
+  productIds: unknown,
+  index: unknown
+): { productCount: number | null; fromQort: number | null } {
+  const forSale = productsForSale(index);
+  const ids = Array.isArray(productIds)
+    ? productIds.filter((id): id is string => typeof id === 'string')
+    : [];
+  if (!forSale) return { productCount: null, fromQort: null };
+  const listed = new Set(forSale);
+  const rows = (index as QShopIndex).products || {};
+  let fromQort: number | null = null;
+  let productCount = 0;
+  for (const id of new Set(ids)) {
+    if (!listed.has(id)) continue;
+    productCount += 1;
+    const price = Number(rows[id]?.priceQort);
+    if (Number.isFinite(price) && price > 0) {
+      fromQort = fromQort === null ? price : Math.min(fromQort, price);
+    }
+  }
+  return { productCount, fromQort };
+}
+
+export function loadQShopCollection(
   user: string,
-  storeId: string
-): Promise<(QShopStore & { logo?: string }) | null> {
-  return cached(`qshop-store:${user}:${storeId}`, async () => {
-    const store = await rawJson<QShopStore>('STORE', user, storeId);
-    if (!store) return null;
+  storeId: string,
+  collectionId: string
+): Promise<QShopCollectionDetails | null> {
+  return cached(
+    `qshop-collection:${user}:${storeId}:${collectionId}`,
+    async () => {
+      const [store, index] = await Promise.all([
+        loadShopJson(user, storeId),
+        loadShopIndex(user, storeId),
+      ]);
+      const shortStoreId = shortStoreIdOf(storeId, store);
+      // The product list points at the collections; older shops use the default id.
+      const documentId =
+        typeof index?.collectionsId === 'string' && index.collectionsId
+          ? index.collectionsId
+          : `q-store-collections-${shortStoreId}`;
+      const [doc, rating] = await Promise.all([
+        cached(`qshop-collections:${user}:${documentId}`, () =>
+          rawJson<{
+            collections?: Array<{
+              id?: string;
+              title?: string;
+              description?: string;
+              image?: string;
+              products?: unknown;
+            }>;
+          }>('DOCUMENT', user, documentId)
+        ),
+        loadQShopRating(user, shortStoreId).catch(() => null),
+      ]);
+      const collection = (doc?.collections || []).find(
+        (entry) => entry && entry.id === collectionId
+      );
+      const title = String(collection?.title || '').trim();
+      if (!collection || !title) return null;
+      return {
+        title,
+        description: String(collection.description || '').trim(),
+        image: dataImage(collection.image),
+        ...qshopCollectionStats(collection.products, index),
+        storeTitle: String(store?.title || '').trim() || storeId,
+        storeLogo: dataImage(store?.logo),
+        rating,
+      };
+    }
+  );
+}
+
+// Names for sale (Q-Shop+'s Names tab): a sale is Core's (`/names/<name>`),
+// an auction is DOCUMENT `q-store-nameauction` published under the name
+// itself with its terms in the metadata, and bids are the bidders' DOCUMENT
+// `q-store-namebid-<uid>-<uid6>` with `bid:<amount>;to:<name>`.
+
+export interface QShopNameAuction {
+  phase: 'upcoming' | 'live' | 'ended';
+  start: number;
+  /** With every late-bid extension. */
+  end: number;
+  startingBid: number;
+  /** The leading bid, or null before the first. */
+  high: number | null;
+  bids: number;
+}
+
+export interface QShopNameDetails {
+  name: string;
+  /** The seller's primary name, or their address shortened. */
+  seller: string;
+  sellerName: string | null;
+  registered: number;
+  /** Its price at a sale, or null when it isn't for sale at a price. */
+  price: number | null;
+  auction: QShopNameAuction | null;
+  /** What is published under it, such as "a website" or "3 videos". */
+  comesWith: string[];
+}
+
+type NameAuctionTerms = {
+  uid: string;
+  owner: string;
+  start: number;
+  end: number;
+  startingBid: number;
+  buyNow?: number;
+  extendMinutes: number;
+};
+
+function isDeletedListing(metadata: SearchRow['metadata']): boolean {
+  if (metadata?.title !== 'deleted') return false;
+  return (
+    (Array.isArray(metadata.tags) && metadata.tags.includes('deleted')) ||
+    metadata.description === 'deleted'
+  );
+}
+
+/** A name auction's terms from its search row, or null (Q-Shop+ names/auctions.ts). */
+export function nameAuctionTerms(row: SearchRow): NameAuctionTerms | null {
+  if (
+    row.identifier !== 'q-store-nameauction' ||
+    isDeletedListing(row.metadata)
+  ) {
+    return null;
+  }
+  const parts = new Map<string, string>();
+  for (const part of String(row.metadata?.description || '').split(';')) {
+    const at = part.indexOf(':');
+    if (at > 0) parts.set(part.slice(0, at), part.slice(at + 1));
+  }
+  const number = (key: string) =>
+    parts.has(key) ? Number(parts.get(key)) : undefined;
+  const uid = parts.get('nameauc') || '';
+  const owner = parts.get('o') || '';
+  const start = number('s');
+  const end = number('e');
+  const startingBid = number('b');
+  const buyNow = number('n');
+  const extendMinutes = number('x') ?? 0;
+  if (
+    !/^[A-Za-z0-9]{6,16}$/.test(uid) ||
+    !/^Q[1-9A-HJ-NP-Za-km-z]{20,40}$/.test(owner)
+  ) {
+    return null;
+  }
+  if (
+    start === undefined ||
+    end === undefined ||
+    !Number.isFinite(start) ||
+    !Number.isFinite(end) ||
+    end <= start ||
+    !(startingBid !== undefined && startingBid > 0) ||
+    !Number.isInteger(extendMinutes) ||
+    extendMinutes < 0 ||
+    extendMinutes > 60
+  ) {
+    return null;
+  }
+  return {
+    uid,
+    owner,
+    start,
+    end,
+    startingBid,
+    ...(buyNow !== undefined && buyNow >= startingBid ? { buyNow } : {}),
+    extendMinutes,
+  };
+}
+
+function bidStep(high: number): number {
+  if (high < 1) return 0.01;
+  if (high < 10) return 0.1;
+  if (high < 100) return 0.5;
+  if (high < 1000) return 1;
+  if (high < 10000) return 5;
+  return 10;
+}
+
+/**
+ * Where an auction stands, by Q-Shop+'s rules (auctions/rules.ts): bids
+ * count in the order placed, each at least a step over the leader, inside
+ * the auction's time, not edited and not the seller's; a late bid moves the
+ * end, and a bid at the buy-now price ends it.
+ */
+export function nameAuctionState(
+  terms: NameAuctionTerms,
+  rows: SearchRow[],
+  seller: string,
+  now: number
+): QShopNameAuction {
+  const prefix = `q-store-namebid-${terms.uid}-`;
+  const bids = rows
+    .map((row) => {
+      const id = row.identifier || '';
+      const match = /^bid:(\d{1,9}(?:\.\d{1,8})?);to:(\S{1,200})$/.exec(
+        String(row.metadata?.description || '').trim()
+      );
+      const created = Number(row.created);
+      if (
+        !row.name ||
+        !id.startsWith(prefix) ||
+        !/^[A-Za-z0-9]{1,16}$/.test(id.slice(prefix.length)) ||
+        !match ||
+        decodeLinkPart(match[2]) !== seller ||
+        !Number.isFinite(created) ||
+        created <= 0 ||
+        (Number(row.updated) || 0) > created
+      ) {
+        return null;
+      }
+      return { id, bidder: row.name, amount: Number(match[1]), created };
+    })
+    .filter((bid): bid is NonNullable<typeof bid> => Boolean(bid))
+    .sort((a, b) => a.created - b.created || a.id.localeCompare(b.id));
+  const extendMs = terms.extendMinutes * 60_000;
+  let end = terms.end;
+  let high: number | null = null;
+  let count = 0;
+  let boughtNow = false;
+  for (const bid of bids) {
+    if (bid.bidder === seller || !(bid.amount > 0) || bid.amount > 10_000_000) {
+      continue;
+    }
+    if (bid.created < terms.start || bid.created > end) continue;
+    const least =
+      high === null
+        ? terms.startingBid
+        : Math.round((high + bidStep(high)) * 1e8) / 1e8;
+    if (bid.amount + 1e-9 < least) continue;
+    high = bid.amount;
+    count += 1;
+    if (terms.buyNow !== undefined && bid.amount + 1e-9 >= terms.buyNow) {
+      boughtNow = true;
+      end = bid.created;
+      break;
+    }
+    if (extendMs > 0 && bid.created >= end - extendMs) {
+      end = bid.created + extendMs;
+    }
+  }
+  const phase =
+    now < terms.start ? 'upcoming' : now < end && !boughtNow ? 'live' : 'ended';
+  return {
+    phase,
+    start: terms.start,
+    end,
+    startingBid: terms.startingBid,
+    high,
+    bids: count,
+  };
+}
+
+const COMES_WITH: Array<[string, string, string]> = [
+  ['WEBSITE', 'a website', 'websites'],
+  ['APP', 'a Q-App', 'Q-Apps'],
+  ['VIDEO', 'a video', 'videos'],
+  ['AUDIO', 'a song', 'songs'],
+  ['PODCAST', 'a podcast', 'podcasts'],
+  ['IMAGE', 'an image', 'images'],
+  ['FILE', 'a file', 'files'],
+];
+
+/** What is published under a name, counted by kind, from one search of it. */
+export function nameComesWith(rows: SearchRow[]): string[] {
+  const seen = new Map<string, Set<string>>();
+  for (const row of rows) {
+    const service = String(row.service || '').toUpperCase();
+    // A website or app at its default identifier is listed with none.
+    const ids = seen.get(service) || new Set<string>();
+    ids.add(row.identifier || 'default');
+    seen.set(service, ids);
+  }
+  return COMES_WITH.flatMap(([service, one, many]) => {
+    const count = seen.get(service)?.size || 0;
+    if (!count) return [];
+    // A search reads 100 at most.
+    return [count === 1 ? one : `${count >= 100 ? '100+' : count} ${many}`];
+  });
+}
+
+async function coreJson<T>(path: string): Promise<T | null> {
+  try {
+    const response = await fetch(path);
+    if (!response.ok) return null;
+    return (await response.json()) as T;
+  } catch {
+    return null;
+  }
+}
+
+export function loadQShopName(name: string): Promise<QShopNameDetails | null> {
+  return cached(`qshop-name:${name}`, async () => {
+    const [state, listings, published] = await Promise.all([
+      coreJson<{
+        name?: string;
+        owner?: string;
+        isForSale?: boolean;
+        salePrice?: string | number;
+        registered?: number;
+      }>(`/names/${encodeURIComponent(name)}`),
+      searchCore({
+        service: 'DOCUMENT',
+        identifier: 'q-store-nameauction',
+        name,
+        exactmatchnames: 'true',
+        includemetadata: 'true',
+        limit: '5',
+        reverse: 'true',
+      }).catch(() => []),
+      // One search per kind: a name's whole list takes the node seconds,
+      // a single service a few milliseconds.
+      Promise.all(
+        COMES_WITH.map(([service]) =>
+          searchCore({
+            service,
+            name,
+            exactmatchnames: 'true',
+            // LATEST lists one resource per name and service.
+            mode: 'ALL',
+            limit: '100',
+          }).catch(() => [] as SearchRow[])
+        )
+      ).then((lists) => lists.flat()),
+    ]);
+    const owner = String(state?.owner || '');
+    if (!state?.name || !owner) return null;
+    // A listing counts only while its seller still owns the name.
+    const terms =
+      listings
+        .filter((row) => row.name === state.name)
+        .map(nameAuctionTerms)
+        .find((found) => found !== null && found.owner === owner) || null;
+    const [primary, bids] = await Promise.all([
+      coreJson<{ name?: string }>(
+        `/names/primary/${encodeURIComponent(owner)}`
+      ),
+      terms
+        ? searchCore({
+            service: 'DOCUMENT',
+            identifier: `q-store-namebid-${terms.uid}-`,
+            prefix: 'true',
+            includemetadata: 'true',
+            limit: '100',
+          }).catch(() => [])
+        : Promise.resolve([] as SearchRow[]),
+    ]);
+    const sellerName = String(primary?.name || '').trim() || null;
+    const price = Number(state.salePrice);
     return {
-      ...store,
-      logo: store.logo?.startsWith('data:image/') ? store.logo : undefined,
+      name: state.name,
+      seller: sellerName || `${owner.slice(0, 6)}…${owner.slice(-4)}`,
+      sellerName,
+      registered: Number(state.registered) || 0,
+      price:
+        !terms && state.isForSale && Number.isFinite(price) && price > 0
+          ? price
+          : null,
+      auction: terms
+        ? nameAuctionState(terms, bids, state.name, Date.now())
+        : null,
+      comesWith: nameComesWith(published),
     };
   });
 }

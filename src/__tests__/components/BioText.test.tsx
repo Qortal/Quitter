@@ -17,6 +17,12 @@ vi.mock('../../utils/clipboard', () => ({
   copyToClipboard: (...args: unknown[]) => copyToClipboard(...args),
 }));
 
+const fetchQortalAppMetadata = vi.fn();
+vi.mock('../../utils/qortalAppMetadata', () => ({
+  fetchQortalAppMetadata: (...args: unknown[]) =>
+    fetchQortalAppMetadata(...args),
+}));
+
 import { BioText } from '../../components/BioText';
 
 const qortalRequestMock = vi.fn();
@@ -34,6 +40,7 @@ describe('BioText', () => {
     vi.clearAllMocks();
     releaseCopiedWebLink();
     qortalRequestMock.mockResolvedValue(undefined);
+    fetchQortalAppMetadata.mockResolvedValue(null);
     (
       global as unknown as { qortalRequest: typeof qortalRequestMock }
     ).qortalRequest = qortalRequestMock;
@@ -42,10 +49,10 @@ describe('BioText', () => {
   it('highlights qortal and https links', () => {
     renderBio('Visit qortal://APP/Quitter and https://example.com');
 
-    expect(screen.getByText('qortal://APP/Quitter')).toHaveAttribute(
-      'data-torq-bio-link',
-      'qortal'
-    );
+    const app = screen.getByRole('link', { name: 'Open Quitter in a new tab' });
+    expect(app).toHaveAttribute('data-torq-bio-link', 'qortal');
+    expect(app).toHaveAttribute('data-torq-bio-app', 'app');
+    expect(app).toHaveTextContent('QuitterQ-App');
     expect(screen.getByText('https://example.com')).toHaveAttribute(
       'data-torq-bio-link',
       'https'
@@ -56,13 +63,47 @@ describe('BioText', () => {
     const user = userEvent.setup();
     renderBio('Open qortal://APP/Quitter now');
 
-    await user.click(screen.getByText('qortal://APP/Quitter'));
+    await user.click(screen.getByText('Quitter'));
 
     expect(qortalRequestMock).toHaveBeenCalledWith({
       action: 'OPEN_NEW_TAB',
       qortalLink: 'qortal://APP/Quitter',
     });
     expect(copyToClipboard).not.toHaveBeenCalled();
+  });
+
+  it("shows a website link with the site's title", async () => {
+    fetchQortalAppMetadata.mockResolvedValue({ title: 'Simon’s corner' });
+    renderBio('Life long learner.\n\nqortal://WEBSITE/Simon%20James');
+
+    const site = await screen.findByRole('link', {
+      name: 'Open Simon’s corner in a new tab',
+    });
+    expect(fetchQortalAppMetadata).toHaveBeenCalledWith(
+      'WEBSITE',
+      'Simon James'
+    );
+    expect(site).toHaveAttribute('data-torq-bio-app', 'website');
+    expect(site).toHaveAttribute('title', 'qortal://WEBSITE/Simon%20James');
+    expect(site).toHaveTextContent('Simon’s cornerWebsite');
+  });
+
+  it('leaves out the label when the title already names it', async () => {
+    fetchQortalAppMetadata.mockResolvedValue({ title: 'Simon James Website' });
+    renderBio('qortal://WEBSITE/Simon%20James');
+
+    const site = await screen.findByRole('link', {
+      name: 'Open Simon James Website in a new tab',
+    });
+    expect(site.textContent).toBe('Simon James Website');
+  });
+
+  it('keeps other qortal links as plain links', () => {
+    renderBio('Join qortal://use-group/action-join/groupid-5');
+
+    expect(
+      screen.getByText('qortal://use-group/action-join/groupid-5')
+    ).toHaveAttribute('data-torq-bio-link', 'qortal');
   });
 
   it('preserves Enter line breaks and extra spaces', () => {

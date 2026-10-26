@@ -94,12 +94,9 @@ import { useVideoMetadata } from '../hooks/useVideoMetadata';
 import { useParentPost } from '../hooks/useParentPost';
 import { useIntersectionObserver } from '../hooks/useIntersectionObserver';
 import { LazyImage } from './LazyImage';
-import {
-  MediaContainer,
-  MediaGrid,
-  mediaCellMinHeight,
-} from './PostMediaGrid';
+import { MediaContainer, MediaGrid, mediaCellMinHeight } from './PostMediaGrid';
 import { userNamesAtom } from '../state/global/userNames';
+import { useOwnNames } from '../hooks/useOwnNames';
 import { isPublicNodeAtom } from '../state/global/system';
 import { memberGroupsAtom } from '../state/global/profile';
 import { useBlockedNames } from '../hooks/useBlockedNames';
@@ -823,6 +820,7 @@ export function Post({
   const { addToBlockedList } = useBlockedNamesQapp();
   const { hasFetched } = useBlockedNames();
   const userNames = useAtomValue(userNamesAtom);
+  const ownNames = useOwnNames();
   const isPublicNode = useAtomValue(isPublicNodeAtom);
   const memberGroups = useAtomValue(memberGroupsAtom);
   const [hiddenUsers, setHiddenUsers] = useAtom(hiddenUsersAtom);
@@ -2886,6 +2884,8 @@ export function Post({
                 alsoLiked={likers}
                 alsoReposted={repostUsers}
                 pollChoices={pollChoices}
+                postAuthor={originalPostAuthor}
+                ownNames={ownNames}
                 superLikes={superLikeReplyMarks}
                 onOpenChange={setReplyPeekOpen}
                 onOpenThread={() => {

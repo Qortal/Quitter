@@ -1,3 +1,9 @@
+import {
+  parseQortalAppOrWebsiteLink,
+  type QortalPublishedService,
+} from './qortalAppLinks';
+import { decodeLinkPart } from './qtubeLinks';
+
 export type BioSegment =
   | { type: 'text'; value: string }
   | { type: 'qortal'; value: string }
@@ -54,4 +60,24 @@ export function parseBioLinks(text: string): BioSegment[] {
   }
 
   return segments;
+}
+
+const APP_OR_SITE_RE = /^qortal:\/\/(APP|WEBSITE)\/([^/?#\s]+)/i;
+
+/**
+ * The website or Q-App a bio link opens, shown with its icon. Deep links,
+ * such as a Q-Share file, still belong to their app.
+ */
+export function bioAppLink(
+  url: string
+): { name: string; service: QortalPublishedService } | null {
+  const parsed = parseQortalAppOrWebsiteLink(url);
+  if (parsed) return { name: parsed.name, service: parsed.service };
+  const match = url.match(APP_OR_SITE_RE);
+  const name = match ? decodeLinkPart(match[2]).trim() : '';
+  if (!match || !name) return null;
+  return {
+    name,
+    service: match[1].toUpperCase() as QortalPublishedService,
+  };
 }

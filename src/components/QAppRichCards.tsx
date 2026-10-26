@@ -4,6 +4,7 @@ import {
   Button,
   Chip,
   LinearProgress,
+  Rating,
   Skeleton,
   Typography,
 } from '@mui/material';
@@ -18,6 +19,13 @@ import MovieOutlinedIcon from '@mui/icons-material/MovieOutlined';
 import ImageOutlinedIcon from '@mui/icons-material/ImageOutlined';
 import FolderZipOutlinedIcon from '@mui/icons-material/FolderZipOutlined';
 import MailOutlineRoundedIcon from '@mui/icons-material/MailOutlineRounded';
+import StarRoundedIcon from '@mui/icons-material/StarRounded';
+import StorefrontOutlinedIcon from '@mui/icons-material/StorefrontOutlined';
+import PlaceOutlinedIcon from '@mui/icons-material/PlaceOutlined';
+import LocalShippingOutlinedIcon from '@mui/icons-material/LocalShippingOutlined';
+import PaymentsOutlinedIcon from '@mui/icons-material/PaymentsOutlined';
+import GavelOutlinedIcon from '@mui/icons-material/GavelOutlined';
+import Inventory2OutlinedIcon from '@mui/icons-material/Inventory2Outlined';
 import { showError } from 'qapp-core';
 import { MediaEmbedCard, MediaEmbedText } from './MediaEmbedCard';
 import { ThemedAudioPlayer } from './ThemedAudioPlayer';
@@ -36,6 +44,8 @@ import {
   loadQPodcast,
   loadQShareChannel,
   loadQShareShare,
+  loadQShopCollection,
+  loadQShopName,
   loadQShopProduct,
   loadQShopStore,
   loadQortalName,
@@ -48,7 +58,13 @@ import {
   type QFundDetails,
   type QPodcastDetails,
   type QShareDetails,
+  type QShopCollectionDetails,
+  type QShopNameAuction,
+  type QShopNameDetails,
+  type QShopPrice,
   type QShopProductDetails,
+  type QShopRating,
+  type QShopStoreDetails,
   type QortalNameDetails,
   type RichQAppLink,
 } from '../utils/qappRichLinks';
@@ -1210,6 +1226,224 @@ function MusicPlaylistCard({
   );
 }
 
+/** Gold stars with the average and how many reviews it counts. */
+function ShopRating({ rating }: { rating: QShopRating | null }) {
+  if (!rating) {
+    return (
+      <Typography sx={{ color: 'text.secondary', fontSize: 13 }}>
+        No reviews yet
+      </Typography>
+    );
+  }
+  const average = (Math.round(rating.average * 10) / 10).toFixed(1);
+  const reviews = `${rating.count} ${rating.count === 1 ? 'review' : 'reviews'}`;
+  return (
+    <Box
+      data-testid="qshop-rating"
+      aria-label={`Rated ${average} out of 5 from ${reviews}`}
+      sx={{ alignItems: 'center', display: 'inline-flex', gap: 0.5 }}
+    >
+      <Rating
+        value={rating.average}
+        precision={0.1}
+        readOnly
+        size="small"
+        aria-hidden
+        icon={<StarRoundedIcon fontSize="inherit" />}
+        emptyIcon={<StarRoundedIcon fontSize="inherit" />}
+      />
+      <Typography sx={{ fontSize: 13, fontWeight: 750 }}>{average}</Typography>
+      <Typography sx={{ color: 'text.secondary', fontSize: 13 }}>
+        ({reviews})
+      </Typography>
+    </Box>
+  );
+}
+
+/** The shop's logo across the top, as Q-Shop's own shop cards show it. */
+function ShopLogoPanel({ src }: { src?: string }) {
+  const [failed, setFailed] = useState(false);
+  return (
+    <Box
+      sx={(theme) => ({
+        alignItems: 'center',
+        bgcolor: theme.palette.mode === 'dark' ? '#0f1115' : '#f4f4f5',
+        display: 'flex',
+        height: 148,
+        justifyContent: 'center',
+        p: 1.5,
+      })}
+    >
+      {src && !failed ? (
+        <Box
+          component="img"
+          src={src}
+          alt=""
+          data-testid="qshop-logo"
+          onError={() => setFailed(true)}
+          sx={{
+            display: 'block',
+            maxHeight: '100%',
+            maxWidth: '100%',
+            objectFit: 'contain',
+          }}
+        />
+      ) : (
+        <StorefrontOutlinedIcon
+          sx={{ color: alpha(APPS.shop.accent, 0.8), fontSize: 56 }}
+        />
+      )}
+    </Box>
+  );
+}
+
+function ShopFact({ icon, text }: { icon: ReactNode; text: string }) {
+  return (
+    <Box
+      title={text}
+      sx={{
+        alignItems: 'center',
+        color: 'text.secondary',
+        display: 'inline-flex',
+        fontSize: 12.5,
+        gap: 0.5,
+        maxWidth: '100%',
+        minWidth: 0,
+        '& svg': { flexShrink: 0, fontSize: 16 },
+      }}
+    >
+      {icon}
+      <Box
+        component="span"
+        sx={{
+          minWidth: 0,
+          overflow: 'hidden',
+          textOverflow: 'ellipsis',
+          whiteSpace: 'nowrap',
+        }}
+      >
+        {text}
+      </Box>
+    </Box>
+  );
+}
+
+/** A product's or collection's picture, left of its details. */
+function SidePicture({
+  src,
+  testId,
+  children,
+}: {
+  src: string;
+  testId: string;
+  children?: ReactNode;
+}) {
+  return (
+    <Box
+      data-testid={testId}
+      sx={(theme) => ({
+        alignSelf: 'flex-start',
+        aspectRatio: '1',
+        bgcolor: theme.palette.mode === 'dark' ? '#0f1115' : '#f4f4f5',
+        borderRadius: '12px',
+        flexShrink: 0,
+        overflow: 'hidden',
+        position: 'relative',
+        width: { xs: 104, sm: 168 },
+      })}
+    >
+      <Box
+        component="img"
+        src={src}
+        alt=""
+        sx={{
+          display: 'block',
+          height: '100%',
+          objectFit: 'contain',
+          width: '100%',
+        }}
+      />
+      {children}
+    </Box>
+  );
+}
+
+/** The shop under a product or collection: its logo, name and stars. */
+function ShopRow({
+  title,
+  logo,
+  rating,
+}: {
+  title: string;
+  logo?: string;
+  rating: QShopRating | null;
+}) {
+  return (
+    <Box
+      sx={{
+        alignItems: 'center',
+        borderTop: '1px solid',
+        borderColor: 'divider',
+        display: 'flex',
+        gap: 1,
+        minWidth: 0,
+        pt: 1,
+      }}
+    >
+      {logo ? (
+        <Box
+          component="img"
+          src={logo}
+          alt=""
+          sx={{
+            borderRadius: '6px',
+            flexShrink: 0,
+            height: 28,
+            maxWidth: 96,
+            objectFit: 'contain',
+          }}
+        />
+      ) : (
+        <StorefrontOutlinedIcon
+          sx={{ color: 'text.secondary', fontSize: 22 }}
+        />
+      )}
+      <Box sx={{ minWidth: 0 }}>
+        <Typography noWrap sx={{ fontSize: 13.5, fontWeight: 700 }}>
+          {title}
+        </Typography>
+        <ShopRating rating={rating} />
+      </Box>
+    </Box>
+  );
+}
+
+function formatShopPrice(price: QShopPrice): string {
+  if (price.fiat) {
+    try {
+      return price.value.toLocaleString(undefined, {
+        style: 'currency',
+        currency: price.currency,
+      });
+    } catch {
+      // Not a currency the browser knows: fall through to the code.
+    }
+  }
+  return `${formatAmount(price.value, 8)} ${price.currency}`;
+}
+
+function auctionLine(
+  auction: NonNullable<QShopProductDetails['auction']>
+): string {
+  const now = Date.now();
+  const bid = `starting bid ${formatAmount(auction.startingBid, 8)} QORT`;
+  if (now < auction.start)
+    return `Auction from ${formatDate(auction.start)}, ${bid}`;
+  if (now < auction.end)
+    return `Auction until ${formatDate(auction.end)}, ${bid}`;
+  return 'Auction ended';
+}
+
 function QShopProductCard({
   link,
   onDismiss,
@@ -1227,80 +1461,156 @@ function QShopProductCard({
       ),
     `${link.user}:${link.catalogueId}:${link.productId}`
   );
+  const [main, ...others] = value?.price || [];
   return (
     <MediaEmbedCard
       testId="qshop-product-card"
-      brand={APPS.shop.brand}
-      brandIcon={<AppIcon name="Q-Shop" />}
+      brand={link.app}
+      brandIcon={<AppIcon name={link.app} />}
       accent={APPS.shop.accent}
-      kicker={value?.storeTitle || 'Product'}
+      kicker={value?.auction ? 'Auction' : 'Product'}
       onDismiss={onDismiss}
-      media={
-        value?.image ? (
-          <Box
-            sx={(theme) => ({
-              bgcolor: theme.palette.mode === 'dark' ? '#0f1115' : '#f4f4f5',
-              display: 'flex',
-              justifyContent: 'center',
-            })}
-          >
-            <Box
-              component="img"
-              src={value.image}
-              alt=""
-              sx={{
-                display: 'block',
-                maxHeight: 280,
-                maxWidth: '100%',
-                objectFit: 'contain',
-              }}
-            />
-          </Box>
-        ) : undefined
-      }
-      footer={
-        <>
-          {value ? (
-            <Box
-              sx={{
-                alignItems: 'center',
-                display: 'flex',
-                flexWrap: 'wrap',
-                gap: 0.75,
-              }}
-            >
-              {value.price.map((item) => (
-                <Chip
-                  key={item.currency}
-                  label={`${formatAmount(item.value, 8)} ${item.currency}`}
-                  sx={{
-                    bgcolor: alpha(APPS.shop.accent, 0.14),
-                    fontWeight: 800,
-                  }}
-                />
-              ))}
-              <Chip
-                size="small"
-                variant="outlined"
-                color={value.available ? 'success' : 'default'}
-                label={value.available ? 'Available' : 'Unavailable'}
-              />
-            </Box>
-          ) : null}
-          <OpenButton url={link.url} label="View in Q-Shop" />
-        </>
-      }
+      footer={<OpenButton url={link.url} label="View product" />}
     >
       {loading ? (
         <LoadingBody />
       ) : !value ? (
         <Unavailable text="This product could not be loaded right now." />
       ) : (
-        <MediaEmbedText
-          title={value.title}
-          byline={<Byline name={link.user} extra={[value.storeTitle]} />}
-          description={value.description}
-        />
+        // The picture on the left, what it is on the right.
+        <Box
+          sx={{
+            alignItems: 'stretch',
+            display: 'flex',
+            gap: { xs: 1.25, sm: 1.75 },
+            minWidth: 0,
+          }}
+        >
+          {value.image ? (
+            <SidePicture src={value.image} testId="qshop-product-picture">
+              {value.was ? (
+                <Box
+                  data-testid="qshop-sale"
+                  sx={{
+                    bgcolor: 'error.main',
+                    borderRadius: 999,
+                    color: 'error.contrastText',
+                    fontSize: 12,
+                    fontWeight: 800,
+                    left: 8,
+                    position: 'absolute',
+                    px: 0.75,
+                    py: 0.25,
+                    top: 8,
+                  }}
+                >
+                  −{value.was.percentOff}%
+                </Box>
+              ) : null}
+            </SidePicture>
+          ) : null}
+          <Box
+            sx={{
+              display: 'flex',
+              flex: 1,
+              flexDirection: 'column',
+              gap: 1,
+              minWidth: 0,
+            }}
+          >
+            <Typography
+              title={value.title}
+              sx={{
+                WebkitBoxOrient: 'vertical',
+                WebkitLineClamp: 2,
+                display: '-webkit-box',
+                fontSize: 16.5,
+                fontWeight: 800,
+                lineHeight: 1.3,
+                overflow: 'hidden',
+              }}
+            >
+              {value.title}
+            </Typography>
+            {main && !value.auction ? (
+              <Box
+                data-testid="qshop-price"
+                sx={{
+                  alignItems: 'baseline',
+                  columnGap: 1,
+                  display: 'flex',
+                  flexWrap: 'wrap',
+                  rowGap: 0.25,
+                }}
+              >
+                <Typography sx={{ fontSize: 20, fontWeight: 850 }}>
+                  {formatShopPrice(main)}
+                </Typography>
+                {/* A sale's old price sits beside the price it was set in. */}
+                {[main, ...others].map((item, index) => {
+                  const was =
+                    value.was && value.was.price.currency === item.currency
+                      ? value.was.price
+                      : null;
+                  if (index === 0 && !was) return null;
+                  return (
+                    <Typography
+                      key={item.currency}
+                      component="span"
+                      sx={{
+                        color: 'text.secondary',
+                        fontSize: 13.5,
+                        // "· " between the smaller prices, not before the first.
+                        ...(index > 1 && { '&::before': { content: '"· "' } }),
+                      }}
+                    >
+                      {was ? (
+                        <Box component="s" sx={{ mr: index === 0 ? 0 : 0.5 }}>
+                          {formatShopPrice(was)}
+                        </Box>
+                      ) : null}
+                      {index === 0 ? null : formatShopPrice(item)}
+                    </Typography>
+                  );
+                })}
+              </Box>
+            ) : null}
+            {value.auction ? (
+              <ShopFact
+                icon={<GavelOutlinedIcon />}
+                text={auctionLine(value.auction)}
+              />
+            ) : !value.available ? (
+              <Chip
+                size="small"
+                variant="outlined"
+                label="Out of stock"
+                sx={{ alignSelf: 'flex-start' }}
+              />
+            ) : null}
+            {value.description ? (
+              <Typography
+                sx={{
+                  WebkitBoxOrient: 'vertical',
+                  WebkitLineClamp: 3,
+                  color: 'text.secondary',
+                  display: '-webkit-box',
+                  fontSize: 13.5,
+                  lineHeight: 1.45,
+                  overflow: 'hidden',
+                  whiteSpace: 'pre-line',
+                }}
+              >
+                {value.description}
+              </Typography>
+            ) : null}
+            <ShopRow
+              title={value.storeTitle}
+              logo={value.storeLogo}
+              rating={value.rating}
+            />
+          </Box>
+        </Box>
       )}
     </MediaEmbedCard>
   );
@@ -1313,36 +1623,108 @@ function QShopStoreCard({
   link: Extract<RichQAppLink, { kind: 'qshop-store' }>;
   onDismiss?: () => void;
 }) {
-  const { loading, value } = useLoaded(
+  const { loading, value } = useLoaded<QShopStoreDetails | null>(
     () => loadQShopStore(link.user, link.storeId),
     `${link.user}:${link.storeId}`
   );
   return (
     <MediaEmbedCard
       testId="qshop-store-card"
-      brand={APPS.shop.brand}
-      brandIcon={<AppIcon name="Q-Shop" />}
+      brand={link.app}
+      brandIcon={<AppIcon name={link.app} />}
       accent={APPS.shop.accent}
-      kicker="Store"
+      kicker="Shop"
       onDismiss={onDismiss}
+      media={value ? <ShopLogoPanel src={value.logo} /> : undefined}
       footer={
         <>
-          {value?.shipsTo ? (
-            <Typography sx={{ color: 'text.secondary', fontSize: 12.5 }}>
-              Ships to {value.shipsTo}
+          {value?.productCount ? (
+            <Typography
+              sx={{ color: 'text.secondary', fontSize: 13, fontWeight: 650 }}
+            >
+              {value.productCount}{' '}
+              {value.productCount === 1 ? 'product' : 'products'}
             </Typography>
           ) : null}
-          <OpenButton url={link.url} label="Visit store" />
+          <OpenButton url={link.url} label="Visit shop" />
         </>
       }
     >
       {loading ? (
         <LoadingBody />
       ) : !value ? (
-        <Unavailable text="This store could not be loaded right now." />
+        <Unavailable text="This shop could not be loaded right now." />
       ) : (
-        <Box sx={{ display: 'flex', gap: 1.5, minWidth: 0 }}>
-          <Cover src={value.logo} />
+        <Box
+          sx={{
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 1,
+            minWidth: 0,
+          }}
+        >
+          <Box sx={{ minWidth: 0 }}>
+            <Typography
+              title={value.title}
+              sx={{
+                fontSize: 18,
+                fontWeight: 800,
+                lineHeight: 1.3,
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {value.title}
+            </Typography>
+            <Box
+              sx={{
+                alignItems: 'center',
+                color: 'text.secondary',
+                columnGap: 1,
+                display: 'flex',
+                flexWrap: 'wrap',
+                fontSize: 13,
+                mt: 0.25,
+              }}
+            >
+              <ShopRating rating={value.rating} />
+              {/* The seller, unless the shop is already named after them. */}
+              {value.title.toLowerCase() === link.user.toLowerCase() ? null : (
+                <Box
+                  component="span"
+                  sx={{
+                    alignItems: 'center',
+                    display: 'inline-flex',
+                    gap: 0.5,
+                  }}
+                >
+                  <Byline name={link.user} />
+                </Box>
+              )}
+            </Box>
+          </Box>
+          {value.tagline ? (
+            <Typography sx={{ fontSize: 14.5, fontWeight: 650 }}>
+              {value.tagline}
+            </Typography>
+          ) : null}
+          {value.description ? (
+            <Typography
+              sx={{
+                WebkitBoxOrient: 'vertical',
+                WebkitLineClamp: 3,
+                color: 'text.secondary',
+                display: '-webkit-box',
+                fontSize: 13.5,
+                lineHeight: 1.45,
+                overflow: 'hidden',
+                whiteSpace: 'pre-line',
+              }}
+            >
+              {value.description}
+            </Typography>
+          ) : null}
           <Box
             sx={{
               display: 'flex',
@@ -1351,16 +1733,320 @@ function QShopStoreCard({
               minWidth: 0,
             }}
           >
-            <MediaEmbedText
-              title={value.title || link.storeId}
-              byline={<Byline name={link.user} />}
-              description={value.description}
+            {value.location ? (
+              <ShopFact icon={<PlaceOutlinedIcon />} text={value.location} />
+            ) : null}
+            {value.shipsTo ? (
+              <ShopFact
+                icon={<LocalShippingOutlinedIcon />}
+                text={`Ships to ${value.shipsTo}`}
+              />
+            ) : null}
+            <ShopFact
+              icon={<PaymentsOutlinedIcon />}
+              text={`Pay with ${value.payments.join(', ')}`}
             />
           </Box>
         </Box>
       )}
     </MediaEmbedCard>
   );
+}
+
+function QShopCollectionCard({
+  link,
+  onDismiss,
+}: {
+  link: Extract<RichQAppLink, { kind: 'qshop-collection' }>;
+  onDismiss?: () => void;
+}) {
+  const { loading, value } = useLoaded<QShopCollectionDetails | null>(
+    () => loadQShopCollection(link.user, link.storeId, link.collectionId),
+    `${link.user}:${link.storeId}:${link.collectionId}`
+  );
+  const facts = value
+    ? [
+        value.productCount
+          ? `${value.productCount} ${value.productCount === 1 ? 'product' : 'products'}`
+          : '',
+        value.fromQort ? `from ${formatAmount(value.fromQort, 8)} QORT` : '',
+      ].filter(Boolean)
+    : [];
+  return (
+    <MediaEmbedCard
+      testId="qshop-collection-card"
+      brand={link.app}
+      brandIcon={<AppIcon name={link.app} />}
+      accent={APPS.shop.accent}
+      kicker="Collection"
+      onDismiss={onDismiss}
+      footer={
+        <>
+          {facts.length ? (
+            <Typography
+              sx={{ color: 'text.secondary', fontSize: 13, fontWeight: 650 }}
+            >
+              {facts.join(' · ')}
+            </Typography>
+          ) : null}
+          <OpenButton url={link.url} label="View collection" />
+        </>
+      }
+    >
+      {loading ? (
+        <LoadingBody />
+      ) : !value ? (
+        <Unavailable text="This collection could not be loaded right now." />
+      ) : (
+        // The picture on the left, as on a product (the shop's logo without one).
+        <Box
+          sx={{
+            alignItems: 'stretch',
+            display: 'flex',
+            gap: { xs: 1.25, sm: 1.75 },
+            minWidth: 0,
+          }}
+        >
+          {value.image || value.storeLogo ? (
+            <SidePicture
+              src={(value.image || value.storeLogo) as string}
+              testId={
+                value.image ? 'qshop-collection-image' : 'qshop-collection-logo'
+              }
+            />
+          ) : null}
+          <Box
+            sx={{
+              display: 'flex',
+              flex: 1,
+              flexDirection: 'column',
+              gap: 1,
+              minWidth: 0,
+            }}
+          >
+            <Typography
+              title={value.title}
+              sx={{
+                WebkitBoxOrient: 'vertical',
+                WebkitLineClamp: 2,
+                display: '-webkit-box',
+                fontSize: 16.5,
+                fontWeight: 800,
+                lineHeight: 1.3,
+                overflow: 'hidden',
+              }}
+            >
+              {value.title}
+            </Typography>
+            {value.description ? (
+              <Typography
+                sx={{
+                  WebkitBoxOrient: 'vertical',
+                  WebkitLineClamp: 3,
+                  color: 'text.secondary',
+                  display: '-webkit-box',
+                  fontSize: 13.5,
+                  lineHeight: 1.45,
+                  overflow: 'hidden',
+                  whiteSpace: 'pre-line',
+                }}
+              >
+                {value.description}
+              </Typography>
+            ) : null}
+            <ShopRow
+              title={value.storeTitle}
+              logo={value.storeLogo}
+              rating={value.rating}
+            />
+          </Box>
+        </Box>
+      )}
+    </MediaEmbedCard>
+  );
+}
+
+function nameAuctionLine(auction: QShopNameAuction): string {
+  if (auction.phase === 'upcoming')
+    return `Starts ${formatDate(auction.start)}`;
+  if (auction.phase === 'live') return `Ends ${formatDate(auction.end)}`;
+  return `Ended ${formatDate(auction.end)}`;
+}
+
+function QShopNameCard({
+  link,
+  onDismiss,
+}: {
+  link: Extract<RichQAppLink, { kind: 'qshop-name' }>;
+  onDismiss?: () => void;
+}) {
+  const { loading, value } = useLoaded<QShopNameDetails | null>(
+    () => loadQShopName(link.name),
+    link.name
+  );
+  const auction = value?.auction || null;
+  const amount = auction
+    ? (auction.high ?? auction.startingBid)
+    : (value?.price ?? null);
+  const amountNote = auction
+    ? auction.high === null
+      ? 'Starting bid'
+      : `Leading bid · ${auction.bids} ${auction.bids === 1 ? 'bid' : 'bids'}`
+    : null;
+  return (
+    <MediaEmbedCard
+      testId="qshop-name-card"
+      brand={link.app}
+      brandIcon={<AppIcon name={link.app} />}
+      accent={APPS.shop.accent}
+      kicker={auction ? 'Name auction' : 'Name for sale'}
+      onDismiss={onDismiss}
+    >
+      {loading ? (
+        <LoadingBody />
+      ) : !value ? (
+        <Unavailable text="This name could not be loaded right now." />
+      ) : (
+        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+          {/* One row: who and what on the left, the price and the button on the right. */}
+          <Box
+            sx={{
+              alignItems: 'center',
+              columnGap: 1.5,
+              display: 'flex',
+              flexWrap: 'wrap',
+              minWidth: 0,
+              rowGap: 1,
+            }}
+          >
+            <Box
+              sx={{
+                alignItems: 'center',
+                display: 'flex',
+                flex: '1 1 220px',
+                gap: 1.5,
+                minWidth: 0,
+              }}
+            >
+              <QortalAvatar
+                name={value.name}
+                alt=""
+                sx={{ flexShrink: 0, fontSize: 22, height: 56, width: 56 }}
+              >
+                {/* The first character whole: `name[0]` splits an emoji. */}
+                {Array.from(value.name)[0]?.toUpperCase()}
+              </QortalAvatar>
+              <Box sx={{ minWidth: 0 }}>
+                <Typography
+                  sx={{
+                    fontSize: 19,
+                    fontWeight: 800,
+                    lineHeight: 1.25,
+                    overflowWrap: 'anywhere',
+                  }}
+                >
+                  {value.name}
+                </Typography>
+                <Box
+                  sx={{
+                    alignItems: 'center',
+                    color: 'text.secondary',
+                    display: 'flex',
+                    fontSize: 13,
+                    gap: 0.5,
+                    minWidth: 0,
+                  }}
+                >
+                  {value.sellerName ? (
+                    <QortalAvatar
+                      name={value.sellerName}
+                      alt=""
+                      sx={{ fontSize: 10, height: 18, width: 18 }}
+                    />
+                  ) : null}
+                  <Box
+                    component="span"
+                    title={value.seller}
+                    sx={{
+                      minWidth: 0,
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    by {value.seller}
+                  </Box>
+                </Box>
+                {auction ? (
+                  <ShopFact
+                    icon={<GavelOutlinedIcon />}
+                    text={nameAuctionLine(auction)}
+                  />
+                ) : value.registered ? (
+                  <Typography sx={{ color: 'text.secondary', fontSize: 12.5 }}>
+                    Registered {formatDate(value.registered)}
+                  </Typography>
+                ) : null}
+              </Box>
+            </Box>
+            <Box
+              sx={{
+                alignItems: 'center',
+                display: 'flex',
+                flex: '0 0 auto',
+                gap: 1.5,
+                marginLeft: 'auto',
+              }}
+            >
+              <Box
+                data-testid={
+                  auction ? 'qshop-name-auction' : 'qshop-name-price'
+                }
+                sx={{ textAlign: 'right' }}
+              >
+                {amount !== null ? (
+                  <>
+                    <Typography
+                      sx={{ fontSize: 19, fontWeight: 850, lineHeight: 1.2 }}
+                    >
+                      {formatAmount(amount, 8)} QORT
+                    </Typography>
+                    {amountNote ? (
+                      <Typography
+                        sx={{ color: 'text.secondary', fontSize: 12.5 }}
+                      >
+                        {amountNote}
+                      </Typography>
+                    ) : null}
+                  </>
+                ) : (
+                  <Typography sx={{ color: 'text.secondary', fontSize: 13.5 }}>
+                    No longer for sale
+                  </Typography>
+                )}
+              </Box>
+              <OpenButton
+                url={link.url}
+                label={auction && auction.phase !== 'ended' ? 'Bid' : 'View'}
+              />
+            </Box>
+          </Box>
+          {value.comesWith.length ? (
+            <ShopFact
+              icon={<Inventory2OutlinedIcon />}
+              text={`Comes with ${listWords(value.comesWith)}`}
+            />
+          ) : null}
+        </Box>
+      )}
+    </MediaEmbedCard>
+  );
+}
+
+/** "a website, 3 videos and a song" */
+function listWords(items: string[]): string {
+  if (items.length < 2) return items.join('');
+  return `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
 }
 
 /** The card for a supported Q-App deep link. */
@@ -1398,6 +2084,10 @@ export function RichQAppCard({
       return <QShopProductCard link={link} onDismiss={onDismiss} />;
     case 'qshop-store':
       return <QShopStoreCard link={link} onDismiss={onDismiss} />;
+    case 'qshop-collection':
+      return <QShopCollectionCard link={link} onDismiss={onDismiss} />;
+    case 'qshop-name':
+      return <QShopNameCard link={link} onDismiss={onDismiss} />;
     default:
       return null;
   }

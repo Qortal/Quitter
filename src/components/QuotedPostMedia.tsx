@@ -8,9 +8,17 @@ import { AttachmentVideo } from './AttachmentVideo';
 import type { PostAttachment } from '../utils/qdnAttachments';
 import type { BackgroundVideoPost } from '../utils/backgroundVideos';
 import { useVideoMetadata } from '../hooks/useVideoMetadata';
-import { libraryGifResourceUrl, type PostLibraryGif } from '../utils/libraryGifs';
+import {
+  libraryGifResourceUrl,
+  type PostLibraryGif,
+} from '../utils/libraryGifs';
 
 const QUOTE_MEDIA_WIDTH = 280;
+/** Five or more pictures sit three across, as on a full post, so six show. */
+const QUOTE_GRID_WIDE_WIDTH = 420;
+/** Where a full post's grid drops to two across; the quote follows it. */
+const QUOTE_NARROW = '@media (max-width: 1000px)';
+const QUOTE_TILE_HEIGHT = 78;
 
 type QuoteVideoRef = {
   identifier: string;
@@ -20,6 +28,38 @@ type QuoteVideoRef = {
   iv?: string;
   mimeType?: string;
 };
+
+/** "+3" over the last tile that fits, in one layout only. */
+function MoreTiles({
+  count,
+  layout,
+}: {
+  count: number;
+  layout: 'wide' | 'narrow';
+}) {
+  return (
+    <Box
+      aria-hidden
+      data-testid="quoted-more"
+      data-layout={layout}
+      sx={{
+        alignItems: 'center',
+        bgcolor: 'rgba(0, 0, 0, 0.55)',
+        color: '#fff',
+        display: layout === 'wide' ? 'flex' : 'none',
+        fontSize: 18,
+        fontWeight: 700,
+        inset: 0,
+        justifyContent: 'center',
+        pointerEvents: 'none',
+        position: 'absolute',
+        [QUOTE_NARROW]: { display: layout === 'wide' ? 'none' : 'flex' },
+      }}
+    >
+      +{count}
+    </Box>
+  );
+}
 
 /**
  * Parent-post images, GIFs, and videos inside a reply quote.
@@ -42,7 +82,10 @@ export function QuotedPostMedia({
 }) {
   const [imageIndex, setImageIndex] = useState<number | null>(null);
   const [gifIndex, setGifIndex] = useState<number | null>(null);
-  const { videosWithMetadata, isLoading } = useVideoMetadata(videos || undefined, groupId);
+  const { videosWithMetadata, isLoading } = useVideoMetadata(
+    videos || undefined,
+    groupId
+  );
 
   const pictures = useMemo(
     () => imageUrls.filter((url) => url.length > 0),
@@ -55,6 +98,12 @@ export function QuotedPostMedia({
   if (!hasMedia) return null;
 
   const tileCount = pictures.length;
+  const threeAcross = tileCount > 4;
+  // Two rows show: six pictures three across, or four on a narrow screen.
+  // The last tile shown counts the pictures left for the viewer.
+  const shown = pictures.slice(0, threeAcross ? 6 : 4);
+  const moreWide = tileCount - 6;
+  const moreNarrow = tileCount - 4;
 
   return (
     <Box
@@ -66,8 +115,11 @@ export function QuotedPostMedia({
         flexDirection: 'column',
         gap: 0.75,
         mt: 0.75,
-        maxWidth: QUOTE_MEDIA_WIDTH,
+        maxWidth: threeAcross ? QUOTE_GRID_WIDE_WIDTH : QUOTE_MEDIA_WIDTH,
         width: '100%',
+        // GIFs and videos keep the quote size beside a wider grid.
+        '& > :not([data-quoted-grid])': { maxWidth: QUOTE_MEDIA_WIDTH },
+        [QUOTE_NARROW]: { maxWidth: QUOTE_MEDIA_WIDTH },
       }}
       onClick={(event) => event.stopPropagation()}
       onPointerDown={(event) => event.stopPropagation()}
@@ -79,9 +131,14 @@ export function QuotedPostMedia({
       )}
       {tileCount > 0 && (
         <Box
+          data-quoted-grid=""
           sx={{
             display: 'grid',
-            gridTemplateColumns: tileCount === 1 ? '1fr' : '1fr 1fr',
+            gridTemplateColumns:
+              tileCount === 1 ? '1fr' : threeAcross ? '1fr 1fr 1fr' : '1fr 1fr',
+            [QUOTE_NARROW]: {
+              gridTemplateColumns: tileCount === 1 ? '1fr' : '1fr 1fr',
+            },
             gap: '2px',
             width: '100%',
             maxHeight: tileCount === 1 ? 168 : 156,
@@ -90,21 +147,33 @@ export function QuotedPostMedia({
             border: (theme) => `1px solid ${theme.palette.divider}`,
           }}
         >
-          {pictures.map((url, index) => (
+          {shown.map((url, index) => (
             <Box
               key={`image-${index}`}
               data-testid="quoted-image"
-              sx={{ height: tileCount === 1 ? 168 : 78, minHeight: 0 }}
+              sx={{
+                height: tileCount === 1 ? 168 : QUOTE_TILE_HEIGHT,
+                minHeight: 0,
+                position: 'relative',
+                // Two across, the fifth and sixth wait in the viewer.
+                ...(index >= 4 ? { [QUOTE_NARROW]: { display: 'none' } } : {}),
+              }}
             >
               <LazyImage
                 src={url}
                 alt={`Quoted image ${index + 1}`}
-                minHeight={tileCount === 1 ? '168px' : '78px'}
+                minHeight={tileCount === 1 ? '168px' : `${QUOTE_TILE_HEIGHT}px`}
                 onClick={(event) => {
                   event.stopPropagation();
                   setImageIndex(index);
                 }}
               />
+              {index === 5 && moreWide > 0 ? (
+                <MoreTiles count={moreWide} layout="wide" />
+              ) : null}
+              {index === 3 && threeAcross && moreNarrow > 0 ? (
+                <MoreTiles count={moreNarrow} layout="narrow" />
+              ) : null}
             </Box>
           ))}
         </Box>
@@ -129,7 +198,10 @@ export function QuotedPostMedia({
       {clips.map((video, index) => {
         const reference = video.metadata?.videoReference;
         if (!reference) return null;
-        const title = video.metadata?.title || video.metadata?.filename || `Video ${index + 1}`;
+        const title =
+          video.metadata?.title ||
+          video.metadata?.filename ||
+          `Video ${index + 1}`;
         return (
           <InlinePostVideo
             key={`${reference.name}-${reference.identifier}`}

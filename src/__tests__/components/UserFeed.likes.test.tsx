@@ -349,10 +349,12 @@ describe('UserFeed likes tab', () => {
     );
     const bio = screen.getByTestId('profile-bio');
     const followRow = screen.getByTestId('profile-follow-row');
-    expect(bio.textContent).toContain('qortal://WEBSITE/Simon%20James');
+    const link = bio.querySelector('[data-torq-bio-link]');
+    // The website shows as its own card, keeping the link to open.
+    expect(link).toHaveAttribute('title', 'qortal://WEBSITE/Simon%20James');
+    expect(link?.textContent).toContain('Simon James');
     expect(followRow.contains(bio)).toBe(false);
     expect(bio.parentElement?.contains(followRow)).toBe(true);
-    const link = bio.querySelector('[data-torq-bio-link]');
     expect(window.getComputedStyle(link as Element).wordBreak).not.toBe(
       'break-all'
     );
