@@ -61,6 +61,16 @@ function draftAttachment(
   };
 }
 
+/** Whether a file in the composer plays as audio in the post. */
+export function isComposerAudioFile(item: MediaAttachment): boolean {
+  return (
+    item.type === 'file' &&
+    attachmentKind(
+      draftAttachment(item, item.existingAttachment?.name || '')
+    ) === 'audio'
+  );
+}
+
 /** A cover the composer holds locally (picked, or from Q-Share / Web Builder). */
 function localCover(item: MediaAttachment): string | undefined {
   if (item.thumbnailPreview) return item.thumbnailPreview;
@@ -102,6 +112,7 @@ export function ComposerAttachments({
   onRemove,
   onMove,
   onThumbnail,
+  only,
 }: {
   media: MediaAttachment[];
   userName: string;
@@ -109,6 +120,8 @@ export function ComposerAttachments({
   onRemove: (index: number) => void;
   onMove: (from: number, to: number) => void;
   onThumbnail: (index: number, file: File, preview: string) => void;
+  /** Just the audio player, or just the other files, each placed on its own. */
+  only?: 'audio' | 'files';
 }) {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const pickFor = useRef<number | null>(null);
@@ -119,8 +132,9 @@ export function ComposerAttachments({
     .filter(({ item }) => item.type === 'file');
   const isAudio = ({ item }: FileEntry) =>
     attachmentKind(draftAttachment(item, userName)) === 'audio';
-  const audio = entries.filter(isAudio);
-  const others = entries.filter((entry) => !isAudio(entry));
+  const audio = only === 'files' ? [] : entries.filter(isAudio);
+  const allOthers = entries.filter((entry) => !isAudio(entry));
+  const others = only === 'audio' ? [] : allOthers;
   const audioKey = audio.map(({ item }) => fileId(item.file)).join(',');
   const audioFiles = useMemo(
     () => audio.map(({ item }) => item.file),
@@ -129,7 +143,7 @@ export function ComposerAttachments({
   );
   const localUrls = useLocalFileUrls(audioFiles);
 
-  if (!entries.length) return null;
+  if (!audio.length && !others.length) return null;
 
   const pickThumbnail = (index: number) => {
     pickFor.current = index;
@@ -325,13 +339,16 @@ export function ComposerAttachments({
           </AttachmentCard>
         );
       })}
-      <Typography
-        variant="caption"
-        color="text.secondary"
-        sx={{ alignSelf: 'flex-start' }}
-      >
-        Tap a cover to add or change its thumbnail
-      </Typography>
+      {/* Once, under the files when they are shown on their own. */}
+      {only !== 'audio' || !allOthers.length ? (
+        <Typography
+          variant="caption"
+          color="text.secondary"
+          sx={{ alignSelf: 'flex-start' }}
+        >
+          Tap a cover to add or change its thumbnail
+        </Typography>
+      ) : null}
     </Box>
   );
 }

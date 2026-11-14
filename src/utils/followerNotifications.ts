@@ -3,73 +3,30 @@ export type FollowerUnfollow = {
   at: number;
 };
 
-export type KnownFollowers = {
-  names: string[];
-  unfollows: FollowerUnfollow[];
+type FollowRow = {
+  name?: unknown;
+  size?: unknown;
+  updated?: unknown;
+  created?: unknown;
 };
 
-const STORAGE_PREFIX = 'torq-known-followers:';
+/** The size of a QDN resource published over with nothing, to delete it. */
+const DELETED_RESOURCE_SIZE = 32;
 const MAX_UNFOLLOWS = 40;
 
-function cleanNames(names: string[]): string[] {
-  const seen = new Set<string>();
-  const next: string[] = [];
-  for (const name of names) {
-    const trimmed = name.trim();
-    if (!trimmed || seen.has(trimmed)) continue;
-    seen.add(trimmed);
-    next.push(trimmed);
-  }
-  return next;
-}
-
 /**
- * Remember who follows this account. The first list is only a baseline.
- * After that, a name that disappears has unfollowed.
+ * Who has unfollowed, from every follow published for a name. Unfollowing
+ * publishes over the follow, so its row stays with the time it happened, and
+ * following again replaces it.
  */
-export function syncFollowerMemory(
-  previous: KnownFollowers | null,
-  currentNames: string[],
-  noticedAt: number
-): KnownFollowers {
-  const current = cleanNames(currentNames);
-  if (!previous) {
-    return { names: current, unfollows: [] };
+export function unfollowsFromFollowRows(rows: unknown): FollowerUnfollow[] {
+  if (!Array.isArray(rows)) return [];
+  const unfollows: FollowerUnfollow[] = [];
+  for (const row of rows as FollowRow[]) {
+    if (row?.size !== DELETED_RESOURCE_SIZE) continue;
+    if (typeof row.name !== 'string' || !row.name) continue;
+    const at = Number(row.updated || row.created);
+    if (at > 0) unfollows.push({ name: row.name, at });
   }
-  const still = new Set(current);
-  const unfollows = previous.unfollows.filter((item) => item.name && !still.has(item.name));
-  const already = new Set(unfollows.map((item) => item.name));
-  for (const name of previous.names) {
-    if (!name || still.has(name) || already.has(name)) continue;
-    unfollows.push({ name, at: noticedAt });
-    already.add(name);
-  }
-  unfollows.sort((left, right) => right.at - left.at);
-  return {
-    names: current,
-    unfollows: unfollows.slice(0, MAX_UNFOLLOWS),
-  };
-}
-
-export function readKnownFollowers(viewerName: string): KnownFollowers | null {
-  if (!viewerName || typeof localStorage === 'undefined') return null;
-  try {
-    const raw = localStorage.getItem(`${STORAGE_PREFIX}${viewerName}`);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as KnownFollowers;
-    if (!parsed || !Array.isArray(parsed.names) || !Array.isArray(parsed.unfollows)) {
-      return null;
-    }
-    return parsed;
-  } catch {
-    return null;
-  }
-}
-
-export function writeKnownFollowers(
-  viewerName: string,
-  memory: KnownFollowers
-): void {
-  if (!viewerName || typeof localStorage === 'undefined') return;
-  localStorage.setItem(`${STORAGE_PREFIX}${viewerName}`, JSON.stringify(memory));
+  return unfollows.sort((a, b) => b.at - a.at).slice(0, MAX_UNFOLLOWS);
 }

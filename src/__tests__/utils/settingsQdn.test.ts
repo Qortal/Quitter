@@ -32,6 +32,7 @@ const sampleValues = {
   rightPanelNotificationsEnabled: false,
   notificationAlerts: false,
   notificationSound: true,
+  followedPostNotificationsHidden: false,
   subscriptionsEnabled: false,
   editHistoryEnabled: false,
   revsHidden: true,
@@ -128,6 +129,9 @@ describe('settingsQdn', () => {
     expect(qortalRequestMock.mock.calls[0][0].data64).toContain(
       '"revsHidden":true'
     );
+    expect(qortalRequestMock.mock.calls[0][0].data64).toContain(
+      '"followedPostNotificationsHidden":false'
+    );
   });
 
   it('leaves light or dark out: Hub on another device may show the other', async () => {
@@ -154,6 +158,15 @@ describe('settingsQdn', () => {
     );
   });
 
+  it('hides posts from people you follow for settings saved before the choice existed', () => {
+    const { followedPostNotificationsHidden, ...older } = sampleValues;
+    expect(followedPostNotificationsHidden).toBe(false);
+    expect(
+      normalizeSettingsSnapshot({ ...older, version: 1 })
+        ?.followedPostNotificationsHidden
+    ).toBe(true);
+  });
+
   it('reads the most recently saved settings from QDN', async () => {
     qortalRequestMock.mockResolvedValueOnce({
       ...collectSettingsSnapshot(sampleValues, 99),
@@ -165,6 +178,7 @@ describe('settingsQdn', () => {
       expandNestedReplies: false,
       nameSwitcherOnHome: true,
       revsHidden: true,
+      followedPostNotificationsHidden: false,
       hiddenWords: ['spam', 'buy now'],
       hiddenUsers: ['bob'],
       updatedAt: 99,

@@ -1,7 +1,11 @@
 import { atom } from 'jotai';
 import { atomWithStorage } from 'jotai/utils';
 import { notificationsToShow } from '../../utils/notifications';
-import { hiddenUsersAtom, revsHiddenAtom } from './settings';
+import {
+  followedPostNotificationsHiddenAtom,
+  hiddenUsersAtom,
+  revsHiddenAtom,
+} from './settings';
 
 export interface Notification {
   id: string;
@@ -38,13 +42,15 @@ export const notificationsAtom = atom<Notification[]>([]);
 
 /**
  * The notifications to show and count, without what Settings hides, so
- * hiding someone or turning Revs off takes effect at once.
+ * hiding someone, turning Revs off or hiding posts from people you follow
+ * takes effect at once.
  */
 export const visibleNotificationsAtom = atom((get) =>
   notificationsToShow(
     get(notificationsAtom),
     get(hiddenUsersAtom),
-    get(revsHiddenAtom)
+    get(revsHiddenAtom),
+    get(followedPostNotificationsHiddenAtom)
   )
 );
 

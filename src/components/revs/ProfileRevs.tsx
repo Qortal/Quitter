@@ -18,6 +18,7 @@ import { styled } from '@mui/system';
 import AddRoundedIcon from '@mui/icons-material/AddRounded';
 import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded';
 import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
+import PostAddOutlinedIcon from '@mui/icons-material/PostAddOutlined';
 import { useSetAtom, useStore } from 'jotai';
 import { useGlobal } from 'qapp-core';
 import { ConfirmDialog } from '../ConfirmDialog';
@@ -53,6 +54,8 @@ import {
 } from '../../utils/revCalendar';
 import { sortRevRows } from '../../utils/revOrder';
 import type { RevRow } from '../../utils/revQdn';
+import { buildRevShareLink } from '../../utils/revShareLinks';
+import { composeSeedAtom } from '../../state/global/composeSeed';
 
 const Root = styled('div')(({ theme }) => ({
   display: 'flex',
@@ -138,6 +141,7 @@ export function ProfileRevs({ userName }: { userName: string }) {
   const openEditor = useSetAtom(revEditorOpenAtom);
   const setEditTarget = useSetAtom(revEditTargetAtom);
   const setViewer = useSetAtom(revViewerAtom);
+  const setComposeSeed = useSetAtom(composeSeedAtom);
   const store = useStore();
 
   // The month picked with the chevrons. Until then, the newest Rev's month.
@@ -287,6 +291,14 @@ export function ProfileRevs({ userName }: { userName: string }) {
     });
   };
 
+  // A new post with the Rev's card, for the feed.
+  const shareToFeed = () => {
+    const row = menu?.row;
+    setMenu(null);
+    if (!row) return;
+    setComposeSeed({ cards: [buildRevShareLink(row.name, row.identifier)] });
+  };
+
   // Gone from the grid and calendar at once; back if it doesn't go through.
   const deleteRev = () => {
     const row = confirming;
@@ -401,6 +413,12 @@ export function ProfileRevs({ userName }: { userName: string }) {
             <EditOutlinedIcon fontSize="small" />
           </ListItemIcon>
           Edit Rev
+        </MenuItem>
+        <MenuItem onClick={shareToFeed}>
+          <ListItemIcon>
+            <PostAddOutlinedIcon fontSize="small" />
+          </ListItemIcon>
+          Share to feed
         </MenuItem>
         <MenuItem
           onClick={() => {

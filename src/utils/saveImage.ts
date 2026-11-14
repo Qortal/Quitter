@@ -1,3 +1,5 @@
+import { inHubWebview, streamSaveToHub } from './hubWebview';
+
 declare const qortalRequest: (params: Record<string, unknown>) => Promise<unknown>;
 
 type QortalRequest = (params: Record<string, unknown>) => Promise<unknown>;
@@ -242,6 +244,10 @@ export async function saveImageFromDataUrl(
   const mime = blob.type || 'image/jpeg';
   const savedName = alignFilename(filename, mime);
   const request = hubSave();
+  // Hub's webview loses the blob of a SAVE_FILE and still reports it saved.
+  if (request && inHubWebview()) {
+    return streamSaveToHub(request, blob, savedName);
+  }
   if (request) {
     try {
       const result = await request({

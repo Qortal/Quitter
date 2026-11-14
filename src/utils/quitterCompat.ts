@@ -453,17 +453,92 @@ export function cardEmbedTextParts(
   };
 }
 
-/** Publish lead text, then the card links, then text written under the cards. */
+/**
+ * Cuts text at the first appearance of each link `isCard` picks, whole links
+ * only: one link can be the start of another. A repeat of a link just goes.
+ */
+function cutAtCardLinks(
+  text: string,
+  isCard: (url: string) => boolean
+): { before: string; under: string[]; urls: string[] } {
+  const source = String(text || '');
+  const parts: string[] = [''];
+  const urls: string[] = [];
+  let from = 0;
+  for (const match of source.matchAll(/qortal:\/\/[^\s<>"']+/gi)) {
+    const url = stripTrailingPunctuation(match[0]);
+    if (!isCard(url)) continue;
+    parts[parts.length - 1] += source.slice(from, match.index);
+    from = match.index + match[0].length;
+    if (urls.includes(url)) continue;
+    urls.push(url);
+    parts.push('');
+  }
+  parts[parts.length - 1] += source.slice(from);
+  const [before, ...under] = parts;
+  return { before, under, urls };
+}
+
+function tidyCardText(text: string): string {
+  return text
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+/**
+ * Text being written, by where it sits among its link cards: above them,
+ * between each pair, and under the last.
+ */
+export function splitBetweenCardEmbeds(
+  text: string,
+  options: HiddenCompatLinkOptions = {}
+): { before: string; between: string[]; after: string; urls: string[] } {
+  const { before, under, urls } = cutAtCardLinks(text, (url) =>
+    isCardEmbedUrl(url, options)
+  );
+  const tidy = under.map(tidyCardText);
+  return {
+    before: tidyCardText(before),
+    between: tidy.slice(0, -1),
+    after: tidy[tidy.length - 1] ?? '',
+    urls,
+  };
+}
+
+/** A post's visible text above its cards, and under each one of them. */
+export function textAroundCards(
+  text: string,
+  cards: string[],
+  options: HiddenCompatLinkOptions = {}
+): { before: string; under: string[] } {
+  const { before, under } = cutAtCardLinks(text, (url) => cards.includes(url));
+  return {
+    before: visiblePostText(before, options),
+    under: under.map((part) => visiblePostText(part, options)),
+  };
+}
+
+/**
+ * Publish lead text, then each card link with the text written under it. The
+ * text carries the order, so every reader gets the same one.
+ */
 export function composeAroundCardEmbeds(
   before: string,
   embeds: string[],
-  after: string
+  after: string,
+  between: string[] = []
 ): string {
   const lead = before.trim();
   const trail = after.trim();
-  const haystack = `${lead}\n${trail}`;
-  const urls = embeds.filter((url) => url && !haystack.includes(url));
-  return [lead, ...urls, trail].filter((part) => part.length > 0).join('\n\n');
+  const haystack = [lead, ...between, trail].join('\n');
+  const parts = [lead];
+  embeds.forEach((url, index) => {
+    if (url && !haystack.includes(url)) parts.push(url);
+    if (index < embeds.length - 1) parts.push((between[index] || '').trim());
+  });
+  parts.push(trail);
+  return parts.filter((part) => part.length > 0).join('\n\n');
 }
 
 /** Visible post copy, excluding embed URLs that are rendered as cards/players. */

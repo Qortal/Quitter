@@ -6,7 +6,10 @@ import {
   searchQdnResources,
 } from '../utils/qdnResourceSearch';
 import { useAtom, useAtomValue } from 'jotai';
-import { revsHiddenAtom } from '../state/global/settings';
+import {
+  followedPostNotificationsHiddenAtom,
+  revsHiddenAtom,
+} from '../state/global/settings';
 import {
   notificationsAtom,
   notificationsUserNameAtom,
@@ -36,11 +39,8 @@ import {
   revIdentifierFromDescription,
   revReplyNotificationPrefix,
 } from '../utils/revReplies';
-import {
-  readKnownFollowers,
-  syncFollowerMemory,
-  writeKnownFollowers,
-} from '../utils/followerNotifications';
+import { unfollowsFromFollowRows } from '../utils/followerNotifications';
+import { searchResourcesOverHttp } from '../utils/feedCounts';
 import { subscribeNotificationRefresh } from '../utils/homeFeedRefresh';
 import { useCachedFetchPublish } from './useCachedFetchPublish';
 
@@ -96,6 +96,10 @@ export function useNotifications(): {
   // Read inside a running fetch, so turning Revs off stops its Rev searches.
   const revsHiddenRef = useRef(revsHidden);
   revsHiddenRef.current = revsHidden;
+  const followedPostsHidden = useAtomValue(followedPostNotificationsHiddenAtom);
+  // Likewise, hiding posts from people you follow stops their search.
+  const followedPostsHiddenRef = useRef(followedPostsHidden);
+  followedPostsHiddenRef.current = followedPostsHidden;
   const fetchFollowedNames = useFollowedNamesDB();
 
   const intervalRef = useRef<number | null>(null);
@@ -192,27 +196,42 @@ export function useNotifications(): {
               });
             }
           }
-          const noticedAt = Date.now();
-          const followerMemory = syncFollowerMemory(
-            readKnownFollowers(auth.name),
-            followResources
-              .map((resource) => resource?.name || '')
-              .filter(Boolean),
-            noticedAt
-          );
-          writeKnownFollowers(auth.name, followerMemory);
-          for (const unfollow of followerMemory.unfollows) {
-            const notificationId = `unfollow-${unfollow.name}`;
-            const existingNotification =
-              existingNotificationsMap.get(notificationId);
-            allNotifications.push({
-              id: notificationId,
-              type: 'unfollow',
-              userName: unfollow.name,
-              message: 'unfollowed you',
-              timestamp: unfollow.at,
-              unread: existingNotification ? existingNotification.unread : true,
-            });
+          // The search above leaves deleted follows out, which is what an
+          // unfollow is. A failed search keeps the ones already on the list.
+          try {
+            const unfollows = unfollowsFromFollowRows(
+              await searchResourcesOverHttp({
+                service: 'DOCUMENT',
+                identifier: followIdentifier,
+                prefix: 'false',
+                limit: '0',
+                reverse: 'true',
+                mode: 'ALL',
+                excludeblocked: 'true',
+              })
+            );
+            for (const unfollow of unfollows) {
+              const notificationId = `unfollow-${unfollow.name}-${unfollow.at}`;
+              const existingNotification =
+                existingNotificationsMap.get(notificationId);
+              allNotifications.push({
+                id: notificationId,
+                type: 'unfollow',
+                userName: unfollow.name,
+                message: 'unfollowed you',
+                timestamp: unfollow.at,
+                unread: existingNotification
+                  ? existingNotification.unread
+                  : true,
+              });
+            }
+          } catch (err) {
+            console.error('Error fetching unfollows:', err);
+            allNotifications.push(
+              ...currentNotifications.filter(
+                (notification) => notification.type === 'unfollow'
+              )
+            );
           }
         }
       } catch (err) {
@@ -228,7 +247,9 @@ export function useNotifications(): {
         ENTITY_REPLY,
         ''
       );
-      const followedUsers = await fetchFollowedNames();
+      const followedUsers = followedPostsHiddenRef.current
+        ? []
+        : await fetchFollowedNames();
       const hashedName = await cachedHashString(
         identifierOperations,
         auth.name,
@@ -566,8 +587,10 @@ export function useNotifications(): {
     fetchNotifications,
     setNotifications,
     setNotificationsUserName,
-    // Turning Revs on or off fetches again at once.
+    // Turning Revs, or posts from people you follow, on or off fetches
+    // again at once.
     revsHidden,
+    followedPostsHidden,
   ]);
 
   return {

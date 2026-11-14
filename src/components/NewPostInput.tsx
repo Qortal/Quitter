@@ -27,10 +27,12 @@ import {
   useState,
   useRef,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useCallback,
   type ComponentProps,
   type ComponentType,
+  type ReactNode,
 } from 'react';
 import { createPortal } from 'react-dom';
 import type { EmojiClickData, EmojiStyle, Theme } from 'emoji-picker-react';
@@ -98,9 +100,17 @@ import { useMentionSearch } from '../hooks/useMentionSearch';
 import { MentionAutocomplete } from './MentionAutocomplete';
 import { QortalAvatar } from './QortalAvatar';
 import { EmojiPickerLoader, preloadEmojiPicker } from './EmojiPickerLoader';
-import { GroupInviteEmbeds } from './GroupInviteEmbed';
-import { QortalAppEmbeds } from './QortalAppEmbed';
-import { SubwireArticleEmbeds } from './SubwireArticleEmbed';
+import { CardEmbed, cardEmbedUrls } from './CardEmbeds';
+import { ComposerBlocks, type ComposerBlockItem } from './ComposerBlocks';
+import {
+  arrangeComposerBlocks,
+  cardOfBlock,
+  composerBlocksFromLayout,
+  moveComposerBlock,
+  postLayoutFromComposer,
+  rememberComposerBlocks,
+  type PostBlockKind,
+} from '../utils/postBlocks';
 import { SubscreenEmbed } from './SubscreenEmbed';
 import {
   findSubscreenLinks,
@@ -130,7 +140,7 @@ import {
   findTorqPostLinks,
   isEmbeddableVideoLink,
   shouldPublishAsRepost,
-  splitAroundCardEmbeds,
+  splitBetweenCardEmbeds,
   type TorqPostLink,
 } from '../utils/quitterCompat';
 import { findGroupJoinLinks } from '../utils/qortalGroupLinks';
@@ -142,6 +152,15 @@ import {
   prunePlainQortalLinks,
   rememberPlainQortalLink,
 } from '../utils/plainQortalLinks';
+import {
+  clearComposerDraft,
+  type CardGap,
+  hasComposerDraftContent,
+  openComposerDraft,
+  readComposerDraft,
+  saveComposerDraft,
+  type ComposerDraft,
+} from '../utils/composerDrafts';
 import {
   previewFromQuotedPost,
   QuotedPostCard,
@@ -182,7 +201,10 @@ import {
   webBuilderFileToAttachment,
   type WebBuilderFolderFile,
 } from '../utils/webBuilderFolders';
-import { ComposerAttachments } from './ComposerAttachments';
+import {
+  ComposerAttachments,
+  isComposerAudioFile,
+} from './ComposerAttachments';
 import { MediaContainer, MediaGrid, mediaCellMinHeight } from './PostMediaGrid';
 import {
   clipboardImageFiles,
@@ -224,7 +246,10 @@ import {
   hasRichFormatting,
   insertNewListItem,
   markNearestList,
+  joinRichCardGaps,
+  plainTextToRichHtml,
   readComposerPublishPayload,
+  splitRichCardGaps,
   removeTextFromEditor,
   highlightCompletedHashtags,
   mentionQueryAtCaret,
@@ -315,6 +340,8 @@ export interface PostContent {
   poll?: PostPoll | null;
   quotedPost?: TorqPostLink | null;
   plainLinks?: string[];
+  /** The order of what is under the text. See utils/postBlocks. */
+  layout?: string[];
 }
 
 const QTUBE_SHARE_KEY = 'torq-qtube-share-display';
@@ -390,15 +417,22 @@ function withVideoDisplay(
 
 const DiscardDraftButton = styled(IconButton)(({ theme }) => ({
   display: 'none',
+  position: 'absolute',
+  top: 6,
+  right: 6,
+  zIndex: 2,
+  width: 28,
+  height: 28,
+  color: theme.palette.text.secondary,
+  // On a computer it comes once there is something to discard.
+  '&[data-has-draft="true"]': {
+    display: 'inline-flex',
+  },
+  // On a phone it also closes the open composer, so it is always there.
   '@media (max-width: 1000px)': {
     display: 'inline-flex',
-    position: 'absolute',
     top: 4,
     right: 4,
-    zIndex: 2,
-    width: 28,
-    height: 28,
-    color: theme.palette.text.secondary,
   },
 }));
 
@@ -525,6 +559,7 @@ const NewPostContainer = styled('div')(({ theme }) => ({
 
 const InputSection = styled('div')({
   flex: 1,
+  minWidth: 0,
   display: 'flex',
   flexDirection: 'column',
   gap: '12px',
@@ -538,7 +573,7 @@ const ActionsBar = styled('div')(({ theme }) => ({
   borderTop: `1px solid ${theme.palette.divider}`,
   marginTop: theme.spacing(1),
   gap: theme.spacing(1),
-  flexWrap: 'wrap',
+  flexWrap: 'nowrap',
   // Mobile adjustments
   '@media (max-width: 1000px)': {
     paddingTop: theme.spacing(1),
@@ -552,6 +587,14 @@ const MediaActions = styled('div')(({ theme }) => ({
   display: 'flex',
   alignItems: 'center',
   gap: '8px',
+  // Seven 34px buttons, 8px apart when there's room. In a narrower row, such
+  // as the post window with its audience picker, the gaps close up.
+  '@media (min-width: 1001px)': {
+    flex: '0 100 286px',
+    minWidth: 238,
+    gap: 0,
+    justifyContent: 'space-between',
+  },
   '& .MuiSvgIcon-root': {
     fontSize: 24,
     display: 'block',
@@ -591,6 +634,12 @@ const MediaActions = styled('div')(({ theme }) => ({
 
 const VisibilitySelector = styled(FormControl)(({ theme }) => ({
   minWidth: '120px',
+  // A long group name gives way before the row runs out of room.
+  '@media (min-width: 1001px)': {
+    flexShrink: 1,
+    maxWidth: 180,
+    minWidth: 96,
+  },
   '& .MuiOutlinedInput-root': {
     borderRadius: '20px',
     fontSize: '14px',
@@ -831,6 +880,87 @@ const ReorderButton = styled(IconButton)({
   },
 });
 
+/** Which field a caret or a toolbar press belongs to: a number is a gap's id. */
+type ComposerField = 'lead' | 'after' | number;
+
+let lastCardGapId = 0;
+function newCardGap(text = '', html?: string): CardGap {
+  lastCardGapId += 1;
+  return { id: lastCardGapId, text, ...(html ? { html } : {}) };
+}
+
+/** One piece of text and another, as one, keeping formatting if either has it. */
+function joinGaps(first: CardGap, second: CardGap): CardGap {
+  const text = [first.text.trim(), second.text.trim()]
+    .filter(Boolean)
+    .join('\n\n');
+  if (!first.html && !second.html) return { ...first, text };
+  const htmlOf = (gap: CardGap) => gap.html || plainTextToRichHtml(gap.text);
+  const html = [first, second]
+    .filter((gap) => gap.text.trim())
+    .map(htmlOf)
+    .join('<br><br>');
+  return { ...first, text, html };
+}
+
+/**
+ * The field for text between two cards. It keeps its own DOM, as the field
+ * under the last card does, so formatting survives cards moving around it.
+ */
+function CardGapField({
+  gap,
+  formatText,
+  register,
+  onFocus,
+  onInput,
+  onPaste,
+  onCaretMove,
+}: {
+  gap: CardGap;
+  formatText: (text: string) => string;
+  register: (id: number, element: HTMLDivElement | null) => void;
+  onFocus: () => void;
+  onInput: (element: HTMLDivElement) => void;
+  onPaste: (event: React.ClipboardEvent<HTMLDivElement>) => void;
+  onCaretMove: () => void;
+}) {
+  const fieldRef = useRef<HTMLDivElement | null>(null);
+  useLayoutEffect(() => {
+    if (fieldRef.current) {
+      fieldRef.current.innerHTML = gap.html || formatText(gap.text);
+    }
+    // Only as it opens: from then on the field holds its own text.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  // Text put in from outside, such as a card removed from next to it.
+  useEffect(() => {
+    const element = fieldRef.current;
+    if (!element || document.activeElement === element) return;
+    if (elementToPlainText(element) === gap.text) return;
+    element.innerHTML = gap.html || formatText(gap.text);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gap.text, gap.html]);
+  return (
+    <StyledContentEditable
+      className="torq-composer-field"
+      ref={(element: HTMLDivElement | null) => {
+        fieldRef.current = element;
+        register(gap.id, element);
+      }}
+      contentEditable
+      data-continuation="true"
+      data-testid="composer-text-between-cards"
+      data-placeholder="Write between the cards"
+      onFocus={onFocus}
+      onKeyUp={onCaretMove}
+      onMouseUp={onCaretMove}
+      onInput={(event) => onInput(event.currentTarget)}
+      onPaste={onPaste}
+      suppressContentEditableWarning
+    />
+  );
+}
+
 const EmojiPickerContainer = styled('div')(({ theme }) => ({
   position: 'fixed',
   zIndex: 9999,
@@ -961,6 +1091,13 @@ interface NewPostInputProps {
   initialMedia?: MediaAttachment[];
   initialPoll?: PostPoll;
   initialPlainLinks?: string[];
+  /** The saved order of a post opened to edit. */
+  initialLayout?: string[];
+  /**
+   * Cards a new post starts with and no text, such as a Rev shared to the
+   * feed. Each is a link the post carries, shown as its card.
+   */
+  initialCards?: string[];
   isEditing?: boolean;
   editingPostGroupId?: number; // Group ID of the post being edited (for encrypted posts)
   replyingToGroupId?: number; // Group ID of the post being replied to (for encrypted replies)
@@ -968,6 +1105,12 @@ interface NewPostInputProps {
   onFocusChange?: (isFocused: boolean) => void; // Callback when input focus changes
   /** Phone create-post screen: show the image, GIF, and video actions immediately. */
   expanded?: boolean;
+  /**
+   * Where this composer keeps its draft, so closing it (often by mistake)
+   * keeps what was written for the next time it opens. Not for edits, or a
+   * composer opened with content of its own.
+   */
+  draftKey?: string;
 }
 
 export function NewPostInput({
@@ -983,14 +1126,34 @@ export function NewPostInput({
   initialMedia = [],
   initialPoll,
   initialPlainLinks = [],
+  initialLayout,
+  initialCards,
   isEditing = false,
   editingPostGroupId,
   replyingToGroupId,
   isReplying = false,
   onFocusChange,
   expanded = false,
+  draftKey,
 }: NewPostInputProps) {
   const theme = useTheme();
+  // Read once: a composer opened with text, media or a poll of its own (an
+  // edit, a quote, a shared photo) starts from that, not from a draft.
+  const [draftSlot] = useState(() =>
+    draftKey &&
+    !isEditing &&
+    !initialText &&
+    !initialRichText &&
+    !initialMedia.length &&
+    !initialPoll &&
+    !initialPlainLinks.length &&
+    !initialCards?.length
+      ? draftKey
+      : null
+  );
+  const [restored] = useState<ComposerDraft | null>(() =>
+    draftSlot ? readComposerDraft(draftSlot) : null
+  );
   const { getMediaInfo } = useMediaInfo();
   const attachedGroups = useAtomValue(attachedGroupsAtom);
   const ownedGroups = useAtomValue(ownedGroupsAtom);
@@ -1005,35 +1168,64 @@ export function NewPostInput({
     search: searchMentionUsers,
     reset: resetMentionSearch,
   } = useMentionSearch(followedNames);
-  const [text, setText] = useState(initialText);
-  const [media, setMedia] = useState<MediaAttachment[]>(initialMedia);
+  const [text, setText] = useState(restored?.text ?? initialText);
+  const [media, setMedia] = useState<MediaAttachment[]>(
+    restored?.media ?? initialMedia
+  );
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const [isAttachingQTube, setIsAttachingQTube] = useState(false);
-  const [quotedPost, setQuotedPost] = useState<TorqPostLink | null>(null);
-  const [plainLinks, setPlainLinks] = useState<string[]>(initialPlainLinks);
-  const [detachedEmbeds, setDetachedEmbeds] = useState<string[]>([]);
-  const [afterText, setAfterText] = useState('');
+  const [quotedPost, setQuotedPost] = useState<TorqPostLink | null>(
+    restored?.quotedPost ?? null
+  );
+  const [plainLinks, setPlainLinks] = useState<string[]>(
+    restored?.plainLinks ?? initialPlainLinks
+  );
+  const [detachedEmbeds, setDetachedEmbeds] = useState<string[]>(
+    () => restored?.detachedEmbeds ?? [...(initialCards ?? [])]
+  );
+  const [afterText, setAfterText] = useState(restored?.afterText ?? '');
+  // The text under each card but the last, which has the field below them.
+  const [cardGaps, setCardGaps] = useState<CardGap[]>(restored?.cardGaps ?? []);
+  // The order of the cards, photos and the rest, as the author has put them.
+  // A post opened to edit has `card` for each card, in its text's order.
+  const [blockOrder, setBlockOrder] = useState<readonly string[]>(
+    () =>
+      restored?.blockOrder ??
+      composerBlocksFromLayout(
+        initialLayout,
+        cardEmbedUrls(initialText, { plainLinks: initialPlainLinks })
+      )
+  );
   const [quotedPreview, setQuotedPreview] = useState<QuotedPostPreview | null>(
-    null
+    restored?.quotedPreview ?? null
   );
   const [isAttachingQuotedPost, setIsAttachingQuotedPost] = useState(false);
   const [pollOptions, setPollOptions] = useState<PollDraftOption[] | null>(
-    initialPoll && isValidPoll(initialPoll) ? draftFromPoll(initialPoll) : null
+    () =>
+      restored
+        ? restored.pollOptions
+        : initialPoll && isValidPoll(initialPoll)
+          ? draftFromPoll(initialPoll)
+          : null
   );
   const [pollAnonymous, setPollAnonymous] = useState(() =>
-    isAnonymousPoll(initialPoll)
+    restored ? restored.pollAnonymous : isAnonymousPoll(initialPoll)
   );
   const [pollVoteKey, setPollVoteKey] = useState<string | null>(() =>
-    isAnonymousPoll(initialPoll) ? initialPoll.voteKey : null
+    restored
+      ? restored.pollVoteKey
+      : isAnonymousPoll(initialPoll)
+        ? initialPoll.voteKey
+        : null
   );
   const [pollEndsAtValue, setPollEndsAt] = useState<number | null>(() =>
-    pollEndsAt(initialPoll)
+    restored ? restored.pollEndsAt : pollEndsAt(initialPoll)
   );
   const [pollRules, setPollRules] = useState<PollVoterRules | null>(() =>
-    pollVoterRules(initialPoll)
+    restored ? restored.pollRules : pollVoterRules(initialPoll)
   );
   const [pollWeighs, setPollWeighs] = useState<PollWeighting>(() =>
-    pollWeighting(initialPoll)
+    restored ? restored.pollWeighs : pollWeighting(initialPoll)
   );
   const poll = pollOptions
     ? normalizePoll(pollOptions, {
@@ -1051,7 +1243,9 @@ export function NewPostInput({
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
   const [showGifPicker, setShowGifPicker] = useState(false);
   const [showFormatToolbar, setShowFormatToolbar] = useState(() =>
-    hasRichFormatting(initialRichText || '')
+    restored
+      ? restored.showFormatToolbar
+      : hasRichFormatting(initialRichText || '')
   );
   const [mobileOpen, setMobileOpen] = useState(false);
   const [mobileDismissed, setMobileDismissed] = useState(false);
@@ -1077,6 +1271,7 @@ export function NewPostInput({
       ? 'public'
       : replyingToGroupId?.toString() ||
           editingPostGroupId?.toString() ||
+          restored?.visibility ||
           'public'
   );
   // A group's videos are encrypted: never on Q-Tube, so never a card.
@@ -1160,7 +1355,7 @@ export function NewPostInput({
   const handleListRef = useRef<(command: ListCommand) => void>(() => {});
   const emojiPickerRef = useRef<HTMLDivElement>(null);
   const emojiCaretRef = useRef<{
-    field: 'lead' | 'after';
+    field: ComposerField;
     start: number;
     end: number;
   } | null>(null);
@@ -1174,7 +1369,23 @@ export function NewPostInput({
   const afterEditorRef = useRef<HTMLDivElement>(null);
   const seededAfterRichRef = useRef(false);
   /** Clicking a toolbar button blurs the field, so remember which one it was. */
-  const lastFocusedFieldRef = useRef<'lead' | 'after'>('lead');
+  const lastFocusedFieldRef = useRef<ComposerField>('lead');
+  const gapEditorsRef = useRef(new Map<number, HTMLDivElement>());
+  const editorOfField = (field: ComposerField) =>
+    field === 'lead'
+      ? contentEditableRef.current
+      : field === 'after'
+        ? afterEditorRef.current
+        : gapEditorsRef.current.get(field) || null;
+  const fieldHolding = (node: Node | null): ComposerField | null => {
+    if (!node) return null;
+    if (contentEditableRef.current?.contains(node)) return 'lead';
+    if (afterEditorRef.current?.contains(node)) return 'after';
+    for (const [id, editor] of gapEditorsRef.current) {
+      if (editor.contains(node)) return id;
+    }
+    return null;
+  };
   /** Set by Add poll, so the field comes back into view once the poll is in. */
   const revealFieldForPollRef = useRef(false);
   /** Holds the focused field above the phone keyboard again. */
@@ -1198,6 +1409,94 @@ export function NewPostInput({
   const [attachProgress, setAttachProgress] = useState<string | null>(null);
   const mediaRef = useRef(media);
   mediaRef.current = media;
+
+  // A reopened composer puts the draft's formatting back in its fields.
+  useLayoutEffect(() => {
+    if (!restored) return;
+    if (contentEditableRef.current) {
+      contentEditableRef.current.innerHTML = restored.html;
+    }
+    if (afterEditorRef.current && restored.afterHtml) {
+      afterEditorRef.current.innerHTML = restored.afterHtml;
+    }
+  }, [restored]);
+
+  // Everything in the composer, read from the fields as they are now.
+  const readDraftRef = useRef<() => ComposerDraft | null>(() => null);
+  readDraftRef.current = () => ({
+    text,
+    html: contentEditableRef.current?.innerHTML ?? '',
+    afterText,
+    afterHtml: afterEditorRef.current?.innerHTML ?? '',
+    cardGaps: cardGaps.map((gap) => {
+      const editor = gapEditorsRef.current.get(gap.id);
+      return editor ? { ...gap, html: editor.innerHTML } : gap;
+    }),
+    detachedEmbeds,
+    blockOrder,
+    media,
+    plainLinks,
+    quotedPost,
+    quotedPreview,
+    pollOptions,
+    pollAnonymous,
+    pollVoteKey,
+    pollEndsAt: pollEndsAtValue,
+    pollRules,
+    pollWeighs,
+    visibility,
+    showFormatToolbar,
+  });
+  // Only a composer that held something clears the draft. An empty one left
+  // open (the post page's reply box) would wipe the draft another wrote.
+  const heldDraftRef = useRef(Boolean(restored));
+  const keepDraft = useCallback(() => {
+    const draft = readDraftRef.current();
+    if (!draftSlot || !draft) return;
+    if (hasComposerDraftContent(draft)) heldDraftRef.current = true;
+    else if (!heldDraftRef.current) return;
+    saveComposerDraft(draftSlot, draft);
+  }, [draftSlot]);
+  useEffect(() => {
+    if (!postingRef.current) keepDraft();
+  }, [
+    keepDraft,
+    text,
+    afterText,
+    cardGaps,
+    detachedEmbeds,
+    blockOrder,
+    media,
+    plainLinks,
+    quotedPost,
+    quotedPreview,
+    pollOptions,
+    pollAnonymous,
+    pollVoteKey,
+    pollEndsAtValue,
+    pollRules,
+    pollWeighs,
+    visibility,
+    showFormatToolbar,
+  ]);
+  // Closing keeps the draft as it stands, formatting typed since included.
+  // A layout cleanup, so the fields are still there to read. One that closes
+  // because its post went out has nothing left to keep.
+  useLayoutEffect(
+    () => () => {
+      if (!draftSlot) return;
+      if (postingRef.current) clearComposerDraft(draftSlot);
+      else keepDraft();
+    },
+    [draftSlot, keepDraft]
+  );
+  // Open on its draft, so the draft's button shows no Draft tab meanwhile.
+  // A draft sent or thrown away from another composer empties this one too.
+  const emptyComposerRef = useRef<() => void>(() => {});
+  useLayoutEffect(() => {
+    if (!draftSlot) return;
+    return openComposerDraft(draftSlot, () => emptyComposerRef.current());
+  }, [draftSlot]);
 
   // Mention autocomplete state
   const [showMentionPopover, setShowMentionPopover] = useState(false);
@@ -1274,11 +1573,9 @@ export function NewPostInput({
     const selection = window.getSelection();
     if (!selection?.rangeCount) return;
     const range = selection.getRangeAt(0);
-    const after = afterEditorRef.current;
-    const field =
-      after && after.contains(range.commonAncestorContainer) ? 'after' : 'lead';
-    const editor = field === 'after' ? after : contentEditableRef.current;
-    if (!editor || !editor.contains(range.commonAncestorContainer)) return;
+    const field = fieldHolding(range.commonAncestorContainer);
+    const editor = field === null ? null : editorOfField(field);
+    if (field === null || !editor) return;
     const start = getPlainTextOffset(editor, range);
     let end = start;
     if (!range.collapsed) {
@@ -1316,13 +1613,7 @@ export function NewPostInput({
   // The emoji button and picker take focus, which drops the caret to the start.
   useEffect(() => {
     const onSelectionChange = () => {
-      const active = document.activeElement;
-      if (
-        active !== contentEditableRef.current &&
-        active !== afterEditorRef.current
-      ) {
-        return;
-      }
+      if (fieldHolding(document.activeElement) === null) return;
       rememberEmojiCaret();
     };
     document.addEventListener('selectionchange', onSelectionChange);
@@ -1508,12 +1799,53 @@ export function NewPostInput({
     };
   }, []);
 
+  /** Empties the fields once the post went out or its draft was thrown away. */
+  const emptyComposer = () => {
+    // The fields read back as they were until they render empty. A composer
+    // that closes before then (a reply's dialog does, once it is published)
+    // must not keep that as its draft again.
+    readDraftRef.current = () => null;
+    heldDraftRef.current = false;
+    skipDomSyncRef.current = true;
+    setText('');
+    setShowFormatToolbar(false);
+    setFormatState({
+      bold: false,
+      italic: false,
+      underline: false,
+      disc: false,
+      dash: false,
+      ol: false,
+    });
+    if (contentEditableRef.current) {
+      contentEditableRef.current.innerHTML = '';
+    }
+    setMedia([]);
+    setPollOptions(null);
+    setPollAnonymous(false);
+    setPollVoteKey(null);
+    setPollEndsAt(null);
+    setPollRules(null);
+    setPollWeighs('votes');
+    setQuotedPost(null);
+    setQuotedPreview(null);
+    setPlainLinks([]);
+    setDetachedEmbeds([]);
+    setBlockOrder([]);
+    setCardGaps([]);
+    setAfterText('');
+    if (afterEditorRef.current) afterEditorRef.current.innerHTML = '';
+    setVisibility('public');
+  };
+  emptyComposerRef.current = emptyComposer;
+
   const handlePost = async () => {
     const lead = quotedPost ? appendLinkIfMissing(text, quotedPost.url) : text;
     const publishText = composeAroundCardEmbeds(
       lead,
       detachedEmbeds,
-      afterText
+      afterText,
+      cardGaps.map((gap) => gap.text)
     );
     if (
       publishText.trim() ||
@@ -1561,50 +1893,52 @@ export function NewPostInput({
         const publishedLead = quotedPost
           ? appendLinkIfMissing(published.text, quotedPost.url)
           : published.text;
+        const gapsPublished = cardGaps.map((gap) =>
+          readComposerPublishPayload(
+            gapEditorsRef.current.get(gap.id) || null,
+            gap.text
+          )
+        );
         const publishedText = composeAroundCardEmbeds(
           publishedLead,
           detachedEmbeds,
-          afterPublished.text
+          afterPublished.text,
+          gapsPublished.map((gap) => gap.text)
         );
         await onPost({
           text: publishedText,
           richText: published.richText,
-          richTextAfter: afterPublished.richText,
+          richTextAfter: [...gapsPublished, afterPublished].some(
+            (part) => part.richText
+          )
+            ? joinRichCardGaps(
+                [...gapsPublished, afterPublished].map(
+                  (part) => part.richText || plainTextToRichHtml(part.text)
+                )
+              )
+            : undefined,
           media: publishMedia,
           groupId: selectedGroupId,
           poll: poll || (isEditing ? null : undefined),
           quotedPost: quotedPost || undefined,
           plainLinks: prunePlainQortalLinks(plainLinks, publishedText),
+          layout: postLayoutFromComposer(arrangedBlocks, {
+            // A Q-MEME picture shows with the post's photos.
+            gifs: [
+              ...(gifEntries.some(({ item }) => !item.qdnImage)
+                ? ['gifs']
+                : []),
+              ...(gifEntries.some(({ item }) => item.qdnImage) &&
+              !imageEntries.length
+                ? ['photos']
+                : []),
+            ],
+          }),
         });
-        // Clear the form only after successful post
-        skipDomSyncRef.current = true;
-        setText('');
-        setShowFormatToolbar(false);
-        setFormatState({
-          bold: false,
-          italic: false,
-          underline: false,
-          disc: false,
-          dash: false,
-          ol: false,
-        });
-        if (contentEditableRef.current) {
-          contentEditableRef.current.innerHTML = '';
-        }
-        setMedia([]);
-        setPollOptions(null);
-        setPollAnonymous(false);
-        setPollVoteKey(null);
-        setPollEndsAt(null);
-        setPollRules(null);
-        setPollWeighs('votes');
-        setQuotedPost(null);
-        setQuotedPreview(null);
-        setPlainLinks([]);
-        setDetachedEmbeds([]);
-        setAfterText('');
-        if (afterEditorRef.current) afterEditorRef.current.innerHTML = '';
-        setVisibility('public'); // Reset to public
+        // Clear the form only after successful post, with any other
+        // composer open on the same draft
+        emptyComposer();
+        if (draftSlot) clearComposerDraft(draftSlot);
       } catch (error) {
         // Don't clear fields if there's an error
         console.error('Error posting:', error);
@@ -2137,7 +2471,10 @@ export function NewPostInput({
     event.dataTransfer.setData('text/plain', String(index));
   };
 
+  // Only while a photo or GIF is dragged: a block dragged over one goes on
+  // to the block it is in.
   const handleMediaDragOver = (event: React.DragEvent<HTMLDivElement>) => {
+    if (dragIndex === null) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = 'move';
   };
@@ -2146,11 +2483,10 @@ export function NewPostInput({
     event: React.DragEvent<HTMLDivElement>,
     index: number
   ) => {
+    if (dragIndex === null) return;
     event.preventDefault();
-    const from = dragIndex ?? Number(event.dataTransfer.getData('text/plain'));
-    if (Number.isFinite(from)) {
-      handleMoveMedia(from, index);
-    }
+    event.stopPropagation();
+    handleMoveMedia(dragIndex, index);
     setDragIndex(null);
   };
 
@@ -2158,6 +2494,9 @@ export function NewPostInput({
   const imageEntries = media
     .map((item, index) => ({ item, index }))
     .filter(({ item }) => item.type === 'image');
+  const gifEntries = media
+    .map((item, index) => ({ item, index }))
+    .filter(({ item }) => item.type === 'gif');
 
   // Format text with hashtag and mention styling
   const formatTextWithHashtags = (plainText: string): string => {
@@ -2201,16 +2540,22 @@ export function NewPostInput({
 
     const editor = contentEditableRef.current;
     const rich = Boolean(editor && editorHasRichFormatting(editor));
-    const split = rich
-      ? {
-          before: found.reduce(
-            (next, link) => removeUrlFromText(next, link.url),
-            text
-          ),
-          after: '',
-          urls: found.map((link) => link.url),
-        }
-      : splitAroundCardEmbeds(text, { plainLinks });
+    // A post opened to edit has only its lead in a formatted field; the rest
+    // of its text and its links are in `text`, still to be sorted out.
+    const editorPlain = editor ? elementToPlainText(editor) : '';
+    const linksInField = found.every((link) => editorPlain.includes(link.url));
+    const split =
+      rich && linksInField
+        ? {
+            before: found.reduce(
+              (next, link) => removeUrlFromText(next, link.url),
+              text
+            ),
+            between: [] as string[],
+            after: '',
+            urls: cardEmbedUrls(text, { plainLinks }),
+          }
+        : splitBetweenCardEmbeds(text, { plainLinks });
     if (!split.urls.length) return;
     setDetachedEmbeds((current) => {
       const next = [...current];
@@ -2219,19 +2564,48 @@ export function NewPostInput({
       }
       return next.length === current.length ? current : next;
     });
-    if (split.after) {
-      const afterEditor = afterEditorRef.current;
-      if (afterEditor && editorHasRichFormatting(afterEditor)) {
-        // The sync effect leaves a formatted field alone, so write the new
-        // text straight into it. Otherwise it would sit in state only, and
-        // publish reads a formatted field from the DOM, dropping it.
-        skipAfterDomSyncRef.current = true;
-        afterEditor.prepend(document.createTextNode(`${split.after}\n\n`));
-        setAfterText(elementToPlainText(afterEditor));
-      } else {
-        setAfterText((current) =>
-          current.trim() ? `${split.after}\n\n${current.trim()}` : split.after
+    const allNew = !split.urls.some((url) => detachedEmbeds.includes(url));
+    if (allNew && detachedEmbeds.length > 0) {
+      // Added under the cards there are: what was under the last one stays
+      // with it, and this text comes after the new ones.
+      const leftBehind = takeAfterField();
+      setCardGaps((current) => [
+        ...current,
+        leftBehind,
+        ...split.between.map((piece) => newCardGap(piece)),
+      ]);
+      setAfterField(split.after);
+    } else {
+      const tail = allNew
+        ? split.after
+        : [...split.between, split.after].filter(Boolean).join('\n\n');
+      if (allNew && split.between.length) {
+        const richGaps = richAfterOnEdit();
+        setCardGaps(
+          split.between.map((piece, index) =>
+            newCardGap(
+              piece,
+              richGapHtml(
+                richGaps[richGaps.length - 1 - (split.between.length - index)]
+              )
+            )
+          )
         );
+      }
+      if (tail) {
+        const afterEditor = afterEditorRef.current;
+        if (afterEditor && editorHasRichFormatting(afterEditor)) {
+          // The sync effect leaves a formatted field alone, so write the new
+          // text straight into it. Otherwise it would sit in state only, and
+          // publish reads a formatted field from the DOM, dropping it.
+          skipAfterDomSyncRef.current = true;
+          afterEditor.prepend(document.createTextNode(`${tail}\n\n`));
+          setAfterText(elementToPlainText(afterEditor));
+        } else {
+          setAfterText((current) =>
+            current.trim() ? `${tail}\n\n${current.trim()}` : tail
+          );
+        }
       }
     }
     if (split.before === text) return;
@@ -2239,12 +2613,108 @@ export function NewPostInput({
     skipDomSyncRef.current = true;
     setText(split.before);
     if (!editor) return;
-    if (rich) {
+    if (rich && linksInField) {
       for (const url of split.urls) removeTextFromEditor(editor, url);
-    } else {
+    } else if (!rich) {
       editor.innerHTML = formatTextWithHashtags(split.before);
     }
   }, [plainLinks, text]);
+
+  /** A field's text as it stands, with its HTML if it has formatting. */
+  const liveGap = (gap: CardGap, editor?: HTMLElement | null): CardGap =>
+    editor && editorHasRichFormatting(editor)
+      ? { ...gap, html: editor.innerHTML }
+      : { id: gap.id, text: gap.text };
+
+  /** Empties the field under the last card, into a gap to keep where it was. */
+  const takeAfterField = (): CardGap => {
+    const gap = liveGap(newCardGap(afterText), afterEditorRef.current);
+    if (afterEditorRef.current) afterEditorRef.current.innerHTML = '';
+    return gap;
+  };
+
+  const setAfterField = (next: string, html?: string) => {
+    skipAfterDomSyncRef.current = true;
+    setAfterText(next);
+    if (afterEditorRef.current) {
+      afterEditorRef.current.innerHTML = html || formatTextWithHashtags(next);
+    }
+  };
+
+  /** The formatted text under each card, of a post opened to edit. */
+  const richAfterOnEdit = () =>
+    isEditing && hasRichFormatting(initialRichTextAfter || '')
+      ? splitRichCardGaps(initialRichTextAfter)
+      : [];
+
+  const richGapHtml = (html: string | undefined) =>
+    html && hasRichFormatting(html) ? sanitizePostRichText(html) : undefined;
+
+  // Each pair of cards has a field between them, however the cards came.
+  const wantedCardGaps = Math.max(detachedEmbeds.length - 1, 0);
+  useEffect(() => {
+    if (cardGaps.length < wantedCardGaps) {
+      setCardGaps((current) => [
+        ...current,
+        ...Array.from({ length: wantedCardGaps - current.length }, () =>
+          newCardGap()
+        ),
+      ]);
+    } else if (cardGaps.length > wantedCardGaps) {
+      const spare = cardGaps
+        .slice(wantedCardGaps)
+        .map((gap) => gap.text.trim())
+        .filter(Boolean);
+      setCardGaps((current) => current.slice(0, wantedCardGaps));
+      if (spare.length) {
+        setAfterText((current) =>
+          [...spare, current.trim()].filter(Boolean).join('\n\n')
+        );
+      }
+    }
+  }, [cardGaps, wantedCardGaps]);
+
+  const handleGapInput = (id: number, element: HTMLDivElement) => {
+    adoptInlineImages(element);
+    const plain = elementToPlainText(element);
+    const at = cardGaps.findIndex((gap) => gap.id === id);
+    const split =
+      at >= 0 && plain.includes('qortal://') && !isComposingRef.current
+        ? splitBetweenCardEmbeds(plain, { plainLinks })
+        : null;
+    if (!split?.urls.length) {
+      setCardGaps((current) =>
+        current.map((gap) => (gap.id === id ? { id, text: plain } : gap))
+      );
+      return;
+    }
+    // A link here makes its card here, with the text after it under the card.
+    const fresh = split.urls.filter((url) => !detachedEmbeds.includes(url));
+    setDetachedEmbeds((current) => [
+      ...current.slice(0, at + 1),
+      ...fresh,
+      ...current.slice(at + 1),
+    ]);
+    if (editorHasRichFormatting(element) || fresh.length < split.urls.length) {
+      for (const url of split.urls) removeTextFromEditor(element, url);
+      const left = elementToPlainText(element);
+      setCardGaps((current) => [
+        ...current.slice(0, at),
+        { id, text: left },
+        ...fresh.map(() => newCardGap()),
+        ...current.slice(at + 1),
+      ]);
+      return;
+    }
+    element.innerHTML = formatTextWithHashtags(split.before);
+    setCardGaps((current) => [
+      ...current.slice(0, at),
+      { id, text: split.before },
+      ...split.between.map((piece) => newCardGap(piece)),
+      newCardGap(split.after),
+      ...current.slice(at + 1),
+    ]);
+  };
 
   useEffect(() => {
     if (isComposingRef.current) return;
@@ -2680,7 +3150,9 @@ export function NewPostInput({
     if (seededAfterRichRef.current) return;
     const element = afterEditorRef.current;
     if (!element) return;
-    const rich = sanitizePostRichText(initialRichTextAfter || '');
+    const rich = sanitizePostRichText(
+      splitRichCardGaps(initialRichTextAfter).pop() || ''
+    );
     if (!hasRichFormatting(rich)) return;
     seededAfterRichRef.current = true;
     skipAfterDomSyncRef.current = true;
@@ -2691,7 +3163,7 @@ export function NewPostInput({
   useEffect(() => {
     if (isComposingRef.current) return;
     if (!afterText.includes('qortal://')) return;
-    const split = splitAroundCardEmbeds(afterText, { plainLinks });
+    const split = splitBetweenCardEmbeds(afterText, { plainLinks });
     if (!split.urls.length) return;
     setDetachedEmbeds((current) => {
       const next = [...current];
@@ -2700,11 +3172,25 @@ export function NewPostInput({
       }
       return next.length === current.length ? current : next;
     });
-    const next = [split.before, split.after].filter(Boolean).join('\n\n');
+    const afterEditor = afterEditorRef.current;
+    const allNew = !split.urls.some((url) => detachedEmbeds.includes(url));
+    if (allNew && !(afterEditor && editorHasRichFormatting(afterEditor))) {
+      // Text, then a link: the text stays under its card, the new card comes
+      // below it, and the field moves on to under the new card.
+      setCardGaps((current) => [
+        ...current,
+        newCardGap(split.before),
+        ...split.between.map((piece) => newCardGap(piece)),
+      ]);
+      setAfterField(split.after);
+      return;
+    }
+    const next = [split.before, ...split.between, split.after]
+      .filter(Boolean)
+      .join('\n\n');
     if (next === afterText) return;
     skipAfterDomSyncRef.current = true;
     setAfterText(next);
-    const afterEditor = afterEditorRef.current;
     if (!afterEditor) return;
     if (editorHasRichFormatting(afterEditor)) {
       for (const url of split.urls) removeTextFromEditor(afterEditor, url);
@@ -2716,9 +3202,7 @@ export function NewPostInput({
   const handleEmojiClick = (emojiData: EmojiClickData) => {
     const place = emojiCaretRef.current;
     const editor =
-      place?.field === 'after' && afterEditorRef.current
-        ? afterEditorRef.current
-        : contentEditableRef.current;
+      (place && editorOfField(place.field)) || contentEditableRef.current;
     const emoji = emojiData.emoji;
     if (editor && emoji) {
       editor.focus({ preventScroll: true });
@@ -2803,13 +3287,13 @@ export function NewPostInput({
   };
 
   const refreshFormatState = useCallback(() => {
-    const after = afterEditorRef.current;
-    const active = document.activeElement;
-    const editor =
-      after && (active === after || lastFocusedFieldRef.current === 'after')
-        ? after
-        : contentEditableRef.current;
-    setFormatState(getEditorFormatState(editor));
+    const field =
+      fieldHolding(document.activeElement) ?? lastFocusedFieldRef.current;
+    setFormatState(
+      getEditorFormatState(editorOfField(field) || contentEditableRef.current)
+    );
+    // Reads refs only, which stay the same.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const insertParagraphGap = (softBreak = false) => {
@@ -2848,13 +3332,9 @@ export function NewPostInput({
    * be styled at all.
    */
   const activeEditor = (): HTMLDivElement | null => {
-    const after = afterEditorRef.current;
-    const lead = contentEditableRef.current;
-    const active = document.activeElement;
-    if (after && active === after) return after;
-    if (lead && active === lead) return lead;
-    if (after && lastFocusedFieldRef.current === 'after') return after;
-    return lead;
+    const field =
+      fieldHolding(document.activeElement) ?? lastFocusedFieldRef.current;
+    return editorOfField(field) || contentEditableRef.current;
   };
 
   const focusComposer = () => {
@@ -2871,6 +3351,11 @@ export function NewPostInput({
       setAfterText(elementToPlainText(editor));
       return;
     }
+    const field = editor ? fieldHolding(editor) : null;
+    if (typeof field === 'number' && editor) {
+      handleGapInput(field, editor);
+      return;
+    }
     handleContentEditableInput();
   };
 
@@ -2882,7 +3367,7 @@ export function NewPostInput({
    */
   const handleComposerPaste = (
     e: React.ClipboardEvent<HTMLDivElement>,
-    field: 'lead' | 'after'
+    field: ComposerField
   ) => {
     const pastedImages = clipboardImageFiles(e.clipboardData);
     if (pastedImages.length) {
@@ -2913,8 +3398,7 @@ export function NewPostInput({
     }
     // Text: keep the formatting Torq posts can show.
     e.preventDefault();
-    const editor =
-      field === 'after' ? afterEditorRef.current : contentEditableRef.current;
+    const editor = editorOfField(field);
     const plainText = e.clipboardData.getData('text/plain');
     const htmlText = e.clipboardData.getData('text/html');
     const converted = clipboardToPostRichHtml(plainText, htmlText);
@@ -3115,16 +3599,89 @@ export function NewPostInput({
     return `${text}${text.trim() ? '\n\n' : ''}${extra.join('\n')}`;
   }, [detachedEmbeds, text]);
 
+  // What is under the text, in the author's order. See utils/postBlocks.
+  const composerCards = useMemo(
+    () => cardEmbedUrls(embedSource, { plainLinks }),
+    [embedSource, plainLinks]
+  );
+  const blockKindsKey = [
+    quotedPost ? 'quote' : '',
+    gifEntries.length ? 'gifs' : '',
+    media.some(isComposerAudioFile) ? 'audio' : '',
+    media.some((item) => item.type === 'file' && !isComposerAudioFile(item))
+      ? 'files'
+      : '',
+    pollOptions ? 'poll' : '',
+    imageEntries.length ? 'photos' : '',
+    media.some((item) => item.type === 'video') ? 'video' : '',
+  ]
+    .filter(Boolean)
+    .join(',');
+  const arrangedBlocks = useMemo(
+    () =>
+      arrangeComposerBlocks(
+        blockOrder,
+        composerCards,
+        blockKindsKey ? (blockKindsKey.split(',') as PostBlockKind[]) : []
+      ),
+    [blockKindsKey, blockOrder, composerCards]
+  );
+  // Whatever has just come in keeps the place it lands in.
+  useEffect(() => {
+    setBlockOrder((order) => rememberComposerBlocks(order, arrangedBlocks));
+  }, [arrangedBlocks]);
+
+  const handleMoveBlock = (from: number, to: number) => {
+    const moved = moveComposerBlock(arrangedBlocks, from, to);
+    setBlockOrder((order) => [
+      ...moved.blocks,
+      ...order.filter((block) => !moved.blocks.includes(block)),
+    ]);
+    // Cards move in the text too, which is what keeps their order.
+    if (moved.cards.join('\n') !== composerCards.join('\n')) {
+      setDetachedEmbeds(moved.cards);
+    }
+  };
+
   const keepEmbedAsLink = (url: string) => {
     const remaining = detachedEmbeds.filter((item) => item !== url);
+    const place = detachedEmbeds.indexOf(url);
     setDetachedEmbeds(remaining);
     setPlainLinks((current) => rememberPlainQortalLink(current, url));
     const restored = appendLinkIfMissing(text, url);
-    const trail = remaining.length === 0 ? afterText.trim() : '';
+    const trail =
+      remaining.length === 0
+        ? afterText.trim()
+        : place === 0
+          ? (cardGaps[0]?.text.trim() ?? '')
+          : '';
+    // The text under the removed card joins the text above it.
+    if (remaining.length > 0 && place === 0) {
+      setCardGaps((current) => current.slice(1));
+    } else if (remaining.length > 0 && place > 0 && place <= cardGaps.length) {
+      const liveAt = (at: number) =>
+        liveGap(cardGaps[at], gapEditorsRef.current.get(cardGaps[at].id));
+      const above = liveAt(place - 1);
+      if (place < cardGaps.length) {
+        const joined = joinGaps(above, liveAt(place));
+        setCardGaps((current) =>
+          current
+            .map((gap, at) => (at === place - 1 ? joined : gap))
+            .filter((_, at) => at !== place)
+        );
+      } else {
+        const joined = joinGaps(
+          above,
+          liveGap({ id: 0, text: afterText }, afterEditorRef.current)
+        );
+        setCardGaps((current) => current.slice(0, -1));
+        setAfterField(joined.text, joined.html);
+      }
+    }
     const nextText = trail
       ? `${restored}${restored.trim() ? '\n\n' : ''}${trail}`
       : restored;
-    if (trail) {
+    if (trail && remaining.length === 0) {
       skipAfterDomSyncRef.current = true;
       setAfterText('');
       if (afterEditorRef.current) afterEditorRef.current.innerHTML = '';
@@ -3165,6 +3722,7 @@ export function NewPostInput({
       showFormatToolbar
   );
   const discardDraft = () => {
+    if (draftSlot) clearComposerDraft(draftSlot);
     for (const item of mediaRef.current) {
       if (item.thumbnailPreview?.startsWith('blob:')) {
         URL.revokeObjectURL(item.thumbnailPreview);
@@ -3179,39 +3737,12 @@ export function NewPostInput({
     if (pendingVideo?.preview.startsWith('blob:')) {
       URL.revokeObjectURL(pendingVideo.preview);
     }
-    skipDomSyncRef.current = true;
-    setText('');
-    setShowFormatToolbar(false);
-    setFormatState({
-      bold: false,
-      italic: false,
-      underline: false,
-      disc: false,
-      dash: false,
-      ol: false,
-    });
-    if (contentEditableRef.current) {
-      contentEditableRef.current.innerHTML = '';
-    }
-    setMedia([]);
-    setPollOptions(null);
-    setPollAnonymous(false);
-    setPollVoteKey(null);
-    setPollEndsAt(null);
-    setPollRules(null);
-    setPollWeighs('votes');
-    setQuotedPost(null);
-    setQuotedPreview(null);
-    setPlainLinks([]);
-    setDetachedEmbeds([]);
-    setAfterText('');
-    if (afterEditorRef.current) afterEditorRef.current.innerHTML = '';
+    emptyComposer();
     setShowEmojiPicker(false);
     setShowGifPicker(false);
     setShowVideoMetadataDialog(false);
     setPendingVideo(null);
     setAttachMenuEl(null);
-    setVisibility('public');
     setMobileOpen(false);
     setMobileDismissed(true);
     contentEditableRef.current?.blur();
@@ -3223,6 +3754,417 @@ export function NewPostInput({
     !isReplying &&
     !mobileOpen &&
     (mobileDismissed || !hasComposerDraft);
+
+  // The field under the last card. It keeps its own DOM, like the fields
+  // between cards, so it is moved with the blocks, never remade.
+  const afterField = (
+    <StyledContentEditable
+      key="after-field"
+      className="torq-composer-field"
+      ref={afterEditorRef}
+      contentEditable
+      data-continuation="true"
+      data-testid="composer-text-after-embed"
+      data-placeholder="Write under the card"
+      onFocus={() => {
+        lastFocusedFieldRef.current = 'after';
+        refreshFormatState();
+      }}
+      onKeyUp={refreshFormatState}
+      onMouseUp={refreshFormatState}
+      onInput={() => {
+        const element = afterEditorRef.current;
+        if (!element) return;
+        adoptInlineImages(element);
+        skipAfterDomSyncRef.current = true;
+        setAfterText(elementToPlainText(element));
+      }}
+      onPaste={(event) => handleComposerPaste(event, 'after')}
+      suppressContentEditableWarning
+    />
+  );
+  const cardGapField = (cardIndex: number) => {
+    const gap = cardGaps[cardIndex];
+    if (!gap) return null;
+    return (
+      <CardGapField
+        key={`gap-${gap.id}`}
+        gap={gap}
+        formatText={formatTextWithHashtags}
+        register={(id, element) => {
+          if (element) gapEditorsRef.current.set(id, element);
+          else gapEditorsRef.current.delete(id);
+        }}
+        onFocus={() => {
+          lastFocusedFieldRef.current = gap.id;
+          refreshFormatState();
+        }}
+        onCaretMove={refreshFormatState}
+        onInput={(element) => handleGapInput(gap.id, element)}
+        onPaste={(event) => handleComposerPaste(event, gap.id)}
+      />
+    );
+  };
+  const composerBlockContent = (block: string): ReactNode => {
+    const url = cardOfBlock(block);
+    if (url !== null) {
+      return (
+        <CardEmbed
+          url={url}
+          plainLinks={plainLinks}
+          onDismiss={keepEmbedAsLink}
+        />
+      );
+    }
+    switch (block as PostBlockKind) {
+      case 'quote':
+        return quotedPost ? (
+          <QuotedPostCard
+            link={quotedPost}
+            preview={quotedPreview}
+            onRemove={() => {
+              const url = quotedPost.url;
+              setPlainLinks((current) => rememberPlainQortalLink(current, url));
+              setQuotedPost(null);
+              setQuotedPreview(null);
+              const nextText = appendLinkIfMissing(text, url);
+              skipDomSyncRef.current = true;
+              setText(nextText);
+              const editor = contentEditableRef.current;
+              if (editor) {
+                if (editorHasRichFormatting(editor)) {
+                  const current = editor.innerText || editor.textContent || '';
+                  if (!current.includes(url)) {
+                    editor.append(
+                      document.createTextNode(
+                        `${current.trim() ? '\n\n' : ''}${url}`
+                      )
+                    );
+                  }
+                } else {
+                  editor.innerHTML = formatTextWithHashtags(nextText);
+                }
+              }
+            }}
+          />
+        ) : null;
+      case 'gifs':
+        return (
+          <MediaPreviewContainer>
+            {gifEntries.map(({ item, index }, position) => {
+              // Pictures, files and videos show as the post will show
+              // them; GIFs are tiles, moved among themselves.
+              const prevGif = gifEntries[position - 1];
+              const nextGif = gifEntries[position + 1];
+              return (
+                <MediaPreviewItem
+                  key={`${item.preview}-${index}`}
+                  $dragging={dragIndex === index}
+                  draggable
+                  onDragStart={(event) => handleMediaDragStart(event, index)}
+                  onDragOver={handleMediaDragOver}
+                  onDrop={(event) => handleMediaDrop(event, index)}
+                  onDragEnd={() => setDragIndex(null)}
+                >
+                  {item.type === 'gif' && item.libraryGif ? (
+                    <>
+                      <GifImage
+                        eager
+                        fill
+                        fit="cover"
+                        gif={item.libraryGif}
+                        spinnerSize={16}
+                      />
+                      <VideoMetadataOverlay>GIF</VideoMetadataOverlay>
+                    </>
+                  ) : item.type === 'gif' && item.qdnImage ? (
+                    <>
+                      <MediaPreview
+                        src={item.preview}
+                        alt={qdnImageLabel(item.qdnImage)}
+                      />
+                      <VideoMetadataOverlay>
+                        {qdnImageLabel(item.qdnImage)}
+                      </VideoMetadataOverlay>
+                    </>
+                  ) : null}
+                  <RemoveMediaButton
+                    size="small"
+                    aria-label={`Remove ${item.type} ${index + 1}`}
+                    data-close-x="solid"
+                    onMouseDown={(event) => event.stopPropagation()}
+                    onClick={() => handleRemoveMedia(index)}
+                  >
+                    <CloseIcon fontSize="small" />
+                  </RemoveMediaButton>
+                  {gifEntries.length > 1 && (
+                    <ReorderBar>
+                      <ReorderButton
+                        size="small"
+                        aria-label={`Move ${item.type} left`}
+                        disabled={!prevGif}
+                        onMouseDown={(event) => event.stopPropagation()}
+                        onClick={() =>
+                          prevGif && handleMoveMedia(index, prevGif.index)
+                        }
+                      >
+                        <ChevronLeftIcon fontSize="small" />
+                      </ReorderButton>
+                      <ReorderButton
+                        size="small"
+                        aria-label={`Move ${item.type} right`}
+                        disabled={!nextGif}
+                        onMouseDown={(event) => event.stopPropagation()}
+                        onClick={() =>
+                          nextGif && handleMoveMedia(index, nextGif.index)
+                        }
+                      >
+                        <ChevronRightIcon fontSize="small" />
+                      </ReorderButton>
+                    </ReorderBar>
+                  )}
+                </MediaPreviewItem>
+              );
+            })}
+          </MediaPreviewContainer>
+        );
+      case 'audio':
+      case 'files':
+        return (
+          <ComposerAttachments
+            media={media}
+            userName={userName}
+            onEdit={setEditingFileIndex}
+            onRemove={handleRemoveMedia}
+            onMove={handleMoveMedia}
+            onThumbnail={applyAttachmentThumbnail}
+            only={block as 'audio' | 'files'}
+          />
+        );
+      case 'poll':
+        return pollOptions ? (
+          <PollComposer
+            anonymous={pollAnonymous}
+            anonymousLocked={pollModeLocked}
+            onAnonymousChange={(next) => {
+              setPollAnonymous(next);
+              if (next) {
+                setPollVoteKey((current) => current || createAnonVoteKey());
+              }
+            }}
+            options={pollOptions}
+            onChange={setPollOptions}
+            endsAt={pollEndsAtValue}
+            onEndsAtChange={setPollEndsAt}
+            voterRules={pollRules}
+            onVoterRulesChange={setPollRules}
+            weighting={pollWeighs}
+            onWeightingChange={setPollWeighs}
+            rulesLocked={pollModeLocked}
+          />
+        ) : null;
+      case 'photos':
+        return (
+          <MediaContainer
+            data-testid="composer-image-grid"
+            sx={{ mt: 1, mb: 0, '&:hover': { transform: 'none' } }}
+          >
+            <MediaGrid count={imageEntries.length}>
+              {imageEntries.map(({ item, index }, position) => {
+                const prev = imageEntries[position - 1];
+                const next = imageEntries[position + 1];
+                return (
+                  <ComposerImageCell
+                    key={`${item.preview}-${index}`}
+                    $dragging={dragIndex === index}
+                    draggable
+                    onDragStart={(event) => handleMediaDragStart(event, index)}
+                    onDragOver={handleMediaDragOver}
+                    onDrop={(event) => handleMediaDrop(event, index)}
+                    onDragEnd={() => setDragIndex(null)}
+                    sx={{
+                      minHeight: mediaCellMinHeight(imageEntries.length),
+                    }}
+                  >
+                    <ComposerImage
+                      src={item.preview}
+                      alt={item.file.name || `Image ${position + 1}`}
+                    />
+                    <RemoveMediaButton
+                      size="small"
+                      aria-label={`Remove image ${index + 1}`}
+                      data-close-x="solid"
+                      onMouseDown={(event) => event.stopPropagation()}
+                      onClick={() => handleRemoveMedia(index)}
+                    >
+                      <CloseIcon fontSize="small" />
+                    </RemoveMediaButton>
+                    {imageEntries.length > 1 && (
+                      <ReorderBar>
+                        <ReorderButton
+                          size="small"
+                          aria-label="Move image left"
+                          disabled={!prev}
+                          onMouseDown={(event) => event.stopPropagation()}
+                          onClick={() =>
+                            prev && handleMoveMedia(index, prev.index)
+                          }
+                        >
+                          <ChevronLeftIcon fontSize="small" />
+                        </ReorderButton>
+                        <ReorderButton
+                          size="small"
+                          aria-label="Move image right"
+                          disabled={!next}
+                          onMouseDown={(event) => event.stopPropagation()}
+                          onClick={() =>
+                            next && handleMoveMedia(index, next.index)
+                          }
+                        >
+                          <ChevronRightIcon fontSize="small" />
+                        </ReorderButton>
+                      </ReorderBar>
+                    )}
+                  </ComposerImageCell>
+                );
+              })}
+            </MediaGrid>
+          </MediaContainer>
+        );
+      case 'video':
+        return (
+          <>
+            {media.map((item, index) => {
+              if (
+                item.type !== 'video' ||
+                (item.sourceUrl && parseSubscreenLink(item.sourceUrl))
+              ) {
+                return null;
+              }
+              const linked = item.existingVideo
+                ? videosWithMetadata.find(
+                    (video) =>
+                      video.metadataIdentifier ===
+                        item.existingVideo!.identifier &&
+                      video.metadataName === item.existingVideo!.name
+                  )
+                : null;
+              const metadata = item.existingVideo
+                ? (linked?.metadata ?? null)
+                : item.videoMetadata
+                  ? uploadPreviewMetadata(
+                      item.videoMetadata,
+                      userName,
+                      item.file
+                    )
+                  : null;
+              return (
+                <ComposerVideoEmbed
+                  key={`video-${item.existingVideo?.identifier || item.preview}-${index}`}
+                  display={videoDisplayOf(item)}
+                  canShowCard={canShowVideoCard(item, isGroupPost)}
+                  onDisplayChange={(display) => {
+                    rememberQTubeDisplay(display);
+                    setMedia((current) =>
+                      current.map((entry, at) =>
+                        at === index ? withVideoDisplay(entry, display) : entry
+                      )
+                    );
+                  }}
+                  onRemove={() => handleRemoveMedia(index)}
+                  channel={item.existingVideo?.name || userName}
+                  metadataIdentifier={item.existingVideo?.identifier || ''}
+                  metadata={metadata}
+                  localVideoSrc={item.existingVideo ? undefined : item.preview}
+                />
+              );
+            })}
+            {media.map((item, index) => {
+              if (!item.sourceUrl || !parseSubscreenLink(item.sourceUrl)) {
+                return null;
+              }
+              const existingVideoMetadata =
+                item.type === 'video' && item.existingVideo
+                  ? videosWithMetadata.find(
+                      (video) =>
+                        video.metadataIdentifier ===
+                        item.existingVideo!.identifier
+                    )
+                  : null;
+              const metadata = existingVideoMetadata?.metadata;
+              return (
+                <SubscreenEmbed
+                  key={`subscreen-${item.sourceUrl}-${index}`}
+                  url={item.sourceUrl}
+                  onDismiss={() => handleRemoveMedia(index)}
+                  playback={
+                    metadata
+                      ? {
+                          resource: metadata.videoReference,
+                          poster: metadata.videoImage,
+                          filename: metadata.filename,
+                          title: metadata.title,
+                          description: metadata.fullDescription,
+                          duration: metadata.duration,
+                          category: metadata.category,
+                          subcategory: metadata.subcategory,
+                        }
+                      : undefined
+                  }
+                />
+              );
+            })}
+          </>
+        );
+      default:
+        return null;
+    }
+  };
+  const composerBlockLabel = (block: string): string => {
+    if (cardOfBlock(block) !== null) return 'card';
+    switch (block as PostBlockKind) {
+      case 'quote':
+        return 'quoted post';
+      case 'gifs':
+        return gifEntries.length === 1 ? 'GIF' : 'GIFs';
+      case 'photos':
+        return imageEntries.length === 1 ? 'photo' : 'photos';
+      case 'files':
+        return media.filter(
+          (item) => item.type === 'file' && !isComposerAudioFile(item)
+        ).length === 1
+          ? 'file'
+          : 'files';
+      default:
+        return block;
+    }
+  };
+  let cardSlot = 0;
+  const composerBlockItems: ComposerBlockItem[] = arrangedBlocks.map(
+    (block) => {
+      const isCard = cardOfBlock(block) !== null;
+      const cardIndex = isCard ? cardSlot++ : -1;
+      return {
+        key: block,
+        label: composerBlockLabel(block),
+        content: composerBlockContent(block),
+        // Text keeps its place when cards move: only the card goes.
+        below: !isCard
+          ? null
+          : cardIndex < composerCards.length - 1
+            ? cardGapField(cardIndex)
+            : detachedEmbeds.length > 0
+              ? afterField
+              : null,
+        ...(isCard
+          ? {
+              testId: 'composer-card-embed',
+              handleTestId: 'composer-card-handle',
+            }
+          : {}),
+      };
+    }
+  );
 
   return (
     <>
@@ -3241,6 +4183,7 @@ export function NewPostInput({
             className="torq-composer-discard"
             aria-label="Discard post"
             data-close-x="plain"
+            data-has-draft={hasComposerDraft ? 'true' : 'false'}
             data-testid="discard-post"
             onPointerDown={(event) => event.stopPropagation()}
             onClick={discardDraft}
@@ -3345,354 +4288,21 @@ export function NewPostInput({
               <LinearProgress />
             </Box>
           )}
-          {quotedPost && (
-            <QuotedPostCard
-              link={quotedPost}
-              preview={quotedPreview}
-              onRemove={() => {
-                const url = quotedPost.url;
-                setPlainLinks((current) =>
-                  rememberPlainQortalLink(current, url)
-                );
-                setQuotedPost(null);
-                setQuotedPreview(null);
-                const nextText = appendLinkIfMissing(text, url);
-                skipDomSyncRef.current = true;
-                setText(nextText);
-                const editor = contentEditableRef.current;
-                if (editor) {
-                  if (editorHasRichFormatting(editor)) {
-                    const current =
-                      editor.innerText || editor.textContent || '';
-                    if (!current.includes(url)) {
-                      editor.append(
-                        document.createTextNode(
-                          `${current.trim() ? '\n\n' : ''}${url}`
-                        )
-                      );
-                    }
-                  } else {
-                    editor.innerHTML = formatTextWithHashtags(nextText);
-                  }
-                }
-              }}
-            />
-          )}
-
-          <GroupInviteEmbeds
-            source={embedSource}
-            plainLinks={plainLinks}
-            onDismiss={keepEmbedAsLink}
+          <ComposerBlocks
+            blocks={composerBlockItems}
+            leading={
+              composerCards.length === 0 && detachedEmbeds.length > 0
+                ? afterField
+                : null
+            }
+            onMove={handleMoveBlock}
           />
-          <SubwireArticleEmbeds
-            source={embedSource}
-            plainLinks={plainLinks}
-            onDismiss={keepEmbedAsLink}
-          />
-          <QortalAppEmbeds
-            source={embedSource}
-            plainLinks={plainLinks}
-            onDismiss={keepEmbedAsLink}
-          />
-          {detachedEmbeds.length > 0 ? (
-            <StyledContentEditable
-              className="torq-composer-field"
-              ref={afterEditorRef}
-              contentEditable
-              data-continuation="true"
-              data-testid="composer-text-after-embed"
-              data-placeholder="Write under the card"
-              onFocus={() => {
-                lastFocusedFieldRef.current = 'after';
-                refreshFormatState();
-              }}
-              onKeyUp={refreshFormatState}
-              onMouseUp={refreshFormatState}
-              onInput={() => {
-                const element = afterEditorRef.current;
-                if (!element) return;
-                adoptInlineImages(element);
-                skipAfterDomSyncRef.current = true;
-                setAfterText(elementToPlainText(element));
-              }}
-              onPaste={(event) => handleComposerPaste(event, 'after')}
-              suppressContentEditableWarning
-            />
-          ) : null}
-
-          {pollOptions && (
-            <PollComposer
-              anonymous={pollAnonymous}
-              anonymousLocked={pollModeLocked}
-              onAnonymousChange={(next) => {
-                setPollAnonymous(next);
-                if (next) {
-                  setPollVoteKey((current) => current || createAnonVoteKey());
-                }
-              }}
-              options={pollOptions}
-              onChange={setPollOptions}
-              endsAt={pollEndsAtValue}
-              onEndsAtChange={setPollEndsAt}
-              voterRules={pollRules}
-              onVoterRulesChange={setPollRules}
-              weighting={pollWeighs}
-              onWeightingChange={setPollWeighs}
-              rulesLocked={pollModeLocked}
-            />
-          )}
-
-          {media.length > 0 && (
-            <>
-              {imageEntries.length > 0 && (
-                <MediaContainer
-                  data-testid="composer-image-grid"
-                  sx={{ mt: 1, mb: 0, '&:hover': { transform: 'none' } }}
-                >
-                  <MediaGrid count={imageEntries.length}>
-                    {imageEntries.map(({ item, index }, position) => {
-                      const prev = imageEntries[position - 1];
-                      const next = imageEntries[position + 1];
-                      return (
-                        <ComposerImageCell
-                          key={`${item.preview}-${index}`}
-                          $dragging={dragIndex === index}
-                          draggable
-                          onDragStart={(event) =>
-                            handleMediaDragStart(event, index)
-                          }
-                          onDragOver={handleMediaDragOver}
-                          onDrop={(event) => handleMediaDrop(event, index)}
-                          onDragEnd={() => setDragIndex(null)}
-                          sx={{
-                            minHeight: mediaCellMinHeight(imageEntries.length),
-                          }}
-                        >
-                          <ComposerImage
-                            src={item.preview}
-                            alt={item.file.name || `Image ${position + 1}`}
-                          />
-                          <RemoveMediaButton
-                            size="small"
-                            aria-label={`Remove image ${index + 1}`}
-                            data-close-x="solid"
-                            onMouseDown={(event) => event.stopPropagation()}
-                            onClick={() => handleRemoveMedia(index)}
-                          >
-                            <CloseIcon fontSize="small" />
-                          </RemoveMediaButton>
-                          {imageEntries.length > 1 && (
-                            <ReorderBar>
-                              <ReorderButton
-                                size="small"
-                                aria-label="Move image left"
-                                disabled={!prev}
-                                onMouseDown={(event) => event.stopPropagation()}
-                                onClick={() =>
-                                  prev && handleMoveMedia(index, prev.index)
-                                }
-                              >
-                                <ChevronLeftIcon fontSize="small" />
-                              </ReorderButton>
-                              <ReorderButton
-                                size="small"
-                                aria-label="Move image right"
-                                disabled={!next}
-                                onMouseDown={(event) => event.stopPropagation()}
-                                onClick={() =>
-                                  next && handleMoveMedia(index, next.index)
-                                }
-                              >
-                                <ChevronRightIcon fontSize="small" />
-                              </ReorderButton>
-                            </ReorderBar>
-                          )}
-                        </ComposerImageCell>
-                      );
-                    })}
-                  </MediaGrid>
-                </MediaContainer>
-              )}
-              {media.some((item) => item.type === 'gif') && (
-                <MediaPreviewContainer>
-                  {media.map((item, index) => {
-                    // Pictures, files and videos show as the post will show
-                    // them; GIFs are tiles.
-                    if (item.type !== 'gif') return null;
-                    return (
-                      <MediaPreviewItem
-                        key={`${item.preview}-${index}`}
-                        $dragging={dragIndex === index}
-                        draggable
-                        onDragStart={(event) =>
-                          handleMediaDragStart(event, index)
-                        }
-                        onDragOver={handleMediaDragOver}
-                        onDrop={(event) => handleMediaDrop(event, index)}
-                        onDragEnd={() => setDragIndex(null)}
-                      >
-                        {item.type === 'gif' && item.libraryGif ? (
-                          <>
-                            <GifImage
-                              eager
-                              fill
-                              fit="cover"
-                              gif={item.libraryGif}
-                              spinnerSize={16}
-                            />
-                            <VideoMetadataOverlay>GIF</VideoMetadataOverlay>
-                          </>
-                        ) : item.type === 'gif' && item.qdnImage ? (
-                          <>
-                            <MediaPreview
-                              src={item.preview}
-                              alt={qdnImageLabel(item.qdnImage)}
-                            />
-                            <VideoMetadataOverlay>
-                              {qdnImageLabel(item.qdnImage)}
-                            </VideoMetadataOverlay>
-                          </>
-                        ) : null}
-                        <RemoveMediaButton
-                          size="small"
-                          aria-label={`Remove ${item.type} ${index + 1}`}
-                          data-close-x="solid"
-                          onMouseDown={(event) => event.stopPropagation()}
-                          onClick={() => handleRemoveMedia(index)}
-                        >
-                          <CloseIcon fontSize="small" />
-                        </RemoveMediaButton>
-                        {media.length > 1 && (
-                          <ReorderBar>
-                            <ReorderButton
-                              size="small"
-                              aria-label={`Move ${item.type} left`}
-                              disabled={index === 0}
-                              onMouseDown={(event) => event.stopPropagation()}
-                              onClick={() => handleMoveMedia(index, index - 1)}
-                            >
-                              <ChevronLeftIcon fontSize="small" />
-                            </ReorderButton>
-                            <ReorderButton
-                              size="small"
-                              aria-label={`Move ${item.type} right`}
-                              disabled={index === media.length - 1}
-                              onMouseDown={(event) => event.stopPropagation()}
-                              onClick={() => handleMoveMedia(index, index + 1)}
-                            >
-                              <ChevronRightIcon fontSize="small" />
-                            </ReorderButton>
-                          </ReorderBar>
-                        )}
-                      </MediaPreviewItem>
-                    );
-                  })}
-                </MediaPreviewContainer>
-              )}
-              {media.map((item, index) => {
-                if (
-                  item.type !== 'video' ||
-                  (item.sourceUrl && parseSubscreenLink(item.sourceUrl))
-                ) {
-                  return null;
-                }
-                const linked = item.existingVideo
-                  ? videosWithMetadata.find(
-                      (video) =>
-                        video.metadataIdentifier ===
-                          item.existingVideo!.identifier &&
-                        video.metadataName === item.existingVideo!.name
-                    )
-                  : null;
-                const metadata = item.existingVideo
-                  ? (linked?.metadata ?? null)
-                  : item.videoMetadata
-                    ? uploadPreviewMetadata(
-                        item.videoMetadata,
-                        userName,
-                        item.file
-                      )
-                    : null;
-                return (
-                  <ComposerVideoEmbed
-                    key={`video-${item.existingVideo?.identifier || item.preview}-${index}`}
-                    display={videoDisplayOf(item)}
-                    canShowCard={canShowVideoCard(item, isGroupPost)}
-                    onDisplayChange={(display) => {
-                      rememberQTubeDisplay(display);
-                      setMedia((current) =>
-                        current.map((entry, at) =>
-                          at === index
-                            ? withVideoDisplay(entry, display)
-                            : entry
-                        )
-                      );
-                    }}
-                    onRemove={() => handleRemoveMedia(index)}
-                    channel={item.existingVideo?.name || userName}
-                    metadataIdentifier={item.existingVideo?.identifier || ''}
-                    metadata={metadata}
-                    localVideoSrc={
-                      item.existingVideo ? undefined : item.preview
-                    }
-                  />
-                );
-              })}
-              {media.map((item, index) => {
-                if (!item.sourceUrl || !parseSubscreenLink(item.sourceUrl)) {
-                  return null;
-                }
-                const existingVideoMetadata =
-                  item.type === 'video' && item.existingVideo
-                    ? videosWithMetadata.find(
-                        (video) =>
-                          video.metadataIdentifier ===
-                          item.existingVideo!.identifier
-                      )
-                    : null;
-                const metadata = existingVideoMetadata?.metadata;
-                return (
-                  <SubscreenEmbed
-                    key={`subscreen-${item.sourceUrl}-${index}`}
-                    url={item.sourceUrl}
-                    onDismiss={() => handleRemoveMedia(index)}
-                    playback={
-                      metadata
-                        ? {
-                            resource: metadata.videoReference,
-                            poster: metadata.videoImage,
-                            filename: metadata.filename,
-                            title: metadata.title,
-                            description: metadata.fullDescription,
-                            duration: metadata.duration,
-                            category: metadata.category,
-                            subcategory: metadata.subcategory,
-                          }
-                        : undefined
-                    }
-                  />
-                );
-              })}
-              <ComposerAttachments
-                media={media}
-                userName={userName}
-                onEdit={setEditingFileIndex}
-                onRemove={handleRemoveMedia}
-                onMove={handleMoveMedia}
-                onThumbnail={applyAttachmentThumbnail}
-              />
-              {(imageEntries.length > 1 ||
-                media.filter(
-                  (item) =>
-                    item.type !== 'file' &&
-                    item.type !== 'image' &&
-                    (!item.sourceUrl || !parseSubscreenLink(item.sourceUrl))
-                ).length > 1) && (
-                <Box sx={{ fontSize: 12, color: 'text.secondary' }}>
-                  Drag or use the arrows to rearrange
-                </Box>
-              )}
-            </>
+          {(composerBlockItems.length > 1 ||
+            imageEntries.length > 1 ||
+            gifEntries.length > 1) && (
+            <Box sx={{ fontSize: 12, color: 'text.secondary', mt: 0.5 }}>
+              Drag or use the arrows to rearrange
+            </Box>
           )}
 
           <ActionsBar className="torq-composer-actions">
@@ -3891,7 +4501,7 @@ export function NewPostInput({
                 display: 'flex',
                 alignItems: 'center',
                 gap: 1,
-                flexShrink: 0,
+                minWidth: 0,
               }}
             >
               {/* Only show visibility selector when creating a new post (not editing or replying) */}
@@ -3943,10 +4553,24 @@ export function NewPostInput({
                       if (phoneLayout) return mark;
                       return (
                         <Box
-                          sx={{ display: 'flex', alignItems: 'center', gap: 1 }}
+                          sx={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 1,
+                            minWidth: 0,
+                          }}
                         >
                           {mark}
-                          <span>{group?.groupName || 'Encrypted'}</span>
+                          <Box
+                            component="span"
+                            sx={{
+                              minWidth: 0,
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                            }}
+                          >
+                            {group?.groupName || 'Encrypted'}
+                          </Box>
                         </Box>
                       );
                     }}

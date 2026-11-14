@@ -40,6 +40,7 @@ import {
   type RevTrayEntry,
 } from '../../state/global/revs';
 import { createTestStore, jotaiWrapper } from '../../test/jotaiTestHelpers';
+import { composeSeedAtom } from '../../state/global/composeSeed';
 import { makeGlobalMock } from '../../test/qappCoreMock';
 import { monthTitle } from '../../utils/revCalendar';
 import type { RevDocument, RevTextLayer } from '../../utils/revLayers';
@@ -670,6 +671,17 @@ describe('ProfileRevs', () => {
     await waitFor(() =>
       expect(screen.queryByRole('menu')).not.toBeInTheDocument()
     );
+  });
+
+  it('shares your own Rev to the feed from the ⋯ on its tile', async () => {
+    const { store } = renderRevs({ authName: 'ann' });
+    await screen.findByTestId('rev-grid');
+    fireEvent.click(within(tile('m10')).getByTestId('rev-tile-more'));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Share to feed' }));
+    expect(store.get(composeSeedAtom)).toEqual({
+      cards: [`qortal://APP/Torq/rev/ann/${M10.identifier}`],
+    });
+    expect(store.get(revViewerAtom)).toBeNull();
   });
 
   it("does not offer to delete someone else's Rev", async () => {

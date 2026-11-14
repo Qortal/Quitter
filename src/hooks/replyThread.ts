@@ -655,6 +655,7 @@ export function toOptimisticConversationPost(item: {
   richText?: string;
   richTextAfter?: string;
   plainLinks?: string[];
+  layout?: string[];
   timestamp: number;
   publishedId?: string;
   parentName?: string;
@@ -681,6 +682,7 @@ export function toOptimisticConversationPost(item: {
         ? { richTextAfter: item.richTextAfter }
         : {}),
       ...(item.plainLinks?.length ? { plainLinks: item.plainLinks } : {}),
+      ...(item.layout?.length ? { layout: item.layout } : {}),
       ...(item.poll ? { poll: item.poll } : {}),
       ...(images.length > 0 ? { images: images.map((src) => ({ src })) } : {}),
       ...(item.superLike ? { superLike: item.superLike } : {}),

@@ -10,6 +10,7 @@ import {
   notificationsAtom,
   type Notification,
 } from '../../state/global/notifications';
+import { followedPostNotificationsHiddenAtom } from '../../state/global/settings';
 import { readSeenNotifications } from '../../utils/notificationTimestamp';
 
 vi.mock('qapp-core', () => ({
@@ -73,6 +74,8 @@ function wrap(ui: ReactNode, notes?: Notification[]) {
     createTestStore([
       [notificationsAtom, notes ?? [note]],
       [notificationSoundEnabledAtom, false],
+      // Posts from people you follow are shown here, so their cards can be tested.
+      [followedPostNotificationsHiddenAtom, false],
     ])
   );
   return render(

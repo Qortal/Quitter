@@ -34,6 +34,7 @@ import { optimisticRepliesAtom } from '../state/global/optimisticReplies';
 import { settledRemovedIdentifierSet } from '../state/global/removedContent';
 import { useRemovedSnapshot } from '../hooks/useRemovedSnapshot';
 import { expandNestedRepliesAtom } from '../state/global/settings';
+import { discardComposerDraft, replyDraftKey } from '../utils/composerDrafts';
 import { focusReplyOnPage, glideRevealIntoView } from '../utils/pageScroll';
 import {
   isPendingReplyBody,
@@ -962,7 +963,12 @@ function ReplyNode(props: ReplyNodeProps) {
               size="small"
               aria-label="Close reply composer"
               data-close-x="plain"
-              onClick={() => setComposingId(null)}
+              onClick={() => {
+                // The ✕ throws the reply away; the card's reply button
+                // closes it and keeps the draft.
+                discardComposerDraft(replyDraftKey(identifier));
+                setComposingId(null);
+              }}
               data-testid={`close-composer-${identifier}`}
             >
               <CloseIcon fontSize="small" />
@@ -976,6 +982,7 @@ function ReplyNode(props: ReplyNodeProps) {
             placeholder={`Reply to @${author}…`}
             replyingToGroupId={groupId}
             isReplying
+            draftKey={replyDraftKey(identifier)}
           />
         </ComposerWrap>
       ) : null}

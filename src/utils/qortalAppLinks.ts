@@ -81,11 +81,12 @@ export function findQortalAppOrWebsiteLinks(
 ): QortalAppOrWebsiteLink[] {
   const found: QortalAppOrWebsiteLink[] = [];
   const seen = new Set<string>();
-  const matches = text.match(APP_OR_SITE_FIND_RE) || [];
 
-  for (const raw of matches) {
-    const url = stripTrailingPunctuation(raw);
-    const after = text[text.indexOf(url) + url.length];
+  // Where this link ends, not where the same text first appears: a link
+  // can be the start of a longer one earlier in the post.
+  for (const match of text.matchAll(APP_OR_SITE_FIND_RE)) {
+    const url = stripTrailingPunctuation(match[0]);
+    const after = text[match.index + url.length];
     if (after && !/\s/.test(after)) {
       continue;
     }

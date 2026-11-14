@@ -3,7 +3,7 @@
  * Add a new release at the top when the app changes in a way people will notice.
  * Keep `version` in package.json the same as TORQ_VERSION.
  */
-export const TORQ_VERSION = '1.7.3';
+export const TORQ_VERSION = '1.7.6';
 
 export interface TorqReleaseSection {
   /** A short heading, such as "Video and files". */
@@ -28,6 +28,133 @@ export function releaseSections(release: TorqRelease): TorqReleaseSection[] {
 }
 
 export const TORQ_CHANGELOG: TorqRelease[] = [
+  {
+    version: '1.7.6',
+    date: '14 November 2026',
+    title: 'Arrange everything in a post, and share Revs',
+    summary:
+      'Photos, GIFs, video, audio, files, polls and quoted posts can be moved around a post like link cards. Share a Rev to the feed as a card. New posts from people you follow no longer send a notification unless you turn it back on, and Hub’s alerts open Torq. Q-Share collections show as cards in their own look.',
+    sections: [
+      {
+        title: 'Arranging a post',
+        notes: [
+          'Everything under your text can now change places, not only link cards: the photos, GIFs, a video or Q-Tube and Subscreen video, audio, other files, a poll and a quoted post. Use the arrows above each one, or drag it by its handle on a computer.',
+          'Your post shows them in the order you chose. Older posts keep the order they always had.',
+          'The arrows on a GIF no longer swap it with a photo.',
+        ],
+      },
+      {
+        title: 'Sharing Revs',
+        notes: [
+          'Share a Rev to the feed with Share to feed in the ⋯ menu while watching it, or in the ⋯ on your own Revs on your profile.',
+          'It opens a new post with the Rev as a card: its picture with the captions, its colours, who made it, how long it is, its likes and replies, and a Watch button.',
+          'The card shows and plays even if you turned Revs off.',
+        ],
+      },
+      {
+        title: 'Notifications',
+        notes: [
+          'Settings → Notifications has a new switch, Hide posts from people you follow. It starts on, so you no longer get a notification each time someone you follow posts. Replies to your posts and mentions still notify you.',
+          'Turn it off to get those notifications back. It is saved with your other settings on QDN.',
+          'Hub’s alerts for mentions, replies and posts from people you follow now show Torq’s logo and open Torq. They used to show Quitter’s and open Quitter.',
+        ],
+      },
+      {
+        title: 'Q-Share collections',
+        notes: [
+          'A shared Q-Share collection or folder shows as a card in the collection’s own look: Music with album sleeves and the first five tracks playable in the post, Cinema with posters on a dark billboard, Library with its books on a shelf, and Album with a wall of pictures.',
+        ],
+      },
+      {
+        title: 'Also',
+        notes: [
+          'The Torq logo in What’s new is built into the app, so it no longer goes missing.',
+        ],
+      },
+    ],
+  },
+  {
+    version: '1.7.5',
+    date: '1 November 2026',
+    title: 'Cards and text in your order, and an Unfollowed tab',
+    summary:
+      'Change the order of link cards in a post and write text between them. Notifications has an Unfollowed tab with real dates. A reply you sent no longer comes back as a draft, and Show more only appears when it hides something.',
+    sections: [
+      {
+        title: 'Arranging cards and text',
+        notes: [
+          'Add two or more link cards to a post, such as Q-Shop products, Q-Apps, websites, SubWire articles, channels or group invites, and you can change their order. Use the arrows above each card, or drag it by its handle on a computer.',
+          'Write between your cards. With two or more, there is a place to type between each pair, with bold, lists and the rest. Moving a card leaves the text where it is.',
+          'A link pasted under or between cards makes its card right there, with the text after the link under it.',
+          'A post now shows its cards in the order of its links, whatever kind they are. Before, group invites always came first, then articles, then the rest.',
+          'A link to an app no longer loses its card when a longer link to the same app comes before it.',
+        ],
+      },
+      {
+        title: 'Notifications',
+        notes: [
+          'Notifications has a new Unfollowed tab. Followers now shows only people who followed you.',
+          'Unfollows come from Qortal itself, so they show the time they happened, include ones from before this update, and match on every device. Blocking someone no longer looks like they unfollowed you.',
+        ],
+      },
+      {
+        title: 'Drafts',
+        notes: [
+          'A post or reply you have sent no longer comes back as a draft.',
+          'While a draft waits, a small orange Draft tab sits on the Post button, or on the reply button of the post you were answering.',
+          'The ✕ throws a draft away. Clicking outside the window or pressing Escape keeps it.',
+          'Start writing in the field at the top of Home on a computer and an ✕ appears there to clear it.',
+        ],
+      },
+      {
+        title: 'Reading and writing',
+        notes: [
+          'A post or reply only a little over the old limit now shows in full, with no Show more.',
+          'Show more no longer appears when it would change nothing, as it could on formatted text or text under a card.',
+          'Text under a card keeps its line breaks. Lines used to run together.',
+          'In the post window, the Public picker and Post button stay on one line with the icons.',
+        ],
+      },
+    ],
+  },
+  {
+    version: '1.7.4',
+    date: '29 October 2026',
+    title: 'Drafts that wait for you, and quicker name switching',
+    summary:
+      'Close a post or reply by mistake and it is still there when you open it again. The names you used last stay at the top of the name switcher, and switching keeps you on the page you were on. Saving photos works in the new test version of Qortal Hub.',
+    sections: [
+      {
+        title: 'Drafts',
+        notes: [
+          'Close a new post or a reply before sending it, and it is still there when you open it again: the text and its formatting, photos, videos, files, a poll or a quoted post.',
+          'A reply’s draft belongs to the post you are answering, so starting a reply somewhere else doesn’t lose it.',
+          'Drafts last until Torq is closed or reloaded. Sending the post clears its draft, and the ✕ in the post box throws one away.',
+        ],
+      },
+      {
+        title: 'Switching names',
+        notes: [
+          'The names you used last, up to five, stay at the top of the name switcher, with a line between them and the rest.',
+          'Switching to another name keeps you on the page you were on. Before, Torq jumped to that name’s profile.',
+        ],
+      },
+      {
+        title: 'Q-Shop cards on a phone',
+        notes: [
+          'On a phone, the shop under a product or collection runs across the whole card, so its name and stars aren’t squeezed beside the picture.',
+          'An auction’s end date wraps onto a second line instead of being cut off, and so does a shop’s rating.',
+        ],
+      },
+      {
+        title: 'The new test version of Qortal Hub',
+        notes: [
+          'Saving a photo works. Torq said “Image saved”, but nothing was saved. Hub now asks first, then lets you choose where the photo goes.',
+          'Torq tells Hub which page you are on, so Hub’s Back button and address bar can follow it.',
+        ],
+      },
+    ],
+  },
   {
     version: '1.7.3',
     date: '26 October 2026',

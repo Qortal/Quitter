@@ -41,6 +41,12 @@ export const preferredNamesMapAtom = atomWithStorage<Record<string, string>>(
   {}
 );
 
+// Store map of address -> the names it last switched to, most recent first,
+// so the name switcher keeps them near the top of a long list
+export const recentNamesByAddressAtom = atomWithStorage<
+  Record<string, string[]>
+>('recent_qortal_names_by_address', {});
+
 // Store map of address-name -> feed filter preference ('all' | 'following')
 // This allows each account to remember their feed filter preference
 export const feedFilterPreferencesAtom = atomWithStorage<

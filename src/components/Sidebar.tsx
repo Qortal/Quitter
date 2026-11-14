@@ -31,6 +31,9 @@ import { useEffect, useRef, useState } from 'react';
 import { usePhoneLayout } from '../hooks/usePhoneLayout';
 import { setLastViewedNotificationsTimestamp } from '../utils/notificationTimestamp';
 import { QortalAvatar } from './QortalAvatar';
+import { DraftTab } from './DraftTab';
+import { useComposerDraftWaiting } from '../hooks/useComposerDraftWaiting';
+import { NEW_POST_DRAFT_KEY } from '../utils/composerDrafts';
 
 const SidebarContainer = styled('div')(({ theme }) => ({
   width: '290px',
@@ -217,6 +220,8 @@ const PreviewChevron = styled(KeyboardArrowDownIcon, {
 
 const TweetButton = styled('button')<{ disabled?: boolean }>(
   ({ theme, disabled }) => ({
+    // Holds the Draft tab on its corner.
+    position: 'relative',
     background: theme.palette.primary.main,
     color: theme.palette.primary.contrastText,
     border: 'none',
@@ -410,6 +415,8 @@ export function Sidebar({
     if (!auth?.name) return; // Don't open modal if no auth.name
     onTweet();
   };
+  // A new post closed before it was sent, kept to finish.
+  const postDraftWaiting = useComposerDraftWaiting(NEW_POST_DRAFT_KEY);
 
   return (
     <SidebarContainer>
@@ -537,9 +544,14 @@ export function Sidebar({
         </NavButton>
       )}
 
-      <TweetButton onClick={handleTweetClick} disabled={!auth?.name}>
+      <TweetButton
+        onClick={handleTweetClick}
+        disabled={!auth?.name}
+        aria-label={postDraftWaiting ? 'Post, your draft is kept' : undefined}
+      >
         <TweetButtonText>Post</TweetButtonText>
         <TweetButtonIcon>+</TweetButtonIcon>
+        {postDraftWaiting ? <DraftTab aria-hidden>Draft</DraftTab> : null}
       </TweetButton>
       <NavButton
         active={activePage === 'search'}

@@ -23,6 +23,7 @@ export type TorqSettingsSnapshot = {
   rightPanelNotificationsEnabled: boolean;
   notificationAlerts: boolean;
   notificationSound: boolean;
+  followedPostNotificationsHidden: boolean;
   subscriptionsEnabled: boolean;
   editHistoryEnabled: boolean;
   revsHidden: boolean;
@@ -95,6 +96,7 @@ function looksLikeSettings(record: Record<string, unknown>): boolean {
     typeof record.rightPanelNotificationsEnabled === 'boolean' ||
     typeof record.notificationAlerts === 'boolean' ||
     typeof record.notificationSound === 'boolean' ||
+    typeof record.followedPostNotificationsHidden === 'boolean' ||
     typeof record.subscriptionsEnabled === 'boolean' ||
     typeof record.editHistoryEnabled === 'boolean' ||
     typeof record.revsHidden === 'boolean'
@@ -139,6 +141,7 @@ export function defaultSettingsValues(): SettingsValues {
     rightPanelNotificationsEnabled: true,
     notificationAlerts: true,
     notificationSound: true,
+    followedPostNotificationsHidden: true,
     subscriptionsEnabled: false,
     editHistoryEnabled: false,
     revsHidden: false,
@@ -179,6 +182,10 @@ export function collectSettingsSnapshot(
     notificationSound: readBoolean(
       values.notificationSound,
       defaults.notificationSound
+    ),
+    followedPostNotificationsHidden: readBoolean(
+      values.followedPostNotificationsHidden,
+      defaults.followedPostNotificationsHidden
     ),
     subscriptionsEnabled: readBoolean(
       values.subscriptionsEnabled,
@@ -239,6 +246,11 @@ export function normalizeSettingsSnapshot(
       ),
       notificationAlerts: readBoolean(payload.notificationAlerts, true),
       notificationSound: readBoolean(payload.notificationSound, true),
+      // Settings saved before this existed take the new default.
+      followedPostNotificationsHidden: readBoolean(
+        payload.followedPostNotificationsHidden,
+        true
+      ),
       subscriptionsEnabled: readBoolean(payload.subscriptionsEnabled, false),
       editHistoryEnabled: readBoolean(payload.editHistoryEnabled, false),
       revsHidden: readBoolean(payload.revsHidden, false),
@@ -298,6 +310,7 @@ export async function publishSettingsToQdn(
     rightPanelNotificationsEnabled: snapshot.rightPanelNotificationsEnabled,
     notificationAlerts: snapshot.notificationAlerts,
     notificationSound: snapshot.notificationSound,
+    followedPostNotificationsHidden: snapshot.followedPostNotificationsHidden,
     editHistoryEnabled: snapshot.editHistoryEnabled,
     revsHidden: snapshot.revsHidden,
     hiddenWords: snapshot.hiddenWords,

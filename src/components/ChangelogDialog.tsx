@@ -9,7 +9,9 @@ import {
 import { alpha, styled, type Theme } from '@mui/material/styles';
 import CloseIcon from '@mui/icons-material/Close';
 import VerifiedRoundedIcon from '@mui/icons-material/VerifiedRounded';
-import torqMark from '../assets/images/torq-mark.png';
+// Built into the code at twice the size it shows, so a logo on every release
+// needs no download of its own.
+import torqMark from '../assets/images/torq-mark-small.webp?inline';
 import { usePhoneLayout } from '../hooks/usePhoneLayout';
 import { useDialogSwipeBack } from '../hooks/useSwipeBack';
 import {

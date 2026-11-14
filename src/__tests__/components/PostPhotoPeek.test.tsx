@@ -79,7 +79,7 @@ describe('PostPhotoPeek', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: 'Post photo' }));
 
     await waitFor(() => expect(store.get(composeSeedAtom)).not.toBeNull());
-    const media = store.get(composeSeedAtom)!.media;
+    const media = store.get(composeSeedAtom)!.media ?? [];
     expect(media).toHaveLength(1);
     expect(media[0].type).toBe('image');
     expect(media[0].file.name).toBe('torq-photo-Simon James-1.png');

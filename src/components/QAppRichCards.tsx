@@ -1,17 +1,15 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import {
   Box,
   Button,
   Chip,
   LinearProgress,
   Rating,
-  Skeleton,
   Typography,
 } from '@mui/material';
 import { alpha } from '@mui/material/styles';
 import GroupsRoundedIcon from '@mui/icons-material/GroupsRounded';
 import ScheduleRoundedIcon from '@mui/icons-material/ScheduleRounded';
-import OpenInNewRoundedIcon from '@mui/icons-material/OpenInNewRounded';
 import InsertDriveFileOutlinedIcon from '@mui/icons-material/InsertDriveFileOutlined';
 import PictureAsPdfOutlinedIcon from '@mui/icons-material/PictureAsPdfOutlined';
 import AudiotrackOutlinedIcon from '@mui/icons-material/AudiotrackOutlined';
@@ -32,6 +30,16 @@ import { ThemedAudioPlayer } from './ThemedAudioPlayer';
 import { QortalAvatar } from './QortalAvatar';
 import { QortalDisplayName } from './QortalDisplayName';
 import { openQortalAppOrWebsite } from '../utils/qortalAppMetadata';
+import {
+  AppIcon,
+  Byline,
+  LoadingBody,
+  OpenButton,
+  Unavailable,
+  formatDate,
+  useLoaded,
+} from './qappCardParts';
+import { QShareCollectionCard } from './QShareCollectionCard';
 import { formatFileSize, type PostAttachment } from '../utils/qdnAttachments';
 import {
   loadMusicPlaylist,
@@ -81,120 +89,6 @@ const APPS = {
   earbump: { brand: 'Ear-Bump', accent: '#6366F1' },
 } as const;
 
-function useLoaded<T>(load: () => Promise<T>, key: string) {
-  const [state, setState] = useState<{
-    key: string;
-    value?: T;
-    failed?: boolean;
-  }>({ key });
-  useEffect(() => {
-    let cancelled = false;
-    load().then(
-      (value) => {
-        if (!cancelled) setState({ key, value });
-      },
-      () => {
-        if (!cancelled) setState({ key, failed: true });
-      }
-    );
-    return () => {
-      cancelled = true;
-    };
-    // `key` names everything `load` reads.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key]);
-  const current = state.key === key ? state : { key };
-  return {
-    loading: !('value' in current) && !current.failed,
-    value: current.value,
-  };
-}
-
-function formatDate(ms: number): string {
-  if (!ms) return '';
-  return new Date(ms).toLocaleDateString(undefined, {
-    year: 'numeric',
-    month: 'short',
-    day: 'numeric',
-  });
-}
-
-function AppIcon({ name }: { name: string }) {
-  return (
-    <QortalAvatar
-      name={name}
-      variant="rounded"
-      sx={{ width: 22, height: 22, borderRadius: '6px', fontSize: 11 }}
-    />
-  );
-}
-
-function OpenButton({ url, label }: { url: string; label: string }) {
-  return (
-    <Button
-      variant="contained"
-      endIcon={<OpenInNewRoundedIcon sx={{ fontSize: '16px !important' }} />}
-      onClick={(event) => {
-        event.stopPropagation();
-        void openQortalAppOrWebsite(url).catch(() =>
-          showError('Could not open the app')
-        );
-      }}
-      sx={{
-        borderRadius: '10px',
-        flexShrink: 0,
-        fontSize: 13,
-        fontWeight: 700,
-        minHeight: 36,
-        ml: 'auto',
-        px: 1.75,
-        textTransform: 'none',
-        whiteSpace: 'nowrap',
-      }}
-    >
-      {label}
-    </Button>
-  );
-}
-
-function Byline({ name, extra }: { name: string; extra?: ReactNode[] }) {
-  return (
-    <>
-      <QortalAvatar name={name} sx={{ width: 18, height: 18, fontSize: 10 }} />
-      <Box component="span" sx={{ color: 'text.primary', fontWeight: 600 }}>
-        <QortalDisplayName name={name} />
-      </Box>
-      {(extra || []).filter(Boolean).map((part, index) => (
-        <Box
-          component="span"
-          key={index}
-          sx={{ '&::before': { content: '"·"', mr: 0.75 } }}
-        >
-          {part}
-        </Box>
-      ))}
-    </>
-  );
-}
-
-function LoadingBody() {
-  return (
-    <>
-      <Skeleton height={26} width="70%" />
-      <Skeleton height={18} width="45%" />
-      <Skeleton height={18} width="90%" />
-    </>
-  );
-}
-
-function Unavailable({ text }: { text: string }) {
-  return (
-    <Typography sx={{ color: 'text.secondary', fontSize: 13.5 }}>
-      {text}
-    </Typography>
-  );
-}
-
 function fileIcon(file: { filename: string; mimeType: string }) {
   const mime = file.mimeType.toLowerCase();
   const name = file.filename.toLowerCase();
@@ -225,8 +119,8 @@ function QShareShareCard({
   return (
     <MediaEmbedCard
       testId="qshare-card"
-      brand={APPS.share.brand}
-      brandIcon={<AppIcon name="Q-Share" />}
+      brand={link.app}
+      brandIcon={<AppIcon name={link.app} />}
       accent={APPS.share.accent}
       kicker={value?.category || undefined}
       onDismiss={onDismiss}
@@ -240,7 +134,7 @@ function QShareShareCard({
               {value.totalSize ? ` · ${formatFileSize(value.totalSize)}` : ''}
             </Typography>
           ) : null}
-          <OpenButton url={link.url} label="Open in Q-Share" />
+          <OpenButton url={link.url} label={`Open in ${link.app}`} />
         </>
       }
     >
@@ -375,8 +269,8 @@ function QShareChannelCard({
   return (
     <MediaEmbedCard
       testId="qshare-channel-card"
-      brand={APPS.share.brand}
-      brandIcon={<AppIcon name="Q-Share" />}
+      brand={link.app}
+      brandIcon={<AppIcon name={link.app} />}
       accent={APPS.share.accent}
       kicker="Channel"
       onDismiss={onDismiss}
@@ -386,8 +280,8 @@ function QShareChannelCard({
         name={link.name}
         lines={[
           value
-            ? `${value.shares} ${value.shares === 1 ? 'share' : 'shares'} on Q-Share`
-            : 'Files shared on Q-Share',
+            ? `${value.shares} ${value.shares === 1 ? 'share' : 'shares'} on ${link.app}`
+            : `Files shared on ${link.app}`,
         ]}
       />
     </MediaEmbedCard>
@@ -1241,7 +1135,13 @@ function ShopRating({ rating }: { rating: QShopRating | null }) {
     <Box
       data-testid="qshop-rating"
       aria-label={`Rated ${average} out of 5 from ${reviews}`}
-      sx={{ alignItems: 'center', display: 'inline-flex', gap: 0.5 }}
+      sx={{
+        alignItems: 'center',
+        columnGap: 0.5,
+        display: 'inline-flex',
+        flexWrap: 'wrap',
+        whiteSpace: 'nowrap',
+      }}
     >
       <Rating
         value={rating.average}
@@ -1297,12 +1197,21 @@ function ShopLogoPanel({ src }: { src?: string }) {
   );
 }
 
-function ShopFact({ icon, text }: { icon: ReactNode; text: string }) {
+function ShopFact({
+  icon,
+  text,
+  wrap = false,
+}: {
+  icon: ReactNode;
+  text: string;
+  /** Let a long line run on, where cutting it would hide what it says. */
+  wrap?: boolean;
+}) {
   return (
     <Box
       title={text}
       sx={{
-        alignItems: 'center',
+        alignItems: wrap ? 'flex-start' : 'center',
         color: 'text.secondary',
         display: 'inline-flex',
         fontSize: 12.5,
@@ -1315,12 +1224,16 @@ function ShopFact({ icon, text }: { icon: ReactNode; text: string }) {
       {icon}
       <Box
         component="span"
-        sx={{
-          minWidth: 0,
-          overflow: 'hidden',
-          textOverflow: 'ellipsis',
-          whiteSpace: 'nowrap',
-        }}
+        sx={
+          wrap
+            ? { minWidth: 0 }
+            : {
+                minWidth: 0,
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+              }
+        }
       >
         {text}
       </Box>
@@ -1368,6 +1281,56 @@ function SidePicture({
   );
 }
 
+/**
+ * A product's or collection's picture with its details beside it. The shop
+ * row sits under the details on a wide card, and across the whole card on a
+ * phone, where the column beside the picture is too narrow for it.
+ */
+function ShopItemLayout({
+  picture,
+  shop,
+  children,
+}: {
+  picture: ReactNode;
+  shop: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <Box
+      sx={{
+        columnGap: { xs: 1.25, sm: 1.75 },
+        display: 'grid',
+        gridTemplateAreas: picture
+          ? {
+              xs: '"picture details" "shop shop"',
+              sm: '"picture details" "picture shop"',
+            }
+          : '"details" "shop"',
+        gridTemplateColumns: picture ? 'auto minmax(0, 1fr)' : 'minmax(0, 1fr)',
+        gridTemplateRows: 'auto 1fr',
+        minWidth: 0,
+        rowGap: 1,
+      }}
+    >
+      {picture ? <Box sx={{ gridArea: 'picture' }}>{picture}</Box> : null}
+      <Box
+        sx={{
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 1,
+          gridArea: 'details',
+          minWidth: 0,
+        }}
+      >
+        {children}
+      </Box>
+      <Box sx={{ alignSelf: 'start', gridArea: 'shop', minWidth: 0 }}>
+        {shop}
+      </Box>
+    </Box>
+  );
+}
+
 /** The shop under a product or collection: its logo, name and stars. */
 function ShopRow({
   title,
@@ -1399,7 +1362,7 @@ function ShopRow({
             borderRadius: '6px',
             flexShrink: 0,
             height: 28,
-            maxWidth: 96,
+            maxWidth: { xs: 80, sm: 96 },
             objectFit: 'contain',
           }}
         />
@@ -1478,139 +1441,128 @@ function QShopProductCard({
         <Unavailable text="This product could not be loaded right now." />
       ) : (
         // The picture on the left, what it is on the right.
-        <Box
-          sx={{
-            alignItems: 'stretch',
-            display: 'flex',
-            gap: { xs: 1.25, sm: 1.75 },
-            minWidth: 0,
-          }}
-        >
-          {value.image ? (
-            <SidePicture src={value.image} testId="qshop-product-picture">
-              {value.was ? (
-                <Box
-                  data-testid="qshop-sale"
-                  sx={{
-                    bgcolor: 'error.main',
-                    borderRadius: 999,
-                    color: 'error.contrastText',
-                    fontSize: 12,
-                    fontWeight: 800,
-                    left: 8,
-                    position: 'absolute',
-                    px: 0.75,
-                    py: 0.25,
-                    top: 8,
-                  }}
-                >
-                  −{value.was.percentOff}%
-                </Box>
-              ) : null}
-            </SidePicture>
-          ) : null}
-          <Box
-            sx={{
-              display: 'flex',
-              flex: 1,
-              flexDirection: 'column',
-              gap: 1,
-              minWidth: 0,
-            }}
-          >
-            <Typography
-              title={value.title}
-              sx={{
-                WebkitBoxOrient: 'vertical',
-                WebkitLineClamp: 2,
-                display: '-webkit-box',
-                fontSize: 16.5,
-                fontWeight: 800,
-                lineHeight: 1.3,
-                overflow: 'hidden',
-              }}
-            >
-              {value.title}
-            </Typography>
-            {main && !value.auction ? (
-              <Box
-                data-testid="qshop-price"
-                sx={{
-                  alignItems: 'baseline',
-                  columnGap: 1,
-                  display: 'flex',
-                  flexWrap: 'wrap',
-                  rowGap: 0.25,
-                }}
-              >
-                <Typography sx={{ fontSize: 20, fontWeight: 850 }}>
-                  {formatShopPrice(main)}
-                </Typography>
-                {/* A sale's old price sits beside the price it was set in. */}
-                {[main, ...others].map((item, index) => {
-                  const was =
-                    value.was && value.was.price.currency === item.currency
-                      ? value.was.price
-                      : null;
-                  if (index === 0 && !was) return null;
-                  return (
-                    <Typography
-                      key={item.currency}
-                      component="span"
-                      sx={{
-                        color: 'text.secondary',
-                        fontSize: 13.5,
-                        // "· " between the smaller prices, not before the first.
-                        ...(index > 1 && { '&::before': { content: '"· "' } }),
-                      }}
-                    >
-                      {was ? (
-                        <Box component="s" sx={{ mr: index === 0 ? 0 : 0.5 }}>
-                          {formatShopPrice(was)}
-                        </Box>
-                      ) : null}
-                      {index === 0 ? null : formatShopPrice(item)}
-                    </Typography>
-                  );
-                })}
-              </Box>
-            ) : null}
-            {value.auction ? (
-              <ShopFact
-                icon={<GavelOutlinedIcon />}
-                text={auctionLine(value.auction)}
-              />
-            ) : !value.available ? (
-              <Chip
-                size="small"
-                variant="outlined"
-                label="Out of stock"
-                sx={{ alignSelf: 'flex-start' }}
-              />
-            ) : null}
-            {value.description ? (
-              <Typography
-                sx={{
-                  WebkitBoxOrient: 'vertical',
-                  WebkitLineClamp: 3,
-                  color: 'text.secondary',
-                  display: '-webkit-box',
-                  fontSize: 13.5,
-                  lineHeight: 1.45,
-                  overflow: 'hidden',
-                  whiteSpace: 'pre-line',
-                }}
-              >
-                {value.description}
-              </Typography>
-            ) : null}
+        <ShopItemLayout
+          shop={
             <ShopRow
               title={value.storeTitle}
               logo={value.storeLogo}
               rating={value.rating}
             />
-          </Box>
-        </Box>
+          }
+          picture={
+            value.image ? (
+              <SidePicture src={value.image} testId="qshop-product-picture">
+                {value.was ? (
+                  <Box
+                    data-testid="qshop-sale"
+                    sx={{
+                      bgcolor: 'error.main',
+                      borderRadius: 999,
+                      color: 'error.contrastText',
+                      fontSize: 12,
+                      fontWeight: 800,
+                      left: 8,
+                      position: 'absolute',
+                      px: 0.75,
+                      py: 0.25,
+                      top: 8,
+                    }}
+                  >
+                    −{value.was.percentOff}%
+                  </Box>
+                ) : null}
+              </SidePicture>
+            ) : null
+          }
+        >
+          <Typography
+            title={value.title}
+            sx={{
+              WebkitBoxOrient: 'vertical',
+              WebkitLineClamp: 2,
+              display: '-webkit-box',
+              fontSize: 16.5,
+              fontWeight: 800,
+              lineHeight: 1.3,
+              overflow: 'hidden',
+            }}
+          >
+            {value.title}
+          </Typography>
+          {main && !value.auction ? (
+            <Box
+              data-testid="qshop-price"
+              sx={{
+                alignItems: 'baseline',
+                columnGap: 1,
+                display: 'flex',
+                flexWrap: 'wrap',
+                rowGap: 0.25,
+              }}
+            >
+              <Typography sx={{ fontSize: 20, fontWeight: 850 }}>
+                {formatShopPrice(main)}
+              </Typography>
+              {/* A sale's old price sits beside the price it was set in. */}
+              {[main, ...others].map((item, index) => {
+                const was =
+                  value.was && value.was.price.currency === item.currency
+                    ? value.was.price
+                    : null;
+                if (index === 0 && !was) return null;
+                return (
+                  <Typography
+                    key={item.currency}
+                    component="span"
+                    sx={{
+                      color: 'text.secondary',
+                      fontSize: 13.5,
+                      // "· " between the smaller prices, not before the first.
+                      ...(index > 1 && { '&::before': { content: '"· "' } }),
+                    }}
+                  >
+                    {was ? (
+                      <Box component="s" sx={{ mr: index === 0 ? 0 : 0.5 }}>
+                        {formatShopPrice(was)}
+                      </Box>
+                    ) : null}
+                    {index === 0 ? null : formatShopPrice(item)}
+                  </Typography>
+                );
+              })}
+            </Box>
+          ) : null}
+          {value.auction ? (
+            <ShopFact
+              icon={<GavelOutlinedIcon />}
+              text={auctionLine(value.auction)}
+              wrap
+            />
+          ) : !value.available ? (
+            <Chip
+              size="small"
+              variant="outlined"
+              label="Out of stock"
+              sx={{ alignSelf: 'flex-start' }}
+            />
+          ) : null}
+          {value.description ? (
+            <Typography
+              sx={{
+                WebkitBoxOrient: 'vertical',
+                WebkitLineClamp: 3,
+                color: 'text.secondary',
+                display: '-webkit-box',
+                fontSize: 13.5,
+                lineHeight: 1.45,
+                overflow: 'hidden',
+                whiteSpace: 'pre-line',
+              }}
+            >
+              {value.description}
+            </Typography>
+          ) : null}
+        </ShopItemLayout>
       )}
     </MediaEmbedCard>
   );
@@ -1799,68 +1751,58 @@ function QShopCollectionCard({
         <Unavailable text="This collection could not be loaded right now." />
       ) : (
         // The picture on the left, as on a product (the shop's logo without one).
-        <Box
-          sx={{
-            alignItems: 'stretch',
-            display: 'flex',
-            gap: { xs: 1.25, sm: 1.75 },
-            minWidth: 0,
-          }}
-        >
-          {value.image || value.storeLogo ? (
-            <SidePicture
-              src={(value.image || value.storeLogo) as string}
-              testId={
-                value.image ? 'qshop-collection-image' : 'qshop-collection-logo'
-              }
-            />
-          ) : null}
-          <Box
-            sx={{
-              display: 'flex',
-              flex: 1,
-              flexDirection: 'column',
-              gap: 1,
-              minWidth: 0,
-            }}
-          >
-            <Typography
-              title={value.title}
-              sx={{
-                WebkitBoxOrient: 'vertical',
-                WebkitLineClamp: 2,
-                display: '-webkit-box',
-                fontSize: 16.5,
-                fontWeight: 800,
-                lineHeight: 1.3,
-                overflow: 'hidden',
-              }}
-            >
-              {value.title}
-            </Typography>
-            {value.description ? (
-              <Typography
-                sx={{
-                  WebkitBoxOrient: 'vertical',
-                  WebkitLineClamp: 3,
-                  color: 'text.secondary',
-                  display: '-webkit-box',
-                  fontSize: 13.5,
-                  lineHeight: 1.45,
-                  overflow: 'hidden',
-                  whiteSpace: 'pre-line',
-                }}
-              >
-                {value.description}
-              </Typography>
-            ) : null}
+        <ShopItemLayout
+          shop={
             <ShopRow
               title={value.storeTitle}
               logo={value.storeLogo}
               rating={value.rating}
             />
-          </Box>
-        </Box>
+          }
+          picture={
+            value.image || value.storeLogo ? (
+              <SidePicture
+                src={(value.image || value.storeLogo) as string}
+                testId={
+                  value.image
+                    ? 'qshop-collection-image'
+                    : 'qshop-collection-logo'
+                }
+              />
+            ) : null
+          }
+        >
+          <Typography
+            title={value.title}
+            sx={{
+              WebkitBoxOrient: 'vertical',
+              WebkitLineClamp: 2,
+              display: '-webkit-box',
+              fontSize: 16.5,
+              fontWeight: 800,
+              lineHeight: 1.3,
+              overflow: 'hidden',
+            }}
+          >
+            {value.title}
+          </Typography>
+          {value.description ? (
+            <Typography
+              sx={{
+                WebkitBoxOrient: 'vertical',
+                WebkitLineClamp: 3,
+                color: 'text.secondary',
+                display: '-webkit-box',
+                fontSize: 13.5,
+                lineHeight: 1.45,
+                overflow: 'hidden',
+                whiteSpace: 'pre-line',
+              }}
+            >
+              {value.description}
+            </Typography>
+          ) : null}
+        </ShopItemLayout>
       )}
     </MediaEmbedCard>
   );
@@ -2062,6 +2004,14 @@ export function RichQAppCard({
       return <QShareShareCard link={link} onDismiss={onDismiss} />;
     case 'qshare-channel':
       return <QShareChannelCard link={link} onDismiss={onDismiss} />;
+    case 'qshare-collection':
+      return (
+        <QShareCollectionCard
+          link={link}
+          accent={APPS.share.accent}
+          onDismiss={onDismiss}
+        />
+      );
     case 'qblog-post':
       return <QBlogPostCard link={link} onDismiss={onDismiss} />;
     case 'qblog-blog':

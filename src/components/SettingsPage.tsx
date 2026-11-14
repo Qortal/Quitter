@@ -24,6 +24,7 @@ import FilterAltIcon from '@mui/icons-material/FilterAlt';
 import VisibilityOffIcon from '@mui/icons-material/VisibilityOff';
 import NotificationsActiveIcon from '@mui/icons-material/NotificationsActive';
 import NotificationsIcon from '@mui/icons-material/Notifications';
+import NotificationsOffOutlinedIcon from '@mui/icons-material/NotificationsOffOutlined';
 import VolumeUpIcon from '@mui/icons-material/VolumeUp';
 import PaletteOutlinedIcon from '@mui/icons-material/PaletteOutlined';
 import ContrastOutlinedIcon from '@mui/icons-material/ContrastOutlined';
@@ -43,6 +44,7 @@ import {
   hiddenUsersAtom,
   hiddenWordsAtom,
   expandNestedRepliesAtom,
+  followedPostNotificationsHiddenAtom,
   normalizeColorMode,
   subscriptionsEnabledAtom,
   editHistoryEnabledAtom,
@@ -383,6 +385,9 @@ export function SettingsPage({
     notificationSnackbarEnabledAtom
   );
   const [soundEnabled, setSoundEnabled] = useAtom(notificationSoundEnabledAtom);
+  const [followedPostsHidden, setFollowedPostsHidden] = useAtom(
+    followedPostNotificationsHiddenAtom
+  );
   const [hiddenWords, setHiddenWords] = useAtom(hiddenWordsAtom);
   const [hiddenUsers, setHiddenUsers] = useAtom(hiddenUsersAtom);
   const followedUsers = useAtomValue(followedUsersAtom);
@@ -492,6 +497,7 @@ export function SettingsPage({
           rightPanelNotificationsEnabled,
           notificationAlerts: snackbarEnabled,
           notificationSound: soundEnabled,
+          followedPostNotificationsHidden: followedPostsHidden,
           hiddenWords,
           hiddenUsers,
         },
@@ -526,6 +532,7 @@ export function SettingsPage({
       setRightPanelNotificationsEnabled(remote.rightPanelNotificationsEnabled);
       setSnackbarEnabled(remote.notificationAlerts);
       setSoundEnabled(remote.notificationSound);
+      setFollowedPostsHidden(remote.followedPostNotificationsHidden !== false);
       setHiddenWords(remote.hiddenWords);
       setHiddenUsers(remote.hiddenUsers);
       showSuccess('Settings restored from QDN');
@@ -806,6 +813,29 @@ export function SettingsPage({
             checked={soundEnabled}
             onChange={(event) => setSoundEnabled(event.target.checked)}
             inputProps={{ 'aria-label': 'Toggle notification sound' }}
+            color="primary"
+          />
+        </SwitchRow>
+        <SwitchRow>
+          <SettingCopy>
+            <Typography
+              fontWeight={700}
+              sx={{ display: 'flex', alignItems: 'center', gap: 1 }}
+            >
+              <NotificationsOffOutlinedIcon fontSize="small" color="primary" />
+              Hide posts from people you follow
+            </Typography>
+            <Typography variant="body2" color="text.secondary">
+              No notification each time someone you follow posts. Replies to
+              your posts and mentions still notify you
+            </Typography>
+          </SettingCopy>
+          <Switch
+            checked={followedPostsHidden}
+            onChange={(event) => setFollowedPostsHidden(event.target.checked)}
+            inputProps={{
+              'aria-label': 'Toggle hide posts from people you follow',
+            }}
             color="primary"
           />
         </SwitchRow>

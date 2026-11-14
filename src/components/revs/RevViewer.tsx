@@ -73,6 +73,8 @@ import { qortalAvatarViewerSources } from '../../utils/mentionSearch';
 import { formatNotificationTimestamp } from '../../utils/notifications';
 import { qdnArbitraryUrl } from '../../utils/qdnAttachments';
 import { buildTorqRevLink, revPosterIdentifier } from '../../utils/revQdn';
+import { buildRevShareLink } from '../../utils/revShareLinks';
+import { composeSeedAtom } from '../../state/global/composeSeed';
 import { openContentLink } from '../../utils/openContentLink';
 import { parseTorqPostLink } from '../../utils/quitterCompat';
 import { revPostPath } from '../../utils/revPostCard';
@@ -597,6 +599,7 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
   const cancelReaction = useSetAtom(cancelRevReactionAtom);
   const openPendingSummary = useSetAtom(revPendingSummaryAtom);
   const setQueuedWhileOpen = useSetAtom(queuedWhileOpenAtom);
+  const setComposeSeed = useSetAtom(composeSeedAtom);
 
   const people = useMemo(
     () => request.people.filter((entry) => entry.revs.length > 0),
@@ -1746,6 +1749,14 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
     }
   };
 
+  // A new post with this Rev's card, which plays it for anyone who taps it.
+  const shareToFeed = () => {
+    setMenuAnchor(null);
+    if (!row) return;
+    const link = buildRevShareLink(row.name, row.identifier);
+    closeAnimated(() => setComposeSeed({ cards: [link] }));
+  };
+
   // Your own Rev opens in the editor, to change it in place.
   const editRev = () => {
     setMenuAnchor(null);
@@ -2168,6 +2179,9 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
           >
             Delete Rev
           </MenuItem>
+        )}
+        {auth?.name && !unavailable && (
+          <MenuItem onClick={shareToFeed}>Share to feed</MenuItem>
         )}
         <MenuItem onClick={() => void copyLink()}>Copy link</MenuItem>
         {!own && <MenuItem onClick={hideUser}>Hide {person.name}</MenuItem>}

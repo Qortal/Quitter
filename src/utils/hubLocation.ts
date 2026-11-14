@@ -1,4 +1,5 @@
 import type { To } from 'react-router-dom';
+import { inHubWebview } from './hubWebview';
 import { TORQ_APP_NAME } from './quitterCompat';
 
 const RENDER_BASE_RE = /^\/render\/(?:APP|WEBSITE)\/[^/]+/i;
@@ -131,6 +132,8 @@ function hubParentWindow(): Window | null {
   if (typeof window === 'undefined') return null;
   if (window.parent && window.parent !== window) return window.parent;
   if (window.top && window.top !== window) return window.top;
+  // Hub's webview has no frame above Torq: it listens on Torq's own window.
+  if (inHubWebview()) return window;
   return null;
 }
 

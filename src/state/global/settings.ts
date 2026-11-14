@@ -15,6 +15,8 @@ export const NAME_SWITCHER_ON_HOME_STORAGE_KEY = 'torq-name-switcher-on-home';
 export const SUBSCRIPTIONS_ENABLED_STORAGE_KEY = 'torq-subscriptions-enabled';
 export const EDIT_HISTORY_ENABLED_STORAGE_KEY = 'torq-edit-history-enabled';
 export const REVS_HIDDEN_STORAGE_KEY = 'torq-revs-hidden';
+export const FOLLOWED_POST_NOTIFICATIONS_HIDDEN_STORAGE_KEY =
+  'torq-followed-post-notifications-hidden';
 export const HIDDEN_WORDS_STORAGE_KEY = 'torq-hidden-words';
 export const HIDDEN_USERS_STORAGE_KEY = 'torq-hidden-users';
 export const UI_THEME_STORAGE_KEY = 'torq-ui-theme-v2';
@@ -84,6 +86,31 @@ export const revsHiddenAtom = atomWithStorage<boolean>(
   undefined,
   { getOnInit: true }
 );
+
+/**
+ * Leaves out a notification for every new post from people you follow, in
+ * Torq and in Hub's alerts. Replies and mentions still come. On until the
+ * viewer turns it off.
+ */
+export const followedPostNotificationsHiddenAtom = atomWithStorage<boolean>(
+  FOLLOWED_POST_NOTIFICATIONS_HIDDEN_STORAGE_KEY,
+  true,
+  undefined,
+  { getOnInit: true }
+);
+
+/** The same setting, for code that runs outside React. */
+export function readFollowedPostNotificationsHidden(): boolean {
+  if (typeof localStorage === 'undefined') return true;
+  try {
+    const stored = localStorage.getItem(
+      FOLLOWED_POST_NOTIFICATIONS_HIDDEN_STORAGE_KEY
+    );
+    return stored === null ? true : JSON.parse(stored) !== false;
+  } catch {
+    return true;
+  }
+}
 
 /** When on, side-column contents scroll with the feed. The column background stays. */
 export const sidePanelsHideOnScrollAtom = atomWithStorage<boolean>(

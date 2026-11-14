@@ -106,6 +106,7 @@ import {
 import { createTestStore, jotaiWrapper } from '../../test/jotaiTestHelpers';
 import { openContentLink } from '../../utils/openContentLink';
 import { hiddenUsersAtom } from '../../state/global/settings';
+import { composeSeedAtom } from '../../state/global/composeSeed';
 import { makeGlobalMock } from '../../test/qappCoreMock';
 import {
   forgetRev,
@@ -480,6 +481,30 @@ describe('RevViewer', () => {
       row: revs.a1.row,
       document: revs.a1.document,
     });
+  });
+
+  it('shares a Rev to the feed as a new post with its card', async () => {
+    const store = renderViewer();
+    fireEvent.click(screen.getByRole('button', { name: 'More' }));
+    fireEvent.click(
+      await screen.findByRole('menuitem', { name: 'Share to feed' })
+    );
+    await waitFor(() => expect(store.get(revViewerAtom)).toBeNull());
+    // The post always links Torq itself, so everyone's Torq shows the card.
+    expect(store.get(composeSeedAtom)).toEqual({
+      cards: ['qortal://APP/Torq/rev/ann/a1'],
+    });
+  });
+
+  it('offers no sharing to the feed without a name to post as', async () => {
+    renderViewer(request, '');
+    fireEvent.click(screen.getByRole('button', { name: 'More' }));
+    expect(
+      await screen.findByRole('menuitem', { name: 'Copy link' })
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole('menuitem', { name: 'Share to feed' })
+    ).toBeNull();
   });
 
   it('pauses with its button until played again', async () => {

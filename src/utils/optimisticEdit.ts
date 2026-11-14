@@ -108,6 +108,7 @@ export function optimisticEditFromContent<T extends object>(
     media?: EditableMedia[];
     poll?: unknown;
     plainLinks?: string[];
+    layout?: string[];
   }
 ): T {
   const media = content.media || [];
@@ -155,6 +156,9 @@ export function optimisticEditFromContent<T extends object>(
     delete next.plainLinks;
   }
 
+  if (content.layout?.length) next.layout = content.layout;
+  else delete next.layout;
+
   return next as T;
 }
 
@@ -170,6 +174,7 @@ export interface EditableContent {
   attachments?: PostAttachment[];
   poll?: PostPoll;
   plainLinks?: string[];
+  layout?: string[];
 }
 
 /**
@@ -203,6 +208,13 @@ export function editableContentFromShown(
       ? {
           plainLinks: shown.plainLinks.filter(
             (link): link is string => typeof link === 'string'
+          ),
+        }
+      : {}),
+    ...(Array.isArray(shown.layout)
+      ? {
+          layout: shown.layout.filter(
+            (block): block is string => typeof block === 'string'
           ),
         }
       : {}),

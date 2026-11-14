@@ -1,15 +1,39 @@
 import { decodeLinkPart } from './qtubeLinks';
+import {
+  QSHARE_COLLECTION_PREFIX,
+  parseQShareCollection,
+  qshareThumbnailUrl,
+  type QShareCollection,
+} from './qshareCollections';
 
 /**
  * Deep links into other Q-Apps that Torq shows as their own cards, and the
  * public QDN data behind them. Each app's link format and data layout comes
- * from its source (Q-Share main 2026-06, Q-Blog main 2025-09 and qblog 0.5,
- * Q-Mail 3.2.1).
+ * from its source (Q-Share main 2026-06 and Q-Share+ 1.0.1, Q-Blog main
+ * 2025-09 and qblog 0.5, Q-Mail 3.2.1).
  */
 
+/** The app a Q-Share link opens. Q-Share+ was merged into Q-Share. */
+export type QShareApp = 'Q-Share';
+
 export type RichQAppLink =
-  | { kind: 'qshare-share'; url: string; name: string; identifier: string }
-  | { kind: 'qshare-channel'; url: string; name: string }
+  | {
+      kind: 'qshare-share';
+      url: string;
+      app: QShareApp;
+      name: string;
+      identifier: string;
+    }
+  | { kind: 'qshare-channel'; url: string; app: QShareApp; name: string }
+  | {
+      kind: 'qshare-collection';
+      url: string;
+      app: QShareApp;
+      name: string;
+      identifier: string;
+      /** A folder of the collection, or null for the collection itself. */
+      folderId: string | null;
+    }
   | {
       kind: 'qblog-post';
       url: string;
@@ -85,15 +109,47 @@ export function parseRichQAppLink(input: string): RichQAppLink | null {
     .filter(Boolean)
     .map((part) => decodeLinkPart(part).trim());
 
-  if (app === 'q-share' || app === 'qshare') {
+  // Q-Share+ was merged into Q-Share, routes and collections alike, so its
+  // links show as Q-Share and open there.
+  if (app === 'q-share' || app === 'qshare' || app === 'q-share+') {
+    const shareApp: QShareApp = 'Q-Share';
+    const shareUrl =
+      app === 'q-share+'
+        ? url.replace(/^(qortal:\/\/APP\/)[^/?#\s]+/i, '$1Q-Share')
+        : url;
     if (parts[0] === 'share' && parts[1] && parts[2]) {
       const identifier = parts[2].endsWith('_metadata')
         ? parts[2]
         : `${parts[2]}_metadata`;
-      return { kind: 'qshare-share', url, name: parts[1], identifier };
+      return {
+        kind: 'qshare-share',
+        url: shareUrl,
+        app: shareApp,
+        name: parts[1],
+        identifier,
+      };
     }
     if (parts[0] === 'channel' && parts[1]) {
-      return { kind: 'qshare-channel', url, name: parts[1] };
+      return {
+        kind: 'qshare-channel',
+        url: shareUrl,
+        app: shareApp,
+        name: parts[1],
+      };
+    }
+    if (
+      parts[0] === 'collection' &&
+      parts[1] &&
+      parts[2]?.startsWith(QSHARE_COLLECTION_PREFIX)
+    ) {
+      return {
+        kind: 'qshare-collection',
+        url: shareUrl,
+        app: shareApp,
+        name: parts[1],
+        identifier: parts[2],
+        folderId: parts[3] === 'folder' && parts[4] ? parts[4] : null,
+      };
     }
     return null;
   }
@@ -351,6 +407,9 @@ export interface QShareFile {
   filename: string;
   size: number;
   mimeType: string;
+  /** Where the file lives: a FILE resource. */
+  name?: string;
+  identifier?: string;
 }
 
 export interface QShareDetails {
@@ -383,43 +442,138 @@ export function loadQShareShare(
         date,
       };
     }
-    const data = await rawJson<{
-      title?: string;
-      fullDescription?: string;
-      category?: string | number;
-      subcategory?: string | number;
-      files?: Array<{
-        filename?: string;
-        size?: number;
-        mimetype?: string;
-        mimeType?: string;
-      }>;
-      videoImage?: string;
-    }>('DOCUMENT', name, identifier);
-    const files = (data?.files || []).map((file) => ({
-      filename: file.filename || 'file',
-      size: Number(file.size) || 0,
-      mimeType: file.mimetype || file.mimeType || '',
-    }));
-    const top = QSHARE_CATEGORIES[String(data?.category ?? '')];
-    const sub = QSHARE_CATEGORIES[String(data?.subcategory ?? '')];
-    // Torq's own shares keep a thumbnail link: qortal://IMAGE/{name}/{id}.
-    const thumbnail = data?.videoImage?.startsWith('qortal://')
-      ? `/arbitrary/${data.videoImage.replace(/^qortal:\/\//, '')}`
-      : data?.videoImage?.startsWith('data:image/')
-        ? data.videoImage
-        : undefined;
+    const data = await rawJson<QShareBody>('DOCUMENT', name, identifier);
+    const files = qshareFiles(data);
     return {
       deleted: false,
-      title: data?.title || row.metadata?.title || 'Shared file',
+      title:
+        (typeof data?.title === 'string' && data.title) ||
+        row.metadata?.title ||
+        'Shared file',
       description: (
-        data?.fullDescription || stripMetaPrefix(row.metadata?.description)
+        (typeof data?.fullDescription === 'string' && data.fullDescription) ||
+        stripMetaPrefix(row.metadata?.description)
       ).trim(),
-      category: [top, sub].filter(Boolean).join(' › '),
+      category: qshareCategory(data),
       files,
       totalSize: files.reduce((sum, file) => sum + file.size, 0),
       date,
-      thumbnail,
+      thumbnail: qshareThumbnail(data),
+    };
+  });
+}
+
+/** A share's JSON as Q-Share and Q-Share+ write it: other people's, so checked field by field. */
+type QShareBody = {
+  title?: unknown;
+  fullDescription?: unknown;
+  category?: unknown;
+  subcategory?: unknown;
+  files?: unknown;
+  videoImage?: unknown;
+  /** Q-Share+: a THUMBNAIL `qshare_thumb_…` made for the share. */
+  thumbnail?: unknown;
+};
+
+function qshareFiles(data: QShareBody | null): QShareFile[] {
+  if (!Array.isArray(data?.files)) return [];
+  return data.files
+    .filter(
+      (file): file is Record<string, unknown> =>
+        Boolean(file) && typeof file === 'object'
+    )
+    .map((file) => {
+      const field = (key: string) =>
+        typeof file[key] === 'string' ? (file[key] as string) : '';
+      // Files are FILE resources; a share that names another service
+      // gets no link, so a card never reads anything else of the node's.
+      const located =
+        (file.service === undefined || file.service === 'FILE') &&
+        field('name') &&
+        field('identifier');
+      return {
+        filename: field('filename') || 'file',
+        size: Number(file.size) || 0,
+        mimeType: field('mimetype') || field('mimeType'),
+        ...(located
+          ? { name: field('name'), identifier: field('identifier') }
+          : {}),
+      };
+    });
+}
+
+function qshareCategory(data: QShareBody | null): string {
+  const top = QSHARE_CATEGORIES[String(data?.category ?? '')];
+  const sub = QSHARE_CATEGORIES[String(data?.subcategory ?? '')];
+  return [top, sub].filter(Boolean).join(' › ');
+}
+
+function qshareThumbnail(data: QShareBody | null): string | undefined {
+  const made = data?.thumbnail as Record<string, unknown> | undefined;
+  if (
+    made &&
+    made.service === 'THUMBNAIL' &&
+    typeof made.name === 'string' &&
+    made.name &&
+    typeof made.identifier === 'string' &&
+    made.identifier &&
+    made.identifier.length <= 64
+  ) {
+    return qshareThumbnailUrl({ name: made.name, identifier: made.identifier });
+  }
+  const image = typeof data?.videoImage === 'string' ? data.videoImage : '';
+  // Torq's own shares keep a thumbnail link: qortal://IMAGE/{name}/{id}.
+  if (image.startsWith('qortal://')) {
+    return `/arbitrary/${image.replace(/^qortal:\/\//, '')}`;
+  }
+  return image.startsWith('data:image/') ? image : undefined;
+}
+
+/** Where the node serves one of a share's files, or null when it names none. */
+export function qshareFileUrl(file: QShareFile): string | null {
+  return file.name && file.identifier
+    ? `/arbitrary/FILE/${encodeURIComponent(file.name)}/${encodeURIComponent(file.identifier)}`
+    : null;
+}
+
+export function loadQShareCollection(
+  name: string,
+  identifier: string
+): Promise<QShareCollection | null> {
+  return cached(`qshare-collection:${name}:${identifier}`, async () =>
+    parseQShareCollection(await rawJson('DOCUMENT', name, identifier))
+  );
+}
+
+/** What a collection card shows of one of its shares. */
+export interface QShareSharePreview {
+  title: string;
+  category: string;
+  files: QShareFile[];
+  thumbnail?: string;
+}
+
+/**
+ * One share of a collection: its JSON alone, one request. A share removed
+ * from QDN (its JSON replaced by a delete marker) or not a share at all is
+ * null, as is one the node can't serve right now.
+ */
+export function loadQShareSharePreview(
+  name: string,
+  identifier: string
+): Promise<QShareSharePreview | null> {
+  return cached(`qshare-preview:${name}:${identifier}`, async () => {
+    const data = await rawJson<QShareBody>('DOCUMENT', name, identifier);
+    if (!data || typeof data.title !== 'string' || !Array.isArray(data.files)) {
+      return null;
+    }
+    // Some removals retitle the share "deleted" as well.
+    if (/^deleted$/i.test(data.title.trim())) return null;
+    return {
+      title: data.title.trim() || 'Shared file',
+      category: qshareCategory(data),
+      files: qshareFiles(data),
+      thumbnail: qshareThumbnail(data),
     };
   });
 }

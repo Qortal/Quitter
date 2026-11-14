@@ -6,8 +6,10 @@ import {
   type Notification,
 } from '../../state/global/notifications';
 import {
+  FOLLOWED_POST_NOTIFICATIONS_HIDDEN_STORAGE_KEY,
   HIDDEN_USERS_STORAGE_KEY,
   REVS_HIDDEN_STORAGE_KEY,
+  followedPostNotificationsHiddenAtom,
   hiddenUsersAtom,
   revsHiddenAtom,
 } from '../../state/global/settings';
@@ -64,12 +66,32 @@ describe('notificationsToShow', () => {
       'post-1',
     ]);
   });
+
+  it('drops only new posts from people you follow while those are hidden', () => {
+    expect(ids(notificationsToShow(all, [], false, true))).toEqual([
+      'rev-mention-1',
+      'rev-reply-1',
+      'mention-1',
+      'reply-1',
+    ]);
+  });
 });
 
 describe('visibleNotificationsAtom', () => {
   afterEach(() => {
     localStorage.removeItem(HIDDEN_USERS_STORAGE_KEY);
     localStorage.removeItem(REVS_HIDDEN_STORAGE_KEY);
+    localStorage.removeItem(FOLLOWED_POST_NOTIFICATIONS_HIDDEN_STORAGE_KEY);
+  });
+
+  it('hides posts from people you follow until Settings show them', () => {
+    const store = createStore();
+    store.set(notificationsAtom, all);
+    expect(store.get(followedPostNotificationsHiddenAtom)).toBe(true);
+    expect(ids(store.get(visibleNotificationsAtom))).not.toContain('post-1');
+
+    store.set(followedPostNotificationsHiddenAtom, false);
+    expect(ids(store.get(visibleNotificationsAtom))).toContain('post-1');
   });
 
   it('follows Settings at once, without a new fetch', () => {
@@ -77,6 +99,7 @@ describe('visibleNotificationsAtom', () => {
     store.set(notificationsAtom, all);
     store.set(hiddenUsersAtom, []);
     store.set(revsHiddenAtom, false);
+    store.set(followedPostNotificationsHiddenAtom, false);
     expect(ids(store.get(visibleNotificationsAtom))).toEqual(ids(all));
 
     store.set(hiddenUsersAtom, ['bob']);

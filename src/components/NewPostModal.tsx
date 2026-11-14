@@ -21,6 +21,11 @@ import { QortalAvatar } from './QortalAvatar';
 import { ReplyTargetPreview } from './ReplyTargetPreview';
 import type { PostPoll } from '../utils/polls';
 import { usePhoneLayout } from '../hooks/usePhoneLayout';
+import {
+  NEW_POST_DRAFT_KEY,
+  discardComposerDraft,
+  replyDraftKey,
+} from '../utils/composerDrafts';
 
 /** On a phone the full-screen composer rises from the bottom like a sheet. */
 const SlideUp = forwardRef(function SlideUp(
@@ -159,6 +164,10 @@ interface NewPostModalProps {
   initialMedia?: MediaAttachment[];
   initialPoll?: PostPoll;
   initialPlainLinks?: string[];
+  /** The saved order of a post opened to edit. */
+  initialLayout?: string[];
+  /** Cards a new post starts with, such as a shared Rev. */
+  initialCards?: string[];
   isEditing?: boolean;
   isReplying?: boolean;
   replyToUsername?: string;
@@ -182,6 +191,8 @@ export function NewPostModal({
   initialMedia = [],
   initialPoll,
   initialPlainLinks,
+  initialLayout,
+  initialCards,
   isEditing = false,
   isReplying = false,
   replyToUsername,
@@ -207,6 +218,21 @@ export function NewPostModal({
   const handlePost = async (content: PostContent) => {
     await onPost(content);
     // Don't close immediately - let the parent handle closing on success
+  };
+
+  // A post or reply closed by mistake keeps its draft for the next time.
+  const draftKey = isEditing
+    ? undefined
+    : isReplying
+      ? replyToIdentifier
+        ? replyDraftKey(replyToIdentifier)
+        : undefined
+      : NEW_POST_DRAFT_KEY;
+  // The ✕ throws the draft away. Closing any other way (outside the dialog,
+  // Escape, Back) keeps it, and its button shows a Draft tab.
+  const discardAndClose = () => {
+    if (draftKey) discardComposerDraft(draftKey);
+    onClose();
   };
 
   const title = isEditing
@@ -258,7 +284,7 @@ export function NewPostModal({
         <IconButton
           edge="end"
           color="inherit"
-          onClick={onClose}
+          onClick={discardAndClose}
           aria-label="close"
           data-close-x="plain"
         >
@@ -283,11 +309,14 @@ export function NewPostModal({
           initialMedia={initialMedia}
           initialPoll={initialPoll}
           initialPlainLinks={initialPlainLinks}
+          initialLayout={initialLayout}
+          initialCards={initialCards}
           isEditing={isEditing}
           placeholder={isReplying ? 'Post your reply...' : undefined}
           editingPostGroupId={editingPostGroupId}
           replyingToGroupId={replyingToGroupId}
           isReplying={isReplying}
+          draftKey={draftKey}
           expanded
         />
       </StyledDialogContent>

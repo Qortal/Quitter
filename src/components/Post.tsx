@@ -59,7 +59,16 @@ import {
 
 // Declare qortalRequest as a global function (provided by Qortal runtime)
 
-import { useState, useMemo, useCallback, useEffect, useRef } from 'react';
+import {
+  useState,
+  useMemo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  Fragment,
+  type ReactNode,
+} from 'react';
 import { useAtom, useAtomValue } from 'jotai';
 import {
   applyOptimisticEdit,
@@ -107,9 +116,8 @@ import { WithRevRing } from './WithRevRing';
 import { useBookmarksList, useIsBookmarked } from '../hooks/useBookmarks';
 import { BookmarkFolderPickerButton } from './BookmarkFolderPicker';
 import { bookmarkId } from '../utils/bookmarkHelpers';
-import { GroupInviteEmbeds } from './GroupInviteEmbed';
-import { SubwireArticleEmbeds } from './SubwireArticleEmbed';
-import { QortalAppEmbeds } from './QortalAppEmbed';
+import { CardEmbed, cardEmbedUrls } from './CardEmbeds';
+import { arrangePostBlocks, type PostBlock } from '../utils/postBlocks';
 import { QuotedPostEmbeds } from './QuotedPostEmbed';
 import { PostGifEmbeds } from './PostGifEmbeds';
 import { PostAttachments } from './PostAttachments';
@@ -132,6 +140,7 @@ import { findQdnImageEmbeds } from '../utils/qdnImageEmbeds';
 import { isValidPoll, type PostPoll as PostPollData } from '../utils/polls';
 import {
   cardEmbedTextParts,
+  textAroundCards,
   parseTorqPostLink,
   shouldHideQuitterCompatLink,
   visiblePostText,
@@ -139,6 +148,7 @@ import {
 } from '../utils/quitterCompat';
 import {
   attachmentKey,
+  attachmentKind,
   attachmentsFromPostSources,
   isVideoAttachment,
   type PostAttachment,
@@ -163,13 +173,16 @@ import { PostPhotoPeek, type PostPhotoPeekState } from './PostPhotoPeek';
 import { hiddenUsersAtom } from '../state/global/settings';
 import { publishedPollChoicesAtom } from '../state/global/polls';
 import { RichPostText } from './RichPostText';
-import { hasRichFormatting } from '../utils/postRichText';
+import { hasRichFormatting, splitRichCardGaps } from '../utils/postRichText';
 import {
   addHiddenUsers,
   isHiddenUser,
   MAX_HIDDEN_USERS,
   removeHiddenUser,
 } from '../utils/contentFilters';
+import { replyDraftKey } from '../utils/composerDrafts';
+import { useComposerDraftWaiting } from '../hooks/useComposerDraftWaiting';
+import { DraftTab } from './DraftTab';
 
 const StyledAvatar = styled(Avatar)(({ theme }) => ({
   transition: 'transform 0.2s ease',
@@ -785,6 +798,16 @@ interface PostProps {
   wide?: boolean;
 }
 
+/**
+ * Text collapses only when that hides a good part of it: a post just over the
+ * length it shows when collapsed is easier to read whole. Only the text above
+ * a post's cards ever collapses.
+ */
+const COLLAPSE_TEXT_OVER = 420;
+/** Formatted text is cut by height, so it must be taller than this as well. */
+const COLLAPSED_RICH_HEIGHT = 220;
+const COLLAPSE_RICH_OVER = 300;
+
 function continuationHtml(text: string): string {
   return text
     .replace(/&/g, '&amp;')
@@ -890,6 +913,7 @@ export function Post({
     attachments?: PostAttachment[];
     poll?: PostPollData;
     plainLinks?: string[];
+    layout?: string[];
   } | null>(null);
   const [selectedGifIndex, setSelectedGifIndex] = useState<number | null>(null);
   const [isDecrypting, setIsDecrypting] = useState(false);
@@ -1101,6 +1125,10 @@ export function Post({
 
   // Disable reply button if no auth.name
   const cannotReply = !auth?.name;
+  // A reply to this post closed before it was sent, kept to finish.
+  const replyDraftWaiting = useComposerDraftWaiting(
+    replyDraftKey(post.qortalMetadata.identifier)
+  );
 
   const handleMenuClick = (event: React.MouseEvent<HTMLElement>) => {
     event.stopPropagation();
@@ -1708,6 +1736,12 @@ export function Post({
     (attachment) => !isVideoAttachment(attachment)
   );
   const videoAttachments = displayAttachments.filter(isVideoAttachment);
+  const audioAttachments = fileAttachments.filter(
+    (attachment) => attachmentKind(attachment) === 'audio'
+  );
+  const documentAttachments = fileAttachments.filter(
+    (attachment) => attachmentKind(attachment) !== 'audio'
+  );
   const parentFileAttachments = parentAttachments.filter(
     (attachment) => !isVideoAttachment(attachment)
   );
@@ -1795,15 +1829,48 @@ export function Post({
   );
 
   const postBodyText = activeDecrypted?.text || post.data?.text || '';
-  const embedParts = useMemo(
-    () => cardEmbedTextParts(postBodyText, hideLinkOptions),
-    [hideLinkOptions, postBodyText]
+  const postPlainLinks = activeDecrypted?.plainLinks || post.data?.plainLinks;
+  const withQshareShares = displayAttachments.length === 0;
+  const postCardUrls = useMemo(
+    () =>
+      cardEmbedUrls(postBodyText, {
+        plainLinks: postPlainLinks,
+        withQshareShares,
+      }),
+    [postBodyText, postPlainLinks, withQshareShares]
   );
+  // The order the author put the cards, photos and the rest in, if saved.
+  const postLayout = activeDecrypted?.layout || post.data?.layout;
+  const hasLayout = Array.isArray(postLayout);
+  const postBlocks = useMemo(
+    () => arrangePostBlocks(postLayout, postCardUrls.length),
+    [postCardUrls.length, postLayout]
+  );
+  // Video files show with the files when the author placed them.
+  const stackedVideoAttachments = hasLayout ? [] : videoAttachments;
+  const embedParts = useMemo(() => {
+    if (!postCardUrls.length) {
+      return {
+        ...cardEmbedTextParts(postBodyText, hideLinkOptions),
+        under: [] as string[],
+      };
+    }
+    const { before, under } = textAroundCards(
+      postBodyText,
+      postCardUrls,
+      hideLinkOptions
+    );
+    return {
+      before,
+      after: under.filter(Boolean).join('\n\n'),
+      under,
+    };
+  }, [hideLinkOptions, postBodyText, postCardUrls]);
 
   // Parse text and render with clickable hashtags, mentions, and links
   const renderTextWithHashtags = useMemo(() => {
     const visible = embedParts.before;
-    const shouldTruncate = visible.length > MAX_TEXT_LENGTH && !isExpanded;
+    const shouldTruncate = visible.length > COLLAPSE_TEXT_OVER && !isExpanded;
     const displayText = shouldTruncate
       ? visible.slice(0, MAX_TEXT_LENGTH)
       : visible;
@@ -1958,18 +2025,65 @@ export function Post({
   const visibleAfterText = hasRichAfterText
     ? visibleRichAfterText
     : embedParts.after;
-  const visibleBodyText = [embedParts.before, visibleAfterText]
-    .filter(Boolean)
-    .join('\n\n');
   const visibleRichText = hasRichPostText
     ? visibleRichPostText(postRichText, hideLinkOptions)
     : '';
-  const needsShowMore =
-    (hasRichPostText ? visibleRichText : visibleBodyText).length >
-    MAX_TEXT_LENGTH;
+  const richCanCollapse =
+    hasRichPostText && visibleRichText.length > COLLAPSE_TEXT_OVER;
+  const richTextRef = useRef<HTMLDivElement | null>(null);
+  const [richTextTall, setRichTextTall] = useState(false);
+  // Before it paints, so long text doesn't show whole and then jump. The
+  // width can change what fits, so look again on a resize.
+  useLayoutEffect(() => {
+    const text = richTextRef.current;
+    if (!richCanCollapse || !text) {
+      setRichTextTall(false);
+      return;
+    }
+    const check = () => setRichTextTall(text.offsetHeight > COLLAPSE_RICH_OVER);
+    check();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(check);
+    observer.observe(text);
+    return () => observer.disconnect();
+  }, [richCanCollapse, postRichText]);
+  const needsShowMore = hasRichPostText
+    ? richCanCollapse && richTextTall
+    : embedParts.before.length > COLLAPSE_TEXT_OVER;
   const hasLeadText = hasRichPostText
     ? visibleRichText.length > 0
     : embedParts.before.length > 0;
+  const continuationText = (html: string) => (
+    <Box sx={{ mt: 1 }}>
+      <RichPostText
+        html={html}
+        onHashtagClick={handleHashtagClick}
+        onMentionClick={handleMentionClick}
+        onLinkClick={handleLinkClick}
+        onLinkContextMenu={handleLinkContextMenu}
+        onQortalLinkClick={handleQortalLinkClick}
+        shouldHideUrl={(url) =>
+          shouldHideQuitterCompatLink(url, hideLinkOptions)
+        }
+      />
+    </Box>
+  );
+  // What the author wrote under one card. Formatted text is counted from the
+  // end: a post from before text could go between cards has only the last.
+  const richCardGaps = hasRichAfterText
+    ? splitRichCardGaps(postRichTextAfter)
+    : [];
+  const textUnderCard = (index: number) => {
+    const rich =
+      richCardGaps[richCardGaps.length - (embedParts.under.length - index)];
+    if (rich !== undefined) {
+      return visibleRichPostText(rich, hideLinkOptions)
+        ? continuationText(rich)
+        : null;
+    }
+    const plain = embedParts.under[index];
+    return plain ? continuationText(continuationHtml(plain)) : null;
+  };
 
   // Fetch video metadata for new format videos
   // Use decrypted videos if available, otherwise use original post videos
@@ -2033,6 +2147,259 @@ export function Post({
   );
   const videoMedia = allMedia.filter((media) => media.type === 'video');
   const replyAuthorLeads = Boolean(post.data?.location) && !isReplyInThread;
+
+  // Each thing under the text, for the order the author put them in.
+  const renderPostBlock = (block: PostBlock): ReactNode => {
+    switch (block.kind) {
+      case 'card':
+        return (
+          <>
+            <CardEmbed
+              url={postCardUrls[block.index]}
+              plainLinks={postPlainLinks}
+              withQshareShares={withQshareShares}
+              onUserClick={onUserClick}
+            />
+            {textUnderCard(block.index)}
+          </>
+        );
+      case 'quote':
+        return (
+          <QuotedPostEmbeds
+            source={postBodyText}
+            plainLinks={activeDecrypted?.plainLinks || post.data?.plainLinks}
+            excludeName={originalPostAuthor}
+            excludeIdentifier={
+              isRepost
+                ? post.data.repostMetadata?.originalPostIdentifier ||
+                  post.qortalMetadata.identifier
+                : post.qortalMetadata.identifier
+            }
+            onOpen={onClick}
+          />
+        );
+      case 'gifs':
+        return (
+          <PostGifEmbeds
+            gifs={displayGifs}
+            onOpen={(index) => setSelectedGifIndex(index)}
+          />
+        );
+      case 'audio':
+        return (
+          <PostAttachments
+            attachments={hasLayout ? audioAttachments : fileAttachments}
+          />
+        );
+      case 'files':
+        // A post without a layout shows its files with its audio, and its
+        // video files with its video.
+        if (!hasLayout) return null;
+        return (
+          <>
+            <PostAttachments attachments={documentAttachments} />
+            {videoAttachments.length > 0 && (
+              <VideoStack
+                data-post-attachments
+                onClick={(event) => event.stopPropagation()}
+                onPointerDown={(event) => event.stopPropagation()}
+                onMouseDown={(event) => event.stopPropagation()}
+                onTouchStart={(event) => event.stopPropagation()}
+              >
+                {videoAttachments.map((attachment) => (
+                  <AttachmentVideo
+                    key={attachmentKey(attachment)}
+                    attachment={attachment}
+                    post={backgroundVideoPostContext(
+                      post,
+                      activeDecrypted?.text || post.data?.text
+                    )}
+                  />
+                ))}
+              </VideoStack>
+            )}
+          </>
+        );
+      case 'poll':
+        return (
+          <>
+            {isValidPoll(activeDecrypted?.poll || post.data?.poll) && (
+              <PostPoll
+                postId={
+                  isRepost
+                    ? post.data.repostMetadata?.originalPostIdentifier ||
+                      post.qortalMetadata.identifier
+                    : post.qortalMetadata.identifier
+                }
+                poll={activeDecrypted?.poll || post.data.poll!}
+                isAuthor={auth?.name === originalPostAuthor}
+                shouldFetch={isVisible}
+                groupId={post.data?.groupId}
+                onUserClick={onUserClick}
+              />
+            )}
+          </>
+        );
+      case 'photos':
+        return (
+          <>
+            {pictureMedia.length > 0 && (
+              <MediaContainer
+                data-post-attachments
+                onClick={(e) => e.stopPropagation()}
+                onPointerDown={(e) => e.stopPropagation()}
+                onMouseDown={(e) => e.stopPropagation()}
+                onTouchStart={(e) => e.stopPropagation()}
+              >
+                <MediaGrid count={pictureMedia.length}>
+                  {pictureMedia.map((media, index) => (
+                    <LazyImage
+                      key={index}
+                      src={media.url}
+                      alt={`Media ${index + 1}`}
+                      minHeight={mediaCellMinHeight(pictureMedia.length)}
+                      showCropHint={pictureMedia.length === 1}
+                      onClick={(e) => handleImageClick(e, index)}
+                      onLongPress={(image) =>
+                        handlePhotoLongPress(index, image)
+                      }
+                    />
+                  ))}
+                </MediaGrid>
+              </MediaContainer>
+            )}
+          </>
+        );
+      case 'video':
+        return (
+          <>
+            {(videoSkeletons.length > 0 ||
+              videoMedia.length > 0 ||
+              stackedVideoAttachments.length > 0) && (
+              <VideoStack
+                data-post-attachments
+                onClick={(event) => event.stopPropagation()}
+                onPointerDown={(event) => event.stopPropagation()}
+                onMouseDown={(event) => event.stopPropagation()}
+                onTouchStart={(event) => event.stopPropagation()}
+              >
+                {videoSkeletons.map((media) => (
+                  <VideoSkeletonContainer key={`skeleton-${media.index}`}>
+                    <VideoSkeletonContent>
+                      <Skeleton
+                        variant="rectangular"
+                        width="100%"
+                        height="100%"
+                        animation="wave"
+                        sx={{
+                          position: 'absolute',
+                          inset: 0,
+                          bgcolor: 'rgba(255, 255, 255, 0.1)',
+                        }}
+                      />
+                      <PlayCircleIcon
+                        sx={{
+                          fontSize: 64,
+                          color: 'rgba(255, 255, 255, 0.3)',
+                          position: 'relative',
+                          zIndex: 1,
+                        }}
+                      />
+                    </VideoSkeletonContent>
+                  </VideoSkeletonContainer>
+                ))}
+                {videoMedia.map((media) => {
+                  const reference = media.metadata?.videoReference;
+                  if (!reference) return null;
+                  const title =
+                    media.metadata?.title ||
+                    media.metadata?.filename ||
+                    'Video';
+                  const encryption =
+                    media.key && media.iv
+                      ? {
+                          encryptionType: 'streamed-v1' as const,
+                          iv: media.iv,
+                          key: media.key,
+                          mimeType: media.mimeType || 'video/mp4',
+                        }
+                      : undefined;
+                  const playbackPost = backgroundVideoPostContext(
+                    post,
+                    activeDecrypted?.text || post.data?.text
+                  );
+                  const card = subscreenCardForVideo(
+                    postBodyText,
+                    {
+                      name: media.metadataName,
+                      identifier: media.metadataIdentifier,
+                    },
+                    {
+                      plainLinks:
+                        activeDecrypted?.plainLinks || post.data?.plainLinks,
+                      videoCount: videoMedia.length,
+                    }
+                  );
+                  if (card) {
+                    return (
+                      <SubscreenEmbed
+                        key={`subscreen-${card.url}`}
+                        url={card.url}
+                        playback={{
+                          resource: reference,
+                          poster: media.metadata?.videoImage,
+                          filename: media.metadata?.filename,
+                          title,
+                          description: media.metadata?.fullDescription,
+                          duration: media.metadata?.duration,
+                          category: media.metadata?.category,
+                          subcategory: media.metadata?.subcategory,
+                          encryption,
+                          post: playbackPost,
+                        }}
+                      />
+                    );
+                  }
+                  if (media.display === 'card' && media.metadata) {
+                    return (
+                      <QTubeVideoCard
+                        key={`qtube-${media.metadataName}-${media.metadataIdentifier}`}
+                        channel={media.metadataName}
+                        metadataIdentifier={media.metadataIdentifier}
+                        metadata={media.metadata}
+                        encryption={encryption}
+                        post={playbackPost}
+                      />
+                    );
+                  }
+                  return (
+                    <InlinePostVideo
+                      key={`${reference.name}-${reference.identifier}`}
+                      title={title}
+                      poster={media.metadata?.videoImage}
+                      filename={media.metadata?.filename}
+                      resource={reference}
+                      post={playbackPost}
+                      encryption={encryption}
+                    />
+                  );
+                })}
+                {stackedVideoAttachments.map((attachment) => (
+                  <AttachmentVideo
+                    key={attachmentKey(attachment)}
+                    attachment={attachment}
+                    post={backgroundVideoPostContext(
+                      post,
+                      activeDecrypted?.text || post.data?.text
+                    )}
+                  />
+                ))}
+              </VideoStack>
+            )}
+          </>
+        );
+    }
+  };
 
   return (
     <PostContainer
@@ -2594,21 +2961,26 @@ export function Post({
                 <Box sx={{ mb: displayAttachments.length ? 0.5 : 1 }}>
                   <Box
                     sx={{
-                      maxHeight: !isExpanded && needsShowMore ? 220 : 'none',
+                      maxHeight:
+                        !isExpanded && needsShowMore
+                          ? COLLAPSED_RICH_HEIGHT
+                          : 'none',
                       overflow: 'hidden',
                     }}
                   >
-                    <RichPostText
-                      html={postRichText}
-                      onHashtagClick={handleHashtagClick}
-                      onMentionClick={handleMentionClick}
-                      onLinkClick={handleLinkClick}
-                      onLinkContextMenu={handleLinkContextMenu}
-                      onQortalLinkClick={handleQortalLinkClick}
-                      shouldHideUrl={(url) =>
-                        shouldHideQuitterCompatLink(url, hideLinkOptions)
-                      }
-                    />
+                    <div ref={richTextRef}>
+                      <RichPostText
+                        html={postRichText}
+                        onHashtagClick={handleHashtagClick}
+                        onMentionClick={handleMentionClick}
+                        onLinkClick={handleLinkClick}
+                        onLinkContextMenu={handleLinkContextMenu}
+                        onQortalLinkClick={handleQortalLinkClick}
+                        shouldHideUrl={(url) =>
+                          shouldHideQuitterCompatLink(url, hideLinkOptions)
+                        }
+                      />
+                    </div>
                   </Box>
                   {needsShowMore && (
                     <ShowMoreButton
@@ -2645,221 +3017,24 @@ export function Post({
                 </Typography>
               ))}
 
-            <GroupInviteEmbeds
-              source={postBodyText}
-              plainLinks={activeDecrypted?.plainLinks || post.data?.plainLinks}
-            />
-            <SubwireArticleEmbeds
-              source={postBodyText}
-              plainLinks={activeDecrypted?.plainLinks || post.data?.plainLinks}
-              onUserClick={onUserClick}
-            />
-            <QortalAppEmbeds
-              source={postBodyText}
-              plainLinks={activeDecrypted?.plainLinks || post.data?.plainLinks}
-              withQshareShares={displayAttachments.length === 0}
-            />
-            {visibleAfterText ? (
-              <Box sx={{ mt: 1 }}>
-                <RichPostText
-                  html={
-                    hasRichAfterText
-                      ? postRichTextAfter
-                      : continuationHtml(embedParts.after)
-                  }
-                  onHashtagClick={handleHashtagClick}
-                  onMentionClick={handleMentionClick}
-                  onLinkClick={handleLinkClick}
-                  onLinkContextMenu={handleLinkContextMenu}
-                  onQortalLinkClick={handleQortalLinkClick}
-                  shouldHideUrl={(url) =>
-                    shouldHideQuitterCompatLink(url, hideLinkOptions)
-                  }
-                />
-              </Box>
-            ) : null}
-            <QuotedPostEmbeds
-              source={postBodyText}
-              plainLinks={activeDecrypted?.plainLinks || post.data?.plainLinks}
-              excludeName={originalPostAuthor}
-              excludeIdentifier={
-                isRepost
-                  ? post.data.repostMetadata?.originalPostIdentifier ||
-                    post.qortalMetadata.identifier
-                  : post.qortalMetadata.identifier
-              }
-              onOpen={onClick}
-            />
-            <PostGifEmbeds
-              gifs={displayGifs}
-              onOpen={(index) => setSelectedGifIndex(index)}
-            />
-            <PostAttachments attachments={fileAttachments} />
-
-            {isValidPoll(activeDecrypted?.poll || post.data?.poll) && (
-              <PostPoll
-                postId={
-                  isRepost
-                    ? post.data.repostMetadata?.originalPostIdentifier ||
-                      post.qortalMetadata.identifier
-                    : post.qortalMetadata.identifier
+            {!postCardUrls.length && visibleAfterText
+              ? continuationText(
+                  hasRichAfterText
+                    ? postRichTextAfter
+                    : continuationHtml(embedParts.after)
+                )
+              : null}
+            {postBlocks.map((block) => (
+              <Fragment
+                key={
+                  block.kind === 'card'
+                    ? `card-${postCardUrls[block.index]}`
+                    : block.kind
                 }
-                poll={activeDecrypted?.poll || post.data.poll!}
-                isAuthor={auth?.name === originalPostAuthor}
-                shouldFetch={isVisible}
-                groupId={post.data?.groupId}
-                onUserClick={onUserClick}
-              />
-            )}
-
-            {pictureMedia.length > 0 && (
-              <MediaContainer
-                data-post-attachments
-                onClick={(e) => e.stopPropagation()}
-                onPointerDown={(e) => e.stopPropagation()}
-                onMouseDown={(e) => e.stopPropagation()}
-                onTouchStart={(e) => e.stopPropagation()}
               >
-                <MediaGrid count={pictureMedia.length}>
-                  {pictureMedia.map((media, index) => (
-                    <LazyImage
-                      key={index}
-                      src={media.url}
-                      alt={`Media ${index + 1}`}
-                      minHeight={mediaCellMinHeight(pictureMedia.length)}
-                      showCropHint={pictureMedia.length === 1}
-                      onClick={(e) => handleImageClick(e, index)}
-                      onLongPress={(image) =>
-                        handlePhotoLongPress(index, image)
-                      }
-                    />
-                  ))}
-                </MediaGrid>
-              </MediaContainer>
-            )}
-            {(videoSkeletons.length > 0 ||
-              videoMedia.length > 0 ||
-              videoAttachments.length > 0) && (
-              <VideoStack
-                data-post-attachments
-                onClick={(event) => event.stopPropagation()}
-                onPointerDown={(event) => event.stopPropagation()}
-                onMouseDown={(event) => event.stopPropagation()}
-                onTouchStart={(event) => event.stopPropagation()}
-              >
-                {videoSkeletons.map((media) => (
-                  <VideoSkeletonContainer key={`skeleton-${media.index}`}>
-                    <VideoSkeletonContent>
-                      <Skeleton
-                        variant="rectangular"
-                        width="100%"
-                        height="100%"
-                        animation="wave"
-                        sx={{
-                          position: 'absolute',
-                          inset: 0,
-                          bgcolor: 'rgba(255, 255, 255, 0.1)',
-                        }}
-                      />
-                      <PlayCircleIcon
-                        sx={{
-                          fontSize: 64,
-                          color: 'rgba(255, 255, 255, 0.3)',
-                          position: 'relative',
-                          zIndex: 1,
-                        }}
-                      />
-                    </VideoSkeletonContent>
-                  </VideoSkeletonContainer>
-                ))}
-                {videoMedia.map((media) => {
-                  const reference = media.metadata?.videoReference;
-                  if (!reference) return null;
-                  const title =
-                    media.metadata?.title ||
-                    media.metadata?.filename ||
-                    'Video';
-                  const encryption =
-                    media.key && media.iv
-                      ? {
-                          encryptionType: 'streamed-v1' as const,
-                          iv: media.iv,
-                          key: media.key,
-                          mimeType: media.mimeType || 'video/mp4',
-                        }
-                      : undefined;
-                  const playbackPost = backgroundVideoPostContext(
-                    post,
-                    activeDecrypted?.text || post.data?.text
-                  );
-                  const card = subscreenCardForVideo(
-                    postBodyText,
-                    {
-                      name: media.metadataName,
-                      identifier: media.metadataIdentifier,
-                    },
-                    {
-                      plainLinks:
-                        activeDecrypted?.plainLinks || post.data?.plainLinks,
-                      videoCount: videoMedia.length,
-                    }
-                  );
-                  if (card) {
-                    return (
-                      <SubscreenEmbed
-                        key={`subscreen-${card.url}`}
-                        url={card.url}
-                        playback={{
-                          resource: reference,
-                          poster: media.metadata?.videoImage,
-                          filename: media.metadata?.filename,
-                          title,
-                          description: media.metadata?.fullDescription,
-                          duration: media.metadata?.duration,
-                          category: media.metadata?.category,
-                          subcategory: media.metadata?.subcategory,
-                          encryption,
-                          post: playbackPost,
-                        }}
-                      />
-                    );
-                  }
-                  if (media.display === 'card' && media.metadata) {
-                    return (
-                      <QTubeVideoCard
-                        key={`qtube-${media.metadataName}-${media.metadataIdentifier}`}
-                        channel={media.metadataName}
-                        metadataIdentifier={media.metadataIdentifier}
-                        metadata={media.metadata}
-                        encryption={encryption}
-                        post={playbackPost}
-                      />
-                    );
-                  }
-                  return (
-                    <InlinePostVideo
-                      key={`${reference.name}-${reference.identifier}`}
-                      title={title}
-                      poster={media.metadata?.videoImage}
-                      filename={media.metadata?.filename}
-                      resource={reference}
-                      post={playbackPost}
-                      encryption={encryption}
-                    />
-                  );
-                })}
-                {videoAttachments.map((attachment) => (
-                  <AttachmentVideo
-                    key={attachmentKey(attachment)}
-                    attachment={attachment}
-                    post={backgroundVideoPostContext(
-                      post,
-                      activeDecrypted?.text || post.data?.text
-                    )}
-                  />
-                ))}
-              </VideoStack>
-            )}
+                {renderPostBlock(block)}
+              </Fragment>
+            ))}
           </>
         )}
 
@@ -2941,8 +3116,14 @@ export function Post({
                     cannotReply ? { opacity: 0.5, cursor: 'not-allowed' } : {}
                   }
                   disabled={cannotReply}
+                  aria-label={
+                    replyDraftWaiting ? 'Reply, your draft is kept' : undefined
+                  }
                 >
                   <ChatBubbleOutlineIcon fontSize="small" />
+                  {replyDraftWaiting ? (
+                    <DraftTab aria-hidden>Draft</DraftTab>
+                  ) : null}
                 </ActionButton>
               </ReactionUsers>
             </ActionGroup>

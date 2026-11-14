@@ -294,7 +294,7 @@ describe('Post attachments', () => {
 
   it('expands a long feed post from Show more instead of opening it', () => {
     const onClick = vi.fn();
-    renderPost({ text: 'word '.repeat(80) }, onClick);
+    renderPost({ text: 'word '.repeat(100) }, onClick);
     const more = screen.getByText('Show more');
     fireEvent.pointerDown(more, { button: 0, clientX: 10, clientY: 10 });
     fireEvent.pointerUp(more, { button: 0, clientX: 10, clientY: 10 });
@@ -322,7 +322,7 @@ describe('Post attachments', () => {
     });
     expect(screen.getByText('Testest')).toBeInTheDocument();
     expect(screen.getByText('Testest').textContent).toBe('Testest');
-    expect(screen.queryByRole('button', { name: 'Show more' })).toBeNull();
+    expect(screen.queryByText('Show more')).toBeNull();
   });
 
   it('hides an attachment link that has no file id when the player is shown', () => {
@@ -345,7 +345,7 @@ describe('Post attachments', () => {
     expect(screen.getByText('New Torq is out.')).toBeInTheDocument();
     expect(screen.getByLabelText('Play')).toBeInTheDocument();
     expect(screen.queryByText(/use-embed\/ATTACHMENT/)).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Show more' })).toBeNull();
+    expect(screen.queryByText('Show more')).toBeNull();
   });
 
   it('does not show Show more after an edited short formatted post keeps a hidden embed', () => {
@@ -366,7 +366,7 @@ describe('Post attachments', () => {
       ],
     });
     expect(screen.getByText('Testest')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Show more' })).toBeNull();
+    expect(screen.queryByText('Show more')).toBeNull();
   });
 
   it('shows the parent post player and files inside a reply', () => {

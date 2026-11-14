@@ -2,10 +2,15 @@ import { useEffect, useRef } from 'react';
 import { useAtomValue } from 'jotai';
 import { useGlobal, EnumCollisionStrength } from 'qapp-core';
 import { notificationPermissionAtom } from '../state/global/notifications';
-import { revsHiddenAtom } from '../state/global/settings';
+import {
+  followedPostNotificationsHiddenAtom,
+  readFollowedPostNotificationsHidden,
+  revsHiddenAtom,
+} from '../state/global/settings';
 import { ENTITY_POST, ENTITY_ROOT, ENTITY_REPLY } from '../constants/qdn';
 import { loadFollowingList } from '../utils/followingStorageDB';
 import { currentQortalAppName } from '../utils/hubLocation';
+import { TORQ_APP_NAME } from '../utils/quitterCompat';
 import { revSearchPrefix } from '../utils/revQdn';
 import {
   revReplyMarker,
@@ -15,7 +20,14 @@ import { superLikeAuthorMarker } from '../utils/superLikes';
 
 declare const qortalRequest: (params: any) => Promise<any>;
 
-const APP_NAME = 'Quitter';
+/**
+ * Every alert opens the copy of Torq that registered it (Torq, or a test copy
+ * published under another name) and shows Torq's picture. Post alerts used to
+ * name Quitter, so Hub showed Quitter's picture and opened Quitter.
+ */
+const appLink = (path: string) =>
+  `qortal://APP/${currentQortalAppName()}/${path}`;
+const ALERT_IMAGE = `/arbitrary/THUMBNAIL/${TORQ_APP_NAME}/qortal_avatar?async=true`;
 const SERVICE_DOCUMENT = 'DOCUMENT';
 
 const FOLLOWING_POSTS_NOTIFICATION_ID = (userName: string) =>
@@ -122,7 +134,8 @@ const FOLLOWING_POST_NOTIFICATION_MESSAGE: NotificationMessage = {
 /**
  * Updates the "following posts" push notification to match the current follow list.
  * Call after follow/unfollow. Pass targetUserName and action to include or exclude
- * that user (no duplicates when adding). If the user has no followed users, removes the notification.
+ * that user (no duplicates when adding). If the user has no followed users, or
+ * hides posts from people they follow in Settings, removes the notification.
  */
 export async function updateFollowingPostsNotification(
   userName: string,
@@ -139,9 +152,12 @@ export async function updateFollowingPostsNotification(
     );
     if (!prefix) return;
 
-    let followedNames = (await loadFollowingList(userName)).map((u) => u.name);
+    const hidden = readFollowedPostNotificationsHidden();
+    let followedNames = hidden
+      ? []
+      : (await loadFollowingList(userName)).map((u) => u.name);
 
-    if (targetUserName !== undefined && action === 'follow') {
+    if (!hidden && targetUserName !== undefined && action === 'follow') {
       if (!followedNames.includes(targetUserName)) {
         followedNames = [...followedNames, targetUserName];
       }
@@ -155,8 +171,8 @@ export async function updateFollowingPostsNotification(
         notifications: [
           {
             notificationId: FOLLOWING_POSTS_NOTIFICATION_ID(userName),
-            link: `qortal://APP/${APP_NAME}/post/{name}/{identifier}`,
-            image: '/arbitrary/THUMBNAIL/Quitter/qortal_avatar?async=true',
+            link: appLink('post/{name}/{identifier}'),
+            image: ALERT_IMAGE,
             message: FOLLOWING_POST_NOTIFICATION_MESSAGE,
             filters: {
               service: SERVICE_DOCUMENT,
@@ -184,12 +200,13 @@ export async function updateFollowingPostsNotification(
  * so the user receives push notifications for:
  * - mentions in posts
  * - mentions in Revs
- * - main posts from users they follow
+ * - main posts from users they follow, unless hidden in Settings
  * - replies to their posts
  * - replies to their Revs
  * - SuperLikes on their posts and replies
- * The two Rev alerts are left out while Revs are off in Settings. Turning
- * Revs off or on asks again: the alerts are added, then any that no longer
+ * The two Rev alerts are left out while Revs are off in Settings, and the
+ * following-posts alert while posts from people you follow are hidden.
+ * Changing either asks again: the alerts are added, then any that no longer
  * apply are removed by id.
  * Run once in Layout.
  */
@@ -197,8 +214,9 @@ export function useMentionNotificationRegistration() {
   const { auth, identifierOperations } = useGlobal();
   const notificationPermission = useAtomValue(notificationPermissionAtom);
   const revsHidden = useAtomValue(revsHiddenAtom);
-  // Whether the alerts Hub holds take in Revs; null until asked and while asking.
-  const requestedWithRevsRef = useRef<boolean | null>(null);
+  const followedPostsHidden = useAtomValue(followedPostNotificationsHiddenAtom);
+  // Which settings the alerts Hub holds follow; null until asked and while asking.
+  const requestedKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
     const userName = auth?.name;
@@ -206,7 +224,9 @@ export function useMentionNotificationRegistration() {
       return;
     }
     const withRevs = !revsHidden;
-    const requested = () => requestedWithRevsRef.current === withRevs;
+    const withFollowedPosts = !followedPostsHidden;
+    const key = `revs:${withRevs};followed-posts:${withFollowedPosts}`;
+    const requested = () => requestedKeyRef.current === key;
     if (requested()) return;
 
     let cancelled = false;
@@ -257,7 +277,9 @@ export function useMentionNotificationRegistration() {
         if (cancelled) return;
         if (requested()) return;
 
-        const followedUsers = await loadFollowingList(userName);
+        const followedUsers = withFollowedPosts
+          ? await loadFollowingList(userName)
+          : [];
         // A newer run, such as after Revs were turned off, asks instead.
         if (cancelled) return;
         const followedNames =
@@ -277,8 +299,8 @@ export function useMentionNotificationRegistration() {
         }> = [
           {
             notificationId: `quitter-mention-${userName}`,
-            link: `qortal://APP/${APP_NAME}/post/{name}/{identifier}`,
-            image: '/arbitrary/THUMBNAIL/Quitter/qortal_avatar?async=true',
+            link: appLink('post/{name}/{identifier}'),
+            image: ALERT_IMAGE,
             message: MENTION_NOTIFICATION_MESSAGE,
             filters: {
               service: SERVICE_DOCUMENT,
@@ -290,8 +312,8 @@ export function useMentionNotificationRegistration() {
           },
           {
             notificationId: `quitter-reply-${userName}`,
-            link: `qortal://APP/${APP_NAME}/post/{name}/{identifier}`,
-            image: '/arbitrary/THUMBNAIL/Quitter/qortal_avatar?async=true',
+            link: appLink('post/{name}/{identifier}'),
+            image: ALERT_IMAGE,
             message: REPLY_NOTIFICATION_MESSAGE,
             filters: {
               service: SERVICE_DOCUMENT,
@@ -306,10 +328,8 @@ export function useMentionNotificationRegistration() {
         if (revPrefix) {
           notifications.push({
             notificationId: REV_MENTION_NOTIFICATION_ID(userName),
-            // Revs are Torq's own, so this alert opens this copy of Torq
-            // (such as a test copy published under another name), not Quitter.
-            link: `qortal://APP/${currentQortalAppName()}/rev/{name}/{identifier}`,
-            image: '/arbitrary/THUMBNAIL/Quitter/qortal_avatar?async=true',
+            link: appLink('rev/{name}/{identifier}'),
+            image: ALERT_IMAGE,
             message: REV_MENTION_NOTIFICATION_MESSAGE,
             filters: {
               service: SERVICE_DOCUMENT,
@@ -325,8 +345,8 @@ export function useMentionNotificationRegistration() {
           notifications.push({
             notificationId: REV_REPLY_NOTIFICATION_ID(userName),
             // Opens the reply's Rev with its replies showing, in this copy of Torq.
-            link: `qortal://APP/${currentQortalAppName()}/rev-reply/{name}/{identifier}`,
-            image: '/arbitrary/THUMBNAIL/Quitter/qortal_avatar?async=true',
+            link: appLink('rev-reply/{name}/{identifier}'),
+            image: ALERT_IMAGE,
             message: REV_REPLY_NOTIFICATION_MESSAGE,
             filters: {
               service: SERVICE_DOCUMENT,
@@ -342,8 +362,8 @@ export function useMentionNotificationRegistration() {
           notifications.push({
             notificationId: SUPER_LIKE_NOTIFICATION_ID(userName),
             // SuperLikes are Torq's own; the link opens the post they are on.
-            link: `qortal://APP/${currentQortalAppName()}/superlike/{name}/{identifier}`,
-            image: '/arbitrary/THUMBNAIL/Quitter/qortal_avatar?async=true',
+            link: appLink('superlike/{name}/{identifier}'),
+            image: ALERT_IMAGE,
             message: SUPER_LIKE_NOTIFICATION_MESSAGE,
             filters: {
               service: SERVICE_DOCUMENT,
@@ -358,8 +378,8 @@ export function useMentionNotificationRegistration() {
         if (followedNames && followedNames.length > 0) {
           notifications.push({
             notificationId: FOLLOWING_POSTS_NOTIFICATION_ID(userName),
-            link: `qortal://APP/${APP_NAME}/post/{name}/{identifier}`,
-            image: '/arbitrary/THUMBNAIL/Quitter/qortal_avatar?async=true',
+            link: appLink('post/{name}/{identifier}'),
+            image: ALERT_IMAGE,
             message: FOLLOWING_POST_NOTIFICATION_MESSAGE,
             filters: {
               service: SERVICE_DOCUMENT,
@@ -385,7 +405,7 @@ export function useMentionNotificationRegistration() {
         }
 
         // Unknown while asking, so a quick toggle back starts its own run.
-        requestedWithRevsRef.current = null;
+        requestedKeyRef.current = null;
         await qortalRequest({
           action: 'NOTIFICATION_ADD',
           notifications,
@@ -398,10 +418,10 @@ export function useMentionNotificationRegistration() {
           });
           if (cancelled) return;
         }
-        requestedWithRevsRef.current = withRevs;
+        requestedKeyRef.current = key;
       } catch (err) {
         console.error('Failed to register notifications:', err);
-        requestedWithRevsRef.current = null;
+        requestedKeyRef.current = null;
         if (!cancelled) {
           console.error('Failed to register notifications:', err);
         }
@@ -411,5 +431,11 @@ export function useMentionNotificationRegistration() {
     return () => {
       cancelled = true;
     };
-  }, [notificationPermission, auth?.name, identifierOperations, revsHidden]);
+  }, [
+    notificationPermission,
+    auth?.name,
+    identifierOperations,
+    revsHidden,
+    followedPostsHidden,
+  ]);
 }

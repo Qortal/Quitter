@@ -255,6 +255,23 @@ describe('mobile layout for new features', () => {
     );
   });
 
+  it('marks the ✕ once there is something to discard, for a computer to show it', () => {
+    wrap(<NewPostInput userName="alice" />);
+    const discard = screen.getByTestId('discard-post');
+    const field = screen.getByTestId('new-post-composer');
+    expect(discard).toHaveAttribute('data-has-draft', 'false');
+    // The rotating ✕ all close buttons share comes from this mark.
+    expect(discard).toHaveAttribute('data-close-x', 'plain');
+
+    field.textContent = 'something to discard';
+    fireEvent.input(field);
+    expect(discard).toHaveAttribute('data-has-draft', 'true');
+
+    fireEvent.click(discard);
+    expect(field).toHaveTextContent('');
+    expect(discard).toHaveAttribute('data-has-draft', 'false');
+  });
+
   it('keeps a reply composer open so the tools stay available', () => {
     wrap(<NewPostInput userName="alice" isReplying />);
     const composer = screen

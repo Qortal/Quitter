@@ -8,7 +8,7 @@ import {
 } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { ThemeProvider, createTheme } from '@mui/material/styles';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 
 vi.mock('qapp-core', () => ({
   useGlobal: vi.fn(),
@@ -20,6 +20,7 @@ vi.mock('qapp-core', () => ({
 import { useGlobal, useAuth, showError } from 'qapp-core';
 import { NameSwitcher } from '../../components/NameSwitcher';
 import { userNamesAtom } from '../../state/global/userNames';
+import { recentNamesByAddressAtom } from '../../state/global/profile';
 import { resetQortalAvatarPrefetch } from '../../utils/prefetchQortalAvatars';
 import { createTestStore, jotaiWrapper } from '../../test/jotaiTestHelpers';
 
@@ -83,7 +84,9 @@ describe('NameSwitcher', () => {
 
     expect(screen.getByAltText('Simon James avatar')).toHaveAttribute(
       'src',
-      expect.stringContaining('/arbitrary/THUMBNAIL/Simon%20James/qortal_avatar')
+      expect.stringContaining(
+        '/arbitrary/THUMBNAIL/Simon%20James/qortal_avatar'
+      )
     );
   });
 
@@ -279,5 +282,75 @@ describe('NameSwitcher beside another switcher', () => {
     expect(store.get(userNamesAtom)).toEqual(['alice', 'bob']);
     expect(screen.getAllByText('2 names')).toHaveLength(2);
     expect(showError).not.toHaveBeenCalled();
+  });
+});
+
+describe('NameSwitcher recent names', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.unstubAllGlobals();
+    resetQortalAvatarPrefetch();
+    localStorage.clear();
+  });
+
+  const owned = ['alice', 'bob', 'cara', 'dave', 'erin', 'frank'];
+
+  function Where() {
+    return <span data-testid="where">{useLocation().pathname}</span>;
+  }
+
+  function open(recent: string[] = []) {
+    signIn(names(...owned));
+    const switchName = vi.fn(async () => {});
+    vi.mocked(useAuth).mockReturnValue({ switchName } as never);
+    const store = createTestStore([
+      [userNamesAtom, owned],
+      [recentNamesByAddressAtom, { addr: recent }],
+    ]);
+    const Wrapper = jotaiWrapper(store);
+    render(
+      <MemoryRouter initialEntries={['/post/someone/abc']}>
+        <Wrapper>
+          <ThemeProvider theme={createTheme()}>
+            <NameSwitcher />
+            <Routes>
+              <Route path="*" element={<Where />} />
+            </Routes>
+          </ThemeProvider>
+        </Wrapper>
+      </MemoryRouter>
+    );
+    fireEvent.click(screen.getByRole('button', { name: /@alice/i }));
+    return { store, switchName };
+  }
+
+  const listed = () =>
+    screen
+      .getAllByRole('menuitem')
+      .map((item) => item.textContent?.match(/@([a-z]+)/)?.[1]);
+
+  it('lists the current name, then the ones used last, then the rest', async () => {
+    open(['erin', 'gone', 'cara']);
+    await screen.findByRole('menu');
+
+    // "gone" is no longer owned, so it drops out.
+    expect(listed()).toEqual(['alice', 'erin', 'cara', 'bob', 'dave', 'frank']);
+    expect(screen.getByRole('separator')).toBeInTheDocument();
+  });
+
+  it('remembers the name it left and the one it chose, and stays on the page', async () => {
+    const { store, switchName } = open(['erin']);
+    fireEvent.click(await screen.findByText('@frank'));
+
+    await waitFor(() => expect(switchName).toHaveBeenCalledWith('frank'));
+    await waitFor(() =>
+      expect(store.get(recentNamesByAddressAtom).addr).toEqual([
+        'frank',
+        'alice',
+        'erin',
+      ])
+    );
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(screen.getByTestId('where')).toHaveTextContent('/post/someone/abc');
   });
 });

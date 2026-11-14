@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -36,6 +37,12 @@ import { MobileNavigation } from '../../components/MobileNavigation';
 import { hasUnreadNotificationsAtom } from '../../state/global/notifications';
 import { createTestStore, jotaiWrapper } from '../../test/jotaiTestHelpers';
 import { qortalAvatarUrl } from '../../utils/mentionSearch';
+import {
+  NEW_POST_DRAFT_KEY,
+  resetComposerDrafts,
+  saveComposerDraft,
+  type ComposerDraft,
+} from '../../utils/composerDrafts';
 
 function renderNav(unread = false, routeKey = 'first') {
   const onNavigate = vi.fn();
@@ -177,5 +184,50 @@ describe('MobileNavigation', () => {
     expect(menu.querySelector('.MuiBadge-dot')).not.toHaveClass(
       'MuiBadge-invisible'
     );
+  });
+
+  it('shows a Draft tab on Post while a new post is kept', () => {
+    const Store = jotaiWrapper(createTestStore());
+    render(
+      <Store>
+        <ThemeProvider theme={createTheme()}>
+          <MobileNavigation
+            onNavigate={vi.fn()}
+            onTweet={vi.fn()}
+            showFloatingButton
+          />
+        </ThemeProvider>
+      </Store>
+    );
+    // Shown by a phone-width media query, which jsdom doesn't apply, so
+    // found by its label rather than as a visible button.
+    expect(screen.getByLabelText('Create post')).toBeInTheDocument();
+
+    act(() =>
+      saveComposerDraft(NEW_POST_DRAFT_KEY, {
+        text: 'Half a post',
+        html: 'Half a post',
+        afterText: '',
+        afterHtml: '',
+        detachedEmbeds: [],
+        media: [],
+        plainLinks: [],
+        quotedPost: null,
+        quotedPreview: null,
+        pollOptions: null,
+        pollAnonymous: false,
+        pollVoteKey: null,
+        pollEndsAt: null,
+        pollRules: null,
+        pollWeighs: 'votes',
+        visibility: 'public',
+        showFormatToolbar: false,
+      } satisfies ComposerDraft)
+    );
+
+    const post = screen.getByLabelText('Create post, your draft is kept');
+    expect(within(post).getByText('Draft')).toBeInTheDocument();
+    act(() => resetComposerDrafts());
+    expect(within(post).queryByText('Draft')).not.toBeInTheDocument();
   });
 });

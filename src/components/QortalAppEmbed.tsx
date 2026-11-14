@@ -41,6 +41,8 @@ import {
 import { isPlainQortalLink } from '../utils/plainQortalLinks';
 import { EmbedDismissButton } from './EmbedDismissButton';
 import { RichQAppCard } from './QAppRichCards';
+import { RevShareCard } from './revs/RevShareCard';
+import { parseRevShareLink } from '../utils/revShareLinks';
 import {
   parseRichQAppLink,
   type RichQAppLink,
@@ -544,6 +546,17 @@ export function QortalAppEmbeds({
         />
       ))}
       {links.map((link) => {
+        // A shared Rev plays here, whatever the Revs setting.
+        const rev = link.service === 'APP' ? parseRevShareLink(link.url) : null;
+        if (rev) {
+          return (
+            <RevShareCard
+              key={`rev:${link.url}`}
+              link={rev}
+              onDismiss={onDismiss ? () => onDismiss(link.url) : undefined}
+            />
+          );
+        }
         // Deep links into apps Torq knows get that app's own card.
         const rich =
           link.service === 'APP' ? parseRichQAppLink(link.url) : null;
@@ -565,7 +578,7 @@ export function QortalAppEmbeds({
   );
 }
 
-function findQshareShareLinks(
+export function findQshareShareLinks(
   text: string
 ): Array<Extract<RichQAppLink, { kind: 'qshare-share' }>> {
   const found: Array<Extract<RichQAppLink, { kind: 'qshare-share' }>> = [];

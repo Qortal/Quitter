@@ -26,6 +26,8 @@ export interface OptimisticReply {
   /** Links the author kept as text. Without it the placeholder hides them
    *  as embed URLs and they reappear once the publish lands. */
   plainLinks?: string[];
+  /** The order of the cards, photos and the rest. */
+  layout?: string[];
   timestamp: number;
   mediaLabel?: string;
   mediaKinds?: CommentMediaKind[];
@@ -46,6 +48,7 @@ export function createOptimisticReply(input: {
   richText?: string;
   richTextAfter?: string;
   plainLinks?: string[];
+  layout?: string[];
   media?: Array<{ type: string; preview?: string }>;
   poll?: PostPoll | null;
   superLike?: SuperLikeReplyTag;
@@ -87,6 +90,7 @@ export function createOptimisticReply(input: {
       ? { richTextAfter: input.richTextAfter }
       : {}),
     ...(input.plainLinks?.length ? { plainLinks: input.plainLinks } : {}),
+    ...(input.layout?.length ? { layout: input.layout } : {}),
     timestamp,
     mediaLabel: preview.text ? undefined : commentMediaLabelFor(mediaKinds),
     ...(mediaKinds.length > 0 ? { mediaKinds } : {}),

@@ -37,6 +37,8 @@ import {
   colorModeAtom,
   COLOR_MODE_STORAGE_KEY,
   expandNestedRepliesAtom,
+  FOLLOWED_POST_NOTIFICATIONS_HIDDEN_STORAGE_KEY,
+  followedPostNotificationsHiddenAtom,
   hiddenUsersAtom,
   hiddenWordsAtom,
   nameSwitcherOnHomeAtom,
@@ -139,24 +141,40 @@ describe('SettingsPage', () => {
     localStorage.removeItem('torq-edit-history-enabled');
     localStorage.removeItem('torq-name-switcher-on-home');
     localStorage.removeItem(COLOR_MODE_STORAGE_KEY);
+    localStorage.removeItem(FOLLOWED_POST_NOTIFICATIONS_HIDDEN_STORAGE_KEY);
   });
 
   it('opens the changelog from the version button', () => {
     renderSettings();
 
     expect(screen.queryByText('First Torq')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Torq 1.7.3' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Torq 1.7.6' }));
     const dialog = screen.getByRole('dialog', { name: /What's new in Torq/ });
-    expect(dialog).toHaveTextContent('You are on Torq 1.7.3');
-    expect(screen.getAllByTestId('changelog-release')).toHaveLength(15);
+    expect(dialog).toHaveTextContent('You are on Torq 1.7.6');
+    expect(screen.getAllByTestId('changelog-release')).toHaveLength(18);
+    // The logo is part of the code, with nothing to download or fail.
+    screen.getAllByTestId('changelog-release').forEach((release) => {
+      expect(release.querySelector('img')?.getAttribute('src')).toMatch(
+        /^data:image\/webp;base64,/
+      );
+    });
     expect(screen.getByText('Revs')).toBeInTheDocument();
     expect(
       screen.getByText('Cards, side panel, and replies')
     ).toBeInTheDocument();
-    expect(screen.getByText('Latest · 1.7.3')).toBeInTheDocument();
+    expect(screen.getByText('Latest · 1.7.6')).toBeInTheDocument();
     // The newest release is open.
     expect(
-      screen.getByText(/A shared shop shows its logo/)
+      screen.getByText(/Everything under your text can now change places/)
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText('Cards and text in your order, and an Unfollowed tab')
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText('Q-Shop cards, and replies from people you hid')
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText('Drafts that wait for you, and quicker name switching')
     ).toBeInTheDocument();
     expect(
       screen.getByText('Vote tags deeper in threads, and full file titles')
@@ -180,7 +198,7 @@ describe('SettingsPage', () => {
 
   it('keeps older releases short until you open them', () => {
     renderSettings();
-    fireEvent.click(screen.getByRole('button', { name: 'Torq 1.7.3' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Torq 1.7.6' }));
 
     const note = /Photos that showed in Quitter now load in Torq/;
     expect(screen.queryByText(note)).not.toBeInTheDocument();
@@ -203,6 +221,27 @@ describe('SettingsPage', () => {
 
     expect(store.get(notificationSnackbarEnabledAtom)).toBe(false);
     expect(store.get(notificationSoundEnabledAtom)).toBe(false);
+  });
+
+  it('hides notifications for posts from people you follow until the viewer shows them', () => {
+    const { store } = renderSettings();
+    const toggle = screen.getByLabelText(
+      'Toggle hide posts from people you follow'
+    );
+
+    expect(
+      screen.getByText('Hide posts from people you follow')
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/Replies to your posts and mentions still notify you/)
+    ).toBeInTheDocument();
+    expect(toggle).toBeChecked();
+    expect(store.get(followedPostNotificationsHiddenAtom)).toBe(true);
+
+    fireEvent.click(toggle);
+
+    expect(store.get(followedPostNotificationsHiddenAtom)).toBe(false);
+    expect(toggle).not.toBeChecked();
   });
 
   it('keeps edit history off until the viewer turns it on', () => {
@@ -305,6 +344,7 @@ describe('SettingsPage', () => {
       rightPanelNotificationsEnabled: true,
       notificationAlerts: true,
       notificationSound: true,
+      followedPostNotificationsHidden: true,
       subscriptionsEnabled: false,
       editHistoryEnabled: false,
       revsHidden: false,
@@ -540,6 +580,7 @@ describe('SettingsPage', () => {
           nameSwitcherOnHome: false,
           notificationAlerts: true,
           notificationSound: true,
+          followedPostNotificationsHidden: true,
         }),
         expect.objectContaining({ hashString: expect.any(Function) })
       );
@@ -559,6 +600,7 @@ describe('SettingsPage', () => {
       rightPanelNotificationsEnabled: false,
       notificationAlerts: false,
       notificationSound: false,
+      followedPostNotificationsHidden: false,
       subscriptionsEnabled: true,
       editHistoryEnabled: false,
       revsHidden: true,
@@ -590,6 +632,7 @@ describe('SettingsPage', () => {
     expect(store.get(rightPanelNotificationsEnabledAtom)).toBe(false);
     expect(store.get(notificationSnackbarEnabledAtom)).toBe(false);
     expect(store.get(notificationSoundEnabledAtom)).toBe(false);
+    expect(store.get(followedPostNotificationsHiddenAtom)).toBe(false);
     expect(store.get(hiddenWordsAtom)).toEqual(['scam']);
     expect(store.get(hiddenUsersAtom)).toEqual(['carol']);
     expect(screen.getByText('scam')).toBeInTheDocument();

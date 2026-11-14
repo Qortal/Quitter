@@ -514,6 +514,7 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
       attachments?: PostAttachment[];
       poll?: PostPoll;
       plainLinks?: string[];
+      layout?: string[];
     };
   } | null>(null);
   const [replyingToPost, setReplyingToPost] = useState<{
@@ -521,7 +522,8 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
     name: string;
     groupId?: number;
   } | null>(null);
-  // A photo picked to post from a long press opens a fresh composer with it.
+  // A photo picked to post from a long press, or a Rev shared to the feed,
+  // opens a fresh composer with it.
   const composeSeed = useComposeSeed(isPostModalOpen, () => {
     setEditingPost(null);
     setReplyingToPost(null);
@@ -929,6 +931,7 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
           richText: content.richText,
           richTextAfter: content.richTextAfter,
           plainLinks: content.plainLinks,
+          layout: content.layout,
           media: content.media,
           poll: content.poll,
         });
@@ -950,6 +953,7 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
             groupId: replyingToPost.groupId, // Pass groupId for encrypted replies
             poll: content.poll || undefined,
             plainLinks: content.plainLinks,
+            layout: content.layout,
           });
           setOptimisticReplies((list) =>
             confirmOptimisticReply(list, optimistic.id, identifier)
@@ -997,6 +1001,7 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
               media: content.media,
               poll: content.poll,
               plainLinks: content.plainLinks,
+              layout: content.layout,
             }),
             { encryptedSource }
           )
@@ -1017,7 +1022,8 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
             content.poll,
             content.richText,
             content.plainLinks,
-            content.richTextAfter
+            content.richTextAfter,
+            content.layout
           );
           setOptimisticEdits((edits) =>
             saveOptimisticEdit(
@@ -1106,6 +1112,7 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
           groupId: content.groupId,
           poll: content.poll || undefined,
           plainLinks: content.plainLinks,
+          layout: content.layout,
         });
 
         setIsPostModalOpen(false);
@@ -1326,6 +1333,7 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
         richText: content.richText,
         richTextAfter: content.richTextAfter,
         plainLinks: content.plainLinks,
+        layout: content.layout,
         media: content.media,
         poll: content.poll,
       });
@@ -1346,6 +1354,7 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
           groupId, // Pass groupId for encrypted replies
           poll: content.poll || undefined,
           plainLinks: content.plainLinks,
+          layout: content.layout,
         });
         setOptimisticReplies((list) =>
           confirmOptimisticReply(list, optimistic.id, identifier)
@@ -2068,6 +2077,11 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
               editingPost?.decryptedContent?.plainLinks ||
               editingPost?.post.data.plainLinks
             }
+            initialLayout={
+              editingPost?.decryptedContent?.layout ||
+              editingPost?.post.data.layout
+            }
+            initialCards={editingPost ? undefined : composeSeed?.cards}
             initialPoll={
               editingPost?.decryptedContent?.poll || editingPost?.post.data.poll
             }

@@ -34,11 +34,12 @@ export function parseGroupJoinLink(
 export function findGroupJoinLinks(text: string): GroupJoinLink[] {
   const found: GroupJoinLink[] = [];
   const seen = new Set<number>();
-  const matches = text.match(JOIN_LINK_RE) || [];
 
-  for (const raw of matches) {
-    const url = stripTrailingPunctuation(raw);
-    const after = text[text.indexOf(url) + url.length];
+  // Where this link ends, not where the same text first appears: a link
+  // can be the start of a longer one earlier in the post.
+  for (const match of text.matchAll(JOIN_LINK_RE)) {
+    const url = stripTrailingPunctuation(match[0]);
+    const after = text[match.index + url.length];
     if (after && !/\s/.test(after)) {
       continue;
     }

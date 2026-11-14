@@ -131,7 +131,8 @@ describe('NewPostInput formatting under a card embed', () => {
     fireEvent.input(below);
 
     // Back in the lead editor, paste another card link with text after it.
-    // That trailing text moves down into the continuation field.
+    // That trailing text goes under the new card, and what was under the
+    // first card stays under it.
     const second = 'qortal://APP/Q-Tube/channel/Alice/videos';
     editor.textContent = `Above the card\n\n${second}\n\nMore below`;
     fireEvent.input(editor);
@@ -140,7 +141,9 @@ describe('NewPostInput formatting under a card embed', () => {
       expect(below.textContent).toContain('More below');
     });
     // Rewriting the field from plain text used to strip this.
-    expect(below.innerHTML).toContain('<b>card</b>');
+    expect(
+      screen.getByTestId('composer-text-between-cards').innerHTML
+    ).toContain('<b>card</b>');
 
     fireEvent.click(screen.getByRole('button', { name: 'Post' }));
     await waitFor(() => expect(onPost).toHaveBeenCalled());
@@ -215,7 +218,10 @@ describe('NewPostInput formatting under a card embed', () => {
     await waitFor(() => {
       expect(below.textContent).not.toContain(second);
     });
-    expect(below.textContent).toContain('Under the card');
+    // The new card goes below the text, and this field moves on under it.
+    const between = await screen.findByTestId('composer-text-between-cards');
+    expect(between.textContent).toContain('Under the card');
+    expect(below.textContent).toBe('');
   });
 
   it('attaches an image pasted under the card', async () => {

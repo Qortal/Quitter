@@ -19,6 +19,7 @@ import { useConversationThread } from '../hooks/useConversationThread';
 import { ReplyThread } from './ReplyThread';
 import { PollChoicePost } from './PollChoiceMark';
 import { expandParentsForPreview } from '../hooks/replyThread';
+import { replyDraftKey } from '../utils/composerDrafts';
 
 function hashReplyId(): string | null {
   if (typeof window === 'undefined') return null;
@@ -446,6 +447,7 @@ export function PostPage({
               placeholder="Post your reply..."
               replyingToGroupId={groupId}
               isReplying={true}
+              draftKey={replyDraftKey(heroId)}
             />
           </ReplyInputContainer>
         ) : null}

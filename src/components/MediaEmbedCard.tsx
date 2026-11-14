@@ -19,6 +19,8 @@ const Card = styled(Box)(({ theme }) => ({
   overflow: 'hidden',
   borderRadius: 14,
   border: `1px solid ${theme.palette.divider}`,
+  // Its own theme's text, not the page's: a card can be darker than the feed.
+  color: theme.palette.text.primary,
   backgroundColor: theme.palette.background.paper,
   backgroundImage: embedFill(theme),
   boxShadow:
@@ -86,7 +88,8 @@ export function MediaEmbedCard({
   dismissLabel?: string;
   /** Edge-to-edge media under the header; cards without it start with text. */
   media?: ReactNode;
-  children: ReactNode;
+  /** The details; a card whose media says it all leaves them out. */
+  children?: ReactNode;
   footer?: ReactNode;
 }) {
   return (
@@ -126,7 +129,9 @@ export function MediaEmbedCard({
         ) : null}
       </Header>
       {media ? <Media>{media}</Media> : null}
-      <Body>{children}</Body>
+      {children === undefined || children === null ? null : (
+        <Body>{children}</Body>
+      )}
       {footer ? <Footer>{footer}</Footer> : null}
     </Card>
   );

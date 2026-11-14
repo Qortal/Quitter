@@ -21,7 +21,9 @@ import { makeGlobalMock } from '../../test/qappCoreMock';
 import { createStore, jotaiWrapper } from '../../test/jotaiTestHelpers';
 import { notificationPermissionAtom } from '../../state/global/notifications';
 import {
+  FOLLOWED_POST_NOTIFICATIONS_HIDDEN_STORAGE_KEY,
   REVS_HIDDEN_STORAGE_KEY,
+  followedPostNotificationsHiddenAtom,
   revsHiddenAtom,
 } from '../../state/global/settings';
 import { loadFollowingList } from '../../utils/followingStorageDB';
@@ -35,7 +37,7 @@ type AddedNotification = {
   filters: Record<string, unknown>;
 };
 
-const IMAGE = '/arbitrary/THUMBNAIL/Quitter/qortal_avatar?async=true';
+const IMAGE = '/arbitrary/THUMBNAIL/Torq/qortal_avatar?async=true';
 
 function setup() {
   const global = makeGlobalMock({ authName: 'alice' });
@@ -49,10 +51,14 @@ function setup() {
   return global;
 }
 
-function register(revsHidden = false) {
+/** Leave followedPostsHidden out to get the setting's default. */
+function register(revsHidden = false, followedPostsHidden?: boolean) {
   const store = createStore();
   store.set(notificationPermissionAtom, true);
   store.set(revsHiddenAtom, revsHidden);
+  if (followedPostsHidden !== undefined) {
+    store.set(followedPostNotificationsHiddenAtom, followedPostsHidden);
+  }
   const view = renderHook(() => useMentionNotificationRegistration(), {
     wrapper: jotaiWrapper(store),
   });
@@ -91,6 +97,7 @@ describe('useMentionNotificationRegistration', () => {
   afterEach(() => {
     delete (window as { _qdnName?: string })._qdnName;
     localStorage.removeItem(REVS_HIDDEN_STORAGE_KEY);
+    localStorage.removeItem(FOLLOWED_POST_NOTIFICATIONS_HIDDEN_STORAGE_KEY);
   });
 
   it('adds Rev mention and Rev reply alerts that open the Rev in Torq', async () => {
@@ -154,7 +161,7 @@ describe('useMentionNotificationRegistration', () => {
     );
   });
 
-  it('points Rev alerts at the copy of Torq that is running', async () => {
+  it('points every alert at the copy of Torq that is running', async () => {
     (window as { _qdnName?: string })._qdnName = 'testing';
     register();
     const notifications = await addedNotifications();
@@ -166,15 +173,17 @@ describe('useMentionNotificationRegistration', () => {
       'qortal://APP/testing/rev-reply/{name}/{identifier}'
     );
     expect(byId(notifications, 'quitter-mention-alice')?.link).toBe(
-      'qortal://APP/Quitter/post/{name}/{identifier}'
+      'qortal://APP/testing/post/{name}/{identifier}'
     );
+    // Torq's picture, not the test copy's or Quitter's.
+    expect(byId(notifications, 'quitter-mention-alice')?.image).toBe(IMAGE);
   });
 
-  it('keeps the post alerts exactly as they were', async () => {
+  it('opens post alerts in Torq, under the ids Hub already has', async () => {
     vi.mocked(loadFollowingList).mockResolvedValue([
       { name: 'bob', identifier: 'follow-bob', lastValidated: 1 },
     ]);
-    register();
+    register(false, false);
     const notifications = await addedNotifications();
 
     expect(notifications.map((item) => item.notificationId)).toEqual([
@@ -187,7 +196,7 @@ describe('useMentionNotificationRegistration', () => {
     ]);
     expect(notifications[0]).toEqual({
       notificationId: 'quitter-mention-alice',
-      link: 'qortal://APP/Quitter/post/{name}/{identifier}',
+      link: 'qortal://APP/Torq/post/{name}/{identifier}',
       image: IMAGE,
       message: expect.objectContaining({
         en: '{name} mentioned you in a post',
@@ -202,7 +211,7 @@ describe('useMentionNotificationRegistration', () => {
     });
     expect(notifications[1]).toEqual({
       notificationId: 'quitter-reply-alice',
-      link: 'qortal://APP/Quitter/post/{name}/{identifier}',
+      link: 'qortal://APP/Torq/post/{name}/{identifier}',
       image: IMAGE,
       message: expect.objectContaining({
         en: '{name} replied to your post',
@@ -277,6 +286,58 @@ describe('useMentionNotificationRegistration', () => {
       })
     );
     expect(qortalRequest).toHaveBeenCalledTimes(2);
+  });
+
+  it('leaves out the following-posts alert by default, and has Hub drop it', async () => {
+    vi.mocked(loadFollowingList).mockResolvedValue([
+      { name: 'bob', identifier: 'follow-bob', lastValidated: 1 },
+    ]);
+    register();
+    const notifications = await addedNotifications();
+
+    // Mentions and replies still come, from anyone.
+    expect(notifications.map((item) => item.notificationId)).toEqual([
+      'quitter-mention-alice',
+      'quitter-reply-alice',
+      'quitter-rev-mention-alice',
+      'quitter-rev-reply-alice',
+      'quitter-superlike-alice',
+    ]);
+    await waitFor(() =>
+      expect(qortalRequest).toHaveBeenLastCalledWith({
+        action: 'NOTIFICATION_REMOVE',
+        notificationIds: [FOLLOWING_POSTS_ID],
+      })
+    );
+    expect(loadFollowingList).not.toHaveBeenCalled();
+  });
+
+  it('adds the following-posts alert when shown, and drops it when hidden again', async () => {
+    vi.mocked(loadFollowingList).mockResolvedValue([
+      { name: 'bob', identifier: 'follow-bob', lastValidated: 1 },
+    ]);
+    const { store } = register(false, true);
+    await waitFor(() => expect(actions()).toContain('NOTIFICATION_REMOVE'));
+
+    qortalRequest.mockClear();
+    act(() => store.set(followedPostNotificationsHiddenAtom, false));
+    const shown = await addedNotifications();
+    expect(byId(shown, FOLLOWING_POSTS_ID)?.filters).toMatchObject({
+      names: ['bob'],
+    });
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+    expect(actions()).toEqual(['NOTIFICATION_ADD']);
+
+    qortalRequest.mockClear();
+    act(() => store.set(followedPostNotificationsHiddenAtom, true));
+    const hidden = await addedNotifications();
+    expect(byId(hidden, FOLLOWING_POSTS_ID)).toBeUndefined();
+    await waitFor(() =>
+      expect(qortalRequest).toHaveBeenLastCalledWith({
+        action: 'NOTIFICATION_REMOVE',
+        notificationIds: [FOLLOWING_POSTS_ID],
+      })
+    );
   });
 
   it('adds a SuperLike alert that opens the SuperLiked post in Torq', async () => {
@@ -393,6 +454,7 @@ describe('useMentionNotificationRegistration against Hub', () => {
   afterEach(() => {
     qortalRequest.mockReset();
     localStorage.removeItem(REVS_HIDDEN_STORAGE_KEY);
+    localStorage.removeItem(FOLLOWED_POST_NOTIFICATIONS_HIDDEN_STORAGE_KEY);
   });
 
   it('keeps the working alerts when Hub refuses the ADD', async () => {
@@ -458,14 +520,24 @@ describe('useMentionNotificationRegistration against Hub', () => {
 });
 
 describe('updateFollowingPostsNotification', () => {
+  const operations = {
+    buildSearchPrefix: vi.fn(
+      async (entityType: string, parentId: string) =>
+        `${entityType}:${parentId}`
+    ),
+  };
+
+  afterEach(() => {
+    qortalRequest.mockReset();
+    localStorage.removeItem(FOLLOWED_POST_NOTIFICATIONS_HIDDEN_STORAGE_KEY);
+  });
+
   it('changes only the following-posts alert, so the Rev alerts stay', async () => {
+    localStorage.setItem(
+      FOLLOWED_POST_NOTIFICATIONS_HIDDEN_STORAGE_KEY,
+      'false'
+    );
     vi.mocked(loadFollowingList).mockResolvedValue([]);
-    const operations = {
-      buildSearchPrefix: vi.fn(
-        async (entityType: string, parentId: string) =>
-          `${entityType}:${parentId}`
-      ),
-    };
 
     await updateFollowingPostsNotification(
       'alice',
@@ -490,5 +562,25 @@ describe('updateFollowingPostsNotification', () => {
       action: 'NOTIFICATION_REMOVE',
       notificationIds: ['quitter-following-posts-alice'],
     });
+  });
+
+  it('only drops the alert while posts from people you follow are hidden', async () => {
+    vi.mocked(loadFollowingList).mockResolvedValue([
+      { name: 'carol', identifier: 'follow-carol', lastValidated: 1 },
+    ]);
+
+    await updateFollowingPostsNotification(
+      'alice',
+      operations,
+      'bob',
+      'follow'
+    );
+
+    expect(qortalRequest.mock.calls.map(([request]) => request)).toEqual([
+      {
+        action: 'NOTIFICATION_REMOVE',
+        notificationIds: ['quitter-following-posts-alice'],
+      },
+    ]);
   });
 });

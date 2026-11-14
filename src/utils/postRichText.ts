@@ -7,6 +7,30 @@ import {
   setPlainTextCaret,
 } from './contentEditableText';
 
+/**
+ * `richTextAfter` holds the text under each card, in order, with this empty
+ * tag between them. A Torq that doesn't know it just shows them together.
+ */
+const CARD_GAP_TAG = 'TORQ-CARD';
+const CARD_GAP_MARK = '<torq-card></torq-card>';
+
+export function joinRichCardGaps(parts: string[]): string {
+  return parts.join(CARD_GAP_MARK);
+}
+
+/** Plain text as HTML, for a place that holds HTML. */
+export function plainTextToRichHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/\n/g, '<br>');
+}
+
+export function splitRichCardGaps(html: string | null | undefined): string[] {
+  return String(html || '').split(CARD_GAP_MARK);
+}
+
 const ALLOWED_TAGS = new Set([
   'B',
   'STRONG',
@@ -19,6 +43,7 @@ const ALLOWED_TAGS = new Set([
   'BR',
   'P',
   'DIV',
+  CARD_GAP_TAG,
 ]);
 
 export type UnorderedListStyle = 'disc' | 'dash';
@@ -470,10 +495,24 @@ export function stripHiddenUrlsFromRichText(
   Array.from(holder.querySelectorAll('ul, ol')).forEach((el) => {
     if (!el.querySelector('li')) el.remove();
   });
-  Array.from(holder.childNodes).forEach((node) => {
-    if (node.nodeType === Node.ELEMENT_NODE && (node as Element).tagName === 'BR') {
+  // A removed link leaves its line breaks behind. Those at the ends and any
+  // run longer than a blank line go; the author's breaks between lines stay.
+  const isBreak = (node: Node) => node.nodeName === 'BR';
+  const isBlankText = (node: Node) =>
+    node.nodeType === Node.TEXT_NODE && !(node.textContent || '').trim();
+  const trimEnd = (next: () => ChildNode | null) => {
+    for (let node = next(); node; node = next()) {
+      if (!isBreak(node) && !isBlankText(node)) return;
       node.remove();
     }
+  };
+  trimEnd(() => holder.firstChild);
+  trimEnd(() => holder.lastChild);
+  let breaks = 0;
+  Array.from(holder.childNodes).forEach((node) => {
+    if (isBlankText(node)) return;
+    breaks = isBreak(node) ? breaks + 1 : 0;
+    if (breaks > 2) node.remove();
   });
 
   return holder.innerHTML.trim();

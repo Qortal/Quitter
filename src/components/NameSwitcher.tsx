@@ -7,6 +7,7 @@ import {
   CircularProgress,
   Box,
   Chip,
+  Divider,
   TextField,
 } from '@mui/material';
 import PersonIcon from '@mui/icons-material/Person';
@@ -14,9 +15,11 @@ import KeyboardArrowUpIcon from '@mui/icons-material/KeyboardArrowUp';
 import CheckIcon from '@mui/icons-material/Check';
 import StarIcon from '@mui/icons-material/Star';
 import { useGlobal, showError, showSuccess, useAuth } from 'qapp-core';
-import { useNavigate } from 'react-router-dom';
 import { useAtom, useSetAtom, useStore } from 'jotai';
-import { preferredNamesMapAtom } from '../state/global/profile';
+import {
+  preferredNamesMapAtom,
+  recentNamesByAddressAtom,
+} from '../state/global/profile';
 import {
   userNamesAtom,
   isLoadingUserNamesAtom,
@@ -25,6 +28,7 @@ import { LIST_POSTS_FEED } from '../constants/qdn';
 import { prefetchQortalAvatars } from '../utils/prefetchQortalAvatars';
 import { HOVER_MEDIA } from '../styles/pressable';
 import { QortalAvatar } from './QortalAvatar';
+import { orderNamesByRecent, rememberRecentName } from '../utils/recentNames';
 
 const NAME_SEARCH_MIN = 6;
 
@@ -191,10 +195,11 @@ export function NameSwitcher({
 } = {}) {
   const { auth, lists } = useGlobal();
   const { switchName } = useAuth();
-  const navigate = useNavigate();
-
   const [preferredNamesMap, setPreferredNamesMap] = useAtom(
     preferredNamesMapAtom
+  );
+  const [recentNamesByAddress, setRecentNamesByAddress] = useAtom(
+    recentNamesByAddressAtom
   );
   const [names] = useAtom(userNamesAtom);
   const [isLoading] = useAtom(isLoadingUserNamesAtom);
@@ -278,24 +283,25 @@ export function NameSwitcher({
     try {
       await switchName(name);
       lists.deleteList(LIST_POSTS_FEED);
-      // Save the preferred name for this address
+      // Save the preferred name for this address, and keep the name it
+      // left near the top of the list with the one it chose.
       if (auth?.address) {
+        const address = auth.address;
         setPreferredNamesMap({
           ...preferredNamesMap,
-          [auth.address]: name,
+          [address]: name,
+        });
+        setRecentNamesByAddress((saved) => {
+          let recent = saved[address];
+          if (auth.name) recent = rememberRecentName(recent, auth.name);
+          return { ...saved, [address]: rememberRecentName(recent, name) };
         });
       }
 
       showSuccess(`Switched to ${name}`);
       handleMenuClose();
-
-      // The profile check will happen automatically via useInitializeProfile
-      // when auth.name changes. If the name has no profile, Layout will
-      // show CreateProfile. If they have a profile, navigate to it.
-      // Small delay to let the profile check start
-      setTimeout(() => {
-        navigate(`/user/${name}`);
-      }, 100);
+      // The page stays where it is. A name without a profile still gets
+      // CreateProfile from Layout once the profile check runs.
     } catch (error) {
       console.error('Error switching name:', error);
       showError('Failed to switch name');
@@ -323,9 +329,16 @@ export function NameSwitcher({
 
   // If user is not authenticated, show Authenticate button
   const query = nameQuery.trim().toLowerCase();
-  const visibleNames = query
-    ? names.filter((name) => name.toLowerCase().includes(query))
-    : names;
+  const ordered = orderNamesByRecent(
+    names,
+    auth?.address ? recentNamesByAddress[auth.address] : undefined,
+    auth?.name
+  );
+  const matches = (name: string) =>
+    !query || name.toLowerCase().includes(query);
+  const recentNames = ordered.recent.filter(matches);
+  const otherNames = ordered.rest.filter(matches);
+  const visibleNames = [...recentNames, ...otherNames];
   const showNameSearch = names.length >= NAME_SEARCH_MIN;
 
   if (!auth?.address) {
@@ -440,9 +453,7 @@ export function NameSwitcher({
             </QortalAvatar>
           </NameAvatar>
           <NameDetails>
-            <CurrentName title={`@${currentName}`}>
-              @{currentName}
-            </CurrentName>
+            <CurrentName title={`@${currentName}`}>@{currentName}</CurrentName>
             <Typography
               variant="body2"
               sx={{
@@ -492,7 +503,9 @@ export function NameSwitcher({
             sx: {
               borderRadius: '16px',
               maxHeight: settingsLayout ? 440 : 360,
-              width: settingsLayout ? 'min(520px, calc(100vw - 32px))' : undefined,
+              width: settingsLayout
+                ? 'min(520px, calc(100vw - 32px))'
+                : undefined,
               minWidth: settingsLayout ? 320 : undefined,
               overflowY: 'auto',
               boxShadow: (theme) =>
@@ -545,11 +558,18 @@ export function NameSwitcher({
             </Typography>
           </StyledMenuItem>
         ) : (
-          visibleNames.map((name) => {
+          visibleNames.flatMap((name, index) => {
             const isPrimary = name === auth?.primaryName;
             const isCurrent = name === currentName;
 
-            return (
+            // A line between the names used last and the rest of the list.
+            const divider =
+              index === recentNames.length &&
+              recentNames.length > 0 &&
+              otherNames.length > 0 ? (
+                <Divider key="recent-divider" sx={{ my: 0.5 }} />
+              ) : null;
+            const item = (
               <StyledMenuItem
                 key={name}
                 onClick={() => handleNameSwitch(name)}
@@ -602,6 +622,7 @@ export function NameSwitcher({
                 )}
               </StyledMenuItem>
             );
+            return divider ? [divider, item] : [item];
           })
         )}
       </Menu>

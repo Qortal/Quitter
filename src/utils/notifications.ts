@@ -38,15 +38,20 @@ export function sortNotificationsNewestFirst(
 /**
  * What Settings lets through. A Rev from someone you hid stays out, so their
  * mention of you in one does too; their replies under your Revs still show.
- * With Revs off, no Rev notification shows.
+ * With Revs off, no Rev notification shows. With posts from people you follow
+ * hidden, only their new posts go: their replies and mentions stay.
  */
 export function notificationsToShow(
   notifications: Notification[],
   hiddenUsers: string[],
-  revsHidden: boolean
+  revsHidden: boolean,
+  followedPostsHidden = false
 ): Notification[] {
-  if (!revsHidden && !hiddenUsers.length) return notifications;
+  if (!revsHidden && !hiddenUsers.length && !followedPostsHidden) {
+    return notifications;
+  }
   return notifications.filter((notification) => {
+    if (notification.type === 'post') return !followedPostsHidden;
     if (notification.type === 'rev-reply') return !revsHidden;
     if (notification.type !== 'rev-mention') return true;
     return !revsHidden && !isHiddenUser(notification.userName, hiddenUsers);

@@ -260,7 +260,7 @@ const StyledToggleButtonGroup = styled(ToggleButtonGroup)(({ theme }) => ({
   '&::-webkit-scrollbar': {
     display: 'none',
   },
-  // Five joined buttons do not fit a phone, so it scrolls a row of chips
+  // Six joined buttons do not fit a phone, so it scrolls a row of chips
   // that runs to the screen edges.
   [theme.breakpoints.down('sm')]: {
     width: 'auto',
@@ -342,12 +342,19 @@ interface NotificationsPageProps {
   onPostClick?: (postId: string, postName: string) => void;
 }
 
-type NotificationTab = 'all' | 'followers' | 'mentions' | 'replies' | 'likes';
+type NotificationTab =
+  | 'all'
+  | 'followers'
+  | 'unfollowed'
+  | 'mentions'
+  | 'replies'
+  | 'likes';
 
 /** In the order they appear, which is also the order a swipe moves through. */
 const NOTIFICATION_TABS: readonly { tab: NotificationTab; label: string }[] = [
   { tab: 'all', label: 'All' },
   { tab: 'followers', label: 'Followers' },
+  { tab: 'unfollowed', label: 'Unfollowed' },
   { tab: 'mentions', label: 'Mentions' },
   { tab: 'replies', label: 'Replies' },
   { tab: 'likes', label: 'Likes' },
@@ -459,10 +466,9 @@ export function NotificationsPage({
       filtered = notifications.filter((notification) => {
         switch (activeTab) {
           case 'followers':
-            return (
-              notification.type === 'follower' ||
-              notification.type === 'unfollow'
-            );
+            return notification.type === 'follower';
+          case 'unfollowed':
+            return notification.type === 'unfollow';
           case 'mentions':
             return (
               notification.type === 'mention' ||
@@ -511,7 +517,9 @@ export function NotificationsPage({
   const emptyMessage = (tab: NotificationTab) => {
     switch (tab) {
       case 'followers':
-        return "When someone follows or unfollows you, you'll see it here.";
+        return "When someone follows you, you'll see it here.";
+      case 'unfollowed':
+        return "When someone unfollows you, you'll see it here.";
       case 'mentions':
         return "When someone mentions you in a post or a Rev, you'll see it here.";
       case 'replies':
@@ -548,6 +556,10 @@ export function NotificationsPage({
           <Box component="span" sx={{ display: { xs: 'inline', sm: 'none' } }}>
             Followers
           </Box>
+        </ToggleButton>
+        <ToggleButton value="unfollowed">
+          <PersonRemoveIcon fontSize="small" />
+          Unfollowed
         </ToggleButton>
         <ToggleButton value="mentions">
           <AlternateEmailIcon fontSize="small" />

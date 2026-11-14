@@ -39,6 +39,9 @@ import { subscriptionsEnabledAtom } from '../state/global/settings';
 import { useGlobal } from 'qapp-core';
 import { NameSwitcher } from './NameSwitcher';
 import { QortalAvatar } from './QortalAvatar';
+import { DraftTab } from './DraftTab';
+import { useComposerDraftWaiting } from '../hooks/useComposerDraftWaiting';
+import { NEW_POST_DRAFT_KEY } from '../utils/composerDrafts';
 
 /** From one floating button's place to the next one up. */
 const CORNER_STEP_PX = 64;
@@ -255,6 +258,8 @@ export function MobileNavigation({
     if (!auth?.name) return;
     onTweet();
   };
+  // A new post closed before it was sent, kept to finish.
+  const postDraftWaiting = useComposerDraftWaiting(NEW_POST_DRAFT_KEY);
 
   const openDrawer = () => setDrawerOpen(true);
   const closeDrawer = () => setDrawerOpen(false);
@@ -301,7 +306,13 @@ export function MobileNavigation({
         $accent={!back}
         onClick={back ? onBack : handleTweetClick}
         disabled={!back && !auth?.name}
-        aria-label={back ? 'Back' : 'Create post'}
+        aria-label={
+          back
+            ? 'Back'
+            : postDraftWaiting
+              ? 'Create post, your draft is kept'
+              : 'Create post'
+        }
       >
         <IconSwap
           key={action ?? 'none'}
@@ -309,6 +320,9 @@ export function MobileNavigation({
         >
           {back ? <ArrowBackIcon /> : <AddIcon />}
         </IconSwap>
+        {!back && postDraftWaiting ? (
+          <DraftTab aria-hidden>Draft</DraftTab>
+        ) : null}
       </FloatingButton>
 
       <FloatingButton

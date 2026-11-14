@@ -228,6 +228,12 @@ export interface Post {
   richTextAfter?: string;
   /** Qortal links the author kept as text instead of an embed card. */
   plainLinks?: string[];
+  /**
+   * The order of the cards, photos, files and the rest under the text, as
+   * the author put them: see utils/postBlocks. Additive: other clients show
+   * their own order.
+   */
+  layout?: string[];
 }
 
 export interface PostMetadata {
@@ -249,6 +255,7 @@ export interface PublishPostParams {
   richText?: string;
   richTextAfter?: string;
   plainLinks?: string[];
+  layout?: string[];
 }
 
 export interface PublishReplyParams {
@@ -265,6 +272,7 @@ export interface PublishReplyParams {
   richText?: string;
   richTextAfter?: string;
   plainLinks?: string[];
+  layout?: string[];
   /** More fields for a public reply, such as a SuperLike's tag. */
   extraData?: Record<string, unknown>;
   /** False leaves out the marker the parent's author is notified by. */
@@ -706,6 +714,7 @@ export async function publishPost({
   richText,
   richTextAfter,
   plainLinks,
+  layout,
 }: PublishPostParams): Promise<string> {
   try {
     if (!userName) {
@@ -1052,6 +1061,7 @@ export async function publishPost({
           richTextAfter: publishedRichTextAfter,
         }),
         ...(keptPlainLinks && { plainLinks: keptPlainLinks }),
+        ...(layout?.length ? { layout } : {}),
       };
 
       // Convert to base64 for encryption
@@ -1107,6 +1117,7 @@ export async function publishPost({
           richTextAfter: publishedRichTextAfter,
         }),
         ...(keptPlainLinks && { plainLinks: keptPlainLinks }),
+        ...(layout?.length ? { layout } : {}),
       };
     }
 
@@ -1223,6 +1234,7 @@ export async function publishReply({
   richText,
   richTextAfter,
   plainLinks,
+  layout,
   extraData,
   notifyParent = true,
   alsoPublish = [],
@@ -1526,6 +1538,10 @@ export async function publishReply({
         contentToEncrypt.plainLinks = keptPlainLinks;
       }
 
+      if (layout?.length) {
+        contentToEncrypt.layout = layout;
+      }
+
       // Add location reference for encrypted replies
       contentToEncrypt.location = {
         name: replyToPostName,
@@ -1586,6 +1602,7 @@ export async function publishReply({
           richTextAfter: publishedRichTextAfter,
         }),
         ...(keptPlainLinks && { plainLinks: keptPlainLinks }),
+        ...(layout?.length ? { layout } : {}),
         ...(extraData || {}),
         // Add location reference to the original post being replied to
         location: {
@@ -2122,11 +2139,13 @@ export async function updatePost(
     richText?: string;
     richTextAfter?: string;
     plainLinks?: string[];
+    layout?: string[];
   },
   poll?: PostPoll | null,
   richText?: string,
   plainLinks?: string[],
-  richTextAfter?: string
+  richTextAfter?: string,
+  layout?: string[]
 ): Promise<{ published: Post; display: Post }> {
   try {
     if (!userName) {
@@ -2573,6 +2592,10 @@ export async function updatePost(
         contentToEncrypt.plainLinks = keptPlainLinks;
       }
 
+      if (layout?.length) {
+        contentToEncrypt.layout = layout;
+      }
+
       // Convert to base64 for encryption
       const contentBase64 = await objectToBase64(contentToEncrypt);
 
@@ -2635,6 +2658,7 @@ export async function updatePost(
           ? { richTextAfter: publishedRichTextAfter }
           : {}),
         ...(keptPlainLinks ? { plainLinks: keptPlainLinks } : {}),
+        ...(layout?.length ? { layout } : {}),
       };
 
       // If no images, ensure the images property is removed
@@ -2669,6 +2693,10 @@ export async function updatePost(
 
       if (!keptPlainLinks) {
         delete updatedPost.plainLinks;
+      }
+
+      if (!layout?.length) {
+        delete updatedPost.layout;
       }
 
       const carried = updatedPost as Post & {
@@ -2777,6 +2805,7 @@ export async function updatePost(
             ? { richTextAfter: publishedRichTextAfter }
             : {}),
           ...(keptPlainLinks ? { plainLinks: keptPlainLinks } : {}),
+          ...(layout?.length ? { layout } : {}),
         }
       : updatedPost;
     return { published: updatedPost, display: displayPost };

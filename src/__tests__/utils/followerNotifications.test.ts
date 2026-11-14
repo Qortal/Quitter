@@ -1,46 +1,45 @@
 import { describe, expect, it } from 'vitest';
-import {
-  readKnownFollowers,
-  syncFollowerMemory,
-  writeKnownFollowers,
-} from '../../utils/followerNotifications';
+import { unfollowsFromFollowRows } from '../../utils/followerNotifications';
 
-describe('syncFollowerMemory', () => {
-  it('treats the first follower list as a baseline', () => {
-    expect(syncFollowerMemory(null, ['bob', 'cara'], 500)).toEqual({
-      names: ['bob', 'cara'],
-      unfollows: [],
-    });
+describe('unfollowsFromFollowRows', () => {
+  it('lists the deleted follows, newest first, at the time they happened', () => {
+    expect(
+      unfollowsFromFollowRows([
+        { name: 'river', size: 32, created: 100, updated: 300 },
+        { name: 'bob', size: 48, created: 100 },
+        { name: 'joe', size: 32, created: 100, updated: 900 },
+      ])
+    ).toEqual([
+      { name: 'joe', at: 900 },
+      { name: 'river', at: 300 },
+    ]);
   });
 
-  it('records a name that stops following and drops it if they follow again', () => {
-    const afterLeave = syncFollowerMemory(
-      { names: ['bob', 'cara'], unfollows: [] },
-      ['cara'],
-      800
-    );
-    expect(afterLeave.unfollows).toEqual([{ name: 'bob', at: 800 }]);
-
-    const afterReturn = syncFollowerMemory(afterLeave, ['cara', 'bob'], 900);
-    expect(afterReturn.unfollows).toEqual([]);
-    expect(afterReturn.names).toEqual(['cara', 'bob']);
+  it('uses the first publish when a row was never updated', () => {
+    expect(
+      unfollowsFromFollowRows([{ name: 'cara', size: 32, created: 70 }])
+    ).toEqual([{ name: 'cara', at: 70 }]);
   });
 
-  it('keeps an unfollow on the next check', () => {
-    const memory = syncFollowerMemory(
-      { names: ['bob'], unfollows: [{ name: 'bob', at: 800 }] },
-      [],
-      900
-    );
-    expect(memory.unfollows).toEqual([{ name: 'bob', at: 800 }]);
+  it('skips a row it cannot name or date', () => {
+    expect(
+      unfollowsFromFollowRows([
+        { size: 32, updated: 5 },
+        { name: 'cara', size: 32 },
+        null,
+      ])
+    ).toEqual([]);
+    expect(unfollowsFromFollowRows('nope')).toEqual([]);
   });
-});
 
-describe('known follower storage', () => {
-  it('round-trips the remembered followers for one account', () => {
-    const memory = { names: ['bob'], unfollows: [{ name: 'cara', at: 10 }] };
-    writeKnownFollowers('alice', memory);
-    expect(readKnownFollowers('alice')).toEqual(memory);
-    expect(readKnownFollowers('dave')).toBeNull();
+  it('keeps the newest 40', () => {
+    const rows = Array.from({ length: 45 }, (_, index) => ({
+      name: `name${index}`,
+      size: 32,
+      updated: index + 1,
+    }));
+    const unfollows = unfollowsFromFollowRows(rows);
+    expect(unfollows).toHaveLength(40);
+    expect(unfollows[0]).toEqual({ name: 'name44', at: 45 });
   });
 });

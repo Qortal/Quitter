@@ -321,32 +321,50 @@ function queueRevDocument(
   };
 }
 
-/** A Rev's document once `wanted`, such as when its tile is on screen. */
-export function useArchivedRevDocument(
+/**
+ * A Rev's document once `wanted`, and whether it couldn't be found (deleted,
+ * or not on this node). `retry` asks again after a miss.
+ */
+export function useRevDocumentStatus(
   row: Pick<RevRow, 'name' | 'identifier'>,
   wanted: boolean
-): RevDocument | null {
+): { document: RevDocument | null; missing: boolean; retry: () => void } {
   const { name, identifier } = row;
   const key = documentKey(row);
   const [loaded, setLoaded] = useState<{
     key: string;
-    document: RevDocument;
+    document: RevDocument | null;
   } | null>(null);
+  const [attempt, setAttempt] = useState(0);
   // Read live, so an edited Rev's tile changes with it.
   const cached = useSyncExternalStore(
     subscribeDocuments,
     () => documents.get(key) ?? null
   );
   const document = cached ?? (loaded?.key === key ? loaded.document : null);
+  const missing = !cached && loaded?.key === key && loaded.document === null;
 
   useEffect(() => {
     if (!wanted || documents.has(key)) return;
     return queueRevDocument({ name, identifier }, (result) => {
-      if (result) setLoaded({ key, document: result });
+      setLoaded({ key, document: result });
     });
-  }, [wanted, key, name, identifier]);
+  }, [wanted, key, name, identifier, attempt]);
 
-  return document;
+  const retry = useCallback(() => {
+    setLoaded(null);
+    setAttempt((count) => count + 1);
+  }, []);
+
+  return { document, missing, retry };
+}
+
+/** A Rev's document once `wanted`, such as when its tile is on screen. */
+export function useArchivedRevDocument(
+  row: Pick<RevRow, 'name' | 'identifier'>,
+  wanted: boolean
+): RevDocument | null {
+  return useRevDocumentStatus(row, wanted).document;
 }
 
 /** A document already fetched for a tile, such as for deleting that Rev. */
