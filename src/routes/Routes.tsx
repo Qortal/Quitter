@@ -48,6 +48,20 @@ const router = createBrowserRouter(
           ...appRoute,
         },
         {
+          // A transaction, or a trade by its AT, from a chain card or link.
+          path: 'tx/:signature',
+          ...appRoute,
+        },
+        {
+          path: 'trade/:atAddress',
+          ...appRoute,
+        },
+        {
+          // A block, by its height or its signature.
+          path: 'block/:blockRef',
+          ...appRoute,
+        },
+        {
           path: 'user/:userName/replies',
           ...appRoute,
         },

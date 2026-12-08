@@ -156,6 +156,7 @@ import {
   type TorqPostLink,
 } from '../utils/quitterCompat';
 import { findGroupJoinLinks } from '../utils/qortalGroupLinks';
+import { chainLinkForPaste, findChainLinks } from '../utils/chainLinks';
 import { findQortalAppOrWebsiteLinks } from '../utils/qortalAppLinks';
 import { findQTubeChannelLinks } from '../utils/qtubeLinks';
 import { findSubwireArticleLinks } from '../utils/subwireLinks';
@@ -2760,6 +2761,7 @@ export function NewPostInput({
       ...findQortalAppOrWebsiteLinks(text),
       ...findQTubeChannelLinks(text),
       ...findGroupJoinLinks(text),
+      ...findChainLinks(text),
       ...findSubwireArticleLinks(text),
     ].filter(
       (link) =>
@@ -3710,8 +3712,10 @@ export function NewPostInput({
     // Text: keep the formatting Torq posts can show.
     e.preventDefault();
     const editor = editorOfField(field);
-    const plainText = e.clipboardData.getData('text/plain');
-    const htmlText = e.clipboardData.getData('text/html');
+    // A signature or a trade's address on its own becomes its chain card.
+    const chainLink = chainLinkForPaste(pastedText);
+    const plainText = chainLink ?? e.clipboardData.getData('text/plain');
+    const htmlText = chainLink ? '' : e.clipboardData.getData('text/html');
     const converted = clipboardToPostRichHtml(plainText, htmlText);
     const selection = window.getSelection();
     if (selection?.rangeCount) {

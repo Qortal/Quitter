@@ -39,6 +39,10 @@ const following = lazyPart(
   () => import('./UserFollowingList'),
   (module) => module.UserFollowingList
 );
+const chain = lazyPart(
+  () => import('./chain/ChainPage'),
+  (module) => module.ChainPage
+);
 const superLikeDialog = lazyPart(
   () => import('./superlikes/SuperLikeDialog'),
   (module) => module.SuperLikeDialog
@@ -53,6 +57,7 @@ export const GroupsPage = groups.Part;
 export const FollowersList = followers.Part;
 export const UserFollowingList = following.Part;
 export const SuperLikeDialog = superLikeDialog.Part;
+export const ChainPage = chain.Part;
 
 const parts = [
   settings,
@@ -64,6 +69,7 @@ const parts = [
   followers,
   following,
   superLikeDialog,
+  chain,
 ];
 
 /** Loads the parts above once Torq has opened and is idle. */

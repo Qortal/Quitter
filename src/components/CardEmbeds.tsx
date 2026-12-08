@@ -1,8 +1,10 @@
 import { Fragment, useMemo, type ReactNode } from 'react';
 import { GroupInviteEmbeds } from './GroupInviteEmbed';
 import { SubwireArticleEmbeds } from './SubwireArticleEmbed';
+import { ChainEmbeds } from './chain/ChainEmbed';
 import { QortalAppEmbeds, findQshareShareLinks } from './QortalAppEmbed';
 import { findGroupJoinLinks } from '../utils/qortalGroupLinks';
+import { findChainLinks } from '../utils/chainLinks';
 import { findQortalAppOrWebsiteLinks } from '../utils/qortalAppLinks';
 import { findQTubeChannelLinks } from '../utils/qtubeLinks';
 import { findSubwireArticleLinks } from '../utils/subwireLinks';
@@ -32,6 +34,7 @@ export function cardEmbedUrls(
   const urls = new Set(
     [
       ...findGroupJoinLinks(source),
+      ...findChainLinks(source),
       ...findSubwireArticleLinks(source),
       ...findQTubeChannelLinks(source),
       ...(withQshareShares ? findQshareShareLinks(source) : []),
@@ -65,6 +68,12 @@ export function CardEmbed({
         onDismiss={onDismiss}
       />
       <SubwireArticleEmbeds
+        source={url}
+        plainLinks={plainLinks}
+        onDismiss={onDismiss}
+        onUserClick={onUserClick}
+      />
+      <ChainEmbeds
         source={url}
         plainLinks={plainLinks}
         onDismiss={onDismiss}

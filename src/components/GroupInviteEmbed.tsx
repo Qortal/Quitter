@@ -102,12 +102,16 @@ function InvalidInvitePreview() {
   );
 }
 
-function InviteCard({
+/** A group's card with its Join button, as an invitation link shows it. */
+export function InviteCard({
   groupId,
   onDismiss,
+  label = 'GROUP INVITATION',
 }: {
   groupId: number;
   onDismiss?: () => void;
+  /** The header, for a card shown inside another one. */
+  label?: string;
 }) {
   const theme = useTheme();
   const { auth } = useGlobal();
@@ -309,7 +313,7 @@ function InviteCard({
           px: { xs: 1.5, sm: 2.25 },
         }}
       >
-        GROUP INVITATION
+        {label}
       </Box>
       <Box
         sx={{

@@ -5,6 +5,7 @@ import { ThemeProvider, createTheme } from '@mui/material/styles';
 vi.mock('qapp-core', () => ({
   showError: vi.fn(),
   showSuccess: vi.fn(),
+  useGlobal: () => ({ auth: null }),
 }));
 
 vi.mock('../../hooks/useMediaInfo', () => ({
@@ -153,6 +154,40 @@ describe('NewPostInput pasted images', () => {
 
     expect(editor.textContent).toBe('hello');
     expect(screen.queryByTestId('composer-image-grid')).toBeNull();
+  });
+
+  it('turns a pasted signature into its chain card', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({ ok: false, status: 404, json: async () => ({}) }))
+    );
+    try {
+      const { editor, onPost } = renderComposer();
+      const range = document.createRange();
+      range.selectNodeContents(editor);
+      range.collapse(false);
+      window.getSelection()?.removeAllRanges();
+      window.getSelection()?.addRange(range);
+      const signature =
+        '4uXyz9KeQPQ49qRHbL51G6Cqdfx6FRFUj8wJkGkSXpkqJLZAWq4P791mRm9qkpkv1GsiqhdqshW3MEj5FVjaM7tn';
+
+      fireEvent.paste(
+        editor,
+        clipboard({
+          data: { 'text/plain': ` ${signature}\n`, 'text/html': '<b>x</b>' },
+        })
+      );
+
+      await waitFor(() =>
+        expect(document.querySelector('[data-chain-card]')).not.toBeNull()
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Post' }));
+      expect(onPost.mock.calls[0][0].text).toContain(
+        `qortal://APP/Torq/tx/${signature}`
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 

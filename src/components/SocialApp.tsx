@@ -43,6 +43,7 @@ import { UserFeed } from './UserFeed';
 import {
   BlockedUsersPage,
   BookmarksPage,
+  ChainPage,
   GroupsPage,
   NotificationsPage,
   SearchPage,
@@ -110,6 +111,7 @@ import {
 import { isPlainQortalLink } from '../utils/plainQortalLinks';
 import { composeSeedAtom } from '../state/global/composeSeed';
 import { buildSharedPostLink } from '../utils/hubLocation';
+import { chainLinkFromPath } from '../utils/chainLinks';
 import { isManageOwnedSubscriptionsSearch } from '../utils/manageOwnedSubscriptions';
 import { useFollowsList } from '../hooks/useFollowsList';
 import { useNotifications } from '../hooks/useNotifications';
@@ -763,6 +765,11 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
   const isGroupsPage =
     location.pathname === '/groups' &&
     (subscriptionsEnabled || manageOwnedSubscriptions);
+  // A transaction's or a trade's page, from a chain card or link.
+  const chainLink = useMemo(
+    () => chainLinkFromPath(location.pathname),
+    [location.pathname]
+  );
   const isOwnProfile = isUserPage && params.userName === auth?.name;
   const trendingEnabled = useAtomValue(trendingEnabledAtom);
   const rightPanelNotificationsEnabled = useAtomValue(
@@ -807,7 +814,8 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
     !isBlockedUsersPage &&
     !isSettingsPage &&
     !isBookmarksPage &&
-    !isGroupsPage;
+    !isGroupsPage &&
+    !chainLink;
   // Home uncovered by a page swiped away fades in, as other pages do.
   const feedRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -875,6 +883,7 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
     const settingsPagePattern = /^\/settings$/;
     const blockedPagePattern = /^\/blocked$/;
     const addGroupPagePattern = /^\/add-group$/;
+    const chainPagePattern = /^\/(?:tx|trade|block)\/[^/]+$/;
     const canGoBack =
       previousPathRef.current &&
       (postPagePattern.test(previousPathRef.current) ||
@@ -890,7 +899,8 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
         bookmarksPagePattern.test(previousPathRef.current) ||
         settingsPagePattern.test(previousPathRef.current) ||
         blockedPagePattern.test(previousPathRef.current) ||
-        addGroupPagePattern.test(previousPathRef.current));
+        addGroupPagePattern.test(previousPathRef.current) ||
+        chainPagePattern.test(previousPathRef.current));
 
     if (canGoBack) {
       // Go back in history if we came from another post, user page (any tab), or search page
@@ -1757,7 +1767,7 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
                             ? 'settings'
                             : isGroupsPage
                               ? 'groups'
-                              : !isPostPage && !isUserPage
+                              : !isPostPage && !isUserPage && !chainLink
                                 ? 'home'
                                 : undefined
                 }
@@ -1895,6 +1905,12 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
                       onHashtagClick={handleHashtagClick}
                       onFollow={handleFollow}
                       onUnfollow={handleUnfollow}
+                    />
+                  ) : chainLink ? (
+                    <ChainPage
+                      link={chainLink}
+                      onBack={handleBackToHome}
+                      onUserClick={handleUserClick}
                     />
                   ) : isUserPage && params.userName ? (
                     <UserFeed
@@ -2178,7 +2194,7 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
                       ? 'settings'
                       : isGroupsPage
                         ? 'groups'
-                        : !isPostPage && !isUserPage
+                        : !isPostPage && !isUserPage && !chainLink
                           ? 'home'
                           : undefined
           }

@@ -1,5 +1,6 @@
 import { isValidPoll, type PostPoll } from './polls';
 import { isGroupJoinLink } from './qortalGroupLinks';
+import { isChainLink } from './chainLinks';
 import {
   findQTubeLinks,
   isQTubeChannelLink,
@@ -347,6 +348,7 @@ export function shouldHideQuitterCompatLink(
   if (isQshareShareLink(url)) return true;
   if (
     isGroupJoinLink(url) ||
+    isChainLink(url) ||
     isSubwireArticleLink(url) ||
     isQTubeChannelLink(url) ||
     // Subscreen links always render as their own card here. They used to reach
@@ -402,6 +404,7 @@ function isCardEmbedUrl(
   if (isEmbeddableVideoLink(url)) return false;
   return (
     isGroupJoinLink(url) ||
+    isChainLink(url) ||
     isSubwireArticleLink(url) ||
     isQTubeChannelLink(url) ||
     isQortalAppOrWebsiteLink(url)

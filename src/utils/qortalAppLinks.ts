@@ -7,6 +7,7 @@ import { parseSubscreenLink } from './subscreenLinks';
 import { parseSubwireArticleLink } from './subwireLinks';
 import { isGroupJoinLink } from './qortalGroupLinks';
 import { isQdnAttachmentLink } from './qdnAttachments';
+import { isChainLink } from './chainLinks';
 
 export type QortalPublishedService = 'APP' | 'WEBSITE';
 
@@ -36,6 +37,7 @@ export function isKnownRichEmbedLink(url: string): boolean {
     parseSubwireArticleLink(url) !== null ||
     isGroupJoinLink(url) ||
     QORTAL_POST_RE.test(url) ||
+    isChainLink(url) ||
     EMBED_RESOURCE_RE.test(url) ||
     isQdnAttachmentLink(url)
   );
