@@ -41,6 +41,8 @@ import {
 import { isPlainQortalLink } from '../utils/plainQortalLinks';
 import { EmbedDismissButton } from './EmbedDismissButton';
 import { RichQAppCard } from './QAppRichCards';
+import { QMintershipCard } from './qmintership/QMintershipCard';
+import { parseQMintershipLink } from '../utils/qmintershipLinks';
 import { RevShareCard } from './revs/RevShareCard';
 import { WidgetCard } from './WidgetEmbed';
 import { inlineAppLink } from '../utils/appMentions';
@@ -572,6 +574,18 @@ export function QortalAppEmbeds({
               name={widget.name}
               identifier={widget.identifier}
               onDismiss={onDismiss}
+            />
+          );
+        }
+        // Q-Mintership: nominations, decisions and its Explorer.
+        const mintership =
+          link.service === 'APP' ? parseQMintershipLink(link.url) : null;
+        if (mintership) {
+          return (
+            <QMintershipCard
+              key={`qmp:${link.url}`}
+              link={mintership}
+              onDismiss={onDismiss ? () => onDismiss(link.url) : undefined}
             />
           );
         }

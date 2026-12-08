@@ -14,12 +14,15 @@ import {
   useTheme,
 } from '@mui/material';
 import ContentCopyRoundedIcon from '@mui/icons-material/ContentCopyRounded';
+import TravelExploreRoundedIcon from '@mui/icons-material/TravelExploreRounded';
 import { showSuccess, useGlobal } from 'qapp-core';
 import { QortalAvatar } from '../QortalAvatar';
 import { EmbedDismissButton } from '../EmbedDismissButton';
 import { embedFill } from '../../styles/theme/theme';
 import { copyToClipboard } from '../../utils/clipboard';
 import { showFailure } from '../../utils/showFailure';
+import { explorerTxLink } from '../../utils/qmintershipLinks';
+import { openQortalLink } from '../qappCardParts';
 import { useChainLookup } from '../../hooks/useChainLookup';
 import {
   formatAmount,
@@ -197,19 +200,45 @@ export function CopyButton({ value, label }: { value: string; label: string }) {
   );
 }
 
+/** Opens what a card shows in Q-Mintership's Explorer, in a Hub tab. */
+export function ExplorerButton({ url }: { url: string }) {
+  return (
+    <Tooltip arrow title="Open in Q-Mintership Explorer">
+      <IconButton
+        aria-label="Open in Q-Mintership Explorer"
+        data-chain-explorer={url}
+        data-post-control=""
+        onClick={(event) => {
+          event.stopPropagation();
+          openQortalLink(url);
+        }}
+        size="small"
+        sx={{ color: 'text.secondary' }}
+      >
+        <TravelExploreRoundedIcon sx={{ fontSize: 17 }} />
+      </IconButton>
+    </Tooltip>
+  );
+}
+
 /** Where the card's proof sits: its block, or that it waits for one. */
 export function CardFooter({
   tx,
   created,
   copy,
   text: given,
+  explorer,
 }: {
   tx?: ChainTx | null;
   created?: number;
   copy: { value: string; label: string };
   /** In place of what the transaction says. */
   text?: string;
+  /** Q-Mintership Explorer's page for it; a transaction's own by default. */
+  explorer?: string;
 }) {
+  const explorerUrl =
+    explorer ?? (tx?.signature ? explorerTxLink(tx.signature) : '');
   let text = given || '';
   if (given) {
     // As given.
@@ -237,6 +266,7 @@ export function CardFooter({
     >
       <Typography sx={{ fontSize: 12 }}>{text}</Typography>
       <CopyButton value={copy.value} label={copy.label} />
+      {explorerUrl ? <ExplorerButton url={explorerUrl} /> : null}
     </Box>
   );
 }

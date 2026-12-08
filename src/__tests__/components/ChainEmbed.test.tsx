@@ -17,6 +17,12 @@ vi.mock('../../components/QortalAvatar', () => ({
   QortalAvatar: () => null,
 }));
 
+const { openApp } = vi.hoisted(() => ({ openApp: vi.fn(async () => {}) }));
+vi.mock('../../utils/qortalAppMetadata', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  openQortalAppOrWebsite: openApp,
+}));
+
 import { ChainEmbeds } from '../../components/chain/ChainEmbed';
 import { ChainPage } from '../../components/chain/ChainPage';
 import { cardEmbedUrls } from '../../components/CardEmbeds';
@@ -27,6 +33,10 @@ import {
 } from '../../utils/chainLinks';
 import { resetChainCache } from '../../utils/chainTx';
 import { visiblePostText } from '../../utils/quitterCompat';
+import {
+  explorerAccountLink,
+  explorerTxLink,
+} from '../../utils/qmintershipLinks';
 
 const SIG = {
   deploy:
@@ -188,6 +198,29 @@ describe('chain cards', () => {
     expect(
       screen.getByRole('button', { name: 'Copy trade address' })
     ).toBeInTheDocument();
+  });
+
+  it('opens a trade in Q-Mintership Explorer, by its AT', async () => {
+    renderCards(buildTradeLink(AT));
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Open in Q-Mintership Explorer',
+      })
+    );
+    expect(openApp).toHaveBeenCalledWith(explorerAccountLink(AT));
+  });
+
+  it('opens a transaction in Q-Mintership Explorer, not its Torq page', async () => {
+    renderCards(buildTransactionLink(SIG.buy));
+    const button = await screen.findByRole('button', {
+      name: 'Open in Q-Mintership Explorer',
+    });
+    expect(button).toHaveAttribute(
+      'data-chain-explorer',
+      explorerTxLink(SIG.buy)
+    );
+    fireEvent.click(button);
+    expect(openApp).toHaveBeenCalledWith(explorerTxLink(SIG.buy));
   });
 
   it('shows a name bought, with its price, buyer and seller', async () => {

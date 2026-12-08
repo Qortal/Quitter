@@ -21,6 +21,7 @@ import {
   SkeletonCard,
 } from './cardParts';
 import { formatDay, type CardActions } from './cardHelpers';
+import { explorerBlockLink } from '../../utils/qmintershipLinks';
 
 /** "Level 3 · 36,000 blocks minted" under a minter. */
 function MinterLevel({ address }: { address: string }) {
@@ -171,6 +172,7 @@ function BlockBody({
       <CardFooter
         text={`On chain · ${formatDay(block.timestamp)}, ${time}`}
         copy={{ value: block.signature, label: 'Block signature' }}
+        explorer={explorerBlockLink(block.height)}
       />
     </CardShell>
   );

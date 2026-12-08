@@ -41,6 +41,7 @@ import {
   type Tone,
 } from './cardHelpers';
 import { buyNameForSale, buyTradeOffer } from '../../utils/chainBuy';
+import { explorerAccountLink } from '../../utils/qmintershipLinks';
 import {
   chainLinkPath,
   findChainLinks,
@@ -376,6 +377,7 @@ function TradeCard({
             ? { value: tx.signature, label: 'Signature' }
             : { value: trade.atAddress, label: 'Trade address' }
         }
+        explorer={explorerAccountLink(trade.atAddress)}
       />
     </CardShell>
   );

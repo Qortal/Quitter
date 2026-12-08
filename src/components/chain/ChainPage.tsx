@@ -1,14 +1,17 @@
 import { styled } from '@mui/system';
 import {
   Box,
+  Button,
   ButtonBase,
   IconButton,
   Skeleton,
+  Tooltip,
   Typography,
 } from '@mui/material';
 import ChevronRightRoundedIcon from '@mui/icons-material/ChevronRightRounded';
 import { useNavigate } from 'react-router-dom';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
+import TravelExploreRoundedIcon from '@mui/icons-material/TravelExploreRounded';
 import { pinnedHeaderFill } from '../../styles/theme/theme';
 import { PHONE_LAYOUT_MEDIA, scrollAwayHeader } from '../../styles/scrollAway';
 import { ScrollAwayHeader } from '../ScrollAwayHeader';
@@ -17,6 +20,12 @@ import { useChainLookup } from '../../hooks/useChainLookup';
 import type { ChainLink } from '../../utils/chainLinks';
 import { loadBlock, loadBlockTransactions } from '../../utils/chainLookups';
 import { Person } from './cardParts';
+import { openQortalLink } from '../qappCardParts';
+import {
+  explorerAccountLink,
+  explorerBlockLink,
+  explorerTxLink,
+} from '../../utils/qmintershipLinks';
 import {
   coinOf,
   describeTransaction,
@@ -285,6 +294,26 @@ function linkId(link: ChainLink): string {
   }
 }
 
+/** Q-Mintership Explorer's page for the same thing, once it is known. */
+function useExplorerUrl(link: ChainLink): string {
+  const byHeight = link.kind === 'block' && /^\d+$/.test(link.ref);
+  const block = useChainLookup(
+    link.kind === 'block' && !byHeight ? link.ref : '',
+    loadBlock
+  );
+  switch (link.kind) {
+    case 'tx':
+      return explorerTxLink(link.signature);
+    case 'trade':
+      return explorerAccountLink(link.atAddress);
+    default:
+      if (byHeight) return explorerBlockLink(Number(link.ref));
+      return block.status === 'ready' && block.value
+        ? explorerBlockLink(block.value.height)
+        : '';
+  }
+}
+
 /** A transaction's, a trade's or a block's own page. */
 export function ChainPage({
   link,
@@ -296,6 +325,7 @@ export function ChainPage({
   onUserClick?: (name: string) => void;
 }) {
   const id = linkId(link);
+  const explorerUrl = useExplorerUrl(link);
   return (
     <PageContainer data-testid="chain-page">
       <ScrollAwayHeader header={PageHeader}>
@@ -316,6 +346,26 @@ export function ChainPage({
             {id}
           </Typography>
         </Box>
+        {explorerUrl ? (
+          <Tooltip arrow title="Open in Q-Mintership Explorer">
+            <Button
+              data-chain-explorer={explorerUrl}
+              onClick={() => openQortalLink(explorerUrl)}
+              size="small"
+              startIcon={<TravelExploreRoundedIcon />}
+              sx={{
+                borderRadius: '10px',
+                flexShrink: 0,
+                fontWeight: 700,
+                ml: 'auto',
+                textTransform: 'none',
+              }}
+              variant="outlined"
+            >
+              Explorer
+            </Button>
+          </Tooltip>
+        ) : null}
       </ScrollAwayHeader>
       <Box sx={{ px: 2, py: 1.5 }}>
         <Box sx={{ '& [data-chain-card]': { width: '100%' } }}>

@@ -15,7 +15,7 @@ const NO_QFUND_TTL_MS = 10 * 60 * 1000;
 const QFUND_CANDIDATES = 20;
 const BLOCK_TRANSACTIONS_SHOWN = 100;
 
-async function getJson(url: string): Promise<unknown | null> {
+export async function getJson(url: string): Promise<unknown | null> {
   const response = await fetch(url);
   // Unknown, or not what was asked for: nothing to show.
   if (response.status >= 400 && response.status < 500) return null;
@@ -23,7 +23,7 @@ async function getJson(url: string): Promise<unknown | null> {
   return response.json();
 }
 
-function record(value: unknown): Record<string, unknown> | null {
+export function record(value: unknown): Record<string, unknown> | null {
   return value && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : null;

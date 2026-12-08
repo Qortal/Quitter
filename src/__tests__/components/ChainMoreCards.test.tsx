@@ -58,6 +58,7 @@ import {
   parseChainLink,
 } from '../../utils/chainLinks';
 import { resetChainCache } from '../../utils/chainTx';
+import { explorerBlockLink } from '../../utils/qmintershipLinks';
 
 const BASE =
   '4uXyz9KeQPQ49qRHbL51G6Cqdfx6FRFUj8wJkGkSXpkqJLZAWq4P791mRm9qkpkv1GsiqhdqshW3MEj5FVjaM7t';
@@ -442,6 +443,9 @@ describe('minting cards', () => {
       screen.getByText('2 transactions · 167 AT runs')
     ).toBeInTheDocument();
     expect(await screen.findByText('Minnie')).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Open in Q-Mintership Explorer' })
+    ).toHaveAttribute('data-chain-explorer', explorerBlockLink(2824768));
     fireEvent.click(screen.getByRole('link'));
     expect(screen.getByTestId('where')).toHaveTextContent('/block/2824768');
   });
@@ -468,6 +472,12 @@ describe('minting cards', () => {
       </ThemeProvider>
     );
     const list = await screen.findByTestId('block-transactions');
+    // The page's own Explorer button, beside the block card's.
+    const explorer = screen.getByText('Explorer').closest('button');
+    expect(explorer).toHaveAttribute(
+      'data-chain-explorer',
+      explorerBlockLink(2824768)
+    );
     expect(list).toHaveTextContent('Joined a group');
     expect(list).toHaveTextContent('Private message');
     fireEvent.click(screen.getByText('Joined a group'));
