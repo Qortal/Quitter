@@ -77,6 +77,11 @@ import {
   type RichQAppLink,
 } from '../utils/qappRichLinks';
 import { withQuietBoundary } from './RenderBoundary';
+import { LinqsCard } from './LinqsCard';
+import { BookieCard } from './BookieCard';
+import { QortalWorldCard } from './QortalWorldCard';
+import { CooperateCard } from './CooperateCard';
+import { QBountyCard } from './QBountyCard';
 
 const APPS = {
   share: { brand: 'Q-Share', accent: '#3B82F6' },
@@ -2039,6 +2044,18 @@ function RichQAppCardContent({
       return <QShopCollectionCard link={link} onDismiss={onDismiss} />;
     case 'qshop-name':
       return <QShopNameCard link={link} onDismiss={onDismiss} />;
+    case 'linqs-page':
+      return <LinqsCard link={link} onDismiss={onDismiss} />;
+    case 'bookie-lines':
+      return <BookieCard link={link} onDismiss={onDismiss} />;
+    case 'qworld-island':
+    case 'qworld-venue':
+    case 'qworld-lookout':
+      return <QortalWorldCard link={link} onDismiss={onDismiss} />;
+    case 'cooperate-project':
+      return <CooperateCard link={link} onDismiss={onDismiss} />;
+    case 'qbounty':
+      return <QBountyCard link={link} onDismiss={onDismiss} />;
     default:
       return null;
   }

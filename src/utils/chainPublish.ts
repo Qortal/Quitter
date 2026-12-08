@@ -45,6 +45,22 @@ export function publishedThing(
   if (service === 'AUDIO' && identifier.startsWith('enjoymusic_song_')) {
     return rich(`qortal://APP/Q-Music/songs/${part(name)}/${part(identifier)}`);
   }
+  if (service === 'JSON' && identifier === 'linqs_profile') {
+    return rich(`qortal://APP/Linqs/${part(name)}`);
+  }
+  if (service === 'JSON' && identifier === 'qworld_area_v1') {
+    return rich(`qortal://APP/Qortal%20World/island/${part(name)}`);
+  }
+  const coopProject = /^coop_project_(.+)$/.exec(identifier);
+  if (service === 'DOCUMENT' && coopProject) {
+    return rich(
+      `qortal://APP/Cooperate/#/project/${part(name)}/${part(coopProject[1])}`
+    );
+  }
+  const bounty = /^qbounty-b-([a-f0-9]+)$/.exec(identifier);
+  if (service === 'DOCUMENT' && bounty) {
+    return rich(`qortal://APP/QBounty/?b=${bounty[1]}`);
+  }
   if (
     (service === 'DOCUMENT' || service === 'VIDEO') &&
     isQTubeIdentifier(identifier)

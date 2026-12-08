@@ -1,5 +1,19 @@
 import { decodeLinkPart } from './qtubeLinks';
 import {
+  cached,
+  exactRow,
+  getJson,
+  rawJson,
+  resetQAppDataCache,
+  searchCore,
+  type SearchRow,
+} from './qappData';
+import { parseLinqsLink, type LinqsLink } from './qappLinqs';
+import { parseBookieLink, type BookieLink } from './qappBookie';
+import { parseQortalWorldLink, type QortalWorldLink } from './qappQortalWorld';
+import { parseCooperateLink, type CooperateLink } from './qappCooperate';
+import { parseQBountyLink, type QBountyLink } from './qappQBounty';
+import {
   QSHARE_COLLECTION_PREFIX,
   parseQShareCollection,
   qshareThumbnailUrl,
@@ -79,7 +93,12 @@ export type RichQAppLink =
       storeId: string;
       collectionId: string;
     }
-  | { kind: 'qshop-name'; url: string; app: string; name: string };
+  | { kind: 'qshop-name'; url: string; app: string; name: string }
+  | LinqsLink
+  | BookieLink
+  | QortalWorldLink
+  | CooperateLink
+  | QBountyLink;
 
 const APP_LINK_RE = /^qortal:\/\/APP\/([^/?#\s]+)(?:\/([^?#\s]*))?/i;
 /** Q-Shop, its Q-Shop+ build, and older names for the same app. */
@@ -261,6 +280,17 @@ export function parseRichQAppLink(input: string): RichQAppLink | null {
     return { kind: 'qshop-store', url, app: shopApp, user, storeId };
   }
 
+  if (app === 'linqs') return parseLinqsLink(url, parts);
+  if (app === 'bookie' || app === 'bookie pro') {
+    return parseBookieLink(url, app, parts);
+  }
+  // These apps read their place from the query or the hash as well as the
+  // path, so they get the whole link after the app's name.
+  const rest = url.replace(/^qortal:\/\/APP\/[^/?#\s]+/i, '');
+  if (app === 'qortal world') return parseQortalWorldLink(url, rest);
+  if (app === 'cooperate') return parseCooperateLink(url, rest);
+  if (app === 'qbounty' || app === 'rng') return parseQBountyLink(url, rest);
+
   return null;
 }
 
@@ -271,105 +301,8 @@ export function isRichQAppLink(url: string): boolean {
 // ---------------------------------------------------------------------------
 // Data
 
-type SearchRow = {
-  name?: string;
-  identifier?: string;
-  service?: string;
-  size?: number;
-  created?: number;
-  updated?: number;
-  metadata?: {
-    title?: string;
-    description?: string;
-    category?: string;
-    categoryName?: string;
-    tags?: string[];
-  } | null;
-};
-
-const TTL_MS = 5 * 60 * 1000;
-const cache = new Map<string, { at: number; value: Promise<unknown> }>();
-
-function cached<T>(key: string, load: () => Promise<T>): Promise<T> {
-  const hit = cache.get(key);
-  if (hit && Date.now() - hit.at < TTL_MS) return hit.value as Promise<T>;
-  const value = load();
-  cache.set(key, { at: Date.now(), value });
-  value.catch(() => cache.delete(key));
-  return value;
-}
-
 export function resetRichQAppCache() {
-  cache.clear();
-}
-
-async function searchCore(
-  params: Record<string, string>
-): Promise<SearchRow[]> {
-  const query = new URLSearchParams({ excludeblocked: 'true', ...params });
-  const response = await fetch(`/arbitrary/resources/search?${query}`);
-  if (!response.ok) return [];
-  const data = await response.json();
-  return Array.isArray(data) ? (data as SearchRow[]) : [];
-}
-
-async function exactRow(
-  service: string,
-  name: string,
-  identifier: string
-): Promise<SearchRow | null> {
-  const rows = await searchCore({
-    service,
-    identifier,
-    name,
-    exactmatchnames: 'true',
-    includemetadata: 'true',
-    limit: '5',
-    reverse: 'true',
-  });
-  return (
-    rows.find(
-      (row) =>
-        row.identifier === identifier &&
-        (row.name || '').toLowerCase() === name.toLowerCase()
-    ) || null
-  );
-}
-
-const UNAVAILABLE_RETRIES = [2500, 5000];
-
-/**
- * A resource's JSON. The node answers "Data unavailable" (error 1401) while it
- * fetches a resource it has not stored yet, so that answer is retried twice.
- */
-async function rawJson<T>(
-  service: string,
-  name: string,
-  identifier: string
-): Promise<T | null> {
-  const url = `/arbitrary/${service}/${encodeURIComponent(name)}/${encodeURIComponent(identifier)}`;
-  for (let attempt = 0; ; attempt += 1) {
-    const response = await fetch(url);
-    const text = await response.text();
-    let parsed: unknown = null;
-    try {
-      parsed = JSON.parse(text);
-    } catch {
-      parsed = null;
-    }
-    const downloading =
-      !response.ok &&
-      (parsed as { error?: unknown } | null)?.error === 1401 &&
-      attempt < UNAVAILABLE_RETRIES.length;
-    if (downloading) {
-      await new Promise((resolve) =>
-        setTimeout(resolve, UNAVAILABLE_RETRIES[attempt])
-      );
-      continue;
-    }
-    if (!response.ok) return null;
-    return parsed && typeof parsed === 'object' ? (parsed as T) : null;
-  }
+  resetQAppDataCache();
 }
 
 function stripMetaPrefix(description?: string): string {
@@ -777,16 +710,6 @@ export function loadQortalName(
       level,
     };
   });
-}
-
-async function getJson<T>(path: string): Promise<T | null> {
-  try {
-    const response = await fetch(path);
-    if (!response.ok) return null;
-    return (await response.json()) as T;
-  } catch {
-    return null;
-  }
 }
 
 async function primaryName(address?: string): Promise<string> {
@@ -1743,6 +1666,30 @@ export function nameComesWith(rows: SearchRow[]): string[] {
   });
 }
 
+/** What is published under a name, such as "a website" or "3 videos". */
+export function loadNameComesWith(name: string): Promise<string[]> {
+  return cached(`comes-with:${name.toLowerCase()}`, async () =>
+    nameComesWith(
+      // One search per kind: a name's whole list takes the node seconds,
+      // a single service a few milliseconds.
+      (
+        await Promise.all(
+          COMES_WITH.map(([service]) =>
+            searchCore({
+              service,
+              name,
+              exactmatchnames: 'true',
+              // LATEST lists one resource per name and service.
+              mode: 'ALL',
+              limit: '100',
+            }).catch(() => [] as SearchRow[])
+          )
+        )
+      ).flat()
+    )
+  );
+}
+
 async function coreJson<T>(path: string): Promise<T | null> {
   try {
     const response = await fetch(path);
@@ -1772,20 +1719,7 @@ export function loadQShopName(name: string): Promise<QShopNameDetails | null> {
         limit: '5',
         reverse: 'true',
       }).catch(() => []),
-      // One search per kind: a name's whole list takes the node seconds,
-      // a single service a few milliseconds.
-      Promise.all(
-        COMES_WITH.map(([service]) =>
-          searchCore({
-            service,
-            name,
-            exactmatchnames: 'true',
-            // LATEST lists one resource per name and service.
-            mode: 'ALL',
-            limit: '100',
-          }).catch(() => [] as SearchRow[])
-        )
-      ).then((lists) => lists.flat()),
+      loadNameComesWith(name),
     ]);
     const owner = String(state?.owner || '');
     if (!state?.name || !owner) return null;
@@ -1823,7 +1757,7 @@ export function loadQShopName(name: string): Promise<QShopNameDetails | null> {
       auction: terms
         ? nameAuctionState(terms, bids, state.name, Date.now())
         : null,
-      comesWith: nameComesWith(published),
+      comesWith: published,
     };
   });
 }
