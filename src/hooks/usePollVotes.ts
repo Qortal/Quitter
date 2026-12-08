@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useAtom } from 'jotai';
+import { useSetAtom } from 'jotai';
+import { useAtomEntry } from './useAtomEntry';
 import { showError, useGlobal } from 'qapp-core';
 import {
   clearOptimisticVote,
@@ -28,6 +29,7 @@ import {
   readStoredPollVote,
   writeStoredPollVote,
 } from '../utils/pollVoteMemory';
+import { showFailure } from '../utils/showFailure';
 
 export interface PollVote {
   userName: string;
@@ -59,8 +61,8 @@ export function usePollVotes(
   );
   const [isVoting, setIsVoting] = useState(false);
   const [remoteVotes, setRemoteVotes] = useState<PollVote[]>(cachedVotes ?? []);
-  const [optimisticVotes, setOptimisticVotes] = useAtom(optimisticVotesAtom);
-  const optimistic = optimisticVotes[postIdentifier];
+  const optimistic = useAtomEntry(optimisticVotesAtom, postIdentifier);
+  const setOptimisticVotes = useSetAtom(optimisticVotesAtom);
   const listsRef = useRef(lists);
   const operationsRef = useRef(identifierOperations);
   listsRef.current = lists;
@@ -212,8 +214,9 @@ export function usePollVotes(
 
   const vote = useCallback(
     async (optionId: string) => {
-      if (!auth?.name) {
-        showError('You must be logged in to vote');
+      const userName = auth?.name;
+      if (!userName) {
+        showError('Sign in with a Qortal name to vote.');
         return;
       }
       if (!postIdentifier || isVoting || myOptionId === optionId) {
@@ -228,14 +231,14 @@ export function usePollVotes(
           postId: postIdentifier,
           optionId,
           previousOptionId: myOptionId,
-          userName: auth.name,
+          userName,
         })
       );
-      writeStoredPollVote(auth.name, postIdentifier, optionId);
+      writeStoredPollVote(userName, postIdentifier, optionId);
       setRemoteVotes((current) => {
-        const next = current.filter((entry) => entry.userName !== auth.name);
+        const next = current.filter((entry) => entry.userName !== userName);
         next.push({
-          userName: auth.name,
+          userName,
           optionId,
           timestamp: Date.now(),
         });
@@ -250,7 +253,7 @@ export function usePollVotes(
                 postIdentifier,
                 optionId,
                 identifierOperations,
-                auth.name,
+                userName,
                 lists.addNewResources,
                 voteKey,
                 groupId
@@ -259,7 +262,7 @@ export function usePollVotes(
                 postIdentifier,
                 optionId,
                 identifierOperations,
-                auth.name,
+                userName,
                 lists.addNewResources
               );
         invalidateQdnSearchesForIdentifier(voteIdentifier);
@@ -271,13 +274,13 @@ export function usePollVotes(
         setOptimisticVotes((current) =>
           clearOptimisticVote(current, postIdentifier)
         );
-        if (myOptionId) writeStoredPollVote(auth.name, postIdentifier, myOptionId);
-        else clearStoredPollVote(auth.name, postIdentifier);
+        if (myOptionId) writeStoredPollVote(userName, postIdentifier, myOptionId);
+        else clearStoredPollVote(userName, postIdentifier);
         setRemoteVotes((current) => {
-          const withoutMe = current.filter((entry) => entry.userName !== auth.name);
+          const withoutMe = current.filter((entry) => entry.userName !== userName);
           if (myOptionId) {
             withoutMe.push({
-              userName: auth.name,
+              userName,
               optionId: myOptionId,
               timestamp: Date.now(),
             });
@@ -286,9 +289,7 @@ export function usePollVotes(
           else invalidatePollVotes(postIdentifier);
           return withoutMe;
         });
-        showError(
-          error instanceof Error ? error.message : 'Could not publish your vote'
-        );
+        showFailure(error, "Couldn't save your vote. Try again.", 'Poll vote');
       } finally {
         setIsVoting(false);
       }

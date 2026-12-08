@@ -180,24 +180,85 @@ export async function fetchHashtagResourcesPaged(
   return collected;
 }
 
-let cachedTrends: { trends: HashtagTrend[]; at: number } | null = null;
+type TrendSnapshot = { trends: HashtagTrend[]; at: number };
+
+/** The last trends found, kept between opens. They're the same for all. */
+export const HASHTAG_TRENDS_STORAGE_KEY = 'torq-hashtag-trends';
+/** More than any trends bar or panel shows. */
+const STORED_TRENDS_MAX = 500;
+
+let cachedTrends: TrendSnapshot | null = null;
+let storedTrendsRead = false;
 let trendInflight: Promise<HashtagTrend[]> | null = null;
 const trendListeners = new Set<(trends: HashtagTrend[]) => void>();
 
+function readStoredTrends(): TrendSnapshot | null {
+  try {
+    const raw = localStorage.getItem(HASHTAG_TRENDS_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { trends?: unknown; at?: unknown };
+    if (!Array.isArray(parsed.trends) || typeof parsed.at !== 'number') {
+      return null;
+    }
+    const trends = parsed.trends.filter(
+      (trend): trend is HashtagTrend =>
+        Boolean(trend) &&
+        typeof (trend as HashtagTrend).topic === 'string' &&
+        typeof (trend as HashtagTrend).posts === 'number'
+    );
+    return { trends, at: parsed.at };
+  } catch {
+    return null;
+  }
+}
+
+function storeTrends(snapshot: TrendSnapshot) {
+  try {
+    localStorage.setItem(
+      HASHTAG_TRENDS_STORAGE_KEY,
+      JSON.stringify({
+        trends: snapshot.trends.slice(0, STORED_TRENDS_MAX),
+        at: snapshot.at,
+      })
+    );
+  } catch {
+    // Storage full or off: they're only fetched again next open.
+  }
+}
+
+function lastTrends(): TrendSnapshot | null {
+  if (!cachedTrends && !storedTrendsRead) {
+    storedTrendsRead = true;
+    cachedTrends = readStoredTrends();
+  }
+  return cachedTrends;
+}
+
+/** The next load fetches again; the last trends still show meanwhile. */
 export function invalidateHashtagTrendCache() {
-  cachedTrends = null;
+  const last = lastTrends();
+  if (last) cachedTrends = { ...last, at: 0 };
   trendInflight = null;
 }
 
 export function resetHashtagTrendCache() {
-  invalidateHashtagTrendCache();
+  cachedTrends = null;
+  storedTrendsRead = false;
+  trendInflight = null;
   trendListeners.clear();
 }
 
+/** Trends found in the last 15 minutes, on this device. */
 export function peekHashtagTrends(): HashtagTrend[] | null {
-  if (!cachedTrends) return null;
-  if (Date.now() - cachedTrends.at > HASHTAG_TREND_CACHE_MS) return null;
-  return cachedTrends.trends;
+  const last = lastTrends();
+  if (!last) return null;
+  if (Date.now() - last.at > HASHTAG_TREND_CACHE_MS) return null;
+  return last.trends;
+}
+
+/** The last trends found, however old, to show while fresh ones load. */
+export function peekLastHashtagTrends(): HashtagTrend[] | null {
+  return lastTrends()?.trends ?? null;
 }
 
 export function subscribeHashtagTrends(
@@ -222,15 +283,21 @@ export function loadHashtagTrends(
   if (fresh) return Promise.resolve(fresh);
   if (trendInflight && fetcher === fetch) return trendInflight;
 
+  // The counts so far show as pages come in, unless earlier trends are
+  // showing: those stay until the new ones are complete.
+  const showPages = fetcher !== fetch || !peekLastHashtagTrends();
   const run = fetchHashtagResourcesPaged(
     prefixes,
-    (resources) => publishTrends(countHashtagsFromResources(resources)),
+    showPages
+      ? (resources) => publishTrends(countHashtagsFromResources(resources))
+      : undefined,
     fetcher,
     maxPages
   ).then((resources) => {
     const trends = countHashtagsFromResources(resources);
     if (fetcher === fetch) {
       cachedTrends = { trends, at: Date.now() };
+      storeTrends(cachedTrends);
     }
     publishTrends(trends);
     return trends;

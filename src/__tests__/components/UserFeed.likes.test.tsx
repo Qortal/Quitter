@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ThemeProvider, createTheme } from '@mui/material/styles';
 import { MemoryRouter } from 'react-router-dom';
 import { createStore, Provider } from 'jotai';
@@ -32,7 +32,7 @@ vi.mock('qapp-core', () => ({
     updatePublish: vi.fn(),
     publishMultipleResources: vi.fn(),
   }),
-  useQortBalance: () => ({ value: null }),
+  useQortBalance: () => ({ value: null, getBalance: async () => null }),
   showError: vi.fn(),
   showSuccess: vi.fn(),
   objectToBase64: vi.fn(),
@@ -73,7 +73,12 @@ vi.mock('../../hooks/useBlockedNames', () => ({
 }));
 
 vi.mock('../../hooks/useIsFollowing', () => ({
-  useIsFollowing: () => ({ isFollowing: false, isLoading: false }),
+  useIsFollowing: () => ({
+    isFollowing: false,
+    isLoading: false,
+    failed: followCheck.failed,
+    retry: followCheck.retry,
+  }),
 }));
 
 vi.mock('../../hooks/useFollowerCount', () => ({
@@ -88,6 +93,11 @@ vi.mock('../../hooks/useFollowingList', () => ({
     error: null,
     refetch: vi.fn(),
   }),
+}));
+
+const followCheck = vi.hoisted(() => ({
+  failed: false,
+  retry: (() => {}) as () => void,
 }));
 
 const { profileState, authState, identifierOps } = vi.hoisted(() => ({
@@ -199,14 +209,11 @@ describe('UserFeed likes tab', () => {
     );
     expect(screen.queryByTestId('profile-tab-sub-posts')).not.toBeInTheDocument();
     expect(screen.getByTestId('profile-tab-posts').nextElementSibling).toBe(
-      screen.getByTestId('profile-tab-revs')
-    );
-    expect(screen.getByTestId('profile-tab-revs').nextElementSibling).toBe(
       screen.getByTestId('profile-tab-replies')
     );
   });
 
-  it('places Revs right after Posts and opens the Revs tab', async () => {
+  it('shows their Revs at the top of Posts, with no Revs tab', async () => {
     render(
       <Provider>
         <MemoryRouter initialEntries={['/user/alice']}>
@@ -216,14 +223,8 @@ describe('UserFeed likes tab', () => {
         </MemoryRouter>
       </Provider>
     );
-    const posts = screen.getByTestId('profile-tab-posts');
-    const revs = screen.getByTestId('profile-tab-revs');
-    expect(posts.nextElementSibling).toBe(revs);
-    expect(revs).toHaveTextContent('Revs');
-    expect(revs).not.toHaveAttribute('data-active');
-
-    fireEvent.click(revs);
-    expect(screen.getByTestId('profile-tab-revs')).toHaveAttribute(
+    expect(screen.queryByTestId('profile-tab-revs')).toBeNull();
+    expect(screen.getByTestId('profile-tab-posts')).toHaveAttribute(
       'data-active',
       'true'
     );
@@ -232,7 +233,7 @@ describe('UserFeed likes tab', () => {
     );
   });
 
-  it('opens on the Revs tab from its own address', async () => {
+  it('opens Posts, with its Revs, at the old Revs address', async () => {
     render(
       <Provider>
         <MemoryRouter initialEntries={['/user/alice/revs']}>
@@ -242,7 +243,7 @@ describe('UserFeed likes tab', () => {
         </MemoryRouter>
       </Provider>
     );
-    expect(screen.getByTestId('profile-tab-revs')).toHaveAttribute(
+    expect(screen.getByTestId('profile-tab-posts')).toHaveAttribute(
       'data-active',
       'true'
     );
@@ -263,8 +264,10 @@ describe('UserFeed likes tab', () => {
       'data-active',
       'true'
     );
-    expect(screen.queryByTestId('profile-revs-stub')).not.toBeInTheDocument();
-    await act(async () => {});
+    // Their own Revs, at the top of their Posts.
+    expect(await screen.findByTestId('profile-revs-stub')).toHaveTextContent(
+      'revs'
+    );
   });
 
   it('places Sub Posts immediately to the right of Posts when a subscription is active', async () => {
@@ -327,11 +330,9 @@ describe('UserFeed likes tab', () => {
     );
     const subPosts = await screen.findByTestId('profile-tab-sub-posts');
     const posts = screen.getByTestId('profile-tab-posts');
-    const revs = screen.getByTestId('profile-tab-revs');
     const replies = screen.getByTestId('profile-tab-replies');
     expect(posts.nextElementSibling).toBe(subPosts);
-    expect(subPosts.nextElementSibling).toBe(revs);
-    expect(revs.nextElementSibling).toBe(replies);
+    expect(subPosts.nextElementSibling).toBe(replies);
   });
 
   it('places the bio across the profile, under the action buttons', () => {
@@ -492,6 +493,8 @@ afterEach(() => {
   profileState.current = null;
   authState.current = null;
   identifierOps.current = null;
+  followCheck.failed = false;
+  followCheck.retry = () => {};
   vi.mocked(checkGroupHasSubscription).mockReset();
   vi.mocked(checkGroupHasSubscription).mockImplementation(async () => ({
     exists: false,
@@ -554,7 +557,8 @@ describe('UserFeed buttons on a touch screen', () => {
     authState.current = { name: 'bob', address: 'Qbob' };
     renderProfileOf('alice');
     const buttons = [
-      screen.getByTestId('ArrowBackIcon').closest('button') as Element,
+      // The header's Back; the one-row bar's is the same button.
+      screen.getAllByTestId('ArrowBackIcon')[0].closest('button') as Element,
       screen.getByRole('button', { name: 'Follow' }),
       screen.getByRole('button', { name: 'Block' }),
     ];
@@ -582,5 +586,33 @@ describe('UserFeed buttons on a touch screen', () => {
         /^\(pointer: coarse\) \| .*::after \{.*content: "";.*position: absolute;.*inset: -7px;/
       )
     );
+  });
+});
+
+describe('UserFeed follow check', () => {
+  it('offers Retry, not Follow, when it could not tell whether you follow them', () => {
+    authState.current = { name: 'bob', address: 'Qbob' };
+    followCheck.failed = true;
+    followCheck.retry = vi.fn();
+    const onFollow = vi.fn();
+    render(
+      <Provider>
+        <MemoryRouter initialEntries={['/user/alice']}>
+          <ThemeProvider theme={createTheme()}>
+            <UserFeed userName="alice" onFollow={onFollow} />
+          </ThemeProvider>
+        </MemoryRouter>
+      </Provider>
+    );
+
+    expect(screen.queryByRole('button', { name: 'Follow' })).toBeNull();
+    const retry = screen.getByRole('button', { name: 'Retry' });
+    expect(retry).toHaveAttribute(
+      'title',
+      "Couldn't check whether you follow alice"
+    );
+    fireEvent.click(retry);
+    expect(followCheck.retry).toHaveBeenCalledTimes(1);
+    expect(onFollow).not.toHaveBeenCalled();
   });
 });

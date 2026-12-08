@@ -84,6 +84,7 @@ import {
 import type { RevLayer } from '../../utils/revLayers';
 import type { RevStroke } from '../../utils/revDrawing';
 import { makeGlobalMock } from '../../test/qappCoreMock';
+import { FriendlyError } from '../../utils/friendlyError';
 import {
   failNextRevDraftFile,
   failNextRevDraftLoad,
@@ -309,7 +310,8 @@ describe('RevEditor drafts', () => {
     vi.mocked(publishRevBatch).mockImplementationOnce(
       async ({ onReserved }) => {
         onReserved?.({ identifiers: ['id-a', 'id-b'], batchId: 'set1' });
-        throw new Error('Canceled Publish');
+        // What publishRevBatch throws when Hub's retry window is closed.
+        throw new FriendlyError("These Revs didn't all finish posting.");
       }
     );
     const onClose = vi.fn();
@@ -319,7 +321,9 @@ describe('RevEditor drafts', () => {
 
     fireEvent.click(screen.getByTestId('rev-share'));
     await waitFor(() =>
-      expect(showError).toHaveBeenCalledWith('Canceled Publish')
+      expect(showError).toHaveBeenCalledWith(
+        "These Revs didn't all finish posting."
+      )
     );
     expect(onClose).not.toHaveBeenCalled();
     const draft = peekRevDraftMock('alice');

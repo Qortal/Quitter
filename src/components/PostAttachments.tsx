@@ -8,7 +8,7 @@ import FolderZipIcon from '@mui/icons-material/FolderZip';
 import ImageOutlinedIcon from '@mui/icons-material/ImageOutlined';
 import DescriptionOutlinedIcon from '@mui/icons-material/DescriptionOutlined';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
-import { showError, showSuccess } from 'qapp-core';
+import { showSuccess } from 'qapp-core';
 import {
   attachmentKind,
   defaultAttachmentTitle,
@@ -27,6 +27,7 @@ import { PdfPreviewDialog } from './PdfPreviewDialog';
 import { ImageViewer } from './ImageViewer';
 import { TextPreviewDialog } from './TextPreviewDialog';
 import { ParkButton, useParkAttachment } from './ParkButton';
+import { showFailure } from '../utils/showFailure';
 
 export const AttachmentCard = styled('div', {
   shouldForwardProp: (prop) => prop !== '$compact' && prop !== '$bare',
@@ -114,7 +115,12 @@ async function saveAttachment(attachment: PostAttachment) {
     await saveQdnFile(attachment);
     showSuccess('Saved');
   } catch (error) {
-    showError(error instanceof Error ? error.message : 'Could not save file');
+    showFailure(
+      error,
+      "Couldn't save the file. Try again.",
+      'Save file',
+      /abort/i
+    );
   }
 }
 

@@ -58,10 +58,19 @@ describe('openContentLink', () => {
     expect(showSuccess).toHaveBeenCalledWith('Applied to Inner');
   });
 
-  it('shows why a join did not happen', async () => {
+  it('says a join failed, in its own words', async () => {
+    qortalRequest.mockRejectedValue(new Error('Insufficient balance'));
+    await openContentLink('qortal://use-group/action-join/groupid-9');
+    expect(showError).toHaveBeenCalledWith(
+      "Couldn't join that group. Try again."
+    );
+    expect(rememberJoinedGroup).not.toHaveBeenCalled();
+  });
+
+  it('stays quiet when the join is declined in Hub', async () => {
     qortalRequest.mockRejectedValue(new Error('User declined request'));
     await openContentLink('qortal://use-group/action-join/groupid-9');
-    expect(showError).toHaveBeenCalledWith('User declined request');
+    expect(showError).not.toHaveBeenCalled();
     expect(rememberJoinedGroup).not.toHaveBeenCalled();
   });
 

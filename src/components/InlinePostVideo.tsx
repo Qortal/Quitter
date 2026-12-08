@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -8,6 +9,7 @@ import {
 import PlayCircleIcon from '@mui/icons-material/PlayCircle';
 import { useSetAtom } from 'jotai';
 import { TorqVideoPlayer } from './TorqVideoPlayer';
+import { usePostImageUrls } from '../hooks/usePostImageUrls';
 import { backgroundVideosAtom } from '../state/global/backgroundVideos';
 import {
   parkBackgroundVideo,
@@ -95,7 +97,12 @@ export function InlinePostVideo({
     if (playRequest > 0) setPlaying(true);
   }, [playRequest]);
   const setBackgroundVideos = useSetAtom(backgroundVideosAtom);
-  const { orientation, ratio } = useVideoShape(poster, playing, videoRef);
+  // A Q-Tube thumbnail is base64, often over a megabyte: shown through a
+  // shared blob: URL while this frame is here. The background player is
+  // handed the poster as it came, since it outlives the frame.
+  const posterSources = useMemo(() => (poster ? [poster] : []), [poster]);
+  const shownPoster = usePostImageUrls(posterSources)[0];
+  const { orientation, ratio } = useVideoShape(shownPoster, playing, videoRef);
   const layout = videoFrameLayout(orientation, size, ratio);
 
   const minimize = () => {
@@ -140,7 +147,7 @@ export function InlinePostVideo({
               <TorqVideoPlayer
                 playWhenReady
                 embed={size === 'embed'}
-                poster={poster}
+                poster={shownPoster}
                 filename={filename}
                 resource={resource}
                 encryption={encryption}
@@ -167,10 +174,10 @@ export function InlinePostVideo({
                 cursor: 'pointer',
               }}
             >
-              {poster && size === 'embed' ? (
+              {shownPoster && size === 'embed' ? (
                 // A blurred copy fills the bars beside a portrait or 4:3 poster.
                 <img
-                  src={poster}
+                  src={shownPoster}
                   alt=""
                   aria-hidden
                   style={{
@@ -184,9 +191,9 @@ export function InlinePostVideo({
                   }}
                 />
               ) : null}
-              {poster ? (
+              {shownPoster ? (
                 <img
-                  src={poster}
+                  src={shownPoster}
                   alt=""
                   style={{
                     position: 'relative',

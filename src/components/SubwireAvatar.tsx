@@ -1,6 +1,11 @@
 import { useMemo, useState } from 'react';
 import { Avatar, Box } from '@mui/material';
 import { qortalAvatarViewerSources } from '../utils/mentionSearch';
+import {
+  rememberLoadedAvatar,
+  useAvatarStorePending,
+  useLoadedAvatar,
+} from '../utils/loadedAvatar';
 
 const SUBWIRE_NAMES = ['Subwire', 'SubWire'];
 
@@ -10,15 +15,24 @@ export function SubwireAvatar({ size = 24 }: { size?: number }) {
     []
   );
   const [index, setIndex] = useState(0);
+  // The copy kept on this device, or the one another card already loaded.
+  const kept = useLoadedAvatar(SUBWIRE_NAMES[0]);
+  const waiting = useAvatarStorePending();
 
   return (
     <Avatar
       alt=""
       aria-hidden
       data-testid="subwire-avatar"
-      src={sources[index]}
+      src={kept ?? (waiting ? undefined : sources[index])}
       variant="rounded"
       imgProps={{
+        onLoad: (event) =>
+          rememberLoadedAvatar(
+            SUBWIRE_NAMES[0],
+            event.currentTarget.currentSrc,
+            event.currentTarget
+          ),
         onError: () => {
           setIndex((current) =>
             current + 1 < sources.length ? current + 1 : current

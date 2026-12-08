@@ -65,7 +65,7 @@ describe('NewPostInput Subscreen paste', () => {
       },
       title: 'Hello from Subscreen',
     });
-    (global as unknown as { qortalRequest: typeof qortalRequestMock }).qortalRequest =
+    (globalThis as unknown as { qortalRequest: typeof qortalRequestMock }).qortalRequest =
       qortalRequestMock;
   });
 

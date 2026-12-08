@@ -124,7 +124,7 @@ describe('Post embed links', () => {
       timestamp: 1,
       name: 'alice',
     });
-    (global as unknown as { qortalRequest: typeof qortalRequest }).qortalRequest =
+    (globalThis as unknown as { qortalRequest: typeof qortalRequest }).qortalRequest =
       qortalRequest;
 
     const Wrapper = jotaiWrapper(

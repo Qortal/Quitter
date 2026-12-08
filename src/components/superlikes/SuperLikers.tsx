@@ -25,6 +25,7 @@ import {
   suppressPostNavigation,
 } from '../../utils/textSelection';
 import { formatNotificationTimestamp } from '../../utils/notifications';
+import { plainMentionText } from '../../utils/plainMentions';
 import {
   formatSuperLikeQort,
   type SuperLiker,
@@ -296,7 +297,7 @@ function SupporterDetails({
                       : { color: 'text.secondary', fontStyle: 'italic' }),
                   }}
                 >
-                  {message || 'No message'}
+                  {plainMentionText(message) || 'No message'}
                 </Typography>
               )}
               <Typography

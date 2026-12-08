@@ -2,6 +2,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { ThemeProvider, createTheme } from '@mui/material/styles';
 
+const getBalance = vi.hoisted(() => vi.fn(async () => 1));
+
 vi.mock('qapp-core', () => ({
   useGlobal: vi.fn(),
   objectToBase64: vi.fn(),
@@ -11,7 +13,7 @@ vi.mock('qapp-core', () => ({
   }),
   showError: vi.fn(),
   showSuccess: vi.fn(),
-  useQortBalance: () => ({ value: 1 }),
+  useQortBalance: () => ({ value: 1, getBalance }),
 }));
 
 import { useGlobal } from 'qapp-core';
@@ -54,6 +56,13 @@ function renderModal(
 describe('EditProfileModal', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+  });
+
+  it('asks for a fresh balance as it opens, not while closed', () => {
+    const { reopen } = renderModal(false, { bio: 'Hello' });
+    expect(getBalance).not.toHaveBeenCalled();
+    reopen();
+    expect(getBalance).toHaveBeenCalledTimes(1);
   });
 
   it('opens with the existing bio instead of a blank field', () => {

@@ -15,7 +15,6 @@ describe('profileTabFromPath', () => {
     expect(profileTabFromPath('/user/alice/group-posts', true)).toBe(
       'group-posts'
     );
-    expect(profileTabFromPath('/user/alice/revs', true)).toBe('revs');
     expect(profileTabFromPath('/user/alice/replies', true)).toBe('replies');
     expect(profileTabFromPath('/user/alice/likes', true)).toBe('likes');
     expect(profileTabFromPath('/user/alice/followers', true)).toBe('followers');
@@ -40,9 +39,10 @@ describe('profileTabFromPath', () => {
     expect(profileTabFromPath('/user/alice/group-posts', false)).toBe('posts');
   });
 
-  it('opens Posts for Revs while they are turned off', () => {
-    expect(profileTabFromPath('/user/alice/revs', true, false)).toBe('posts');
-    expect(profileTabFromPath('/user/alice/likes', true, false)).toBe('likes');
+  it('opens Posts at the old Revs address: the Revs head Posts now', () => {
+    expect(profileTabFromPath('/user/alice/revs', true)).toBe('posts');
+    expect(profileTabFromPath('/user/alice/revs/', false)).toBe('posts');
+    expect(profileBasePath('/user/alice/revs')).toBe('/user/alice');
   });
 
   it('allows a trailing slash', () => {
@@ -74,7 +74,6 @@ describe('profile tab list', () => {
     expect(visibleProfileTabs(true).map((tab) => tab.id)).toEqual([
       'posts',
       'group-posts',
-      'revs',
       'replies',
       'likes',
       'followers',
@@ -87,28 +86,12 @@ describe('profile tab list', () => {
     expect(visibleProfileTabs(false)).toBe(visibleProfileTabs(false));
   });
 
-  it('leaves out Revs while they are turned off', () => {
-    expect(visibleProfileTabs(true, false).map((tab) => tab.id)).toEqual([
-      'posts',
-      'group-posts',
-      'replies',
-      'likes',
-      'followers',
-      'following',
-    ]);
-    expect(visibleProfileTabs(false, false).map((tab) => tab.id)).toEqual([
-      'posts',
-      'replies',
-      'likes',
-      'followers',
-      'following',
-    ]);
-    expect(visibleProfileTabs(true, false)).toBe(
-      visibleProfileTabs(true, false)
-    );
-    expect(visibleProfileTabs(false, false)).toBe(
-      visibleProfileTabs(false, false)
-    );
+  it('has no Revs tab: the Revs head Posts', () => {
+    for (const subPosts of [true, false]) {
+      expect(visibleProfileTabs(subPosts).map((tab) => tab.id)).not.toContain(
+        'revs'
+      );
+    }
   });
 
   it('builds each tab address from its name', () => {

@@ -12,13 +12,14 @@ import { styled } from '@mui/system';
 import ChatBubbleOutlineRoundedIcon from '@mui/icons-material/ChatBubbleOutlineRounded';
 import MoreHorizRoundedIcon from '@mui/icons-material/MoreHorizRounded';
 import PlayArrowRoundedIcon from '@mui/icons-material/PlayArrowRounded';
-import { useAtomValue } from 'jotai';
+import StarRoundedIcon from '@mui/icons-material/StarRounded';
 import { useGlobal } from 'qapp-core';
 import { LikeHeart } from '../LikeHeart';
 import { QortalAvatar } from '../QortalAvatar';
 import { QortalDisplayName } from '../QortalDisplayName';
 import { useHasLiked } from '../../hooks/useHasLiked';
 import { useLikes } from '../../hooks/useLikes';
+import { useAtomEntry } from '../../hooks/useAtomEntry';
 import { useRevLike } from '../../hooks/useRevLike';
 import { useRevReplies, useWaitingRevReplies } from '../../hooks/useRevReplies';
 import { likeBurstAtom } from '../../state/global/likes';
@@ -35,8 +36,11 @@ import { qdnArbitraryUrl } from '../../utils/qdnAttachments';
 import type { RevFrame, RevImageLayer } from '../../utils/revLayers';
 import { formatRevDuration } from '../../utils/revMedia';
 import { revPosterIdentifier, type RevRow } from '../../utils/revQdn';
+import { prepareRev } from '../../utils/revReadiness';
 import { useQdnImageSrc } from '../../hooks/useQdnImageSrc';
+import { REV_GOLD, REV_GOLD_LIGHT } from '../../styles/revRing';
 import { RevStage } from './RevStage';
+import { createWatcher, type Watch } from './tileWatcher';
 import type { RevStageActions } from './revStageContext';
 
 // The poster already holds the background and the framed photo or video, so
@@ -53,50 +57,6 @@ const POSTER_FRAME: RevFrame = {
 
 // Tiles are small: link stickers show what the link says, fetching nothing.
 const TILE_ACTIONS: RevStageActions = { interactive: false, lite: true };
-
-/** Calls back once an element comes near the screen. Returns a stop. */
-type Watch = (element: Element, onVisible: () => void) => () => void;
-
-/** One observer for every tile, rather than one each. */
-function createWatcher(): { watch: Watch; stop: () => void } {
-  if (typeof IntersectionObserver === 'undefined') {
-    // No observer to ask: treat every tile as on screen.
-    return {
-      watch: (_element, onVisible) => {
-        onVisible();
-        return () => undefined;
-      },
-      stop: () => undefined,
-    };
-  }
-  const callbacks = new Map<Element, () => void>();
-  const observer = new IntersectionObserver(
-    (entries) => {
-      for (const entry of entries) {
-        if (!entry.isIntersecting) continue;
-        const callback = callbacks.get(entry.target);
-        callbacks.delete(entry.target);
-        observer.unobserve(entry.target);
-        callback?.();
-      }
-    },
-    { rootMargin: '200px 0px' }
-  );
-  return {
-    watch: (element, onVisible) => {
-      callbacks.set(element, onVisible);
-      observer.observe(element);
-      return () => {
-        callbacks.delete(element);
-        observer.unobserve(element);
-      };
-    },
-    stop: () => {
-      callbacks.clear();
-      observer.disconnect();
-    },
-  };
-}
 
 const Grid = styled('div')(({ theme }) => ({
   display: 'grid',
@@ -180,6 +140,7 @@ const StatButton = styled(ButtonBase)({
   '&[data-liked="true"]': { color: '#ff3b5c' },
   '&[data-liked="true"] .count': { color: '#fff' },
   '&.Mui-disabled': { color: '#fff', opacity: 0.6 },
+  '&.Mui-disabled[data-liked="true"]': { color: '#ff3b5c' },
   '@media (hover: hover)': {
     '&:hover': {
       backgroundColor: 'rgba(255, 255, 255, 0.16)',
@@ -266,6 +227,32 @@ const DateBadge = styled('span')(({ theme }) => ({
   },
 }));
 
+// The Rev someone features on their profile, in the date's place.
+const FeaturedBadge = styled('span')({
+  position: 'absolute',
+  top: 6,
+  left: 6,
+  height: 22,
+  padding: '0 8px 0 5px',
+  borderRadius: 999,
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: 3,
+  background: `linear-gradient(135deg, ${REV_GOLD_LIGHT}, ${REV_GOLD} 60%, #c39a48)`,
+  color: '#2b1f06',
+  fontSize: 11,
+  fontWeight: 800,
+  lineHeight: 1,
+  letterSpacing: '0.02em',
+  boxShadow: '0 2px 8px rgba(0, 0, 0, 0.3)',
+  '& svg': { fontSize: 15 },
+  // On the smallest phones the word would run under the ⋯ button.
+  '@container featured-rev (max-width: 129px)': {
+    paddingRight: 5,
+    '& .word': { display: 'none' },
+  },
+});
+
 // Revs from many people, as in hashtag results, say whose each one is.
 const AuthorBadge = styled('span')({
   position: 'absolute',
@@ -331,26 +318,29 @@ function dateFormats() {
   return formats;
 }
 
-function tileLabel(row: RevRow, showAuthor = false): string {
+function tileLabel(row: RevRow, showAuthor = false, featured = false): string {
   const when = dateFormats().full.format(new Date(row.created));
   const by = showAuthor ? ` by ${row.name}` : '';
-  if (row.type !== 'video') return `Rev${by} from ${when}`;
-  return row.durationMs
-    ? `Video Rev${by} from ${when}, ${formatRevDuration(row.durationMs)}`
-    : `Video Rev${by} from ${when}`;
+  const kind = row.type === 'video' ? 'Video Rev' : 'Rev';
+  const length =
+    row.type === 'video' && row.durationMs
+      ? `, ${formatRevDuration(row.durationMs)}`
+      : '';
+  const label = `${kind}${by} from ${when}${length}`;
+  return featured ? `Featured: ${label}` : label;
 }
 
 /** Opens a Rev with its replies or its likes showing. */
-type OpenSheet = (
+export type OpenSheet = (
   row: RevRow,
   from: HTMLElement,
   sheet: 'replies' | 'likes'
 ) => void;
 
 /** Offers what can be done with one of your Revs, from `from`. */
-type RevTileMenu = (row: RevRow, from: HTMLElement) => void;
+export type RevTileMenu = (row: RevRow, from: HTMLElement) => void;
 
-interface RevTileProps {
+export interface RevTileProps {
   row: RevRow;
   watch: Watch;
   onOpen: (row: RevRow, from: HTMLElement) => void;
@@ -361,6 +351,13 @@ interface RevTileProps {
   own?: boolean;
   onOpenSheet?: OpenSheet;
   showAuthor?: boolean;
+  /** The Rev featured on its profile: a gold Featured badge. */
+  featured?: boolean;
+  /**
+   * Once on screen, its photo or video comes down in the background too, so
+   * a tap plays it at once. Off where tiles are for picking, not watching.
+   */
+  warm?: boolean;
 }
 
 function likeTip(likers: { userName: string }[], own: boolean): string {
@@ -398,14 +395,14 @@ function TileStats({
 }) {
   const { auth } = useGlobal();
   const { count: likeCount, likers } = useLikes(row.identifier, true);
-  const { hasLiked } = useHasLiked(row.identifier, true);
+  const { hasLiked, likePending } = useHasLiked(row.identifier, true);
   const likeRev = useRevLike();
   const replies = useRevReplies(
     { name: row.name, identifier: row.identifier },
     false
   );
   const waiting = useWaitingRevReplies(row.identifier, auth?.name);
-  const burst = useAtomValue(likeBurstAtom)[row.identifier] ?? 0;
+  const burst = useAtomEntry(likeBurstAtom, row.identifier) ?? 0;
   const replyCount = (replies.count ?? 0) + waiting.length;
   const [asking, setAsking] = useState(false);
 
@@ -437,7 +434,9 @@ function TileStats({
           }
           aria-pressed={own ? undefined : hasLiked}
           data-liked={hasLiked ? 'true' : undefined}
-          disabled={asking}
+          aria-busy={asking || likePending || undefined}
+          // A pending like shows dimmed until Hub answers.
+          disabled={asking || likePending}
           onClick={(event) => void tapHeart(event)}
         >
           <LikeHeart
@@ -468,7 +467,7 @@ function TileStats({
   );
 }
 
-const RevTile = memo(function RevTile({
+export const RevTile = memo(function RevTile({
   row,
   watch,
   onOpen,
@@ -477,6 +476,8 @@ const RevTile = memo(function RevTile({
   own = false,
   onOpenSheet,
   showAuthor = false,
+  featured = false,
+  warm = false,
 }: RevTileProps) {
   const tileRef = useRef<HTMLDivElement>(null);
   const [onScreen, setOnScreen] = useState(false);
@@ -495,6 +496,11 @@ const RevTile = memo(function RevTile({
     if (!element || onScreen) return;
     return watch(element, () => setOnScreen(true));
   }, [watch, onScreen]);
+
+  // Its document is in: the rest of it comes down behind the scenes.
+  useEffect(() => {
+    if (warm && rev) void prepareRev(row, { document: rev });
+  }, [warm, row, rev]);
 
   // Posters published from another device may not be on this node yet.
   const poster = useQdnImageSrc(
@@ -561,7 +567,12 @@ const RevTile = memo(function RevTile({
           />
         </Layers>
       ) : null}
-      {showAuthor ? (
+      {featured ? (
+        <FeaturedBadge aria-hidden data-testid="rev-tile-featured">
+          <StarRoundedIcon />
+          <span className="word">Featured</span>
+        </FeaturedBadge>
+      ) : showAuthor ? (
         <AuthorBadge aria-hidden data-testid="rev-tile-author">
           <QortalAvatar
             name={row.name}
@@ -584,7 +595,10 @@ const RevTile = memo(function RevTile({
           {row.durationMs ? formatRevDuration(row.durationMs) : null}
         </Length>
       ) : null}
-      <OpenButton type="button" aria-label={tileLabel(row, showAuthor)} />
+      <OpenButton
+        type="button"
+        aria-label={tileLabel(row, showAuthor, featured)}
+      />
       {onMore && own ? (
         <MoreButton
           aria-label="Rev options"
@@ -628,6 +642,10 @@ interface RevGridProps {
   onOpenSheet?: OpenSheet;
   /** Name each tile's poster in place of its date, for mixed people. */
   showAuthor?: boolean;
+  /** The Rev featured on the profile, badged as such. */
+  featuredIdentifier?: string | null;
+  /** Revs on screen come down in the background (see RevTile). */
+  warm?: boolean;
 }
 
 /** Three columns of 9:16 posters, like a profile's photo grid. */
@@ -639,6 +657,8 @@ export const RevGrid = memo(function RevGrid({
   own,
   onOpenSheet,
   showAuthor,
+  featuredIdentifier = null,
+  warm = false,
 }: RevGridProps) {
   const { auth } = useGlobal();
   const [watcher] = useState(createWatcher);
@@ -657,6 +677,8 @@ export const RevGrid = memo(function RevGrid({
           own={own || (showAuthor && row.name === auth?.name)}
           onOpenSheet={onOpenSheet}
           showAuthor={showAuthor}
+          featured={row.identifier === featuredIdentifier}
+          warm={warm}
         />
       ))}
     </Grid>

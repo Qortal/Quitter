@@ -1,3 +1,5 @@
+import { FriendlyError } from './friendlyError';
+
 declare const qortalRequest: (
   params: Record<string, unknown>
 ) => Promise<unknown>;
@@ -580,10 +582,11 @@ export async function sendSuperLikePayment(input: {
 }): Promise<string> {
   const amount = wholeQort(input.amount);
   if (!(amount >= SUPER_LIKE_MIN)) {
-    throw new Error(`A SuperLike is at least ${SUPER_LIKE_MIN} QORT.`);
+    throw new FriendlyError(`A SuperLike is at least ${SUPER_LIKE_MIN} QORT.`);
   }
   const recipient = await ownerAddress(input.author);
-  if (!recipient) throw new Error(`Couldn't find ${input.author}'s address.`);
+  if (!recipient)
+    throw new FriendlyError(`Couldn't find ${input.author}'s address.`);
   const payment = await qortalRequest({
     action: 'SEND_COIN',
     coin: 'QORT',

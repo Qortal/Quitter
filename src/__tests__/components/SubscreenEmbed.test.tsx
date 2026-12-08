@@ -71,7 +71,7 @@ describe('SubscreenEmbed', () => {
       },
     ]);
     (
-      global as unknown as { qortalRequest: typeof vi.fn }
+      globalThis as unknown as { qortalRequest: typeof vi.fn }
     ).qortalRequest = vi.fn(async () => ({
       title: 'Bugonia',
       fullDescription: 'A strange comedy.',

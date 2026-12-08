@@ -7,7 +7,7 @@ import VisibilityOffIcon from '@mui/icons-material/VisibilityOff';
 import { QortalDisplayName } from './QortalDisplayName';
 import { ScrollAwayHeader } from './ScrollAwayHeader';
 
-const PageContainer = styled('div')(({ theme }) => ({
+const PageContainer = styled('div')(() => ({
   width: '100%',
   maxWidth: 'var(--torq-center-max, 650px)',
   margin: '0 auto',

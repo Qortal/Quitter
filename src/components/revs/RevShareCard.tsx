@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, type MouseEvent } from 'react';
+import { useRef, type MouseEvent } from 'react';
 import { useSetAtom } from 'jotai';
 import { styled } from '@mui/system';
 import ChatBubbleOutlineRoundedIcon from '@mui/icons-material/ChatBubbleOutlineRounded';
@@ -7,12 +7,6 @@ import { EmbedDismissButton } from '../EmbedDismissButton';
 import { LikeHeart } from '../LikeHeart';
 import { QortalAvatar } from '../QortalAvatar';
 import { QortalDisplayName } from '../QortalDisplayName';
-import {
-  REV_POSTER_HEIGHT,
-  REV_POSTER_WIDTH,
-  REV_STAGE_HEIGHT,
-  REV_STAGE_WIDTH,
-} from '../../constants/revs';
 import { useIntersectionObserver } from '../../hooks/useIntersectionObserver';
 import { useLikes } from '../../hooks/useLikes';
 import { useQdnImageSrc } from '../../hooks/useQdnImageSrc';
@@ -21,37 +15,11 @@ import { useRevDocumentStatus } from '../../hooks/useUserRevArchive';
 import { revOriginOf, revViewerAtom } from '../../state/global/revs';
 import { REV_GOLD, REV_GOLD_DARK, REV_GOLD_LIGHT } from '../../styles/revRing';
 import { compactCount } from '../../utils/compactCount';
-import { qdnArbitraryUrl } from '../../utils/qdnAttachments';
-import type {
-  RevDocument,
-  RevFrame,
-  RevImageLayer,
-} from '../../utils/revLayers';
-import { formatRevDuration } from '../../utils/revMedia';
+import type { RevDocument } from '../../utils/revLayers';
 import { revPosterIdentifier } from '../../utils/revQdn';
 import type { RevShareLink } from '../../utils/revShareLinks';
 import { preloadRevViewer } from './revChunks';
-import { RevStage } from './RevStage';
-import type { RevStageActions } from './revStageContext';
-
-/** Soft gold with one glint, as on the Rev ring. */
-const GOLD =
-  'conic-gradient(from 0deg, #f7e3a1, #e2c06a 14%, #cfa752 30%, #c39a48 46%, #dcbb6b 62%, #f1d993 76%, #d6b25c 90%, #f7e3a1)';
-
-// The poster already holds the background and the framed photo or video, so
-// it fills the stage and the Rev's own text and stickers go on top.
-const POSTER_FRAME: RevFrame = {
-  background: '#000',
-  media: {
-    x: REV_STAGE_WIDTH / 2,
-    y: REV_STAGE_HEIGHT / 2,
-    scale: 1,
-    rotation: 0,
-  },
-};
-
-// Small, like a grid tile: link stickers show what the link says.
-const CARD_ACTIONS: RevStageActions = { interactive: false, lite: true };
+import { REV_GOLD_FRAME as GOLD, RevPosterFace } from './RevPosterFace';
 
 const CAPTION_CHARS = 180;
 
@@ -135,7 +103,6 @@ const PosterFrame = styled('div')({
   width: 'clamp(118px, 34cqw, 172px)',
   // A Rev that can't be found keeps only a small gold frame.
   '&[data-missing]': { width: 56 },
-  '&[data-missing] [data-rev-share-play]': { display: 'none' },
   aspectRatio: '9 / 16',
   borderRadius: 14,
   padding: 2,
@@ -159,61 +126,6 @@ const PosterButton = styled('button')({
   color: '#fff',
   backgroundColor: '#1c1810',
   '&:focus-visible': { outline: '3px solid #fff', outlineOffset: 2 },
-});
-
-const PosterImage = styled('img')({
-  position: 'absolute',
-  inset: 0,
-  display: 'block',
-  width: '100%',
-  height: '100%',
-  objectFit: 'cover',
-});
-
-const Layers = styled('div')({
-  position: 'absolute',
-  inset: 0,
-  pointerEvents: 'none',
-});
-
-const PlayBadge = styled('span')({
-  position: 'absolute',
-  left: '50%',
-  top: '50%',
-  width: 52,
-  height: 52,
-  borderRadius: '50%',
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  color: '#fff',
-  backgroundColor: 'rgba(0, 0, 0, 0.38)',
-  border: '1.5px solid rgba(255, 255, 255, 0.7)',
-  backdropFilter: 'blur(6px)',
-  WebkitBackdropFilter: 'blur(6px)',
-  transform: 'translate(-50%, -50%)',
-  transition: 'transform 220ms ease',
-  boxShadow: '0 4px 14px rgba(0, 0, 0, 0.35)',
-  pointerEvents: 'none',
-  '& svg': { fontSize: 32 },
-});
-
-const Length = styled('span')({
-  position: 'absolute',
-  right: 6,
-  bottom: 6,
-  height: 20,
-  padding: '0 7px',
-  borderRadius: 999,
-  display: 'inline-flex',
-  alignItems: 'center',
-  backgroundColor: 'rgba(0, 0, 0, 0.62)',
-  color: '#fff',
-  fontSize: 11.5,
-  fontWeight: 700,
-  lineHeight: 1,
-  fontVariantNumeric: 'tabular-nums',
-  pointerEvents: 'none',
 });
 
 const Info = styled('div')({
@@ -452,23 +364,6 @@ export function RevShareCard({
   );
   const caption = revShareCaption(document);
   const video = document?.media.type === 'video';
-  const layers = useMemo(() => {
-    if (!document) return [];
-    // Photo layers are in the poster already; only one over a drawing or a
-    // caption needs drawing again, as on a grid tile.
-    let live = Boolean(document.drawing);
-    return document.layers.filter((layer) => {
-      if (layer.type === 'image') return live && !layer.behind;
-      live = true;
-      return true;
-    });
-  }, [document]);
-  const drawn = document && (layers.length > 0 || document.drawing);
-  const photoSrc = useCallback(
-    (layer: RevImageLayer) =>
-      qdnArbitraryUrl(link.name, 'IMAGE', layer.identifier),
-    [link.name]
-  );
 
   const play = () => {
     openViewer({
@@ -534,50 +429,12 @@ export function RevShareCard({
               play();
             }}
           >
-            <PosterImage
-              src={poster.src}
-              alt=""
-              loading="lazy"
-              decoding="async"
-              draggable={false}
-              onError={poster.onError}
-              style={
-                poster.failed || missing ? { visibility: 'hidden' } : undefined
-              }
+            <RevPosterFace
+              name={link.name}
+              document={document}
+              poster={poster}
+              hidden={missing}
             />
-            {document && drawn ? (
-              <Layers aria-hidden data-testid="rev-share-layers">
-                <RevStage
-                  media={{
-                    type: 'image',
-                    src: poster.src,
-                    width: REV_POSTER_WIDTH,
-                    height: REV_POSTER_HEIGHT,
-                  }}
-                  frame={POSTER_FRAME}
-                  layers={layers}
-                  photoSrc={photoSrc}
-                  drawingSrc={
-                    document.drawing
-                      ? qdnArbitraryUrl(
-                          link.name,
-                          'IMAGE',
-                          document.drawing.identifier
-                        )
-                      : null
-                  }
-                  actions={CARD_ACTIONS}
-                />
-              </Layers>
-            ) : null}
-            <PlayBadge aria-hidden data-rev-share-play="">
-              <PlayArrowRoundedIcon />
-            </PlayBadge>
-            {document?.media.type === 'video' && document.durationMs ? (
-              <Length aria-hidden data-testid="rev-share-length">
-                {formatRevDuration(document.durationMs)}
-              </Length>
-            ) : null}
           </PosterButton>
         </PosterFrame>
 

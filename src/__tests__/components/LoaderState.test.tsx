@@ -1,7 +1,15 @@
-import { describe, expect, it } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { render, screen, waitFor } from '@testing-library/react';
 import { ThemeProvider, createTheme } from '@mui/material/styles';
-import { LoaderItem, LoaderState } from '../../components/LoaderState';
+import {
+  LoaderItem,
+  LoaderState,
+  renderFeedLoaderItem,
+} from '../../components/LoaderState';
+import { fakeIntersectionObserver } from '../../test/fakeIntersectionObserver';
+import { resetFeedWindow } from '../../utils/feedWindow';
+import { holdFeedBodies, resetFeedBodies } from '../../utils/feedBodies';
+import { LIST_POSTS_FEED } from '../../constants/qdn';
 
 function allCss() {
   return [...document.styleSheets]
@@ -59,5 +67,53 @@ describe('LoaderState', () => {
     // A shared name like 'pulse' is replaced by whichever sheet loads last.
     expect(css).not.toMatch(/@keyframes pulse\b/);
     expect(css).toMatch(/@keyframes animation-\w+/);
+  });
+
+  describe('in a feed', () => {
+    let view: ReturnType<typeof fakeIntersectionObserver>;
+    const post = { service: 'DOCUMENT', name: 'Ann', identifier: 'q-post-1' };
+    const near = {
+      boundingClientRect: { width: 600, height: 160, top: 0, left: 0 },
+      rootBounds: { width: 600, height: 2100, top: 0, left: 0 },
+    } as unknown as Partial<IntersectionObserverEntry>;
+
+    beforeEach(() => {
+      view = fakeIntersectionObserver();
+    });
+
+    afterEach(() => {
+      resetFeedWindow();
+      resetFeedBodies();
+      view.restore();
+    });
+
+    it("asks for its post's body once its row comes near the screen", async () => {
+      const fetchBody = vi.fn();
+      holdFeedBodies(LIST_POSTS_FEED, fetchBody);
+      const { container } = render(
+        <ThemeProvider theme={createTheme()}>
+          {renderFeedLoaderItem('LOADING', post)}
+        </ThemeProvider>
+      );
+      await Promise.resolve();
+      expect(fetchBody).not.toHaveBeenCalled();
+
+      const slot = container.querySelector('[data-feed-slot]')!;
+      view.report(slot, true, near);
+      await waitFor(() => expect(fetchBody).toHaveBeenCalledWith(post));
+    });
+
+    it('asks for nothing once qapp-core gave up on the body', async () => {
+      const fetchBody = vi.fn();
+      holdFeedBodies(LIST_POSTS_FEED, fetchBody);
+      const { container } = render(
+        <ThemeProvider theme={createTheme()}>
+          {renderFeedLoaderItem('ERROR', post)}
+        </ThemeProvider>
+      );
+      view.report(container.querySelector('[data-feed-slot]')!, true, near);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(fetchBody).not.toHaveBeenCalled();
+    });
   });
 });

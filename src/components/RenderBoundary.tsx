@@ -1,7 +1,14 @@
-import { Component, type CSSProperties, type ReactNode } from 'react';
+import {
+  Component,
+  type ComponentType,
+  type CSSProperties,
+  type ReactNode,
+} from 'react';
 import { IconButton } from '@mui/material';
 import CloseIcon from '@mui/icons-material/Close';
+import { recordError } from '../utils/errorLog';
 import { isStaleChunkError, reloadTorq } from '../utils/staleChunks';
+import { CopyErrorDetailsButton } from './CopyErrorDetailsButton';
 
 type RenderBoundaryProps = {
   children: ReactNode;
@@ -62,6 +69,8 @@ export class RenderBoundary extends Component<
 
   componentDidCatch(error: Error) {
     console.error(error);
+    // Quiet parts vanish without a word, so keep a trace of them too.
+    recordError(error, this.props.quiet ? 'render (quiet)' : 'render');
     this.props.onError?.(error);
   }
 
@@ -125,14 +134,40 @@ export class RenderBoundary extends Component<
         <p style={{ margin: 0, opacity: 0.75 }}>
           {this.props.label || 'This part couldn’t be shown.'}
         </p>
-        <button
-          type="button"
-          style={{ marginTop: 8 }}
-          onClick={() => this.setState({ error: null })}
+        <div
+          style={{
+            display: 'flex',
+            gap: 8,
+            justifyContent: 'center',
+            marginTop: 8,
+          }}
         >
-          Try again
-        </button>
+          <button type="button" onClick={() => this.setState({ error: null })}>
+            Try again
+          </button>
+          <CopyErrorDetailsButton error={error} />
+        </div>
       </div>
     );
   }
+}
+
+/**
+ * `Content` in a quiet boundary of its own, for parts inside a post such as
+ * a poll or a player: if it throws, it hides itself (the error log keeps
+ * it) and the post around it stays.
+ */
+export function withQuietBoundary<P extends object>(
+  Content: ComponentType<P>,
+  name: string
+) {
+  function Bounded(props: P) {
+    return (
+      <RenderBoundary quiet>
+        <Content {...props} />
+      </RenderBoundary>
+    );
+  }
+  Bounded.displayName = name;
+  return Bounded;
 }

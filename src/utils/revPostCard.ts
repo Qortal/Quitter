@@ -4,6 +4,7 @@
  * Torq's own post cards use, and cached, so a card seen twice loads once.
  */
 import { fetchPost, fileToBase64, type Post } from './postQdn';
+import { appLinksAsNames } from './appMentions';
 import { findQdnImageEmbeds, type QdnImageEmbed } from './qdnImageEmbeds';
 import {
   gifsFromPostSources,
@@ -90,10 +91,10 @@ function postText(
   };
   const rich = [post.richText, post.richTextAfter]
     .filter((html): html is string => typeof html === 'string' && !!html)
-    .map((html) => visibleRichPostText(html, options))
+    .map((html) => visibleRichPostText(appLinksAsNames(html), options))
     .join('\n')
     .trim();
-  return (rich || visiblePostText(post.text || '', options))
+  return (rich || visiblePostText(appLinksAsNames(post.text || ''), options))
     .replace(/qortal:\/\/use-embed\/ATTACHMENT\?\S*/gi, '')
     .replace(/@\{([^}]+)\}/g, '@$1')
     .replace(/[ \t]+\n/g, '\n')

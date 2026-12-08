@@ -1,4 +1,4 @@
-import { showError, showSuccess } from 'qapp-core';
+import { showSuccess } from 'qapp-core';
 import { copyToClipboard } from './clipboard';
 import {
   claimCopiedWebLink,
@@ -8,6 +8,7 @@ import {
 import { fetchGroupInfo, rememberJoinedGroup } from './groupMetadata';
 import { openableQortalLink } from './qortalAppLinks';
 import { parseGroupJoinLink } from './qortalGroupLinks';
+import { showFailure } from './showFailure';
 
 declare const qortalRequest: (params: {
   action: string;
@@ -38,9 +39,7 @@ async function joinGroup(groupId: number, address?: string) {
         : 'Join request sent'
     );
   } catch (error) {
-    showError(
-      error instanceof Error ? error.message : 'Could not join that group'
-    );
+    showFailure(error, "Couldn't join that group. Try again.", 'Join group');
   }
 }
 
@@ -48,8 +47,7 @@ async function openInNewTab(url: string) {
   try {
     await qortalRequest({ action: 'OPEN_NEW_TAB', qortalLink: tabLink(url) });
   } catch (error) {
-    console.error('Failed to open Qortal link:', error);
-    showError('Could not open Qortal link');
+    showFailure(error, "Couldn't open that link. Try again.", 'Open link');
   }
 }
 
@@ -61,8 +59,7 @@ async function copyWebLink(url: string) {
     showCopiedWebLink('Link copied. Open it in a web browser.');
   } catch (error) {
     releaseCopiedWebLink();
-    console.error('Failed to copy link:', error);
-    showError('Could not copy link');
+    showFailure(error, "Couldn't copy the link. Try again.", 'Copy link');
   }
 }
 

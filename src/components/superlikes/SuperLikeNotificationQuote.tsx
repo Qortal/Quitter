@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Box } from '@mui/material';
 import { alpha } from '@mui/material/styles';
 import type { Notification } from '../../state/global/notifications';
+import { plainMentionText } from '../../utils/plainMentions';
 import { loadSuperLikeMessage } from '../../utils/superLikes';
 import { SUPER_GOLD } from './superLikeStyle';
 
@@ -53,7 +54,7 @@ export function SuperLikeNotificationQuote({
         overflow: 'hidden',
       }}
     >
-      {message}
+      {plainMentionText(message)}
     </Box>
   );
 }

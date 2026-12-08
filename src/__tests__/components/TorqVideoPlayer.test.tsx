@@ -3,6 +3,13 @@ import { describe, expect, it, vi } from 'vitest';
 import { act, createRef } from 'react';
 
 const saveQdnFile = vi.fn(async () => undefined);
+const downloadResource = vi.fn();
+const resourceStatus = {
+  status: 'INITIAL',
+  percentLoaded: 0,
+  numberOfPeers: undefined as number | undefined,
+  estimatedTimeRemaining: undefined as number | undefined,
+};
 
 vi.mock('qapp-core', () => ({
   VideoPlayer: ({ onPlay }: { onPlay?: () => void }) => (
@@ -15,6 +22,7 @@ vi.mock('qapp-core', () => ({
   ),
   showSuccess: vi.fn(),
   showError: vi.fn(),
+  useResourceStatus: () => ({ ...resourceStatus, downloadResource }),
 }));
 
 vi.mock('../../utils/saveQdnFile', () => ({
@@ -106,7 +114,10 @@ describe('TorqVideoPlayer', () => {
     const player = document.querySelector('[data-player-key]') as HTMLElement;
     const frame = document.createElement('div');
     player.appendChild(frame);
-    const original = Object.getOwnPropertyDescriptor(document, 'fullscreenElement');
+    const original = Object.getOwnPropertyDescriptor(
+      document,
+      'fullscreenElement'
+    );
     Object.defineProperty(document, 'fullscreenElement', {
       configurable: true,
       get: () => frame,
@@ -118,11 +129,16 @@ describe('TorqVideoPlayer', () => {
     const save = screen.getByRole('button', { name: 'Save video' });
     const actions = screen.getByTestId('video-corner-actions');
     expect(save).not.toHaveTextContent(/save/i);
-    expect(actions).toHaveStyle({ top: '10px', right: '10px', display: 'flex' });
+    expect(actions).toHaveStyle({
+      top: '10px',
+      right: '10px',
+      display: 'flex',
+    });
     expect(frame.contains(save)).toBe(true);
     expect(frame.contains(actions)).toBe(true);
 
-    if (original) Object.defineProperty(document, 'fullscreenElement', original);
+    if (original)
+      Object.defineProperty(document, 'fullscreenElement', original);
     else delete (document as { fullscreenElement?: Element }).fullscreenElement;
   });
 
@@ -156,10 +172,14 @@ describe('TorqVideoPlayer', () => {
     );
 
     const actions = screen.getByTestId('video-corner-actions');
-    expect(actions).toHaveStyle({ top: '10px', right: '10px', display: 'flex' });
-    expect(screen.getByRole('button', { name: 'Save video' })).not.toHaveTextContent(
-      /save/i
-    );
+    expect(actions).toHaveStyle({
+      top: '10px',
+      right: '10px',
+      display: 'flex',
+    });
+    expect(
+      screen.getByRole('button', { name: 'Save video' })
+    ).not.toHaveTextContent(/save/i);
     const buttons = actions.querySelectorAll('button');
     expect(buttons[0]).toHaveAccessibleName('Save video');
     expect(buttons[buttons.length - 1]).toHaveAccessibleName('Minimize video');
@@ -185,7 +205,8 @@ describe('TorqVideoPlayer', () => {
   it('pauses and resumes when the picture is tapped on a phone', async () => {
     const original = window.matchMedia;
     window.matchMedia = ((query: string) => ({
-      matches: query.includes('hover: none') || query.includes('pointer: coarse'),
+      matches:
+        query.includes('hover: none') || query.includes('pointer: coarse'),
       media: query,
       onchange: null,
       addListener() {},
@@ -208,9 +229,16 @@ describe('TorqVideoPlayer', () => {
         />
       );
       const video = screen.getByTestId('mock-video') as HTMLVideoElement;
-      const pause = vi.spyOn(video, 'pause').mockImplementation(() => undefined);
-      const play = vi.spyOn(video, 'play').mockImplementation(() => Promise.resolve());
-      Object.defineProperty(video, 'paused', { configurable: true, get: () => false });
+      const pause = vi
+        .spyOn(video, 'pause')
+        .mockImplementation(() => undefined);
+      const play = vi
+        .spyOn(video, 'play')
+        .mockImplementation(() => Promise.resolve());
+      Object.defineProperty(video, 'paused', {
+        configurable: true,
+        get: () => false,
+      });
 
       fireEvent.play(video);
       expect(screen.queryByTestId('video-corner-actions')).toBeNull();
@@ -221,8 +249,12 @@ describe('TorqVideoPlayer', () => {
       act(() => {
         video.parentElement!.append(overlay);
       });
-      expect(await screen.findByRole('button', { name: 'Save video' })).toBeTruthy();
-      expect(screen.getByRole('button', { name: 'Minimize video' })).toBeTruthy();
+      expect(
+        await screen.findByRole('button', { name: 'Save video' })
+      ).toBeTruthy();
+      expect(
+        screen.getByRole('button', { name: 'Minimize video' })
+      ).toBeTruthy();
       act(() => {
         overlay.remove();
       });
@@ -233,7 +265,10 @@ describe('TorqVideoPlayer', () => {
       fireEvent.click(video);
       expect(pause).toHaveBeenCalledOnce();
 
-      Object.defineProperty(video, 'paused', { configurable: true, get: () => true });
+      Object.defineProperty(video, 'paused', {
+        configurable: true,
+        get: () => true,
+      });
       fireEvent.pause(video);
       expect(screen.getByTestId('video-corner-actions')).toBeTruthy();
       fireEvent.click(video);
@@ -259,7 +294,11 @@ describe('TorqVideoPlayer', () => {
       expect(screen.queryByTestId('video-corner-actions')).toBeNull();
       expect(video.style.getPropertyValue('height')).toBe('100%');
       if (previousFullscreen) {
-        Object.defineProperty(document, 'fullscreenElement', previousFullscreen);
+        Object.defineProperty(
+          document,
+          'fullscreenElement',
+          previousFullscreen
+        );
       } else {
         delete (document as { fullscreenElement?: Element }).fullscreenElement;
       }
@@ -304,8 +343,14 @@ describe('TorqVideoPlayer', () => {
     const requestFullscreen = vi.fn();
     try {
       const video = document.createElement('video');
-      Object.defineProperty(video, 'videoWidth', { configurable: true, get: () => 1920 });
-      Object.defineProperty(video, 'videoHeight', { configurable: true, get: () => 1080 });
+      Object.defineProperty(video, 'videoWidth', {
+        configurable: true,
+        get: () => 1920,
+      });
+      Object.defineProperty(video, 'videoHeight', {
+        configurable: true,
+        get: () => 1080,
+      });
       const videoRef = createRef<HTMLVideoElement>();
       videoRef.current = video;
       render(
@@ -334,7 +379,9 @@ describe('TorqVideoPlayer', () => {
       expect(player).toHaveAttribute('data-portrait-stage', 'true');
       expect(player).toHaveStyle({ position: 'fixed' });
 
-      fireEvent.click(screen.getByRole('button', { name: 'View video horizontally' }));
+      fireEvent.click(
+        screen.getByRole('button', { name: 'View video horizontally' })
+      );
       expect(requestFullscreen).toHaveBeenCalledOnce();
     } finally {
       window.matchMedia = original;
@@ -374,6 +421,59 @@ describe('TorqVideoPlayer', () => {
       await waitFor(() =>
         expect(fullScreenRequests(qortalRequest)).toEqual([true, false])
       );
+    } finally {
+      vi.unstubAllGlobals();
+      restore();
+    }
+  });
+
+  it('clears a phone’s controls the moment a video on the upright stage plays', () => {
+    const restore = phoneInGo(['max-width: 1000px']);
+    vi.stubGlobal(
+      'qortalRequest',
+      vi.fn(async () => true)
+    );
+    try {
+      const videoRef = createRef<HTMLVideoElement>();
+      render(
+        <TorqVideoPlayer
+          playWhenReady
+          videoRef={videoRef}
+          resource={{ name: 'alice', service: 'VIDEO', identifier: 'sunset' }}
+        />
+      );
+      const player = document.querySelector('[data-player-key]') as HTMLElement;
+      const video = screen.getByTestId('mock-video');
+      const cluster = document.createElement('div');
+      cluster.dataset.torqControlCluster = 'fullscreen';
+      const button = document.createElement('button');
+      button.type = 'button';
+      cluster.append(button);
+      // The player's own layer of buttons, as it sits over the picture.
+      const overlay = document.createElement('div');
+      Object.assign(overlay.style, {
+        position: 'absolute',
+        zIndex: '1',
+        top: '0px',
+        left: '0px',
+        right: '0px',
+        bottom: '0px',
+      });
+      const dismissed = vi.fn();
+      overlay.addEventListener('click', dismissed);
+      player.append(cluster, overlay);
+
+      // In the post the controls keep their own few seconds.
+      fireEvent.play(video);
+      expect(dismissed).not.toHaveBeenCalled();
+      fireEvent.pause(video);
+
+      fireEvent.click(button);
+      expect(player).toHaveAttribute('data-portrait-stage', 'true');
+      expect(dismissed).not.toHaveBeenCalled();
+
+      fireEvent.play(video);
+      expect(dismissed).toHaveBeenCalledOnce();
     } finally {
       vi.unstubAllGlobals();
       restore();
@@ -443,6 +543,170 @@ describe('TorqVideoPlayer', () => {
     expect(player).toHaveStyle({ position: 'fixed' });
   });
 
+  it('clears the controls from a fullscreen video as it plays, and brings them back for a moving pointer', async () => {
+    vi.useFakeTimers();
+    const videoRef = createRef<HTMLVideoElement>();
+    render(
+      <TorqVideoPlayer
+        playWhenReady
+        videoRef={videoRef}
+        resource={{ name: 'alice', service: 'VIDEO', identifier: 'sunset' }}
+      />
+    );
+
+    const player = document.querySelector('[data-player-key]') as HTMLElement;
+    const frame = document.createElement('div');
+    player.appendChild(frame);
+    const original = Object.getOwnPropertyDescriptor(
+      document,
+      'fullscreenElement'
+    );
+    Object.defineProperty(document, 'fullscreenElement', {
+      configurable: true,
+      get: () => frame,
+    });
+    try {
+      await act(async () => {
+        document.dispatchEvent(new Event('fullscreenchange'));
+      });
+      const video = screen.getByTestId('mock-video');
+      const shown = vi.fn();
+      video.parentElement?.addEventListener('touchstart', shown);
+
+      // The pointer is already over the picture when playback starts.
+      fireEvent.pointerMove(player, { clientX: 300, clientY: 200 });
+      fireEvent.play(video);
+      expect(screen.queryByTestId('video-corner-actions')).toBeNull();
+      expect(player).toHaveAttribute('data-controls-idle', 'true');
+      expect(shown).not.toHaveBeenCalled();
+
+      // A repeat of the same position is the browser, not the person.
+      fireEvent.pointerMove(player, { clientX: 300, clientY: 200 });
+      expect(screen.queryByTestId('video-corner-actions')).toBeNull();
+
+      fireEvent.pointerMove(player, { clientX: 320, clientY: 210 });
+      expect(screen.getByTestId('video-corner-actions')).toBeInTheDocument();
+      expect(player).toHaveAttribute('data-controls-idle', 'false');
+      expect(shown).toHaveBeenCalled();
+
+      act(() => {
+        vi.advanceTimersByTime(1900);
+      });
+      expect(screen.getByTestId('video-corner-actions')).toBeInTheDocument();
+      act(() => {
+        vi.advanceTimersByTime(200);
+      });
+      expect(screen.queryByTestId('video-corner-actions')).toBeNull();
+      expect(player).toHaveAttribute('data-controls-idle', 'true');
+    } finally {
+      vi.useRealTimers();
+      if (original)
+        Object.defineProperty(document, 'fullscreenElement', original);
+      else
+        delete (document as { fullscreenElement?: Element }).fullscreenElement;
+    }
+  });
+
+  it('opens fullscreen on a double click and leaves it on the next', async () => {
+    const videoRef = createRef<HTMLVideoElement>();
+    render(
+      <TorqVideoPlayer
+        playWhenReady
+        videoRef={videoRef}
+        resource={{ name: 'alice', service: 'VIDEO', identifier: 'sunset' }}
+      />
+    );
+
+    const player = document.querySelector('[data-player-key]') as HTMLElement;
+    const video = screen.getByTestId('mock-video');
+    const cluster = document.createElement('div');
+    cluster.dataset.torqControlCluster = 'fullscreen';
+    const button = document.createElement('button');
+    const requestFullscreen = vi.fn();
+    button.addEventListener('click', requestFullscreen);
+    cluster.append(button);
+    player.append(cluster);
+
+    fireEvent.doubleClick(video);
+    expect(requestFullscreen).toHaveBeenCalledOnce();
+
+    // A double click on a control belongs to that control.
+    fireEvent.doubleClick(button);
+    expect(requestFullscreen).toHaveBeenCalledOnce();
+
+    // The second click of a pair can land on a pause button the first one
+    // brought up. The video carries on as it was.
+    const play = vi
+      .spyOn(video as HTMLVideoElement, 'play')
+      .mockResolvedValue();
+    Object.defineProperty(video, 'paused', {
+      configurable: true,
+      value: false,
+    });
+    fireEvent.mouseDown(video, { detail: 1 });
+    Object.defineProperty(video, 'paused', { configurable: true, value: true });
+    fireEvent.mouseDown(video, { detail: 2 });
+    fireEvent.doubleClick(video);
+    expect(play).toHaveBeenCalledOnce();
+    expect(requestFullscreen).toHaveBeenCalledTimes(2);
+    requestFullscreen.mockClear();
+
+    const frame = document.createElement('div');
+    player.appendChild(frame);
+    const original = Object.getOwnPropertyDescriptor(
+      document,
+      'fullscreenElement'
+    );
+    const exitFullscreen = vi.fn(async () => undefined);
+    const originalExit = document.exitFullscreen;
+    document.exitFullscreen = exitFullscreen;
+    Object.defineProperty(document, 'fullscreenElement', {
+      configurable: true,
+      get: () => frame,
+    });
+    try {
+      await act(async () => {
+        document.dispatchEvent(new Event('fullscreenchange'));
+      });
+      fireEvent.doubleClick(video);
+      expect(exitFullscreen).toHaveBeenCalledOnce();
+      expect(requestFullscreen).not.toHaveBeenCalled();
+    } finally {
+      document.exitFullscreen = originalExit;
+      if (original)
+        Object.defineProperty(document, 'fullscreenElement', original);
+      else
+        delete (document as { fullscreenElement?: Element }).fullscreenElement;
+    }
+  });
+
+  it('steps out of the page-covering stage on a double click', () => {
+    const videoRef = createRef<HTMLVideoElement>();
+    render(
+      <TorqVideoPlayer
+        playWhenReady
+        videoRef={videoRef}
+        resource={{ name: 'alice', service: 'VIDEO', identifier: 'sunset' }}
+      />
+    );
+
+    const player = document.querySelector('[data-player-key]') as HTMLElement;
+    const cluster = document.createElement('div');
+    cluster.dataset.torqControlCluster = 'fullscreen';
+    const button = document.createElement('button');
+    cluster.append(button);
+    player.append(cluster);
+
+    fireEvent.doubleClick(screen.getByTestId('mock-video'));
+    act(() => {
+      button.dispatchEvent(new Event('fullscreenerror', { bubbles: true }));
+    });
+    expect(player).toHaveAttribute('data-portrait-stage', 'true');
+
+    fireEvent.doubleClick(screen.getByTestId('mock-video'));
+    expect(player).toHaveAttribute('data-portrait-stage', 'false');
+  });
+
   it('loads the file again when the first attempt is rejected', async () => {
     const videoRef = createRef<HTMLVideoElement>();
     render(
@@ -460,10 +724,89 @@ describe('TorqVideoPlayer', () => {
     });
     fireEvent.error(video);
 
-    expect(await screen.findByRole('status')).toHaveTextContent('Loading video…');
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'Loading video…'
+    );
     await waitFor(() => {
       expect(document.querySelector('[data-player-key="1"]')).toBeTruthy();
     });
-    expect(document.querySelector('[data-play-when-ready="true"]')).toBeTruthy();
+    expect(
+      document.querySelector('[data-play-when-ready="true"]')
+    ).toBeTruthy();
+  });
+
+  it("keeps the fetching overlay inside the player, under a post's like list", () => {
+    const videoRef = createRef<HTMLVideoElement>();
+    render(
+      <TorqVideoPlayer
+        embed
+        videoRef={videoRef}
+        resource={{ name: 'alice', service: 'VIDEO', identifier: 'sunset' }}
+      />
+    );
+    const player = document.querySelector('[data-player-key]') as HTMLElement;
+    expect(player.style.isolation).toBe('isolate');
+  });
+
+  it("shows Torq's fetch card with progress and peers while the file downloads", () => {
+    Object.assign(resourceStatus, {
+      status: 'DOWNLOADING',
+      percentLoaded: 50,
+      numberOfPeers: 6,
+      estimatedTimeRemaining: 75,
+    });
+    try {
+      const videoRef = createRef<HTMLVideoElement>();
+      const onMinimize = vi.fn();
+      render(
+        <TorqVideoPlayer
+          embed
+          onMinimize={onMinimize}
+          videoRef={videoRef}
+          resource={{ name: 'alice', service: 'VIDEO', identifier: 'sunset' }}
+        />
+      );
+      const card = screen.getByTestId('torq-video-loading');
+      expect(card).toHaveTextContent('Fetching from Qortal');
+      expect(card).toHaveTextContent('50%');
+      expect(card).toHaveTextContent('1m 15s left');
+      expect(card).toHaveTextContent('6 peers');
+      // Save and minimize stay reachable over the card.
+      fireEvent.click(screen.getByRole('button', { name: 'Minimize video' }));
+      expect(onMinimize).toHaveBeenCalledTimes(1);
+    } finally {
+      Object.assign(resourceStatus, {
+        status: 'INITIAL',
+        percentLoaded: 0,
+        numberOfPeers: undefined,
+        estimatedTimeRemaining: undefined,
+      });
+    }
+  });
+
+  it('offers a retry when peers cannot be reached, and hides the card once ready', () => {
+    resourceStatus.status = 'FAILED_TO_DOWNLOAD';
+    try {
+      const videoRef = createRef<HTMLVideoElement>();
+      const { rerender } = render(
+        <TorqVideoPlayer
+          videoRef={videoRef}
+          resource={{ name: 'alice', service: 'VIDEO', identifier: 'sunset' }}
+        />
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+      expect(downloadResource).toHaveBeenCalledTimes(1);
+
+      resourceStatus.status = 'READY';
+      rerender(
+        <TorqVideoPlayer
+          videoRef={videoRef}
+          resource={{ name: 'alice', service: 'VIDEO', identifier: 'sunset' }}
+        />
+      );
+      expect(screen.queryByTestId('torq-video-loading')).toBeNull();
+    } finally {
+      resourceStatus.status = 'INITIAL';
+    }
   });
 });

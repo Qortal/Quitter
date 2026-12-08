@@ -110,6 +110,9 @@ export function GifImage({
       cancelled = true;
       cancelLibraryGifRequest(key);
     };
+    // Keyed on the GIF's name and identifier: a new object for the same GIF
+    // must not ask for it again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [eager, gif.identifier, gif.name, key, shouldLoad]);
 
   const imageStyle: CSSProperties = natural

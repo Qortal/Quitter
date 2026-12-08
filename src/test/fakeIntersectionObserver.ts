@@ -9,7 +9,10 @@ export function fakeIntersectionObserver() {
 
   class FakeObserver {
     elements = new Set<Element>();
-    constructor(public callback: IntersectionObserverCallback) {
+    constructor(
+      public callback: IntersectionObserverCallback,
+      public options: IntersectionObserverInit = {}
+    ) {
       observers.push(this);
     }
     observe(element: Element) {
@@ -35,14 +38,30 @@ export function fakeIntersectionObserver() {
     /** Whether anything is watching `element` now. */
     watched: (element: Element) =>
       observers.some((observer) => observer.elements.has(element)),
-    /** Tells whatever watches `element` that it is in view now, or not. */
-    report(element: Element, isIntersecting: boolean) {
+    /** The options of each observer watching `element` now. */
+    optionsFor: (element: Element) =>
+      observers
+        .filter((observer) => observer.elements.has(element))
+        .map((observer) => observer.options),
+    /**
+     * Tells whatever watches `element` that it is in view now, or not.
+     * `entry` adds to the report, such as the element's boundingClientRect.
+     * `only` picks the observers that hear it, by their options.
+     */
+    report(
+      element: Element,
+      isIntersecting: boolean,
+      entry: Partial<IntersectionObserverEntry> = {},
+      only?: (options: IntersectionObserverInit) => boolean
+    ) {
       act(() => {
         for (const observer of observers) {
           if (!observer.elements.has(element)) continue;
+          if (only && !only(observer.options)) continue;
           observer.callback(
             [
               {
+                ...entry,
                 target: element,
                 isIntersecting,
               } as unknown as IntersectionObserverEntry,

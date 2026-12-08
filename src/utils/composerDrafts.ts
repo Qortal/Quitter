@@ -93,11 +93,69 @@ export function clearComposerDraft(key: string): void {
 }
 
 /**
- * The ✕ of a composer open on the draft throws the draft away. A composer
- * opened with content of its own (a shared photo) has no draft to lose.
+ * The ✕ of a composer open on the draft throws the draft away, and returns
+ * it for Undo. A composer opened with content of its own (a shared photo)
+ * has no draft to lose.
  */
-export function discardComposerDraft(key: string): void {
-  if (openCounts.has(key)) clearComposerDraft(key);
+export function discardComposerDraft(key: string): ComposerDraft | null {
+  if (!openCounts.has(key)) return null;
+  const draft = drafts.get(key) || null;
+  clearComposerDraft(key);
+  return draft;
+}
+
+/** A draft a composer's ✕ threw away, kept for a moment for Undo. */
+export interface DiscardedDraft {
+  key: string;
+  draft: ComposerDraft;
+  /** Opens its composer again, where it still can. */
+  reopen?: () => void;
+}
+
+let discarded: (DiscardedDraft & { id: number }) | null = null;
+let discardCount = 0;
+const discardedListeners = new Set<() => void>();
+
+function discardedChanged() {
+  discardedListeners.forEach((listener) => listener());
+}
+
+/** Offers Undo for a draft just thrown away, in place of any before it. */
+export function offerDraftUndo(entry: DiscardedDraft): void {
+  discarded = { ...entry, id: ++discardCount };
+  discardedChanged();
+}
+
+/** The draft Undo would bring back, if any. */
+export function readDiscardedDraft(): (DiscardedDraft & { id: number }) | null {
+  return discarded;
+}
+
+/** The moment for Undo has passed: the draft is gone. */
+export function forgetDiscardedDraft(): void {
+  if (!discarded) return;
+  discarded = null;
+  discardedChanged();
+}
+
+/**
+ * Puts the draft thrown away back and opens its composer again. A draft
+ * written since for the same post wins over it.
+ */
+export function undoDiscardedDraft(): void {
+  const entry = discarded;
+  if (!entry) return;
+  discarded = null;
+  discardedChanged();
+  if (!drafts.has(entry.key)) saveComposerDraft(entry.key, entry.draft);
+  entry.reopen?.();
+}
+
+export function subscribeDiscardedDraft(listener: () => void): () => void {
+  discardedListeners.add(listener);
+  return () => {
+    discardedListeners.delete(listener);
+  };
 }
 
 /**
@@ -143,5 +201,7 @@ export function resetComposerDrafts(): void {
   drafts.clear();
   openCounts.clear();
   clearedListeners.clear();
+  discarded = null;
   changed();
+  discardedChanged();
 }

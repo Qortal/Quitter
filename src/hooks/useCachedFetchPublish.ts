@@ -1,12 +1,11 @@
 import { useCallback } from 'react';
-import { usePublish } from 'qapp-core';
 import { cachedFetchPublish } from '../utils/qdnMemoryCache';
+import { fetchPublishJson, type PublishRef } from '../utils/fetchPublishJson';
 
+/** A post and its metadata, downloaded as plain JSON and kept a while. */
 export function useCachedFetchPublish() {
-  const { fetchPublish } = usePublish();
   return useCallback(
-    (ref: { name: string; service: string; identifier: string }) =>
-      cachedFetchPublish(fetchPublish, ref),
-    [fetchPublish]
+    (ref: PublishRef) => cachedFetchPublish(fetchPublishJson, ref),
+    []
   );
 }

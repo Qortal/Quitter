@@ -14,6 +14,11 @@ import type { CSSObject } from '@mui/system';
 export const REV_GOLD = '#d4ac4f';
 export const REV_GOLD_LIGHT = '#f1d993';
 export const REV_GOLD_DARK = '#8f6a1f';
+/**
+ * An unfinished Rev kept on this device: the same orange on every theme
+ * (their accents are all blues), with dark words on it for contrast.
+ */
+export const REV_DRAFT_ORANGE = '#ff9500';
 
 export const REV_RING_SPIN = 'torqRevRingSpin';
 export const REV_RING_WAVER = 'torqRevRingWaver';

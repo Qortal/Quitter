@@ -3,6 +3,8 @@ import {
   QDN_SEARCH_PAGE,
   cachedHashString,
   invalidateQdnSearchesForIdentifier,
+  primeQdnSearch,
+  rememberedHttpSearch,
   replyFetchConcurrency,
   resetQdnResourceCaches,
   searchQdnResources,
@@ -128,7 +130,7 @@ describe('qdnResourceSearch', () => {
   it('runs background searches one at a time while a thread search waits', async () => {
     const pending: Array<{ identifier: string; finish: () => void }> = [];
     const fetchResourcesResultsOnly = vi.fn(
-      (params: Record<string, unknown>) =>
+      (params: { identifier?: unknown }) =>
         new Promise<unknown[]>((resolve) => {
           pending.push({
             identifier: String(params.identifier),
@@ -217,5 +219,88 @@ describe('qdnResourceSearch', () => {
     expect(fetchResourcesResultsOnly).toHaveBeenLastCalledWith(
       expect.objectContaining({ after: 2000 })
     );
+  });
+
+  it('keeps an HTTP search as long as other searches, unless asked afresh', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const search = vi.fn(async () => ['row']);
+      await rememberedHttpSearch('unfollows:alice', search);
+      await rememberedHttpSearch('unfollows:alice', search);
+      expect(search).toHaveBeenCalledTimes(1);
+
+      await rememberedHttpSearch('unfollows:alice', search, true);
+      expect(search).toHaveBeenCalledTimes(2);
+
+      vi.setSystemTime(Date.now() + 10 * 60_000);
+      await rememberedHttpSearch('unfollows:alice', search);
+      expect(search).toHaveBeenCalledTimes(3);
+
+      resetQdnResourceCaches();
+      await rememberedHttpSearch('unfollows:alice', search);
+      expect(search).toHaveBeenCalledTimes(4);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('asks again after a failed HTTP search', async () => {
+    const search = vi
+      .fn<() => Promise<string[]>>()
+      .mockRejectedValueOnce(new Error('node away'))
+      .mockResolvedValueOnce(['row']);
+
+    await expect(rememberedHttpSearch('superlikes:a', search)).rejects.toThrow(
+      'node away'
+    );
+    await expect(rememberedHttpSearch('superlikes:a', search)).resolves.toEqual(
+      ['row']
+    );
+    expect(search).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps primed searches apart, so a busy session does not drop them', async () => {
+    const fetchResourcesResultsOnly = vi.fn(async () => ['searched']);
+    const lists = { fetchResourcesResultsOnly };
+    const likes = { service: 'DOCUMENT', identifier: 'like-p1', limit: 0 };
+    primeQdnSearch(likes, ['primed']);
+
+    // More searches than the shared cache keeps (1,500 on desktop).
+    for (let i = 0; i < 1600; i += 1) {
+      await searchQdnResources(lists, {
+        service: 'DOCUMENT',
+        identifier: `other-${i}`,
+      });
+    }
+    fetchResourcesResultsOnly.mockClear();
+
+    await expect(searchQdnResources(lists, likes)).resolves.toEqual(['primed']);
+    expect(fetchResourcesResultsOnly).not.toHaveBeenCalled();
+  });
+
+  it('lets a newer prime replace an older one, but not the search’s own answer', async () => {
+    const fetchResourcesResultsOnly = vi.fn(async () => ['searched']);
+    const lists = { fetchResourcesResultsOnly };
+    const likes = { service: 'DOCUMENT', identifier: 'like-p1', limit: 0 };
+    const reposts = { service: 'DOCUMENT', identifier: 'repost-p1', limit: 0 };
+
+    primeQdnSearch(likes, ['alice']);
+    primeQdnSearch(likes, ['alice', 'bob']);
+    await expect(searchQdnResources(lists, likes)).resolves.toEqual([
+      'alice',
+      'bob',
+    ]);
+
+    await searchQdnResources(lists, reposts);
+    primeQdnSearch(reposts, ['carol', 'dave']);
+    await expect(searchQdnResources(lists, reposts)).resolves.toEqual([
+      'searched',
+    ]);
+    expect(fetchResourcesResultsOnly).toHaveBeenCalledTimes(1);
+
+    // A refresh asks Core, whatever was primed.
+    await expect(
+      searchQdnResources(lists, likes, { fresh: true })
+    ).resolves.toEqual(['searched']);
   });
 });

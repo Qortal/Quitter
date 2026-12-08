@@ -8,6 +8,7 @@ vi.mock('qapp-core', () => ({
   useGlobal: vi.fn(),
   formatTimestamp: () => '1h',
   VideoPlayer: () => null,
+  useResourceStatus: () => ({ status: 'INITIAL', downloadResource: vi.fn() }),
   Service: {},
   QortalMetadata: {},
   useBlockedNames: () => ({ addToBlockedList: vi.fn() }),
@@ -379,6 +380,7 @@ describe('Post attachments', () => {
           name: 'Simon James',
           service: 'DOCUMENT',
           created: 1,
+          size: 0,
         },
         data: {
           text: `New Torq is out.\n\n${embed}`,
@@ -435,6 +437,7 @@ describe('Post attachments', () => {
           name: 'Simon James',
           service: 'DOCUMENT',
           created: 1,
+          size: 0,
         },
         data: {
           text: 'Parent at any depth',
@@ -637,6 +640,7 @@ describe('Post attachments', () => {
           name: 'alice',
           service: 'DOCUMENT',
           created: 1,
+          size: 0,
         },
         data: {
           text: `Look at this\n\n${gifEmbed}`,
@@ -651,6 +655,7 @@ describe('Post attachments', () => {
               mimeType: 'image/gif',
               service: 'IMAGE',
               description: 'Wave',
+              timestamp: 1,
             },
           ],
           videos: [

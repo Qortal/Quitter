@@ -15,12 +15,13 @@ import { useState, useMemo } from 'react';
 import { useGlobal } from 'qapp-core';
 import { useBlockedNames } from '../hooks/useBlockedNames';
 import { useBlockedNames as useBlockedNamesQapp } from 'qapp-core';
-import { LIST_POSTS_FEED } from '../constants/qdn';
+import { dropHomeFeedList } from '../utils/homeFeedRefresh';
+import { changeBlock } from '../utils/blockActions';
 import { useAtomValue } from 'jotai';
 import { userNamesAtom } from '../state/global/userNames';
 import { ScrollAwayHeader } from './ScrollAwayHeader';
 
-const PageContainer = styled('div')(({ theme }) => ({
+const PageContainer = styled('div')(() => ({
   width: '100%',
   maxWidth: '600px',
   margin: '0 auto',
@@ -212,41 +213,31 @@ export function BlockedUsersPage({
     if (selectedUsers.size === 0 || !auth?.name) return;
 
     setIsUnblocking(true);
-    try {
-      const usersToUnblock = Array.from(selectedUsers);
-      await removeFromBlockedList(usersToUnblock);
+    const usersToUnblock = Array.from(selectedUsers);
+    // The names leave the list at once: Torq's copy of it changes with Hub's.
+    if (await changeBlock(usersToUnblock, false, removeFromBlockedList)) {
       // Delete the posts feed list after unblocking to refresh the feed
-      lists.deleteList(LIST_POSTS_FEED);
-
+      dropHomeFeedList(lists);
       setSelectedUsers(new Set());
-    } catch (error) {
-      console.error('Error unblocking users:', error);
-    } finally {
-      setIsUnblocking(false);
     }
+    setIsUnblocking(false);
   };
 
   const handleUnblockSingle = async (userName: string) => {
     if (!auth?.name) return;
 
     setIsUnblocking(true);
-    try {
-      await removeFromBlockedList([userName]);
+    if (await changeBlock([userName], false, removeFromBlockedList)) {
       // Delete the posts feed list after unblocking to refresh the feed
-      lists.deleteList(LIST_POSTS_FEED);
-      // Refetch blocked names to update the UI
-      await refetchBlockedNames();
+      dropHomeFeedList(lists);
       // Remove from selection if it was selected
       setSelectedUsers((prev) => {
         const newSet = new Set(prev);
         newSet.delete(userName);
         return newSet;
       });
-    } catch (error) {
-      console.error('Error unblocking user:', error);
-    } finally {
-      setIsUnblocking(false);
     }
+    setIsUnblocking(false);
   };
 
   const hasSelection = selectedUsers.size > 0;
@@ -275,6 +266,7 @@ export function BlockedUsersPage({
               checked={allSelected}
               indeterminate={hasSelection && !allSelected}
               onChange={handleSelectAll}
+              inputProps={{ 'aria-label': 'Select everyone' }}
               sx={{ padding: 1 }}
             />
             <UnblockButton
@@ -356,6 +348,7 @@ export function BlockedUsersPage({
                 checked={selectedUsers.has(userName)}
                 onChange={() => handleSelectUser(userName)}
                 onClick={(e) => e.stopPropagation()}
+                inputProps={{ 'aria-label': `Select ${userName}` }}
                 sx={{ padding: 1 }}
               />
               <UserInfo

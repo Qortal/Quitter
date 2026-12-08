@@ -41,7 +41,7 @@ describe('QortalAppEmbeds', () => {
     resetHubAppRatingCache();
     vi.clearAllMocks();
     (
-      global as unknown as { qortalRequest: typeof qortalRequest }
+      globalThis as unknown as { qortalRequest: typeof qortalRequest }
     ).qortalRequest = qortalRequest;
     qortalRequest.mockImplementation(async (request: { action: string }) => {
       if (request.action === 'SEARCH_QDN_RESOURCES') {

@@ -1,8 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchRetry } from './useSearchRetry';
-import { useAtomValue } from 'jotai';
+import { useAtomEntry } from './useAtomEntry';
 import { EnumCollisionStrength, useGlobal, useListReturn } from 'qapp-core';
-import { applyOptimisticLike, shownLikesAtom } from '../state/global/likes';
+import {
+  applyOptimisticLike,
+  sameShownLike,
+  shownLikesAtom,
+} from '../state/global/likes';
 import { collectReactionUsers, type ReactionUser } from './reactionUsers';
 import {
   cachedHashString,
@@ -28,7 +32,11 @@ export function useLikes(
   shouldFetch: boolean = true
 ): UseLikesResult {
   const { identifierOperations, lists } = useGlobal();
-  const optimistic = useAtomValue(shownLikesAtom)[postIdentifier];
+  const optimistic = useAtomEntry(
+    shownLikesAtom,
+    postIdentifier,
+    sameShownLike
+  );
   const cachedLikes = peekLikeSnapshot(postIdentifier);
   const [likeIdentifier, setLikeIdentifier] = useState<string | null>(
     cachedLikes?.identifier ?? null

@@ -113,6 +113,23 @@ export async function playMotion(
   return true;
 }
 
+/**
+ * A quick squeeze and spring back, as a + does when tapped. Scale, so a hover
+ * transform stays.
+ */
+export function bounceMotion(element: HTMLElement) {
+  void playMotion(
+    element,
+    [
+      { scale: '1' },
+      { scale: '0.8', offset: 0.3 },
+      { scale: '1.15', offset: 0.65 },
+      { scale: '1' },
+    ],
+    { duration: 380, easing: 'ease-out' }
+  );
+}
+
 /** Stops whatever is moving the element, leaving it where it is now. */
 export function stopMotion(element: HTMLElement | null | undefined) {
   if (!element || typeof element.getAnimations !== 'function') return;

@@ -11,6 +11,7 @@ import { alpha, type Theme } from '@mui/material/styles';
 import { keyframes, styled, type CSSObject } from '@mui/system';
 import ChevronLeftRoundedIcon from '@mui/icons-material/ChevronLeftRounded';
 import ChevronRightRoundedIcon from '@mui/icons-material/ChevronRightRounded';
+import TodayRoundedIcon from '@mui/icons-material/TodayRounded';
 import { appGlow } from '../../styles/theme/theme';
 import {
   buildMonthGrid,
@@ -48,7 +49,8 @@ const riseIn = keyframes({
 });
 
 // The card follows each Torq theme: Hub and Quitter get their soft glow and
-// a shadow; X and White stay flat, with a border, as their cards are.
+// a shadow; X and White stay flat, with a border, as their cards are. Its
+// own width sizes what's in it, so it fits beside a featured Rev on a phone.
 const Card = styled('section')(({ theme }) => {
   const dark = theme.palette.mode === 'dark';
   const themeId = (theme as Theme).torq?.id;
@@ -59,7 +61,10 @@ const Card = styled('section')(({ theme }) => {
   if (!flat && glow && glow !== 'none') layers.push(glow);
   return {
     position: 'relative',
-    margin: theme.spacing(0, 2),
+    minWidth: 0,
+    display: 'flex',
+    flexDirection: 'column',
+    containerType: 'inline-size',
     padding: theme.spacing(2, 2, 1.75),
     borderRadius: Math.min(24, Number(theme.shape.borderRadius) + 6),
     border: `1px solid ${theme.palette.divider}`,
@@ -74,11 +79,15 @@ const Card = styled('section')(({ theme }) => {
     // Sideways swipes change the month; the page still scrolls up and down.
     touchAction: 'pan-y pinch-zoom',
     [theme.breakpoints.down('sm')]: {
-      margin: theme.spacing(0, 1.5),
       padding: theme.spacing(1.75, 1.5, 1.5),
     },
   };
 });
+
+/** Narrow enough to tighten everything: beside a featured Rev on a phone. */
+const NARROW = '@container (max-width: 299px)';
+/** A little room to spare. */
+const SNUG = '@container (max-width: 380px)';
 
 const Header = styled('div')({
   display: 'flex',
@@ -86,6 +95,7 @@ const Header = styled('div')({
   justifyContent: 'space-between',
   flexWrap: 'wrap',
   gap: 12,
+  [NARROW]: { gap: 8, alignItems: 'center' },
 });
 
 const Heading = styled('div')({
@@ -109,8 +119,15 @@ const Title = styled('h2')(({ theme }) => ({
     animation: `${riseIn} 220ms ease-out`,
   },
   '& .year': { color: theme.palette.primary.main },
+  '& .short': { display: 'none' },
   '@media (prefers-reduced-motion: reduce)': {
     '& > span': { animation: 'none' },
+  },
+  [SNUG]: { fontSize: 18 },
+  [NARROW]: {
+    fontSize: 15,
+    '& .short': { display: 'inline' },
+    '& .long': { display: 'none' },
   },
 }));
 
@@ -147,6 +164,8 @@ const Summary = styled('span')(({ theme }) => {
         boxShadow: 'none',
       },
     },
+    // Too little room: the month's days say it.
+    [NARROW]: { display: 'none' },
   };
 });
 
@@ -155,6 +174,7 @@ const Nav = styled('div')({
   alignItems: 'center',
   gap: 6,
   marginLeft: 'auto',
+  [NARROW]: { gap: 4 },
 });
 
 // The same pills as the poll length picker.
@@ -188,6 +208,21 @@ const Pill = styled(ButtonBase)(({ theme }) => ({
       backgroundColor: alpha(theme.palette.text.primary, 0.06),
     },
   },
+  // Today shows as words, or as an icon where the words don't fit.
+  '& .today-icon': { display: 'none' },
+  [NARROW]: {
+    height: 26,
+    minWidth: 26,
+    padding: '0 9px',
+    fontSize: 12,
+    '& svg': { fontSize: 18 },
+    '&[data-icon="true"], &[data-today-pill="true"]': {
+      width: 26,
+      padding: 0,
+    },
+    '& .today-words': { display: 'none' },
+    '& .today-icon': { display: 'block' },
+  },
 }));
 
 const Weekdays = styled('div')(({ theme }) => ({
@@ -205,24 +240,34 @@ const Weekdays = styled('div')(({ theme }) => ({
     color: theme.palette.text.secondary,
   },
   '& .narrow': { display: 'none' },
-  '@media (max-width: 420px)': {
+  [SNUG]: {
     '& .short': { display: 'none' },
     '& .narrow': { display: 'inline' },
+  },
+  [NARROW]: {
+    margin: theme.spacing(1.25, 0, 0.5),
+    '& > span': { fontSize: 10, letterSpacing: '0.02em' },
   },
 }));
 
 // Room around the days for the rings and counts, which sit outside the
-// circles, while the sliding month stays clipped to the card.
+// circles, while the sliding month stays clipped to the card. Beside a
+// taller featured Rev it grows, and the weeks spread out.
 const Viewport = styled('div')({
+  flex: '1 1 auto',
+  display: 'flex',
+  flexDirection: 'column',
   margin: '0 -6px',
   padding: '6px 6px 4px',
   overflow: 'hidden',
 });
 
 const Days = styled('div')(({ theme }) => ({
+  flex: '1 1 auto',
   display: 'grid',
   gridTemplateColumns: 'repeat(7, minmax(0, 1fr))',
   rowGap: 10,
+  alignContent: 'space-evenly',
   justifyItems: 'center',
   alignItems: 'center',
   '&[data-slide="next"]': {
@@ -235,6 +280,7 @@ const Days = styled('div')(({ theme }) => ({
     '&[data-slide]': { animation: 'none' },
   },
   [theme.breakpoints.down('sm')]: { rowGap: 8 },
+  [NARROW]: { rowGap: 5 },
 }));
 
 // About 40px, smaller when seven columns don't leave room for the rings
@@ -258,6 +304,10 @@ function dayShape(theme: Theme): CSSObject {
       width: 'min(46px, calc(100% - 10px))',
       fontSize: 14,
     },
+    [NARROW]: {
+      width: 'min(40px, calc(100% - 6px))',
+      fontSize: 11,
+    },
   };
 }
 
@@ -273,8 +323,14 @@ const PlainDay = styled('span')(({ theme }) => ({
 
 const RevDay = styled('button')(({ theme }) => {
   const gold = REV_GOLD;
+  const shape = dayShape(theme as Theme);
+  const paper = theme.palette.background.paper;
+  const dark = theme.palette.mode === 'dark';
+  // A day whose Revs have all been watched: grey, so the gold days are new.
+  const watched = dark ? theme.palette.grey[600] : theme.palette.grey[400];
+  const watchedCount = dark ? theme.palette.grey[700] : theme.palette.grey[600];
   return {
-    ...dayShape(theme as Theme),
+    ...shape,
     margin: 0,
     padding: 0,
     border: 0,
@@ -285,7 +341,7 @@ const RevDay = styled('button')(({ theme }) => {
     // Shows while the poster loads, and if it never does.
     background: `linear-gradient(135deg, ${gold}, ${alpha(gold, 0.62)})`,
     // The ring sits outside the poster, with a gap in the card's colour.
-    boxShadow: `0 0 0 2px ${theme.palette.background.paper}, 0 0 0 4px ${gold}`,
+    boxShadow: `0 0 0 2px ${paper}, 0 0 0 4px ${gold}`,
     transition: 'transform 160ms ease',
     WebkitTapHighlightColor: 'transparent',
     '& > img': {
@@ -318,9 +374,26 @@ const RevDay = styled('button')(({ theme }) => {
       color: theme.palette.primary.contrastText,
       textShadow: 'none',
     },
+    '&[data-watched="true"]': {
+      boxShadow: `0 0 0 2px ${paper}, 0 0 0 4px ${watched}`,
+      '& [data-count]': { backgroundColor: watchedCount, color: '#fff' },
+    },
     // The day shown under the calendar.
     '&[data-selected="true"]': {
-      boxShadow: `0 0 0 2px ${theme.palette.background.paper}, 0 0 0 4px ${theme.palette.primary.main}`,
+      boxShadow: `0 0 0 2px ${paper}, 0 0 0 4px ${theme.palette.primary.main}`,
+    },
+    [NARROW]: {
+      // This key replaces the shape's own, so its small sizes come along.
+      ...(shape[NARROW] as CSSObject),
+      // Thinner rings, so the rings of days side by side don't overlap.
+      boxShadow: `0 0 0 1.5px ${paper}, 0 0 0 3px ${gold}`,
+      '&[data-watched="true"]': {
+        boxShadow: `0 0 0 1.5px ${paper}, 0 0 0 3px ${watched}`,
+      },
+      '&[data-today="true"] .number': { padding: '2px 4px' },
+      '&[data-selected="true"]': {
+        boxShadow: `0 0 0 1.5px ${paper}, 0 0 0 3px ${theme.palette.primary.main}`,
+      },
     },
     '&:focus-visible': {
       outline: `2px solid ${theme.palette.primary.main}`,
@@ -353,11 +426,13 @@ const Count = styled('span')(({ theme }) => ({
   fontSize: 10,
   fontWeight: 800,
   lineHeight: 1,
+  // It would cover the day's number; the ring still marks the day.
+  [NARROW]: { display: 'none' },
 }));
 
 let dayLabelFormat: Intl.DateTimeFormat | null = null;
 
-function dayLabel(date: Date, revs: number): string {
+function dayLabel(date: Date, revs: number, watched: boolean): string {
   if (!dayLabelFormat) {
     dayLabelFormat = new Intl.DateTimeFormat(undefined, {
       weekday: 'long',
@@ -365,7 +440,9 @@ function dayLabel(date: Date, revs: number): string {
       day: 'numeric',
     });
   }
-  return `${dayLabelFormat.format(date)}: ${revs} ${revs === 1 ? 'Rev' : 'Revs'}`;
+  const count = `${revs} ${revs === 1 ? 'Rev' : 'Revs'}`;
+  const seen = watched ? ', watched' : '';
+  return `${dayLabelFormat.format(date)}: ${count}${seen}`;
 }
 
 /** A day's last poster, fetched again if this node didn't have it yet. */
@@ -392,11 +469,13 @@ function Day({
   day,
   revs,
   selected,
+  watched,
   onOpen,
 }: {
   day: CalendarDay;
   revs: RevRow[] | undefined;
   selected: boolean;
+  watched: boolean;
   onOpen: (revs: RevRow[], from: HTMLElement) => void;
 }) {
   if (!day.inMonth) return <span aria-hidden />;
@@ -421,16 +500,21 @@ function Day({
     <RevDay
       type="button"
       data-day={day.key}
+      // Where a viewer that played on to this day shrinks back to.
+      data-rev-day={day.key}
       data-revs={revs.length}
       data-today={today}
       data-selected={selected ? 'true' : undefined}
-      aria-label={dayLabel(day.date, revs.length)}
+      data-watched={watched ? 'true' : undefined}
+      aria-label={dayLabel(day.date, revs.length, watched)}
       onClick={(event) => onOpen(revs, event.currentTarget)}
     >
       <DayCover row={cover} />
       <span className="number">{number}</span>
       {revs.length > 1 ? (
-        <Count aria-hidden>{revs.length > 99 ? '99+' : revs.length}</Count>
+        <Count aria-hidden data-count="">
+          {revs.length > 99 ? '99+' : revs.length}
+        </Count>
       ) : null}
     </RevDay>
   );
@@ -449,11 +533,14 @@ interface RevCalendarProps {
   onOpenDay: (revs: RevRow[], from: HTMLElement) => void;
   /** The day shown under the calendar (a dayKey), marked. */
   selectedDay?: string | null;
+  /** Days (dayKeys) whose Revs have all been watched: their rings go grey. */
+  watchedDays?: ReadonlySet<string>;
 }
 
 /**
  * A month of Revs: each day someone posted shows that day's newest poster in
- * a gold ring. Chevrons or a sideways swipe change the month.
+ * a gold ring, grey once watched. Chevrons or a sideways swipe change the
+ * month.
  */
 export const RevCalendar = memo(function RevCalendar({
   month,
@@ -464,6 +551,7 @@ export const RevCalendar = memo(function RevCalendar({
   onToday,
   onOpenDay,
   selectedDay = null,
+  watchedDays,
 }: RevCalendarProps) {
   const { year, month: monthNumber } = month;
   const weekStart = useMemo(() => localeWeekStart(), []);
@@ -552,7 +640,9 @@ export const RevCalendar = memo(function RevCalendar({
         <Heading>
           <Title aria-live="polite" data-testid="rev-calendar-title">
             <span key={index}>
-              {title.month} <span className="year">{title.year}</span>
+              <span className="short">{title.short}</span>
+              <span className="long">{title.month}</span>{' '}
+              <span className="year">{title.year}</span>
             </span>
           </Title>
           <Summary
@@ -574,11 +664,14 @@ export const RevCalendar = memo(function RevCalendar({
             <ChevronLeftRoundedIcon />
           </Pill>
           <Pill
+            aria-label="Today"
             aria-pressed={current}
             onClick={onToday}
+            data-today-pill="true"
             data-testid="rev-calendar-today"
           >
-            Today
+            <span className="today-words">Today</span>
+            <TodayRoundedIcon className="today-icon" />
           </Pill>
           <Pill
             data-icon="true"
@@ -622,6 +715,7 @@ export const RevCalendar = memo(function RevCalendar({
               day={day}
               revs={day.inMonth ? revsByDay.get(day.key) : undefined}
               selected={day.inMonth && day.key === selectedDay}
+              watched={Boolean(watchedDays?.has(day.key))}
               onOpen={onOpenDay}
             />
           ))}

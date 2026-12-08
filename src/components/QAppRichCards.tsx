@@ -76,6 +76,7 @@ import {
   type QortalNameDetails,
   type RichQAppLink,
 } from '../utils/qappRichLinks';
+import { withQuietBoundary } from './RenderBoundary';
 
 const APPS = {
   share: { brand: 'Q-Share', accent: '#3B82F6' },
@@ -783,7 +784,7 @@ function QAssetCard({
                 event.stopPropagation();
                 void openQortalAppOrWebsite(
                   `qortal://APP/Q-Assets/trade/${link.assetId}`
-                ).catch(() => showError('Could not open Q-Assets'));
+                ).catch(() => showError("Couldn't open Q-Assets. Try again."));
               }}
               sx={{
                 borderRadius: '10px',
@@ -1992,7 +1993,7 @@ function listWords(items: string[]): string {
 }
 
 /** The card for a supported Q-App deep link. */
-export function RichQAppCard({
+function RichQAppCardContent({
   link,
   onDismiss,
 }: {
@@ -2042,3 +2043,9 @@ export function RichQAppCard({
       return null;
   }
 }
+
+// One that breaks hides itself, not the post around it.
+export const RichQAppCard = withQuietBoundary(
+  RichQAppCardContent,
+  'RichQAppCard'
+);

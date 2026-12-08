@@ -24,13 +24,17 @@ import {
   userNamesAtom,
   isLoadingUserNamesAtom,
 } from '../state/global/userNames';
-import { LIST_POSTS_FEED } from '../constants/qdn';
+import { dropHomeFeedList } from '../utils/homeFeedRefresh';
 import { prefetchQortalAvatars } from '../utils/prefetchQortalAvatars';
+import { fetchOwnNames } from '../utils/ownNames';
 import { HOVER_MEDIA } from '../styles/pressable';
 import { QortalAvatar } from './QortalAvatar';
 import { orderNamesByRecent, rememberRecentName } from '../utils/recentNames';
 
 const NAME_SEARCH_MIN = 6;
+// Avatars fetched ahead of an open: about what the menu shows at first. The
+// rest load as they scroll in.
+const PREFETCH_ROWS = 12;
 
 type NameSwitcherVariant = 'panel' | 'settings' | 'drawer';
 
@@ -233,13 +237,8 @@ export function NameSwitcher({
 
       setIsLoadingUserNames(true);
       try {
-        const response = await fetch(`/names/address/${auth.address}`);
-        if (!response.ok) {
-          throw new Error('Failed to fetch names');
-        }
-        const data = await response.json();
-        const fetchedNames = data?.map((item: any) => item?.name) || [];
-        setUserNames(fetchedNames);
+        // One request for both switchers and the preferred-name check.
+        setUserNames(await fetchOwnNames(auth.address));
       } catch (error) {
         console.error('Error fetching names:', error);
         // Names already known stay shown, so only a switcher with none says
@@ -247,7 +246,7 @@ export function NameSwitcher({
         // loaded them while this request was out, so they are read now. The
         // side bar loads out of sight: no toast for what isn't shown.
         if (store.get(userNamesAtom).length === 0 && variant !== 'drawer') {
-          showError('Failed to load names');
+          showError("Couldn't load your names. Try again.");
         }
       } finally {
         setIsLoadingUserNames(false);
@@ -256,13 +255,6 @@ export function NameSwitcher({
 
     fetchNames();
   }, [auth?.address, setUserNames, setIsLoadingUserNames, store, variant]);
-
-  useEffect(() => {
-    if (!auth?.name && names.length === 0) return;
-    prefetchQortalAvatars(
-      [auth?.name, ...names].filter((name): name is string => Boolean(name))
-    );
-  }, [auth?.name, names]);
 
   const handleMenuClick = (event: React.MouseEvent<HTMLElement>) => {
     setAnchorEl(event.currentTarget);
@@ -282,7 +274,7 @@ export function NameSwitcher({
     setIsSwitching(true);
     try {
       await switchName(name);
-      lists.deleteList(LIST_POSTS_FEED);
+      dropHomeFeedList(lists);
       // Save the preferred name for this address, and keep the name it
       // left near the top of the list with the one it chose.
       if (auth?.address) {
@@ -304,7 +296,7 @@ export function NameSwitcher({
       // CreateProfile from Layout once the profile check runs.
     } catch (error) {
       console.error('Error switching name:', error);
-      showError('Failed to switch name');
+      showError("Couldn't switch names. Try again.");
     } finally {
       setIsSwitching(false);
     }
@@ -316,12 +308,12 @@ export function NameSwitcher({
     setIsSwitching(true);
     try {
       await auth.authenticateUser();
-      lists.deleteList(LIST_POSTS_FEED);
+      dropHomeFeedList(lists);
 
       showSuccess('Authentication successful');
     } catch (error) {
       console.error('Authentication failed:', error);
-      showError('Failed to authenticate');
+      showError("Couldn't sign in. Try again.");
     } finally {
       setIsSwitching(false);
     }
@@ -437,10 +429,23 @@ export function NameSwitcher({
   }
 
   const currentName = auth.name;
+  // Only once the switcher is about to open (hover, focus or press), not on
+  // every start: someone with many names paid for every avatar each time.
+  // Most of those names have no avatar, so the node is asked which do first.
+  const prefetchMenuAvatars = () =>
+    prefetchQortalAvatars(visibleNames.slice(0, PREFETCH_ROWS), {
+      askFirst: true,
+    });
 
   return (
     <NameSwitcherContainer $variant={variant}>
-      <NameSwitcherButton onClick={handleMenuClick} disabled={isSwitching}>
+      <NameSwitcherButton
+        onClick={handleMenuClick}
+        onPointerEnter={prefetchMenuAvatars}
+        onPointerDown={prefetchMenuAvatars}
+        onFocus={prefetchMenuAvatars}
+        disabled={isSwitching}
+      >
         <NameInfo>
           <NameAvatar>
             <QortalAvatar
@@ -589,7 +594,7 @@ export function NameSwitcher({
                     alt={`${name} avatar`}
                     $solid={!seeThrough}
                     transparentBackground={seeThrough}
-                    imgProps={{ loading: 'lazy' }}
+                    lazy
                   >
                     {name[0]?.toUpperCase() || (
                       <PersonIcon sx={{ fontSize: 18 }} />

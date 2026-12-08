@@ -9,6 +9,7 @@ import {
   ToggleButton,
   ToggleButtonGroup,
   Box,
+  Button,
 } from '@mui/material';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import PersonAddIcon from '@mui/icons-material/PersonAdd';
@@ -27,13 +28,14 @@ import {
   useLayoutEffect,
   useRef,
 } from 'react';
-import { useAtom, useStore } from 'jotai';
+import { useAtom, useAtomValue, useStore } from 'jotai';
 import { SuperLikeNotificationQuote } from './superlikes/SuperLikeNotificationQuote';
 import { SUPER_GOLD } from './superlikes/superLikeStyle';
 import { useGlobal } from 'qapp-core';
 import {
   visibleNotificationsAtom,
   isLoadingNotificationsAtom,
+  notificationsErrorAtom,
 } from '../state/global/notifications';
 import { setLastViewedNotificationsTimestamp } from '../utils/notificationTimestamp';
 import { isPhoneWidth } from '../utils/notificationBell';
@@ -62,6 +64,7 @@ import { NotificationMessageText } from './NotificationMessageText';
 import { RevPendingNotice } from './revs/RevPendingNotice';
 import { PullToRefresh } from './PullToRefresh';
 import { ScrollAwayHeader } from './ScrollAwayHeader';
+import { useWarmNotificationPosts } from '../hooks/useWarmNotificationPosts';
 
 const PageContainer = styled('div')({
   width: '100%',
@@ -368,6 +371,8 @@ export function NotificationsPage({
   const { auth } = useGlobal();
   const [notifications] = useAtom(visibleNotificationsAtom);
   const [isLoading] = useAtom(isLoadingNotificationsAtom);
+  const loadError = useAtomValue(notificationsErrorAtom);
+  useWarmNotificationPosts(notifications);
   const [activeTab, setActiveTab] = useState<NotificationTab>('all');
   const openNotification = useOpenNotification(onUserClick, onPostClick);
   const seen = useSeenNotifications(auth?.name);
@@ -521,7 +526,7 @@ export function NotificationsPage({
       case 'unfollowed':
         return "When someone unfollows you, you'll see it here.";
       case 'mentions':
-        return "When someone mentions you in a post or a Rev, you'll see it here.";
+        return "When someone mentions you, your Q-App or your website, you'll see it here.";
       case 'replies':
         return "When someone replies to your posts or Revs, you'll see it here.";
       case 'likes':
@@ -589,6 +594,21 @@ export function NotificationsPage({
           <div ref={bodyRef}>
             <RevPendingNotice />
 
+            {/* A refresh that failed leaves the list as it was. */}
+            {loadError && notifications.length > 0 ? (
+              <InfoBanner role="status">
+                <Typography
+                  variant="body2"
+                  sx={{ flex: 1, fontSize: '13px', color: 'text.secondary' }}
+                >
+                  Couldn&apos;t refresh notifications.
+                </Typography>
+                <Button size="small" onClick={requestNotificationRefresh}>
+                  Retry
+                </Button>
+              </InfoBanner>
+            ) : null}
+
             {(activeTab === 'mentions' || activeTab === 'replies') && (
               <InfoBanner>
                 <InfoOutlinedIcon
@@ -606,8 +626,9 @@ export function NotificationsPage({
                     color: 'text.secondary',
                   }}
                 >
-                  Only notifications from users you are following will appear
-                  here.
+                  {/* Every search leaves out names you've blocked. */}
+                  {activeTab === 'mentions' ? 'Mentions' : 'Replies'} from
+                  anyone show here, except from people you&apos;ve blocked.
                 </Typography>
               </InfoBanner>
             )}
@@ -618,6 +639,27 @@ export function NotificationsPage({
                 <Typography variant="h5" fontWeight={700} sx={{ mb: 1 }}>
                   Loading notifications...
                 </Typography>
+              </EmptyState>
+            ) : loadError && notifications.length === 0 ? (
+              <EmptyState role="alert">
+                <EmptyIcon>⚠️</EmptyIcon>
+                <Typography variant="h5" fontWeight={700} sx={{ mb: 1 }}>
+                  Couldn&apos;t load notifications
+                </Typography>
+                <Typography
+                  variant="body1"
+                  color="text.secondary"
+                  sx={{ lineHeight: 1.6 }}
+                >
+                  Torq couldn&apos;t reach your Qortal node. Check the
+                  connection, then try again.
+                </Typography>
+                <Button
+                  variant="contained"
+                  onClick={requestNotificationRefresh}
+                >
+                  Retry
+                </Button>
               </EmptyState>
             ) : filteredNotifications.length === 0 ? (
               <EmptyState>

@@ -21,7 +21,18 @@ describe('LikeHeart', () => {
     expect(screen.getByTestId('like-heart')).toHaveAttribute('data-release', 'true');
   });
 
-  it('stays still when a post is already liked', () => {
+  it('shows lighter while Hub is still saving the like', () => {
+    const view = render(<LikeHeart liked burst={0} pending />);
+    const heart = screen.getByTestId('like-heart');
+    expect(heart).toHaveAttribute('data-pending', 'true');
+    expect(heart).toHaveStyle({ opacity: '0.45' });
+
+    view.rerender(<LikeHeart liked burst={1} />);
+    expect(heart).not.toHaveAttribute('data-pending');
+    expect(heart).toHaveStyle({ opacity: '1' });
+  });
+
+    it('stays still when a post is already liked', () => {
     render(<LikeHeart liked burst={0} />);
     expect(screen.getByTestId('like-heart')).not.toHaveAttribute('data-burst');
   });

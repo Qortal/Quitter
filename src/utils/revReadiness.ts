@@ -61,6 +61,8 @@ export interface PrepareRevOptions {
   soon?: boolean;
   /** How far the photo or video has come down so far, 0 to 100. */
   onProgress?: (percent: number) => void;
+  /** Its document, when the caller has it already: not fetched again. */
+  document?: RevDocument | null;
 }
 
 export const REV_FETCH_ATTEMPTS = 3;
@@ -146,11 +148,12 @@ function moveUp(job: Job) {
 async function download(
   row: RevRow,
   job: Job,
-  onProgress: (percent: number) => void
+  onProgress: (percent: number) => void,
+  known: RevDocument | null
 ): Promise<ReadyRev | null> {
   // Called off while it waited for its turn.
   if (job.released) return null;
-  const document = await fetchRevDocument(row.name, row.identifier);
+  const document = known ?? (await fetchRevDocument(row.name, row.identifier));
   if (!document || job.released) return null;
   job.files = true;
   const { signal } = job.abort;
@@ -204,7 +207,12 @@ export function revGaveUp(identifier: string): boolean {
  */
 export function prepareRev(
   row: RevRow,
-  { urgent = false, soon = false, onProgress }: PrepareRevOptions = {}
+  {
+    urgent = false,
+    soon = false,
+    onProgress,
+    document = null,
+  }: PrepareRevOptions = {}
 ): Promise<ReadyRev | null> {
   const existing = entries.get(row.identifier);
   if (existing?.state === 'ready') return Promise.resolve(existing.rev);
@@ -219,8 +227,11 @@ export function prepareRev(
     }
     return existing.promise;
   }
+  // Someone waiting to watch it gets a fresh try, even after the background
+  // gave up on it: their tap is worth another look.
   if (
     existing?.state === 'failed' &&
+    !urgent &&
     (existing.attempts >= REV_FETCH_ATTEMPTS || Date.now() < existing.retryAt)
   ) {
     return Promise.resolve(null);
@@ -247,7 +258,9 @@ export function prepareRev(
     progress.percent = percent;
     progress.listeners.forEach((listener) => listener(percent));
   };
-  const promise = inTurn(job, urgent, () => download(row, job, report))
+  const promise = inTurn(job, urgent, () =>
+    download(row, job, report, document)
+  )
     .catch(() => null)
     .then((rev) => {
       // Let go: its entry is gone already, and it is fetched again in turn.

@@ -1,21 +1,89 @@
 import { forwardRef, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import {
-  Avatar,
-  Box,
-  CircularProgress,
-  Paper,
-  Typography,
-} from '@mui/material';
+import { Box, CircularProgress, Paper, Typography } from '@mui/material';
 import { styled } from '@mui/system';
 import AlternateEmailIcon from '@mui/icons-material/AlternateEmail';
 import PersonIcon from '@mui/icons-material/Person';
-import {
-  nameHasCancelMark,
-  qortalAvatarUrl,
-  splitNameHighlight,
-} from '../utils/mentionSearch';
+import { nameHasCancelMark, splitNameHighlight } from '../utils/mentionSearch';
 import { WithRevRing } from './WithRevRing';
+import { QortalAvatar } from './QortalAvatar';
+import AppsRoundedIcon from '@mui/icons-material/AppsRounded';
+import LanguageRoundedIcon from '@mui/icons-material/LanguageRounded';
+import WidgetsRoundedIcon from '@mui/icons-material/WidgetsRounded';
+import PersonRoundedIcon from '@mui/icons-material/PersonRounded';
+import {
+  mentionServiceLabel,
+  type AppMentionSuggestion,
+  type MentionService,
+} from '../utils/appMentions';
+
+const KeyHint = styled('div')(({ theme }) => ({
+  borderTop: `1px solid ${theme.palette.divider}`,
+  color: theme.palette.text.secondary,
+  flexShrink: 0,
+  fontSize: 11,
+  padding: '6px 12px',
+  // Only for a keyboard; a phone picks by tapping.
+  '@media (hover: none)': { display: 'none' },
+}));
+
+const ChoiceStrip = styled('div')({
+  display: 'flex',
+  flexWrap: 'wrap',
+  alignItems: 'center',
+  gap: 4,
+  marginTop: 5,
+});
+
+const ChoiceLabel = styled('span')(({ theme }) => ({
+  color: theme.palette.text.secondary,
+  fontSize: 11,
+  marginRight: 2,
+}));
+
+const Choice = styled('span', {
+  shouldForwardProp: (prop) => prop !== '$active',
+})<{ $active?: boolean }>(({ theme, $active }) => ({
+  alignItems: 'center',
+  border: `1px solid ${$active ? theme.palette.primary.main : theme.palette.divider}`,
+  backgroundColor: $active
+    ? theme.palette.primary.main
+    : theme.palette.mode === 'dark'
+      ? 'rgba(255, 255, 255, 0.04)'
+      : 'rgba(15, 20, 25, 0.03)',
+  borderRadius: 999,
+  color: $active
+    ? theme.palette.primary.contrastText
+    : theme.palette.text.primary,
+  cursor: 'pointer',
+  display: 'inline-flex',
+  fontSize: 11.5,
+  fontWeight: 650,
+  gap: 3,
+  lineHeight: 1.4,
+  maxWidth: 150,
+  overflow: 'hidden',
+  padding: '1px 8px 1px 6px',
+  textOverflow: 'ellipsis',
+  whiteSpace: 'nowrap',
+  '& svg': { fontSize: 13, flexShrink: 0 },
+  '&:hover': {
+    borderColor: theme.palette.primary.main,
+  },
+}));
+
+const CHOICE_ICONS: Record<MentionService, typeof AppsRoundedIcon> = {
+  APP: AppsRoundedIcon,
+  WEBSITE: LanguageRoundedIcon,
+  WIDGET: WidgetsRoundedIcon,
+};
+
+/** A widget's own title tells several apart; one is just "Widget". */
+function choiceLabel(app: AppMentionSuggestion, all: AppMentionSuggestion[]) {
+  if (app.service !== 'WIDGET') return mentionServiceLabel(app.service);
+  const widgets = all.filter((item) => item.service === 'WIDGET');
+  return widgets.length > 1 ? app.title : 'Widget';
+}
 
 const MentionPopover = styled(Paper)(({ theme }) => ({
   position: 'fixed',
@@ -90,10 +158,13 @@ const ResultsList = styled('div')({
   padding: 4,
 });
 
-const MentionRow = styled('button', {
+// A div, not a button: a row with choices holds buttons of its own.
+const MentionRow = styled('div', {
   shouldForwardProp: (prop) => prop !== '$selected',
 })<{ $selected?: boolean }>(({ theme, $selected }) => ({
   width: '100%',
+  boxSizing: 'border-box',
+  font: 'inherit',
   display: 'flex',
   alignItems: 'center',
   gap: 12,
@@ -118,7 +189,7 @@ const MentionRow = styled('button', {
   },
 }));
 
-const MentionAvatar = styled(Avatar)(({ theme }) => ({
+const MentionAvatar = styled(QortalAvatar)(({ theme }) => ({
   width: 36,
   height: 36,
   fontSize: 15,
@@ -187,8 +258,21 @@ export interface MentionAutocompleteProps {
   top: number;
   left: number;
   width?: number;
+  /**
+   * The top of the box being typed in. A list with no room below the box
+   * then opens just above it, not over it.
+   */
+  aboveTop?: number;
   onSelect: (name: string) => void;
   onHoverIndex: (index: number) => void;
+  /**
+   * What else each name can be mentioned as (keyed by lower-case name):
+   * its Q-App, website and widgets, offered as choices on its row.
+   */
+  services?: Record<string, AppMentionSuggestion[]>;
+  /** On the selected row: 0 the person, then its choices in order. */
+  selectedChoice?: number;
+  onSelectApp?: (app: AppMentionSuggestion) => void;
   title?: string;
   listLabel?: string;
   id?: string;
@@ -207,19 +291,24 @@ export const MentionAutocomplete = forwardRef<
     top,
     left,
     width,
+    aboveTop,
     onSelect,
     onHoverIndex,
+    services,
+    selectedChoice = 0,
+    onSelectApp,
     title = 'Mention someone',
     listLabel = 'Mention suggestions',
     id,
   },
   ref
 ) {
-  const selectedRef = useRef<HTMLButtonElement | null>(null);
-  const followedSet = new Set(
-    followedNames.map((name) => name.toLowerCase())
-  );
+  const selectedRef = useRef<HTMLDivElement | null>(null);
+  const followedSet = new Set(followedNames.map((name) => name.toLowerCase()));
   const displayQuery = query.trim();
+  const total = suggestions.length;
+  const choicesFor = (name: string) =>
+    (onSelectApp && services?.[name.toLowerCase()]) || [];
 
   useEffect(() => {
     selectedRef.current?.scrollIntoView?.({
@@ -235,11 +324,28 @@ export const MentionAutocomplete = forwardRef<
     12,
     Math.min(left, window.innerWidth - popoverWidth - 12)
   );
-  const spaceBelow = window.innerHeight - top;
-  const openAbove = spaceBelow < 220 && top > 240;
+  // A phone's keyboard covers the bottom of the window: only what is still
+  // in view counts.
+  const view = window.visualViewport;
+  const viewBottom = view ? view.offsetTop + view.height : window.innerHeight;
+  const spaceBelow = viewBottom - top;
+  const openAbove = spaceBelow < 220 && (aboveTop ?? top) > 240;
   const clampedTop = openAbove
     ? Math.max(12, top - 388)
-    : Math.min(top, window.innerHeight - 120);
+    : Math.min(top, viewBottom - 120);
+  // Above a box, the list ends just over it, however many rows it has.
+  // Below one, it ends where the view does.
+  const placement =
+    openAbove && aboveTop != null
+      ? {
+          top: 'auto',
+          bottom: window.innerHeight - aboveTop + 6,
+          maxHeight: Math.min(380, aboveTop - 18),
+        }
+      : {
+          top: clampedTop,
+          maxHeight: Math.min(380, viewBottom - clampedTop - 12),
+        };
 
   const popover = (
     <MentionPopover
@@ -248,7 +354,7 @@ export const MentionAutocomplete = forwardRef<
       role="listbox"
       aria-label={listLabel}
       sx={{
-        top: clampedTop,
+        ...placement,
         left: clampedLeft,
         width: popoverWidth,
       }}
@@ -267,9 +373,9 @@ export const MentionAutocomplete = forwardRef<
           <Typography variant="caption" color="text.secondary">
             {isSearching
               ? 'Searching Qortal names…'
-              : suggestions.length === 1
+              : total === 1
                 ? '1 match'
-                : `${suggestions.length} matches`}
+                : `${total} matches`}
           </Typography>
         </Box>
         {displayQuery ? <QueryChip>@{displayQuery}</QueryChip> : null}
@@ -277,16 +383,17 @@ export const MentionAutocomplete = forwardRef<
       </MentionHeader>
 
       <ResultsList>
-        {isSearching && suggestions.length === 0 ? (
+        {isSearching && total === 0 ? (
           <EmptyState>
             <CircularProgress size={22} />
             <Typography variant="body2">Looking up names</Typography>
           </EmptyState>
-        ) : suggestions.length > 0 ? (
+        ) : total > 0 ? (
           suggestions.map((name, index) => {
             const selected = index === selectedIndex;
             const followed = followedSet.has(name.toLowerCase());
             const cancelled = nameHasCancelMark(name);
+            const choices = choicesFor(name);
             const nameLabel = splitNameHighlight(name, displayQuery).map(
               (part, partIndex) =>
                 part.match ? (
@@ -304,7 +411,6 @@ export const MentionAutocomplete = forwardRef<
               <MentionRow
                 key={name}
                 ref={selected ? selectedRef : undefined}
-                type="button"
                 role="option"
                 aria-selected={selected}
                 $selected={selected}
@@ -316,7 +422,8 @@ export const MentionAutocomplete = forwardRef<
               >
                 <WithRevRing name={name} tap={false}>
                   <MentionAvatar
-                    src={qortalAvatarUrl(name)}
+                    name={name}
+                    revRing={false}
                     alt={`${name} avatar`}
                   >
                     {name[0]?.toUpperCase() || (
@@ -363,6 +470,51 @@ export const MentionAutocomplete = forwardRef<
                   >
                     @{name}
                   </Typography>
+                  {choices.length > 0 ? (
+                    <ChoiceStrip role="group" aria-label={`Mention ${name} as`}>
+                      <ChoiceLabel>Mention as</ChoiceLabel>
+                      <Choice
+                        role="button"
+                        aria-pressed={selected && selectedChoice === 0}
+                        aria-label={`${name}, person`}
+                        data-mention-choice="PERSON"
+                        $active={selected && selectedChoice === 0}
+                        onMouseDown={(event) => {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          onSelect(name);
+                        }}
+                      >
+                        <PersonRoundedIcon />
+                        Person
+                      </Choice>
+                      {choices.map((app, choiceIndex) => {
+                        const Icon = CHOICE_ICONS[app.service];
+                        const label = choiceLabel(app, choices);
+                        const active =
+                          selected && selectedChoice === choiceIndex + 1;
+                        return (
+                          <Choice
+                            key={`${app.service}:${app.identifier || ''}`}
+                            role="button"
+                            aria-pressed={active}
+                            aria-label={`${name}, ${mentionServiceLabel(app.service)}: ${app.title}`}
+                            title={app.title}
+                            data-mention-choice={app.service}
+                            $active={active}
+                            onMouseDown={(event) => {
+                              event.preventDefault();
+                              event.stopPropagation();
+                              onSelectApp?.(app);
+                            }}
+                          >
+                            <Icon />
+                            {label}
+                          </Choice>
+                        );
+                      })}
+                    </ChoiceStrip>
+                  ) : null}
                 </Box>
                 {followed ? <FollowingBadge>Following</FollowingBadge> : null}
               </MentionRow>
@@ -382,6 +534,11 @@ export const MentionAutocomplete = forwardRef<
           </EmptyState>
         )}
       </ResultsList>
+      {choicesFor(suggestions[selectedIndex] || '').length > 0 ? (
+        <KeyHint>
+          ← → choose Person, Q-App, Website or Widget · Enter to pick
+        </KeyHint>
+      ) : null}
     </MentionPopover>
   );
 

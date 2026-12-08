@@ -9,6 +9,8 @@ import {
 import { MemoryRouter } from 'react-router-dom';
 import { createTestStore, jotaiWrapper } from '../../test/jotaiTestHelpers';
 
+vi.mock('qapp-core', () => ({ showError: vi.fn() }));
+
 vi.mock('../../components/revs/revChunks', () => ({
   loadRevViewer: vi.fn(),
   loadRevEditor: vi.fn(),
@@ -25,6 +27,7 @@ async function setup(name: string | null = 'alice', revsHidden = false) {
   const revs = await import('../../state/global/revs');
   const chunks = await import('../../components/revs/revChunks');
   const { revsHiddenAtom } = await import('../../state/global/settings');
+  const { showError } = await import('qapp-core');
   const store = createTestStore([[revsHiddenAtom, revsHidden]]);
   const Store = jotaiWrapper(store);
   render(
@@ -40,7 +43,7 @@ async function setup(name: string | null = 'alice', revsHidden = false) {
         people: [{ name: 'bob', revs: [] }],
       });
     });
-  return { store, revs, chunks, openViewer };
+  return { store, revs, chunks, openViewer, showError: vi.mocked(showError) };
 }
 
 function broken(message: string) {
@@ -68,7 +71,7 @@ describe('RevLayers', () => {
 
   it('closes a viewer that breaks, so the next tap can open it', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
-    const { store, revs, chunks, openViewer } = await setup();
+    const { store, revs, chunks, openViewer, showError } = await setup();
     vi.mocked(chunks.loadRevViewer).mockResolvedValue({
       RevViewer: broken('boom'),
     } as never);
@@ -77,11 +80,14 @@ describe('RevLayers', () => {
 
     await waitFor(() => expect(store.get(revs.revViewerAtom)).toBeNull());
     expect(screen.queryByRole('alert')).toBeNull();
+    expect(showError).toHaveBeenCalledWith(
+      'Something went wrong. Try opening the Rev again.'
+    );
   });
 
-  it('closes an editor that breaks', async () => {
+  it('closes an editor that breaks, and says the draft is kept', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
-    const { store, revs, chunks } = await setup();
+    const { store, revs, chunks, showError } = await setup();
     vi.mocked(chunks.loadRevEditor).mockResolvedValue({
       RevEditor: broken('boom'),
     } as never);
@@ -89,6 +95,9 @@ describe('RevLayers', () => {
     act(() => store.set(revs.revEditorOpenAtom, true));
 
     await waitFor(() => expect(store.get(revs.revEditorOpenAtom)).toBe(false));
+    expect(showError).toHaveBeenCalledWith(
+      'Something went wrong. Your draft is kept.'
+    );
   });
 
   it('keeps the notice for a viewer from an older Torq until it is closed', async () => {

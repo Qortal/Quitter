@@ -97,6 +97,9 @@ interface ConfirmDialogProps {
    * mustn't lose something for good.
    */
   initialFocus?: 'confirm' | 'cancel';
+  /** A second way to go ahead, between Cancel and the main button. */
+  secondaryText?: string;
+  onSecondary?: () => void;
   onConfirm: () => void;
   onCancel: () => void;
 }
@@ -109,6 +112,8 @@ export function ConfirmDialog({
   cancelText = 'Cancel',
   confirmColor = 'error',
   initialFocus = 'confirm',
+  secondaryText,
+  onSecondary,
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) {
@@ -133,6 +138,11 @@ export function ConfirmDialog({
         >
           {cancelText}
         </CancelButton>
+        {secondaryText && onSecondary ? (
+          <CancelButton onClick={onSecondary} variant="outlined">
+            {secondaryText}
+          </CancelButton>
+        ) : null}
         <ConfirmButton
           onClick={onConfirm}
           variant="contained"
@@ -145,4 +155,3 @@ export function ConfirmDialog({
     </StyledDialog>
   );
 }
-

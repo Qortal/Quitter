@@ -28,6 +28,29 @@ vi.mock('../../components/PostAttachments', () => ({
   ),
 }));
 
+vi.mock('../../components/CardEmbeds', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../components/CardEmbeds')>()),
+  CardEmbed: ({ url }: { url: string }) => (
+    <div data-testid="card-embed">{url}</div>
+  ),
+}));
+
+vi.mock('../../components/PostPoll', () => ({
+  PostPoll: ({
+    postId,
+    poll,
+    isAuthor,
+  }: {
+    postId: string;
+    poll: { options: { id: string; text: string }[] };
+    isAuthor?: boolean;
+  }) => (
+    <div data-testid="post-poll" data-post-id={postId} data-author={String(isAuthor)}>
+      {poll.options.map((option) => option.text).join(' / ')}
+    </div>
+  ),
+}));
+
 vi.mock('../../components/QuotedPostMedia', () => ({
   QuotedPostMedia: () => null,
 }));
@@ -52,7 +75,7 @@ describe('QuotedPostEmbeds', () => {
       timestamp: 1,
       name: 'alice',
     });
-    (global as unknown as { qortalRequest: typeof qortalRequestMock }).qortalRequest =
+    (globalThis as unknown as { qortalRequest: typeof qortalRequestMock }).qortalRequest =
       qortalRequestMock;
   });
 
@@ -91,6 +114,44 @@ describe('QuotedPostEmbeds', () => {
     expect(card).toContainElement(files);
     expect(files).toHaveTextContent('song.m4a audio/x-m4a');
     expect(files).toHaveTextContent('paper.pdf application/pdf');
+  });
+
+  it("shows the quoted post's poll to vote on, not just the word Poll", async () => {
+    qortalRequestMock.mockResolvedValue({
+      text: 'Which one?',
+      timestamp: 1,
+      name: 'carol',
+      poll: {
+        options: [
+          { id: 'a', text: 'Tea' },
+          { id: 'b', text: 'Coffee' },
+        ],
+      },
+    });
+    renderEmbeds('qortal://APP/Torq/post/carol/POST_7');
+
+    const poll = await screen.findByTestId('post-poll');
+    expect(screen.getByTestId('quoted-post-card')).toContainElement(poll);
+    expect(poll).toHaveTextContent('Tea / Coffee');
+    // Votes count on the quoted post, and its readers are not its author.
+    expect(poll).toHaveAttribute('data-post-id', 'POST_7');
+    expect(poll).toHaveAttribute('data-author', 'false');
+    expect(screen.queryByText('Poll')).not.toBeInTheDocument();
+  });
+
+  it("shows the quoted post's Q-Podcasts player card, not its link", async () => {
+    const episode = 'qortal://APP/Q-Podcasts/episode/BigPicture/podcast_ep_42';
+    qortalRequestMock.mockResolvedValue({
+      text: `Listen to this one ${episode}`,
+      timestamp: 1,
+      name: 'BigPicture',
+    });
+    renderEmbeds('qortal://APP/Torq/post/BigPicture/POST_3');
+
+    const card = await screen.findByTestId('card-embed');
+    expect(screen.getByTestId('quoted-cards')).toContainElement(card);
+    expect(card).toHaveTextContent(episode);
+    expect(screen.getByText('Listen to this one')).toBeInTheDocument();
   });
 
   it('skips the current post self-link', () => {

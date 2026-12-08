@@ -1,4 +1,5 @@
 import { atom } from 'jotai';
+import { appLinksAsNames } from '../../utils/appMentions';
 import type { PostPoll } from '../../utils/polls';
 import type { SuperLikeReplyTag } from '../../utils/superLikes';
 import {
@@ -63,7 +64,7 @@ export function createOptimisticReply(input: {
   const hasGifs = media.some((item) => item.type === 'gif');
   const hasPoll =
     Array.isArray(input.poll?.options) && input.poll.options.length >= 2;
-  const normalized = input.text
+  const normalized = appLinksAsNames(input.text)
     .replace(/@\{([^}]+)\}/g, '@$1')
     .replace(/\s+/g, ' ')
     .trim();

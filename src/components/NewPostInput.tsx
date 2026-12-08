@@ -7,6 +7,7 @@ import {
   Menu,
   MenuItem,
   FormControl,
+  alpha,
 } from '@mui/material';
 import { styled } from '@mui/system';
 import { accentWash } from '../styles/theme/theme';
@@ -46,6 +47,7 @@ import {
 } from './ComposerVideoEmbed';
 import { useMediaInfo } from '../hooks/useMediaInfo';
 import { showError, showSuccess } from 'qapp-core';
+import { recordError } from '../utils/errorLog';
 import { useAtomValue } from 'jotai';
 import { attachedGroupsAtom, ownedGroupsAtom } from '../state/global/profile';
 import { AttachedGroup } from '../utils/profileQdn';
@@ -94,11 +96,21 @@ import {
   charBeforeCaret,
   htmlToPlainText,
   insertPlainTextAtCursor,
+  lockedPieceOf,
   setPlainTextCaret,
 } from '../utils/contentEditableText';
 import { useMentionSearch } from '../hooks/useMentionSearch';
+import { useAppMentionSearch } from '../hooks/useAppMentionSearch';
+import { useComposerChips } from '../hooks/useComposerChips';
+import { composerChipHtml } from '../utils/composerChips';
+import {
+  appMentionLink,
+  mentionRows,
+  type AppMentionSuggestion,
+} from '../utils/appMentions';
 import { MentionAutocomplete } from './MentionAutocomplete';
 import { QortalAvatar } from './QortalAvatar';
+import { NewRevPlus } from './revs/NewRevPlus';
 import { EmojiPickerLoader, preloadEmojiPicker } from './EmojiPickerLoader';
 import { CardEmbed, cardEmbedUrls } from './CardEmbeds';
 import { ComposerBlocks, type ComposerBlockItem } from './ComposerBlocks';
@@ -206,6 +218,8 @@ import {
   isComposerAudioFile,
 } from './ComposerAttachments';
 import { MediaContainer, MediaGrid, mediaCellMinHeight } from './PostMediaGrid';
+import { RevPostBlock, RevPostRibbon } from './revs/RevPostBlock';
+import type { RevPostItem } from '../utils/revPost';
 import {
   clipboardImageFiles,
   clipboardImageSources,
@@ -313,7 +327,14 @@ const StyledAvatar = styled(QortalAvatar)(({ theme }) => ({
   },
 }));
 
-const DesktopAvatar = styled('div')(({ theme }) => ({
+// Holds your avatar and the + for a new Rev on its corner.
+const AvatarSpot = styled('span')({
+  position: 'relative',
+  display: 'inline-flex',
+  flexShrink: 0,
+});
+
+const DesktopAvatar = styled('div')(() => ({
   display: 'block',
   '@media (max-width: 1000px)': {
     display: 'none',
@@ -342,6 +363,8 @@ export interface PostContent {
   plainLinks?: string[];
   /** The order of what is under the text. See utils/postBlocks. */
   layout?: string[];
+  /** Your own Revs, making this a Rev post. See utils/revPost. */
+  revs?: RevPostItem[];
 }
 
 const QTUBE_SHARE_KEY = 'torq-qtube-share-display';
@@ -403,14 +426,12 @@ function withVideoDisplay(
   display: VideoDisplayChoice
 ): MediaAttachment {
   if (item.existingVideo) {
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
     const { display: _previous, ...video } = item.existingVideo;
     return {
       ...item,
       existingVideo: display === 'card' ? { ...video, display: 'card' } : video,
     };
   }
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
   const { videoDisplay: _previous, ...upload } = item;
   return display === 'card' ? { ...upload, videoDisplay: 'card' } : upload;
 }
@@ -583,7 +604,7 @@ const ActionsBar = styled('div')(({ theme }) => ({
   },
 }));
 
-const MediaActions = styled('div')(({ theme }) => ({
+const MediaActions = styled('div')(() => ({
   display: 'flex',
   alignItems: 'center',
   gap: '8px',
@@ -883,6 +904,24 @@ const ReorderButton = styled(IconButton)({
 /** Which field a caret or a toolbar press belongs to: a number is a gap's id. */
 type ComposerField = 'lead' | 'after' | number;
 
+/**
+ * Whether the caret in `editor` sits after an @name still being typed, such
+ * as one pasted in after a link. Making the link a card now would redraw the
+ * text, turning the unfinished name into a finished one or moving it under
+ * the card, so the @ list could no longer swap it for the name picked. The
+ * card waits for the pick instead.
+ */
+function typingMentionAtCaret(editor: HTMLElement | null): boolean {
+  const selection = window.getSelection();
+  const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
+  if (!editor || !range || !editor.contains(range.startContainer)) {
+    return false;
+  }
+  const query = mentionQueryAtCaret(editor);
+  // A name typed without picking and then text running on past a link.
+  return query !== null && !query.includes('qortal://');
+}
+
 let lastCardGapId = 0;
 function newCardGap(text = '', html?: string): CardGap {
   lastCardGapId += 1;
@@ -915,16 +954,20 @@ function CardGapField({
   onInput,
   onPaste,
   onCaretMove,
+  onKeyDown,
 }: {
   gap: CardGap;
   formatText: (text: string) => string;
   register: (id: number, element: HTMLDivElement | null) => void;
   onFocus: () => void;
   onInput: (element: HTMLDivElement) => void;
+  /** Keys for the @ list while it is open for this field. */
+  onKeyDown: (event: React.KeyboardEvent) => void;
   onPaste: (event: React.ClipboardEvent<HTMLDivElement>) => void;
   onCaretMove: () => void;
 }) {
   const fieldRef = useRef<HTMLDivElement | null>(null);
+  useComposerChips(fieldRef);
   useLayoutEffect(() => {
     if (fieldRef.current) {
       fieldRef.current.innerHTML = gap.html || formatText(gap.text);
@@ -952,6 +995,7 @@ function CardGapField({
       data-testid="composer-text-between-cards"
       data-placeholder="Write between the cards"
       onFocus={onFocus}
+      onKeyDown={onKeyDown}
       onKeyUp={onCaretMove}
       onMouseUp={onCaretMove}
       onInput={(event) => onInput(event.currentTarget)}
@@ -1065,15 +1109,69 @@ const StyledContentEditable = styled('div')(({ theme }) => ({
     borderRadius: '4px',
     padding: '2px 4px',
   },
+  // @names and picked apps, drawn as the post will show them (see
+  // composerChips): the real text is hidden inside, the picture and the
+  // shown name come from data attributes.
   '& .mention': {
     color: theme.palette.primary.main,
-    fontWeight: 700,
-    backgroundColor:
-      theme.palette.mode === 'dark'
-        ? 'rgba(29, 155, 240, 0.2)'
-        : 'rgba(29, 155, 240, 0.15)',
-    borderRadius: '4px',
-    padding: '2px 4px',
+    fontWeight: 600,
+  },
+  '& .mention[contenteditable="false"], & .app-mention[contenteditable="false"]':
+    {
+      cursor: 'default',
+      userSelect: 'all',
+      whiteSpace: 'nowrap',
+    },
+  '& .app-mention': {
+    backgroundColor: alpha(theme.palette.primary.main, 0.09),
+    borderRadius: 6,
+    color: theme.palette.primary.main,
+    fontWeight: 650,
+    padding: '0.08em 0.38em 0.08em 0.16em',
+  },
+  '& .chip-text': {
+    display: 'none',
+  },
+  '& .mention[contenteditable="false"]::after, & .app-mention[contenteditable="false"]::after':
+    {
+      content: 'attr(data-label)',
+    },
+  // The picture: sized in em of its letter (0.62em), so 1.15em of the text.
+  // overflow: hidden puts its baseline at its bottom edge, not at the
+  // letter, so it sits on the line exactly where the post puts it.
+  '& .mention[contenteditable="false"]::before, & .app-mention[contenteditable="false"]::before':
+    {
+      overflow: 'hidden',
+      background: 'var(--chip-pic) center / cover no-repeat',
+      borderRadius: '50%',
+      color: 'transparent',
+      content: 'attr(data-initial)',
+      display: 'inline-block',
+      fontSize: '0.62em',
+      fontWeight: 800,
+      height: '1.85em',
+      lineHeight: '1.85em',
+      marginRight: '0.36em',
+      textAlign: 'center',
+      verticalAlign: '-0.32em',
+      width: '1.85em',
+    },
+  '& .app-mention[contenteditable="false"]::before': {
+    borderRadius: '0.48em',
+    marginRight: '0.45em',
+  },
+  '& .mention[data-no-pic]::before': {
+    background: theme.palette.mode === 'dark' ? '#5c6670' : '#bdbdbd',
+    color: '#fff',
+  },
+  // Inside a selection, as the text around them shows selected.
+  '& [data-in-selection]': {
+    backgroundColor: 'Highlight',
+    color: 'HighlightText',
+  },
+  '& .app-mention[data-no-pic]::before': {
+    background: alpha(theme.palette.primary.main, 0.28),
+    color: theme.palette.primary.main,
   },
 }));
 
@@ -1084,6 +1182,11 @@ interface NewPostInputProps {
   userName?: string;
   /** Leave out the avatar (Home's Rev row already shows it). */
   hideAvatar?: boolean;
+  /**
+   * A + on your avatar for a new Rev: Home's, while the Rev heads are off in
+   * Settings and the Revs row isn't there to start one.
+   */
+  newRevPlus?: boolean;
   isPublishing?: boolean;
   initialText?: string;
   initialRichText?: string;
@@ -1098,6 +1201,13 @@ interface NewPostInputProps {
    * feed. Each is a link the post carries, shown as its card.
    */
   initialCards?: string[];
+  /** A post a new post starts by quoting, as Repost's Quote opens it. */
+  initialQuotedPost?: TorqPostLink | null;
+  /**
+   * Your own Revs a new post shares, or the Revs of a Rev post opened to
+   * edit (which stay as they are). The post is then a Rev post: words only.
+   */
+  initialRevs?: RevPostItem[];
   isEditing?: boolean;
   editingPostGroupId?: number; // Group ID of the post being edited (for encrypted posts)
   replyingToGroupId?: number; // Group ID of the post being replied to (for encrypted replies)
@@ -1119,6 +1229,7 @@ export function NewPostInput({
   userAvatar,
   userName = 'User',
   hideAvatar = false,
+  newRevPlus = false,
   isPublishing = false,
   initialText = '',
   initialRichText,
@@ -1128,6 +1239,8 @@ export function NewPostInput({
   initialPlainLinks = [],
   initialLayout,
   initialCards,
+  initialQuotedPost = null,
+  initialRevs,
   isEditing = false,
   editingPostGroupId,
   replyingToGroupId,
@@ -1147,7 +1260,9 @@ export function NewPostInput({
     !initialMedia.length &&
     !initialPoll &&
     !initialPlainLinks.length &&
-    !initialCards?.length
+    !initialCards?.length &&
+    !initialQuotedPost &&
+    !initialRevs?.length
       ? draftKey
       : null
   );
@@ -1165,9 +1280,42 @@ export function NewPostInput({
   const {
     suggestions: mentionSuggestions,
     isSearching: isMentionSearching,
-    search: searchMentionUsers,
-    reset: resetMentionSearch,
+    search: searchMentionNames,
+    reset: resetMentionNames,
   } = useMentionSearch(followedNames);
+  const {
+    apps: mentionApps,
+    search: searchMentionApps,
+    reset: resetMentionApps,
+  } = useAppMentionSearch();
+  const searchMentionUsers = useCallback(
+    (query: string) => {
+      searchMentionNames(query);
+      searchMentionApps(query);
+    },
+    [searchMentionApps, searchMentionNames]
+  );
+  const resetMentionSearch = useCallback(() => {
+    resetMentionNames();
+    resetMentionApps();
+  }, [resetMentionApps, resetMentionNames]);
+  // One row per name; what else it is published as is chosen on its row.
+  const mentionRowList = useMemo(
+    () => mentionRows(mentionSuggestions, mentionApps),
+    [mentionApps, mentionSuggestions]
+  );
+  const mentionRowNames = useMemo(
+    () => mentionRowList.map((row) => row.name),
+    [mentionRowList]
+  );
+  const mentionServices = useMemo(() => {
+    const byName: Record<string, AppMentionSuggestion[]> = {};
+    for (const row of mentionRowList) {
+      if (row.services.length) byName[row.name.toLowerCase()] = row.services;
+    }
+    return byName;
+  }, [mentionRowList]);
+  const mentionOptionCount = mentionRowList.length;
   const [text, setText] = useState(restored?.text ?? initialText);
   const [media, setMedia] = useState<MediaAttachment[]>(
     restored?.media ?? initialMedia
@@ -1175,8 +1323,34 @@ export function NewPostInput({
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const [isAttachingQTube, setIsAttachingQTube] = useState(false);
   const [quotedPost, setQuotedPost] = useState<TorqPostLink | null>(
-    restored?.quotedPost ?? null
+    restored?.quotedPost ?? initialQuotedPost
   );
+  // A Rev post's Revs, and which of a set are going in it.
+  const [revPost, setRevPost] = useState<RevPostItem[]>(
+    () => initialRevs ?? []
+  );
+  const [revChosen, setRevChosen] = useState<ReadonlySet<string>>(
+    () => new Set((initialRevs ?? []).map((item) => item.identifier))
+  );
+  const hasRevs = revPost.length > 0;
+  const chosenRevs = useMemo(
+    () => revPost.filter((item) => revChosen.has(item.identifier)),
+    [revChosen, revPost]
+  );
+  // The gold line's date, as the post will have it.
+  const [revSharedAt] = useState(() => Date.now());
+  const toggleRev = useCallback((identifier: string) => {
+    setRevChosen((current) => {
+      const next = new Set(current);
+      if (next.has(identifier)) {
+        // One always stays: × takes them all off.
+        if (next.size > 1) next.delete(identifier);
+      } else {
+        next.add(identifier);
+      }
+      return next;
+    });
+  }, []);
   const [plainLinks, setPlainLinks] = useState<string[]>(
     restored?.plainLinks ?? initialPlainLinks
   );
@@ -1200,6 +1374,31 @@ export function NewPostInput({
     restored?.quotedPreview ?? null
   );
   const [isAttachingQuotedPost, setIsAttachingQuotedPost] = useState(false);
+  // A quote the composer opened with reads the post for its card once.
+  const [isLoadingQuotedPreview, setIsLoadingQuotedPreview] = useState(
+    () => !restored && !!initialQuotedPost
+  );
+  const [seededQuote] = useState(() => (restored ? null : initialQuotedPost));
+  const quotedUrlRef = useRef<string | null>(null);
+  quotedUrlRef.current = quotedPost?.url ?? null;
+  useEffect(() => {
+    const link = seededQuote;
+    if (!link) return;
+    let cancelled = false;
+    void fetchPost(link.name, link.identifier)
+      .then((post) => {
+        // Removed before it loaded: the link went back into the text.
+        if (cancelled || quotedUrlRef.current !== link.url) return;
+        setQuotedPreview(previewFromQuotedPost(post, link));
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (!cancelled) setIsLoadingQuotedPreview(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [seededQuote]);
   const [pollOptions, setPollOptions] = useState<PollDraftOption[] | null>(
     () =>
       restored
@@ -1367,9 +1566,13 @@ export function NewPostInput({
   const skipDomSyncRef = useRef(false);
   const skipAfterDomSyncRef = useRef(false);
   const afterEditorRef = useRef<HTMLDivElement>(null);
+  useComposerChips(contentEditableRef);
+  useComposerChips(afterEditorRef);
   const seededAfterRichRef = useRef(false);
   /** Clicking a toolbar button blurs the field, so remember which one it was. */
   const lastFocusedFieldRef = useRef<ComposerField>('lead');
+  /** The field the @ list is open for: any field can mention, not only the lead. */
+  const mentionFieldRef = useRef<ComposerField>('lead');
   const gapEditorsRef = useRef(new Map<number, HTMLDivElement>());
   const editorOfField = (field: ComposerField) =>
     field === 'lead'
@@ -1505,6 +1708,10 @@ export function NewPostInput({
     left: 0,
   });
   const [selectedMentionIndex, setSelectedMentionIndex] = useState(0);
+  // Links picked after "@" in this post: always text, never cards.
+  const pickedAppLinksRef = useRef(new Set<string>());
+  // On the selected row: 0 the person, then its Q-App, website and widgets.
+  const [selectedMentionChoice, setSelectedMentionChoice] = useState(0);
   const [mentionSearchQuery, setMentionSearchQuery] = useState('');
 
   // Fetch metadata for existing videos
@@ -1644,11 +1851,12 @@ export function NewPostInput({
   // Close mention popover when clicking outside
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
+      const field = editorOfField(mentionFieldRef.current);
       if (
         mentionPopoverRef.current &&
         !mentionPopoverRef.current.contains(event.target as Node) &&
-        contentEditableRef.current &&
-        !contentEditableRef.current.contains(event.target as Node)
+        field &&
+        !field.contains(event.target as Node)
       ) {
         setShowMentionPopover(false);
         setMentionSearchQuery('');
@@ -1829,6 +2037,8 @@ export function NewPostInput({
     setPollWeighs('votes');
     setQuotedPost(null);
     setQuotedPreview(null);
+    setRevPost([]);
+    setRevChosen(new Set());
     setPlainLinks([]);
     setDetachedEmbeds([]);
     setBlockOrder([]);
@@ -1852,9 +2062,17 @@ export function NewPostInput({
       media.length > 0 ||
       poll ||
       quotedPost ||
-      detachedEmbeds.length > 0
+      detachedEmbeds.length > 0 ||
+      chosenRevs.length > 0
     ) {
       if (postingRef.current || isPublishing) return;
+      // A Rev post holds its Revs and words, nothing else.
+      if (hasRevs && (media.length > 0 || poll || quotedPost)) {
+        showError(
+          'A Rev post holds only its Revs and your words. Take off the other photos, videos, poll or quote first.'
+        );
+        return;
+      }
       // A new end time must still be ahead. One kept from the published poll
       // may have passed: that poll has simply closed.
       const endsAt = pollEndsAt(poll);
@@ -1877,8 +2095,9 @@ export function NewPostInput({
         );
 
         // Get groupId from visibility if it's not 'public'
+        // Revs are public, so a Rev post is too.
         const selectedGroupId =
-          subscriptionsEnabled && visibility !== 'public'
+          subscriptionsEnabled && visibility !== 'public' && !hasRevs
             ? parseInt(visibility)
             : undefined;
 
@@ -1934,6 +2153,8 @@ export function NewPostInput({
                 : []),
             ],
           }),
+          // An edited Rev post keeps its Revs as published.
+          ...(hasRevs && !isEditing ? { revs: chosenRevs } : {}),
         });
         // Clear the form only after successful post, with any other
         // composer open on the same draft
@@ -1990,7 +2211,7 @@ export function NewPostInput({
     ).then((files) => {
       const found = files.filter((file): file is File => Boolean(file));
       if (found.length) addImageFiles(found);
-      else showError('Could not attach that picture');
+      else showError("Couldn't attach that picture. Try again.");
     });
   };
 
@@ -2327,7 +2548,7 @@ export function NewPostInput({
       if (isWebBuilderFolderLink(value)) {
         const files = await resolveWebBuilderFolderFiles(value);
         if (!files.length) {
-          showError('Could not find that file on QDN');
+          showError("Couldn't find that file on QDN.");
           return;
         }
         await handleWebBuilderAttach(files);
@@ -2335,7 +2556,7 @@ export function NewPostInput({
       }
       const resolved = await resolveAttachmentInput(value);
       if (!resolved.length) {
-        showError('Could not find that file on QDN');
+        showError("Couldn't find that file on QDN.");
         return;
       }
       setAttachProgress(
@@ -2354,7 +2575,7 @@ export function NewPostInput({
       showSuccess(resolved.length > 1 ? 'Files attached' : 'File attached');
     } catch (error) {
       console.error('Failed to attach QDN file:', error);
-      showError('Could not attach that file');
+      showError("Couldn't attach that file. Try again.");
     } finally {
       setIsAttachingFile(false);
       setAttachProgress(null);
@@ -2509,22 +2730,31 @@ export function NewPostInput({
     // Apply formatting for hashtags and mentions
     // Only match @ and # when preceded by whitespace or at start of text
     // Matches: #hashtag (with word boundary), @username, @{username with spaces}
-    return escaped.replace(
-      /(^|[\s])(@\{[^}]+\}|@[a-zA-Z0-9_\u2800-]+|#\w+)/g,
-      (match, prefix, tag) => {
-        if (tag.startsWith('#')) {
-          return `${prefix}<span class="hashtag">${tag}</span>`;
-        } else if (tag.startsWith('@')) {
-          return `${prefix}<span class="mention">${tag}</span>`;
+    return escaped
+      .replace(
+        /(^|[\s])(@\{[^}]+\}|@[a-zA-Z0-9_\u2800-]+|#\w+)/g,
+        (match, prefix, tag) => {
+          if (tag.startsWith('#')) {
+            return `${prefix}<span class="hashtag">${tag}</span>`;
+          } else if (tag.startsWith('@')) {
+            return `${prefix}${composerChipHtml(tag)}`;
+          }
+          return match;
         }
-        return match;
-      }
-    );
+      )
+      .replace(
+        /(^|[\s])(qortal:\/\/(?:APP|WEBSITE)\/[^\s/?#]+(?:\?identifier=[^\s&#]+)?)(?=\s|$)/gi,
+        (match, prefix, link) =>
+          isPlainQortalLink(link, plainLinks)
+            ? `${prefix}${composerChipHtml(link, { app: true })}`
+            : match
+      );
   };
 
   useEffect(() => {
     if (isComposingRef.current) return;
     if (!text.includes('qortal://')) return;
+    if (typingMentionAtCaret(contentEditableRef.current)) return;
 
     const found = [
       ...findQortalAppOrWebsiteLinks(text),
@@ -2679,7 +2909,10 @@ export function NewPostInput({
     const plain = elementToPlainText(element);
     const at = cardGaps.findIndex((gap) => gap.id === id);
     const split =
-      at >= 0 && plain.includes('qortal://') && !isComposingRef.current
+      at >= 0 &&
+      plain.includes('qortal://') &&
+      !isComposingRef.current &&
+      !typingMentionAtCaret(element)
         ? splitBetweenCardEmbeds(plain, { plainLinks })
         : null;
     if (!split?.urls.length) {
@@ -2789,7 +3022,7 @@ export function NewPostInput({
         showSuccess(`${label} attached`);
       } catch (error) {
         console.error(`Failed to attach ${label}:`, error);
-        showError(`Could not attach that ${label}`);
+        showError(`Couldn't attach that ${label}. Try again.`);
       } finally {
         attachingQTubeRef.current = false;
         setIsAttachingQTube(false);
@@ -2825,6 +3058,8 @@ export function NewPostInput({
     if (!text.includes('qortal://')) return;
     if (attachingQuotedRef.current) return;
     if (quotedPost) return;
+    // A Rev post quotes nothing: a post link stays a link.
+    if (hasRevs) return;
 
     const found = findTorqPostLinks(text).find(
       (link) => !isPlainQortalLink(link.url, plainLinks)
@@ -2838,7 +3073,7 @@ export function NewPostInput({
       try {
         const post = await fetchPost(found.name, found.identifier);
         if (!post) {
-          showError('Could not find that post');
+          showError("Couldn't find that post.");
           return;
         }
 
@@ -2860,17 +3095,24 @@ export function NewPostInput({
         showSuccess('Post attached');
       } catch (error) {
         console.error('Failed to attach post:', error);
-        showError('Could not attach that post');
+        showError("Couldn't attach that post. Try again.");
       } finally {
         attachingQuotedRef.current = false;
         setIsAttachingQuotedPost(false);
       }
     })();
-  }, [plainLinks, quotedPost, text]);
+  }, [hasRevs, plainLinks, quotedPost, text]);
 
   useEffect(() => {
     setPlainLinks((current) => {
-      const next = prunePlainQortalLinks(current, text);
+      // A link picked after "@" stays text even if deleted and brought back
+      // (undo); publishing drops any no longer in the post anyway.
+      const next = [
+        ...prunePlainQortalLinks(current, text),
+        ...current.filter(
+          (url) => pickedAppLinksRef.current.has(url) && !text.includes(url)
+        ),
+      ];
       if (
         next.length === current.length &&
         next.every((url, index) => url === current[index])
@@ -2970,7 +3212,10 @@ export function NewPostInput({
         addResolvedAttachments(incoming, found.url);
         showSuccess(incoming.length > 1 ? 'Files attached' : 'File attached');
       } catch (error) {
-        console.error('Failed to attach file:', error);
+        recordError(error, 'Attach file link');
+        showError(
+          "Couldn't attach the file from that link. The link stays in your post."
+        );
       } finally {
         attachingFileRef.current = false;
         setIsAttachingFile(false);
@@ -3012,7 +3257,16 @@ export function NewPostInput({
       currentPos += nodeLength;
     }
 
-    if (targetNode) {
+    const locked = targetNode ? lockedPieceOf(targetNode, element) : null;
+    if (targetNode && locked) {
+      // Never inside a locked @name or app piece: before it, or after it.
+      const range = document.createRange();
+      if (targetOffset === 0) range.setStartBefore(locked);
+      else range.setStartAfter(locked);
+      range.collapse(true);
+      selection.removeAllRanges();
+      selection.addRange(range);
+    } else if (targetNode) {
       const range = document.createRange();
       range.setStart(
         targetNode,
@@ -3034,6 +3288,10 @@ export function NewPostInput({
   useEffect(() => {
     setSelectedMentionIndex(0);
   }, [mentionSuggestions]);
+
+  useEffect(() => {
+    setSelectedMentionChoice(0);
+  }, [selectedMentionIndex, mentionApps]);
 
   // Handle contentEditable input.
   // Never rebuild innerHTML while the user is typing. Android WebView / Gboard
@@ -3062,7 +3320,20 @@ export function NewPostInput({
       }
     }
 
+    syncMentionPopover('lead', mentionQuery, range);
+  };
+
+  /** Opens, follows or closes the @ list for what is typed in `field`. */
+  const syncMentionPopover = (
+    field: ComposerField,
+    mentionQuery: string | null,
+    range: Range | null
+  ) => {
     if (mentionQuery !== null) {
+      if (mentionFieldRef.current !== field) {
+        mentionFieldRef.current = field;
+        mentionPopoverPositionSetRef.current = false;
+      }
       if (!mentionPopoverPositionSetRef.current && range) {
         const rect = range.getBoundingClientRect();
         setMentionPopoverPosition({
@@ -3163,6 +3434,7 @@ export function NewPostInput({
   useEffect(() => {
     if (isComposingRef.current) return;
     if (!afterText.includes('qortal://')) return;
+    if (typingMentionAtCaret(afterEditorRef.current)) return;
     const split = splitBetweenCardEmbeds(afterText, { plainLinks });
     if (!split.urls.length) return;
     setDetachedEmbeds((current) => {
@@ -3236,15 +3508,34 @@ export function NewPostInput({
     setShowEmojiPicker(false);
   };
 
+  // A Q-App or website picked after "@" is written as its link, kept out of
+  // the cards so it reads as part of the sentence.
+  const handleAppMentionSelect = (app: AppMentionSuggestion) => {
+    const url = appMentionLink(app);
+    pickedAppLinksRef.current.add(url);
+    setPlainLinks((current) => rememberPlainQortalLink(current, url));
+    handleMentionSelect(app.name, url, app.title);
+  };
+
   // Handle mention selection from autocomplete
-  const handleMentionSelect = (mentionName: string) => {
-    if (contentEditableRef.current) {
-      const editor = contentEditableRef.current;
-      const replaced = replaceMentionQueryAtCursor(editor, mentionName);
+  const handleMentionSelect = (
+    mentionName: string,
+    asText?: string,
+    title?: string
+  ) => {
+    const field = mentionFieldRef.current;
+    const editor = editorOfField(field);
+    if (editor) {
+      const replaced = replaceMentionQueryAtCursor(
+        editor,
+        mentionName,
+        asText,
+        title
+      );
       if (replaced) {
-        handleContentEditableInput();
+        fieldEdited(field, editor);
         editor.focus();
-      } else if (!editorHasRichFormatting(editor)) {
+      } else if (field === 'lead' && !editorHasRichFormatting(editor)) {
         const selection = window.getSelection();
         if (selection?.rangeCount) {
           const plainText = extractPlainText(editor);
@@ -3257,9 +3548,11 @@ export function NewPostInput({
           const lastAtIndex = textBeforeCursor.lastIndexOf('@');
 
           if (lastAtIndex !== -1) {
-            const formattedMention = mentionName.includes(' ')
-              ? `@{${mentionName}}`
-              : `@${mentionName}`;
+            const formattedMention =
+              asText ??
+              (mentionName.includes(' ')
+                ? `@{${mentionName}}`
+                : `@${mentionName}`);
 
             const newText =
               plainText.substring(0, lastAtIndex) +
@@ -3286,6 +3579,25 @@ export function NewPostInput({
     resetMentionSearch();
   };
 
+  /** Tells a field's own state that its text changed, as typing would. */
+  const fieldEdited = (field: ComposerField, editor: HTMLDivElement) => {
+    if (field === 'lead') {
+      handleContentEditableInput();
+    } else if (field === 'after') {
+      skipAfterDomSyncRef.current = true;
+      setAfterText(elementToPlainText(editor));
+    } else {
+      handleGapInput(field, editor);
+    }
+  };
+
+  /** The @ list for a field under or between cards, as the lead has it. */
+  const syncFieldMention = (field: ComposerField, element: HTMLElement) => {
+    const selection = window.getSelection();
+    const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
+    syncMentionPopover(field, mentionQueryAtCaret(element), range);
+  };
+
   const refreshFormatState = useCallback(() => {
     const field =
       fieldHolding(document.activeElement) ?? lastFocusedFieldRef.current;
@@ -3293,7 +3605,6 @@ export function NewPostInput({
       getEditorFormatState(editorOfField(field) || contentEditableRef.current)
     );
     // Reads refs only, which stay the same.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const insertParagraphGap = (softBreak = false) => {
@@ -3515,35 +3826,58 @@ export function NewPostInput({
     insertParagraphGap(inputType === 'insertLineBreak');
   };
 
+  /**
+   * The keys of the @ list while it is open, in whichever field it is for:
+   * true when the key was the list's (the field does nothing else with it).
+   */
+  const handleMentionKeys = (e: React.KeyboardEvent): boolean => {
+    if (!showMentionPopover) return false;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      if (mentionOptionCount === 0) return true;
+      e.preventDefault();
+      setSelectedMentionIndex((prev) =>
+        e.key === 'ArrowDown'
+          ? Math.min(prev + 1, mentionOptionCount - 1)
+          : Math.max(prev - 1, 0)
+      );
+    } else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+      const row = mentionRowList[selectedMentionIndex];
+      const choices = row?.services.length ?? 0;
+      const next =
+        e.key === 'ArrowRight'
+          ? Math.min(selectedMentionChoice + 1, choices)
+          : Math.max(selectedMentionChoice - 1, 0);
+      if (!choices || next === selectedMentionChoice) return true;
+      e.preventDefault();
+      setSelectedMentionChoice(next);
+    } else if (e.key === 'Enter' || e.key === 'Tab') {
+      if (mentionOptionCount === 0) return true;
+      e.preventDefault();
+      const row =
+        mentionRowList[Math.min(selectedMentionIndex, mentionOptionCount - 1)];
+      const app =
+        selectedMentionChoice > 0
+          ? row.services[selectedMentionChoice - 1]
+          : undefined;
+      if (app) handleAppMentionSelect(app);
+      else handleMentionSelect(row.name);
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      setShowMentionPopover(false);
+      setMentionSearchQuery('');
+      mentionPopoverPositionSetRef.current = false;
+      resetMentionSearch();
+    }
+    // Any other key types as usual, and the list follows on input.
+    return true;
+  };
+
   // Handle keyboard navigation in mention popover, and Enter as a paragraph gap
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.nativeEvent.defaultPrevented) return;
     if (applyFormatShortcut(e.nativeEvent)) return;
 
-    if (showMentionPopover) {
-      if (e.key === 'ArrowDown') {
-        if (mentionSuggestions.length === 0) return;
-        e.preventDefault();
-        setSelectedMentionIndex((prev) =>
-          prev < mentionSuggestions.length - 1 ? prev + 1 : prev
-        );
-      } else if (e.key === 'ArrowUp') {
-        if (mentionSuggestions.length === 0) return;
-        e.preventDefault();
-        setSelectedMentionIndex((prev) => (prev > 0 ? prev - 1 : 0));
-      } else if (e.key === 'Enter' || e.key === 'Tab') {
-        if (mentionSuggestions.length === 0) return;
-        e.preventDefault();
-        handleMentionSelect(mentionSuggestions[selectedMentionIndex]);
-      } else if (e.key === 'Escape') {
-        e.preventDefault();
-        setShowMentionPopover(false);
-        setMentionSearchQuery('');
-        mentionPopoverPositionSetRef.current = false;
-        resetMentionSearch();
-      }
-      return;
-    }
+    if (handleMentionKeys(e)) return;
 
     if (
       e.key === 'Backspace' &&
@@ -3778,7 +4112,9 @@ export function NewPostInput({
         adoptInlineImages(element);
         skipAfterDomSyncRef.current = true;
         setAfterText(elementToPlainText(element));
+        syncFieldMention('after', element);
       }}
+      onKeyDown={handleMentionKeys}
       onPaste={(event) => handleComposerPaste(event, 'after')}
       suppressContentEditableWarning
     />
@@ -3800,7 +4136,11 @@ export function NewPostInput({
           refreshFormatState();
         }}
         onCaretMove={refreshFormatState}
-        onInput={(element) => handleGapInput(gap.id, element)}
+        onInput={(element) => {
+          handleGapInput(gap.id, element);
+          syncFieldMention(gap.id, element);
+        }}
+        onKeyDown={handleMentionKeys}
         onPaste={(event) => handleComposerPaste(event, gap.id)}
       />
     );
@@ -3822,6 +4162,7 @@ export function NewPostInput({
           <QuotedPostCard
             link={quotedPost}
             preview={quotedPreview}
+            loading={isLoadingQuotedPreview && !quotedPreview}
             onRemove={() => {
               const url = quotedPost.url;
               setPlainLinks((current) => rememberPlainQortalLink(current, url));
@@ -4166,6 +4507,22 @@ export function NewPostInput({
     }
   );
 
+  // Shown once for a phone and once for a wider screen, one at a time. A
+  // ringed avatar plays your Revs; the + starts a new one.
+  const avatarImage = (
+    <StyledAvatar name={userName} src={userAvatar} alt={userName} revRingTap>
+      {userName[0]}
+    </StyledAvatar>
+  );
+  const composerAvatar = newRevPlus ? (
+    <AvatarSpot>
+      {avatarImage}
+      <NewRevPlus name={userName} />
+    </AvatarSpot>
+  ) : (
+    avatarImage
+  );
+
   return (
     <>
       <NewPostContainer
@@ -4192,18 +4549,7 @@ export function NewPostInput({
           </DiscardDraftButton>
         )}
         {/* Desktop Avatar */}
-        {hideAvatar ? null : (
-          <DesktopAvatar>
-            <StyledAvatar
-              name={userName}
-              src={userAvatar}
-              alt={userName}
-              revRingTap
-            >
-              {userName[0]}
-            </StyledAvatar>
-          </DesktopAvatar>
-        )}
+        {hideAvatar ? null : <DesktopAvatar>{composerAvatar}</DesktopAvatar>}
 
         <InputSection className="torq-composer-body">
           {/* Mobile Header - Avatar inline with placeholder */}
@@ -4212,14 +4558,7 @@ export function NewPostInput({
               className="torq-composer-avatar"
               onClick={() => contentEditableRef.current?.focus()}
             >
-              <StyledAvatar
-                name={userName}
-                src={userAvatar}
-                alt={userName}
-                revRingTap
-              >
-                {userName[0]}
-              </StyledAvatar>
+              {composerAvatar}
             </MobileHeader>
           )}
 
@@ -4229,7 +4568,13 @@ export function NewPostInput({
               ref={contentEditableRef}
               contentEditable
               data-testid="new-post-composer"
-              data-placeholder={placeholder}
+              data-placeholder={
+                hasRevs
+                  ? chosenRevs.length > 1
+                    ? 'Say something about your Revs…'
+                    : 'Say something about your Rev…'
+                  : placeholder
+              }
               onFocus={() => {
                 lastFocusedFieldRef.current = 'lead';
                 preloadEmojiPicker();
@@ -4269,6 +4614,31 @@ export function NewPostInput({
               onList={handleList}
             />
           )}
+          {hasRevs ? (
+            <RevPostBlock
+              items={revPost}
+              select={
+                isEditing
+                  ? undefined
+                  : { chosen: revChosen, onToggle: toggleRev }
+              }
+              ribbon={
+                <RevPostRibbon
+                  items={chosenRevs}
+                  sharedAt={revSharedAt}
+                  place="composer"
+                />
+              }
+              onRemove={
+                isEditing
+                  ? undefined
+                  : () => {
+                      setRevPost([]);
+                      setRevChosen(new Set());
+                    }
+              }
+            />
+          ) : null}
 
           {isAttachingQTube && (
             <Box sx={{ fontSize: 13, color: 'text.secondary' }}>
@@ -4307,147 +4677,154 @@ export function NewPostInput({
 
           <ActionsBar className="torq-composer-actions">
             <MediaActions className="torq-composer-tools">
-              <input
-                ref={imageInputRef}
-                type="file"
-                accept="image/jpeg,image/jpg,image/png,image/webp"
-                multiple
-                style={{ display: 'none' }}
-                onChange={handleImageSelect}
-              />
-              <IconButton
-                size="small"
-                color="primary"
-                onClick={() => imageInputRef.current?.click()}
-                title={
-                  imageCount >= MAX_POST_IMAGES
-                    ? `Maximum ${MAX_POST_IMAGES} images per post`
-                    : `Add images (${imageCount}/${MAX_POST_IMAGES})`
-                }
-                disabled={imageCount >= MAX_POST_IMAGES}
-                sx={{
-                  '&.Mui-disabled': {
-                    opacity: 0.4,
-                    cursor: 'not-allowed',
-                  },
-                }}
-              >
-                <ImageIcon />
-              </IconButton>
+              {/* A Rev post is its Revs and your words. */}
+              {!hasRevs ? (
+                <>
+                  <input
+                    ref={imageInputRef}
+                    type="file"
+                    accept="image/jpeg,image/jpg,image/png,image/webp"
+                    multiple
+                    style={{ display: 'none' }}
+                    onChange={handleImageSelect}
+                  />
+                  <IconButton
+                    size="small"
+                    color="primary"
+                    onClick={() => imageInputRef.current?.click()}
+                    title={
+                      imageCount >= MAX_POST_IMAGES
+                        ? `Maximum ${MAX_POST_IMAGES} images per post`
+                        : `Add images (${imageCount}/${MAX_POST_IMAGES})`
+                    }
+                    disabled={imageCount >= MAX_POST_IMAGES}
+                    sx={{
+                      '&.Mui-disabled': {
+                        opacity: 0.4,
+                        cursor: 'not-allowed',
+                      },
+                    }}
+                  >
+                    <ImageIcon />
+                  </IconButton>
 
-              <input
-                ref={videoInputRef}
-                type="file"
-                accept={HUB_VIDEO_ACCEPT}
-                style={{ display: 'none' }}
-                onChange={handleVideoSelect}
-              />
-              <IconButton
-                size="small"
-                color="primary"
-                onClick={() => {
-                  setShowEmojiPicker(false);
-                  setShowGifPicker(true);
-                }}
-                title={
-                  gifCount >= MAX_POST_GIFS
-                    ? `Maximum ${MAX_POST_GIFS} GIFs per post`
-                    : `Add GIF (${gifCount}/${MAX_POST_GIFS})`
-                }
-                disabled={gifCount >= MAX_POST_GIFS}
-                aria-label="Add GIF"
-                sx={{
-                  ...(showGifPicker ? { bgcolor: 'action.selected' } : {}),
-                  '&.Mui-disabled': {
-                    opacity: 0.4,
-                    cursor: 'not-allowed',
-                  },
-                }}
-              >
-                <GifBoxOutlinedIcon />
-              </IconButton>
+                  <input
+                    ref={videoInputRef}
+                    type="file"
+                    accept={HUB_VIDEO_ACCEPT}
+                    style={{ display: 'none' }}
+                    onChange={handleVideoSelect}
+                  />
+                  <IconButton
+                    size="small"
+                    color="primary"
+                    onClick={() => {
+                      setShowEmojiPicker(false);
+                      setShowGifPicker(true);
+                    }}
+                    title={
+                      gifCount >= MAX_POST_GIFS
+                        ? `Maximum ${MAX_POST_GIFS} GIFs per post`
+                        : `Add GIF (${gifCount}/${MAX_POST_GIFS})`
+                    }
+                    disabled={gifCount >= MAX_POST_GIFS}
+                    aria-label="Add GIF"
+                    sx={{
+                      ...(showGifPicker ? { bgcolor: 'action.selected' } : {}),
+                      '&.Mui-disabled': {
+                        opacity: 0.4,
+                        cursor: 'not-allowed',
+                      },
+                    }}
+                  >
+                    <GifBoxOutlinedIcon />
+                  </IconButton>
 
-              <IconButton
-                size="small"
-                color="primary"
-                onClick={() => videoInputRef.current?.click()}
-                title={
-                  media.some((m) => m.type === 'video')
-                    ? 'Only one video per post'
-                    : 'Add video'
-                }
-                disabled={media.some((m) => m.type === 'video')}
-                sx={{
-                  '&.Mui-disabled': {
-                    opacity: 0.4,
-                    cursor: 'not-allowed',
-                  },
-                }}
-              >
-                <VideoLibraryIcon />
-              </IconButton>
+                  <IconButton
+                    size="small"
+                    color="primary"
+                    onClick={() => videoInputRef.current?.click()}
+                    title={
+                      media.some((m) => m.type === 'video')
+                        ? 'Only one video per post'
+                        : 'Add video'
+                    }
+                    disabled={media.some((m) => m.type === 'video')}
+                    sx={{
+                      '&.Mui-disabled': {
+                        opacity: 0.4,
+                        cursor: 'not-allowed',
+                      },
+                    }}
+                  >
+                    <VideoLibraryIcon />
+                  </IconButton>
 
-              <IconButton
-                size="small"
-                color="primary"
-                onClick={(event) => setAttachMenuEl(event.currentTarget)}
-                title="Add attachment"
-                aria-label="Add attachment"
-              >
-                <AttachFileIcon />
-              </IconButton>
-              <Menu
-                anchorEl={attachMenuEl}
-                open={Boolean(attachMenuEl)}
-                onClose={() => setAttachMenuEl(null)}
-              >
-                <MenuItem
-                  onClick={() => {
-                    setAttachMenuEl(null);
-                    setShowPublishFiles(true);
-                  }}
-                >
-                  Publish Files
-                </MenuItem>
-                <MenuItem
-                  onClick={() => {
-                    setAttachMenuEl(null);
-                    setShowQdnAttach(true);
-                  }}
-                >
-                  Add from QDN
-                </MenuItem>
-              </Menu>
+                  <IconButton
+                    size="small"
+                    color="primary"
+                    onClick={(event) => setAttachMenuEl(event.currentTarget)}
+                    title="Add attachment"
+                    aria-label="Add attachment"
+                  >
+                    <AttachFileIcon />
+                  </IconButton>
+                  <Menu
+                    anchorEl={attachMenuEl}
+                    open={Boolean(attachMenuEl)}
+                    onClose={() => setAttachMenuEl(null)}
+                  >
+                    <MenuItem
+                      onClick={() => {
+                        setAttachMenuEl(null);
+                        setShowPublishFiles(true);
+                      }}
+                    >
+                      Publish Files
+                    </MenuItem>
+                    <MenuItem
+                      onClick={() => {
+                        setAttachMenuEl(null);
+                        setShowQdnAttach(true);
+                      }}
+                    >
+                      Add from QDN
+                    </MenuItem>
+                  </Menu>
 
-              <IconButton
-                size="small"
-                color="primary"
-                onClick={() => {
-                  if (pollOptions) {
-                    setPollOptions(null);
-                    setPollAnonymous(false);
-                    setPollVoteKey(null);
-                    setPollEndsAt(null);
-                    setPollRules(null);
-                    setPollWeighs('votes');
-                    return;
-                  }
-                  setPollOptions(createEmptyPollDraft());
-                  revealFieldForPollRef.current = true;
-                  // Focus while the tap still counts, or a phone may not open
-                  // the keyboard for the question.
-                  const field = contentEditableRef.current;
-                  if (field && document.activeElement !== field) {
-                    field.focus({ preventScroll: true });
-                    setPlainTextCaret(field, Number.MAX_SAFE_INTEGER);
-                  }
-                }}
-                title={pollOptions ? 'Remove poll' : 'Add poll'}
-                aria-label={pollOptions ? 'Remove poll' : 'Add poll'}
-                sx={pollOptions ? { bgcolor: 'action.selected' } : undefined}
-              >
-                <PollIcon />
-              </IconButton>
+                  <IconButton
+                    size="small"
+                    color="primary"
+                    onClick={() => {
+                      if (pollOptions) {
+                        setPollOptions(null);
+                        setPollAnonymous(false);
+                        setPollVoteKey(null);
+                        setPollEndsAt(null);
+                        setPollRules(null);
+                        setPollWeighs('votes');
+                        return;
+                      }
+                      setPollOptions(createEmptyPollDraft());
+                      revealFieldForPollRef.current = true;
+                      // Focus while the tap still counts, or a phone may not open
+                      // the keyboard for the question.
+                      const field = contentEditableRef.current;
+                      if (field && document.activeElement !== field) {
+                        field.focus({ preventScroll: true });
+                        setPlainTextCaret(field, Number.MAX_SAFE_INTEGER);
+                      }
+                    }}
+                    title={pollOptions ? 'Remove poll' : 'Add poll'}
+                    aria-label={pollOptions ? 'Remove poll' : 'Add poll'}
+                    sx={
+                      pollOptions ? { bgcolor: 'action.selected' } : undefined
+                    }
+                  >
+                    <PollIcon />
+                  </IconButton>
+                </>
+              ) : null}
 
               <IconButton
                 size="small"
@@ -4505,29 +4882,104 @@ export function NewPostInput({
               }}
             >
               {/* Only show visibility selector when creating a new post (not editing or replying) */}
-              {subscriptionsEnabled && !isEditing && !isReplying && (
-                <VisibilitySelector
-                  size="small"
-                  sx={phoneLayout ? { width: 64, minWidth: 64 } : undefined}
-                >
-                  <Select
-                    value={visibility}
-                    onChange={(e) => setVisibility(String(e.target.value))}
-                    displayEmpty
-                    inputProps={{
-                      'aria-label':
-                        visibility === 'public'
-                          ? 'Public'
-                          : enrichedAttachedGroups.find(
-                              (group) => String(group.groupId) === visibility
-                            )?.groupName || 'Encrypted group',
-                    }}
-                    renderValue={(selected) => {
-                      const id = String(selected);
-                      if (id === 'public') {
-                        return phoneLayout ? (
+              {subscriptionsEnabled &&
+                !isEditing &&
+                !isReplying &&
+                !hasRevs && (
+                  <VisibilitySelector
+                    size="small"
+                    sx={phoneLayout ? { width: 64, minWidth: 64 } : undefined}
+                  >
+                    <Select
+                      value={visibility}
+                      onChange={(e) => setVisibility(String(e.target.value))}
+                      displayEmpty
+                      inputProps={{
+                        'aria-label':
+                          visibility === 'public'
+                            ? 'Public'
+                            : enrichedAttachedGroups.find(
+                                (group) => String(group.groupId) === visibility
+                              )?.groupName || 'Encrypted group',
+                      }}
+                      renderValue={(selected) => {
+                        const id = String(selected);
+                        if (id === 'public') {
+                          return phoneLayout ? (
+                            <PublicIcon fontSize="small" />
+                          ) : (
+                            <Box
+                              sx={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: 1,
+                              }}
+                            >
+                              <PublicIcon fontSize="small" />
+                              <span>Public</span>
+                            </Box>
+                          );
+                        }
+                        const group = enrichedAttachedGroups.find(
+                          (item) => String(item.groupId) === id
+                        );
+                        const mark = (
+                          <GroupAudienceIcon
+                            groupId={Number(id)}
+                            groupName={group?.groupName || ''}
+                            ownerName={groupOwnerNames[Number(id)]}
+                          />
+                        );
+                        if (phoneLayout) return mark;
+                        return (
+                          <Box
+                            sx={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: 1,
+                              minWidth: 0,
+                            }}
+                          >
+                            {mark}
+                            <Box
+                              component="span"
+                              sx={{
+                                minWidth: 0,
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                              }}
+                            >
+                              {group?.groupName || 'Encrypted'}
+                            </Box>
+                          </Box>
+                        );
+                      }}
+                      sx={{
+                        fontSize: '14px',
+                        height: '36px',
+                        '& .MuiSelect-select': {
+                          padding: phoneLayout
+                            ? '6px 28px 6px 8px'
+                            : '8px 14px',
+                        },
+                        ...(phoneLayout
+                          ? { '& .MuiSelect-icon': { right: 6, fontSize: 18 } }
+                          : {}),
+                      }}
+                    >
+                      <MenuItem value="public">
+                        <Box
+                          sx={{ display: 'flex', alignItems: 'center', gap: 1 }}
+                        >
                           <PublicIcon fontSize="small" />
-                        ) : (
+                          <span>Public</span>
+                        </Box>
+                      </MenuItem>
+                      {enrichedAttachedGroups.map((group: AttachedGroup) => (
+                        <MenuItem
+                          key={group.groupId}
+                          value={String(group.groupId)}
+                        >
                           <Box
                             sx={{
                               display: 'flex',
@@ -4535,84 +4987,18 @@ export function NewPostInput({
                               gap: 1,
                             }}
                           >
-                            <PublicIcon fontSize="small" />
-                            <span>Public</span>
+                            <GroupAudienceIcon
+                              groupId={group.groupId}
+                              groupName={group.groupName}
+                              ownerName={groupOwnerNames[group.groupId]}
+                            />
+                            <span>{group.groupName}</span>
                           </Box>
-                        );
-                      }
-                      const group = enrichedAttachedGroups.find(
-                        (item) => String(item.groupId) === id
-                      );
-                      const mark = (
-                        <GroupAudienceIcon
-                          groupId={Number(id)}
-                          groupName={group?.groupName || ''}
-                          ownerName={groupOwnerNames[Number(id)]}
-                        />
-                      );
-                      if (phoneLayout) return mark;
-                      return (
-                        <Box
-                          sx={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: 1,
-                            minWidth: 0,
-                          }}
-                        >
-                          {mark}
-                          <Box
-                            component="span"
-                            sx={{
-                              minWidth: 0,
-                              overflow: 'hidden',
-                              textOverflow: 'ellipsis',
-                            }}
-                          >
-                            {group?.groupName || 'Encrypted'}
-                          </Box>
-                        </Box>
-                      );
-                    }}
-                    sx={{
-                      fontSize: '14px',
-                      height: '36px',
-                      '& .MuiSelect-select': {
-                        padding: phoneLayout ? '6px 28px 6px 8px' : '8px 14px',
-                      },
-                      ...(phoneLayout
-                        ? { '& .MuiSelect-icon': { right: 6, fontSize: 18 } }
-                        : {}),
-                    }}
-                  >
-                    <MenuItem value="public">
-                      <Box
-                        sx={{ display: 'flex', alignItems: 'center', gap: 1 }}
-                      >
-                        <PublicIcon fontSize="small" />
-                        <span>Public</span>
-                      </Box>
-                    </MenuItem>
-                    {enrichedAttachedGroups.map((group: AttachedGroup) => (
-                      <MenuItem
-                        key={group.groupId}
-                        value={String(group.groupId)}
-                      >
-                        <Box
-                          sx={{ display: 'flex', alignItems: 'center', gap: 1 }}
-                        >
-                          <GroupAudienceIcon
-                            groupId={group.groupId}
-                            groupName={group.groupName}
-                            ownerName={groupOwnerNames[group.groupId]}
-                          />
-                          <span>{group.groupName}</span>
-                        </Box>
-                      </MenuItem>
-                    ))}
-                  </Select>
-                </VisibilitySelector>
-              )}
+                        </MenuItem>
+                      ))}
+                    </Select>
+                  </VisibilitySelector>
+                )}
               <PostButton
                 className="torq-composer-post"
                 disabled={
@@ -4621,7 +5007,8 @@ export function NewPostInput({
                     media.length === 0 &&
                     !poll &&
                     !quotedPost &&
-                    detachedEmbeds.length === 0) ||
+                    detachedEmbeds.length === 0 &&
+                    chosenRevs.length === 0) ||
                   isPublishing
                 }
                 onClick={handlePost}
@@ -4762,7 +5149,7 @@ export function NewPostInput({
           <MentionAutocomplete
             ref={mentionPopoverRef}
             query={mentionSearchQuery}
-            suggestions={mentionSuggestions}
+            suggestions={mentionRowNames}
             followedNames={followedNames}
             selectedIndex={selectedMentionIndex}
             isSearching={isMentionSearching}
@@ -4770,6 +5157,9 @@ export function NewPostInput({
             left={mentionPopoverPosition.left}
             onSelect={handleMentionSelect}
             onHoverIndex={setSelectedMentionIndex}
+            services={mentionServices}
+            selectedChoice={selectedMentionChoice}
+            onSelectApp={handleAppMentionSelect}
           />,
           document.body
         )}

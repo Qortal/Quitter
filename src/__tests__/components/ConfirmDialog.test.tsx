@@ -114,4 +114,22 @@ describe('ConfirmDialog', () => {
     const { onConfirm } = renderDialog();
     expect(onConfirm).not.toHaveBeenCalled();
   });
+
+  it('offers a second way to go ahead when given one', async () => {
+    const onSecondary = vi.fn();
+    const { onConfirm, onCancel } = renderDialog({
+      confirmText: 'Repost',
+      secondaryText: 'Quote',
+      onSecondary,
+    });
+    await userEvent.click(screen.getByRole('button', { name: 'Quote' }));
+    expect(onSecondary).toHaveBeenCalledTimes(1);
+    expect(onConfirm).not.toHaveBeenCalled();
+    expect(onCancel).not.toHaveBeenCalled();
+  });
+
+  it('shows no second button by default', () => {
+    renderDialog();
+    expect(screen.getAllByRole('button')).toHaveLength(2);
+  });
 });

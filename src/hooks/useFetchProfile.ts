@@ -1,12 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useGlobal } from 'qapp-core';
-import { fetchProfileFromQdn } from '../utils/profileQdn';
-
-interface Profile {
-  bio: string;
-  qortalName?: string;
-  avatar?: string;
-}
+import { fetchProfileFromQdn, type Profile } from '../utils/profileQdn';
 
 interface UseFetchProfileReturn {
   profile: Profile | null;

@@ -1,6 +1,6 @@
 import { useCallback, useRef } from 'react';
 import { useSetAtom } from 'jotai';
-import { showError, useGlobal } from 'qapp-core';
+import { useGlobal } from 'qapp-core';
 import {
   forgetRemoved,
   rememberRemoved,
@@ -14,6 +14,7 @@ import {
   setRepostBusy,
 } from '../state/global/reposts';
 import { deleteUserRepost } from '../utils/unrepostQdn';
+import { showFailure } from '../utils/showFailure';
 
 export function useUnrepost() {
   const { auth, identifierOperations, lists } = useGlobal();
@@ -72,11 +73,7 @@ export function useUnrepost() {
             forgetRemoved(current, resource.name, resource.identifier)
           );
         }
-        showError(
-          error instanceof Error
-            ? error.message
-            : 'Failed to unrepost. Please try again.'
-        );
+        showFailure(error, "Couldn't undo the repost. Try again.", 'Unrepost');
       } finally {
         pending.current.delete(postId);
         setBusy((current) => setRepostBusy(current, postId, false));

@@ -8,7 +8,7 @@ import {
 } from '@mui/material';
 import TextDecreaseIcon from '@mui/icons-material/TextDecrease';
 import TextIncreaseIcon from '@mui/icons-material/TextIncrease';
-import { showError, showSuccess } from 'qapp-core';
+import { showSuccess } from 'qapp-core';
 import {
   defaultAttachmentTitle,
   fetchQdnBlob,
@@ -38,6 +38,7 @@ import {
   ReaderToolbar,
 } from './DocumentPreviewDialog';
 import { ParkButton, useParkAttachment } from './ParkButton';
+import { showFailure } from '../utils/showFailure';
 
 const PREVIEW_LIMIT = 20_000;
 
@@ -104,7 +105,12 @@ export function TextPreviewDialog({
       await saveQdnFile(attachment);
       showSuccess('Saved');
     } catch (err) {
-      showError(err instanceof Error ? err.message : 'Could not save file');
+      showFailure(
+        err,
+        "Couldn't save the file. Try again.",
+        'Save file',
+        /abort/i
+      );
     }
   };
 

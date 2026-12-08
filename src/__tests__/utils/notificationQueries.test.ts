@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import {
   followedPostNotificationSearch,
   isOwnReply,
+  isReplyToYou,
   mentionNotificationSearch,
+  replyMentionNotificationSearch,
   replyNotificationSearch,
   revMentionNotificationSearch,
   revReplyNotificationSearch,
@@ -69,6 +71,19 @@ describe('notification searches', () => {
       identifier: 'rev-reply-prefix',
       includeMetadata: true,
     });
+  });
+
+  it('finds replies that mention you by the same marker as posts', () => {
+    expect(replyMentionNotificationSearch('reply-prefix', 'HASH')).toEqual({
+      ...mentionNotificationSearch('reply-prefix', 'HASH'),
+      includeMetadata: true,
+    });
+  });
+
+  it('tells a reply to your post from one that only mentions you', () => {
+    expect(isReplyToYou('#a,~@HASH~,~rplyHASH~', 'HASH')).toBe(true);
+    expect(isReplyToYou('~@HASH~,~rplyOTHER~', 'HASH')).toBe(false);
+    expect(isReplyToYou(undefined, 'HASH')).toBe(false);
   });
 
   it('drops a reply you wrote on your own post', () => {

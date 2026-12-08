@@ -134,7 +134,7 @@ export function HashtagRevs({ tag }: { tag: string }) {
           </Button>
         ) : null}
       </Heading>
-      <RevGrid rows={shown} onOpen={open} onOpenSheet={play} showAuthor />
+      <RevGrid rows={shown} onOpen={open} onOpenSheet={play} showAuthor warm />
     </Section>
   );
 }

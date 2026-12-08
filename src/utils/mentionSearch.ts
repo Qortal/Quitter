@@ -20,6 +20,23 @@ export function extractMentionQuery(textBeforeCursor: string): string | null {
   return raw;
 }
 
+/**
+ * Whether the "@" before the caret starts a name picked from the list,
+ * followed by a space. A plain picked name reads like a search going on
+ * (`@Q-Tube ` asks for "Q-Tube "), so without this the list would open
+ * again after each pick, and again with each word typed after it.
+ */
+export function afterPickedMention(
+  textBeforeCaret: string,
+  picked: Iterable<string>
+): boolean {
+  const typed = textBeforeCaret.slice(textBeforeCaret.lastIndexOf('@'));
+  for (const token of picked) {
+    if (typed.startsWith(`${token} `)) return true;
+  }
+  return false;
+}
+
 export function parseNameSearchResults(response: unknown): string[] {
   if (!Array.isArray(response)) return [];
 

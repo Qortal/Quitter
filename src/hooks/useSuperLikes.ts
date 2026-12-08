@@ -10,6 +10,7 @@ import {
   removeOptimisticReply,
 } from '../state/global/optimisticReplies';
 import { cachedHashString } from '../utils/qdnResourceSearch';
+import { useAtomEntry } from './useAtomEntry';
 import { feedCountsReady } from '../utils/feedCounts';
 import {
   groupSuperLikers,
@@ -34,6 +35,7 @@ import {
   unfinishedSuperLikesAtom,
   type UnfinishedSuperLike,
 } from '../state/global/superLikes';
+import { FriendlyError } from '../utils/friendlyError';
 
 /** The identifier hash SuperLikes are named with (the one likes use). */
 export function useSuperLikeHash(): HashFn | null {
@@ -70,7 +72,7 @@ export function useSuperLikes(
   const { auth } = useGlobal();
   const viewer = auth?.name || '';
   const hash = useSuperLikeHash();
-  const own = useAtomValue(ownSuperLikesAtom)[postId];
+  const own = useAtomEntry(ownSuperLikesAtom, postId);
   const [shownPost, setShownPost] = useState(postId);
   const [remote, setRemote] = useState<SuperLikeRecord[]>(
     () => peekPostSuperLikes(postId) ?? []
@@ -166,7 +168,7 @@ const SHINE_MS = 1400;
 
 /** True for a moment after a SuperLike lands on this post, to light it up. */
 export function useSuperLikeShine(postId: string): boolean {
-  const burst = useAtomValue(superLikeBurstAtom)[postId] ?? 0;
+  const burst = useAtomEntry(superLikeBurstAtom, postId) ?? 0;
   const seen = useRef(burst);
   const [shine, setShine] = useState(false);
   useEffect(() => {
@@ -200,6 +202,10 @@ export function usableUnfinished(
     ? unfinished
     : undefined;
 }
+
+// Posts with a SuperLike still waiting for Hub. The dialog can be closed
+// while Hub asks, so a second send for the post must wait, or it pays twice.
+const sendingSuperLikes = new Set<string>();
 
 /**
  * Pay, then publish. Your SuperLike shows on the post the moment Hub accepts
@@ -286,16 +292,17 @@ export function useSendSuperLike() {
     [setUnfinished]
   );
 
-  const send = useCallback(
+  const sendNow = useCallback(
     async (
       input: SendSuperLikeInput,
       onStage?: (stage: SuperLikeStage) => void
     ): Promise<SuperLikeRecord> => {
       const viewer = auth?.name;
-      if (!viewer) throw new Error('Sign in with a Qortal name to SuperLike.');
-      if (!hash) throw new Error('Torq is still starting. Try again.');
+      if (!viewer)
+        throw new FriendlyError('Sign in with a Qortal name to SuperLike.');
+      if (!hash) throw new FriendlyError('Torq is still starting. Try again.');
       if (viewer.toLowerCase() === input.author.toLowerCase()) {
-        throw new Error("You can't SuperLike your own post.");
+        throw new FriendlyError("You can't SuperLike your own post.");
       }
 
       const unfinished = usableUnfinished(unfinishedByPost[input.postId]);
@@ -373,6 +380,26 @@ export function useSendSuperLike() {
       setUnfinished,
       unfinishedByPost,
     ]
+  );
+
+  const send = useCallback(
+    async (
+      input: SendSuperLikeInput,
+      onStage?: (stage: SuperLikeStage) => void
+    ): Promise<SuperLikeRecord> => {
+      if (sendingSuperLikes.has(input.postId)) {
+        throw new FriendlyError(
+          'Your last SuperLike on this post is still waiting for Hub. Approve or decline it there first.'
+        );
+      }
+      sendingSuperLikes.add(input.postId);
+      try {
+        return await sendNow(input, onStage);
+      } finally {
+        sendingSuperLikes.delete(input.postId);
+      }
+    },
+    [sendNow]
   );
 
   return { send, unfinishedByPost, forgetUnfinished };

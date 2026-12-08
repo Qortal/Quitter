@@ -6,14 +6,13 @@ vi.mock('qapp-core', () => ({
 }));
 
 const qortalRequestMock = vi.fn();
-(global as any).qortalRequest = qortalRequestMock;
+(globalThis as any).qortalRequest = qortalRequestMock;
 
 import {
   buildSettingsIdentifier,
   collectSettingsSnapshot,
   fetchSettingsFromQdn,
   normalizeSettingsSnapshot,
-  publishSettingsToQdn,
 } from '../../utils/settingsQdn';
 import { UI_THEME_HUB, UI_THEME_QUITTER } from '../../state/global/settings';
 
@@ -102,46 +101,33 @@ describe('settingsQdn', () => {
     expect(normalizeSettingsSnapshot(null)).toBeNull();
   });
 
-  it('publishes the current settings for the account', async () => {
-    vi.spyOn(Date, 'now').mockReturnValue(1234);
-    qortalRequestMock.mockResolvedValueOnce(true);
+  it('keeps every setting in the snapshot a backup holds', () => {
+    const snapshot = collectSettingsSnapshot(sampleValues, 1234);
 
-    await publishSettingsToQdn('alice', sampleValues, makeOps());
-
-    expect(qortalRequestMock).toHaveBeenCalledWith({
-      action: 'PUBLISH_QDN_RESOURCE',
-      service: 'DOCUMENT',
-      name: 'alice',
-      identifier: 'SETTINGS_HASH',
-      data64: expect.stringContaining('"uiTheme":"quitter"'),
-      title: 'settings',
-      filename: 'settings.json',
+    expect(snapshot).toMatchObject({
+      uiTheme: UI_THEME_QUITTER,
+      hiddenWords: ['spam', 'buy now'],
+      editHistoryEnabled: false,
+      nameSwitcherOnHome: true,
+      revsHidden: true,
+      followedPostNotificationsHidden: false,
+      updatedAt: 1234,
     });
-    expect(qortalRequestMock.mock.calls[0][0].data64).toContain(
-      '"hiddenWords":["spam","buy now"]'
-    );
-    expect(qortalRequestMock.mock.calls[0][0].data64).toContain(
-      '"editHistoryEnabled":false'
-    );
-    expect(qortalRequestMock.mock.calls[0][0].data64).toContain(
-      '"nameSwitcherOnHome":true'
-    );
-    expect(qortalRequestMock.mock.calls[0][0].data64).toContain(
-      '"revsHidden":true'
-    );
-    expect(qortalRequestMock.mock.calls[0][0].data64).toContain(
-      '"followedPostNotificationsHidden":false'
-    );
+    expect(normalizeSettingsSnapshot(snapshot)).toEqual(snapshot);
   });
 
-  it('leaves light or dark out: Hub on another device may show the other', async () => {
-    qortalRequestMock.mockResolvedValueOnce(true);
+  it('keeps Subscriptions too, so Restore brings it back', () => {
+    const snapshot = collectSettingsSnapshot(
+      { ...sampleValues, subscriptionsEnabled: true },
+      1
+    );
+    const saved = JSON.parse(JSON.stringify(snapshot));
+    expect(normalizeSettingsSnapshot(saved)?.subscriptionsEnabled).toBe(true);
+  });
+
+  it('leaves light or dark out: Hub on another device may show the other', () => {
     const withMode = { ...sampleValues, colorMode: 'light' };
 
-    await publishSettingsToQdn('alice', withMode, makeOps());
-
-    const data64 = qortalRequestMock.mock.calls[0][0].data64 as string;
-    expect(data64).not.toMatch(/colorMode|light|dark/);
     expect(collectSettingsSnapshot(withMode, 1)).not.toHaveProperty(
       'colorMode'
     );
@@ -167,6 +153,41 @@ describe('settingsQdn', () => {
     ).toBe(true);
   });
 
+  it('offers new Revs to the feed unless that was turned off', () => {
+    expect(
+      normalizeSettingsSnapshot({ ...sampleValues, version: 1 })?.revPostOffer
+    ).toBe(true);
+    expect(
+      normalizeSettingsSnapshot({
+        ...sampleValues,
+        revPostOffer: false,
+        version: 1,
+      })?.revPostOffer
+    ).toBe(false);
+  });
+
+  it('keeps the Rev heads in the top bar unless they were turned off', () => {
+    expect(
+      normalizeSettingsSnapshot({ ...sampleValues, version: 1 })?.revTopBar
+    ).toBe(true);
+    expect(
+      normalizeSettingsSnapshot({ ...sampleValues, revTopBar: false, version: 1 })
+        ?.revTopBar
+    ).toBe(false);
+    expect(collectSettingsSnapshot(sampleValues, 5).revTopBar).toBe(true);
+  });
+
+  it('keeps Home’s top bar unless it was turned off', () => {
+    expect(
+      normalizeSettingsSnapshot({ ...sampleValues, version: 1 })?.homeTopBar
+    ).toBe(true);
+    expect(
+      normalizeSettingsSnapshot({ ...sampleValues, homeTopBar: false, version: 1 })
+        ?.homeTopBar
+    ).toBe(false);
+    expect(collectSettingsSnapshot(sampleValues, 5).homeTopBar).toBe(true);
+  });
+
   it('reads the most recently saved settings from QDN', async () => {
     qortalRequestMock.mockResolvedValueOnce({
       ...collectSettingsSnapshot(sampleValues, 99),
@@ -185,9 +206,11 @@ describe('settingsQdn', () => {
     });
   });
 
-  it('returns null when the settings resource is missing', async () => {
-    qortalRequestMock.mockRejectedValueOnce(new Error('not found'));
-    await expect(fetchSettingsFromQdn('alice', makeOps())).resolves.toBeNull();
+  it('passes on a failed fetch, so it is not taken for nothing saved', async () => {
+    qortalRequestMock.mockRejectedValueOnce(new Error('timeout'));
+    await expect(fetchSettingsFromQdn('alice', makeOps())).rejects.toThrow(
+      'timeout'
+    );
   });
 
   it('reads a base64 settings document from QDN', async () => {

@@ -14,6 +14,8 @@ import {
   invalidatePollVotes,
   invalidateQdnResource,
 } from './qdnMemoryCache';
+import { FriendlyError } from './friendlyError';
+import type { QappIdentifierOperations, QappLists } from './qappTypes';
 
 declare const qortalRequest: (params: {
   action: string;
@@ -98,12 +100,7 @@ function resourceTimestamp(resource: {
 
 export async function buildVoteIdentifier(
   postIdentifier: string,
-  identifierOperations: {
-    hashString: (
-      value: string,
-      strength: unknown
-    ) => Promise<string | null | undefined>;
-  }
+  identifierOperations: Pick<QappIdentifierOperations, 'hashString'>
 ): Promise<string> {
   const strength = voteHashStrength();
   const voteHash = await identifierOperations.hashString(
@@ -152,7 +149,7 @@ function decodeGroupVotePlaintext(decrypted: unknown): unknown {
 }
 
 async function encryptGroupVote(
-  payload: unknown,
+  payload: object,
   groupId: number
 ): Promise<string> {
   const encrypted = await qortalRequest({
@@ -161,7 +158,7 @@ async function encryptGroupVote(
     base64: await objectToBase64(payload),
   });
   if (typeof encrypted !== 'string' || !encrypted.trim()) {
-    throw new Error('Could not encrypt this vote');
+    throw new FriendlyError("Couldn't encrypt your vote. Try again.");
   }
   return encrypted;
 }
@@ -181,14 +178,9 @@ async function decryptGroupVote(
 export async function voteOnPoll(
   postIdentifier: string,
   optionId: string,
-  identifierOperations: {
-    hashString: (
-      value: string,
-      strength: unknown
-    ) => Promise<string | null | undefined>;
-  },
+  identifierOperations: Pick<QappIdentifierOperations, 'hashString'>,
   userName: string,
-  addNewResources: (listId: string, resources: unknown[]) => void,
+  addNewResources: QappLists['addNewResources'],
   voteKey?: string,
   groupId?: number
 ): Promise<string> {
@@ -237,7 +229,7 @@ export async function voteOnPoll(
   const resource = {
     qortalMetadata: {
       name: userName,
-      service: 'DOCUMENT',
+      service: 'DOCUMENT' as const,
       identifier: voteIdentifier,
       size: 100,
       created: Date.now(),

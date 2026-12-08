@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
 import type { ComponentProps } from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { ThemeProvider, createTheme } from '@mui/material/styles';
@@ -68,6 +68,49 @@ describe('MentionAutocomplete', () => {
     const list = screen.getByRole('listbox', { name: 'Mention suggestions' });
     expect(container.contains(list)).toBe(false);
     expect(list.parentElement).toBe(document.body);
+  });
+
+  describe('placement', () => {
+    afterEach(() => {
+      vi.unstubAllGlobals();
+    });
+
+    const placed = () => {
+      const style = getComputedStyle(
+        screen.getByRole('listbox', { name: 'Mention suggestions' })
+      );
+      return {
+        top: style.top,
+        bottom: style.bottom,
+        maxHeight: style.maxHeight,
+      };
+    };
+
+    it('ends at the window’s edge below a box', () => {
+      vi.stubGlobal('innerHeight', 768);
+      renderMentions({ top: 500, aboveTop: 450 });
+
+      expect(placed()).toMatchObject({ top: '500px', maxHeight: '256px' });
+    });
+
+    it('ends above a phone keyboard', () => {
+      vi.stubGlobal('innerHeight', 768);
+      vi.stubGlobal('visualViewport', { offsetTop: 0, height: 600 });
+      renderMentions({ top: 300, aboveTop: 250 });
+
+      expect(placed()).toMatchObject({ top: '300px', maxHeight: '288px' });
+    });
+
+    it('opens over the box when the keyboard leaves no room under it', () => {
+      vi.stubGlobal('innerHeight', 768);
+      vi.stubGlobal('visualViewport', { offsetTop: 0, height: 450 });
+      renderMentions({ top: 300, aboveTop: 250 });
+
+      expect(placed()).toMatchObject({
+        bottom: '524px',
+        maxHeight: '232px',
+      });
+    });
   });
 
   it('selects a spaced name on mouse down', () => {

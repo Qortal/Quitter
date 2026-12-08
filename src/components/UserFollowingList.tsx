@@ -1,6 +1,6 @@
 import { keyframes, styled } from '@mui/system';
 import { useFollowingList } from '../hooks/useFollowingList';
-import { Typography, Avatar, Box, Skeleton } from '@mui/material';
+import { Typography, Box, Skeleton } from '@mui/material';
 import { useCallback, useMemo } from 'react';
 import {
   QortalMetadata,
@@ -9,6 +9,7 @@ import {
   LoaderListStatus,
 } from 'qapp-core';
 import { WithRevRing } from './WithRevRing';
+import { QortalAvatar } from './QortalAvatar';
 
 const Container = styled('div')(({ theme }) => ({
   padding: theme.spacing(2, 0),
@@ -30,7 +31,7 @@ const UserItem = styled('div')(({ theme }) => ({
   },
 }));
 
-const UserAvatar = styled(Avatar)(({ theme }) => ({
+const UserAvatar = styled(QortalAvatar)(({ theme }) => ({
   width: 48,
   height: 48,
   border: `2px solid ${theme.palette.primary.main}`,
@@ -111,7 +112,9 @@ export function UserFollowingList({
         >
           <WithRevRing name={followedUserName}>
             <UserAvatar
-              src={`/arbitrary/THUMBNAIL/${followedUserName}/qortal_avatar?async=true`}
+              name={followedUserName}
+              revRing={false}
+              lazy
               alt={`${followedUserName} avatar`}
             >
               {followedUserName[0].toUpperCase()}

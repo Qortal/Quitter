@@ -84,6 +84,32 @@ export function postImageDisplayUrl(image: unknown): string {
   return `data:${detectImageMimeType(compact)};base64,${compact}`;
 }
 
+/**
+ * A picture stored in the post itself, as base64 (bare, or in a data: URL),
+ * with its type; null for a picture behind a URL.
+ */
+export function inlinePostImage(
+  image: unknown
+): { source: string; base64: string; mime: string } | null {
+  const source = postImageSource(image);
+  if (!source) return null;
+  if (/^data:/i.test(source)) {
+    const match = source.match(/^data:([^;,]+)?((?:;[^;,]*)*?);base64,/i);
+    if (!match) return null;
+    const base64 = source.slice(match[0].length).replace(/\s/g, '');
+    return base64
+      ? {
+          source,
+          base64,
+          mime: match[1] || detectImageMimeType(base64),
+        }
+      : null;
+  }
+  if (isDirectImageUrl(source)) return null;
+  const base64 = source.replace(/\s/g, '');
+  return base64 ? { source, base64, mime: detectImageMimeType(base64) } : null;
+}
+
 export function postImageDisplayUrls(images: unknown): string[] {
   if (!Array.isArray(images)) return [];
   return images

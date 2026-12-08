@@ -14,6 +14,7 @@ import {
 } from './qdnResourceSearch';
 import { cleanRevText, isRevIdentifier, isRevMentionName } from './revLayers';
 import type { RevIdentifierOperations } from './revQdn';
+import { FriendlyError } from './friendlyError';
 
 declare const qortalRequest: (
   params: Record<string, unknown>
@@ -220,7 +221,7 @@ export async function buildRevReplyResource({
 }> {
   if (!userName) throw new Error('A Qortal name is required to reply');
   const clean = cleanRevReplyText(text);
-  if (!clean) throw new Error('Write a reply first');
+  if (!clean) throw new FriendlyError('Write a reply first.');
   const identifier = await identifierOperations.buildIdentifier(
     ENTITY_REV_REPLY,
     rev.identifier

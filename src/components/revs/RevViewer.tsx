@@ -44,6 +44,7 @@ import { RevRepliesSheet, type RevSheetTab } from './RevReplies';
 import { useHasLiked } from '../../hooks/useHasLiked';
 import { useLikes } from '../../hooks/useLikes';
 import { usePhoneLayout } from '../../hooks/usePhoneLayout';
+import { useQdnImageSrc } from '../../hooks/useQdnImageSrc';
 import { useQortalFullScreen } from '../../hooks/useQortalFullScreen';
 import { useShownOnScreen } from '../../hooks/useShownOnScreen';
 import { useSteadyHeight } from '../../hooks/useSteadyHeight';
@@ -57,6 +58,7 @@ import {
   revSeenAtom,
   revTrayEntriesAtom,
   revClosingPoint,
+  revDayClosingPoint,
   revViewerAtom,
   type RevViewerRequest,
 } from '../../state/global/revs';
@@ -72,8 +74,13 @@ import { compactCount } from '../../utils/compactCount';
 import { qortalAvatarViewerSources } from '../../utils/mentionSearch';
 import { formatNotificationTimestamp } from '../../utils/notifications';
 import { qdnArbitraryUrl } from '../../utils/qdnAttachments';
-import { buildTorqRevLink, revPosterIdentifier } from '../../utils/revQdn';
+import {
+  buildTorqRevLink,
+  revPosterIdentifier,
+  type RevRow,
+} from '../../utils/revQdn';
 import { buildRevShareLink } from '../../utils/revShareLinks';
+import { revPostItemFromRow } from '../../utils/revPost';
 import { composeSeedAtom } from '../../state/global/composeSeed';
 import { openContentLink } from '../../utils/openContentLink';
 import { parseTorqPostLink } from '../../utils/quitterCompat';
@@ -92,6 +99,7 @@ import {
   type ReadyRev,
 } from '../../utils/revReadiness';
 import { firstUnseenIndex } from '../../utils/revTray';
+import { dayKey } from '../../utils/revCalendar';
 import {
   REV_EASE_IN,
   REV_EASE_OUT,
@@ -131,8 +139,10 @@ const CHROME_INTRO_MS = 2200;
 const CHROME_SHOW_MS = 4000;
 const CHROME_HOVER_MS = 2500;
 const SKIP_UNAVAILABLE_MS = 2500;
-/** The next Revs of the person playing, fetched ahead of the background. */
-const FETCH_AHEAD = 2;
+/** The Revs that play next, fetched ahead of the background. */
+const FETCH_AHEAD = 3;
+/** How long a video loaded ahead is kept once its turn comes. */
+const VIDEO_HANDOVER_MS = 1000;
 
 // Unmuting holds for the rest of the visit, as it does on other apps.
 let rememberedMuted = true;
@@ -468,6 +478,13 @@ const Center = styled('div')({
   '&[data-over-rev="true"]': { backgroundColor: 'rgba(0, 0, 0, 0.55)' },
 });
 
+// A photo or video still coming in gets the spinner too, after a moment,
+// so one that comes at once never flashes it.
+const comeIn = keyframes({ from: { opacity: 0 }, to: { opacity: 1 } });
+const LateCenter = styled(Center)({
+  animation: `${comeIn} 200ms ease 350ms both`,
+});
+
 // While a Rev is on its way, its poster shows blurred under the spinner.
 const LoadingPoster = styled('img')({
   position: 'absolute',
@@ -570,7 +587,8 @@ function startPosition(
   const byId = request.startIdentifier
     ? revs.findIndex((row) => row.identifier === request.startIdentifier)
     : -1;
-  return { person, rev: byId >= 0 ? byId : firstUnseenIndex(revs, seen) };
+  if (byId >= 0) return { person, rev: byId };
+  return { person, rev: request.days ? 0 : firstUnseenIndex(revs, seen) };
 }
 
 /**
@@ -605,6 +623,8 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
     () => request.people.filter((entry) => entry.revs.length > 0),
     [request.people]
   );
+  // One person's days, each played on into the next.
+  const days = Boolean(request.days);
   // The starting point is worked out once; watching changes `seen`.
   const [position, setPosition] = useState<Position>(() =>
     startPosition(request, people, seen)
@@ -612,6 +632,7 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
   const positionRef = useRef(position);
   positionRef.current = position;
   const startNameRef = useRef(people[position.person]?.name);
+  const startPersonRef = useRef(position.person);
   const seenRef = useRef(seen);
   seenRef.current = seen;
   // Read through a ref, so hiding someone doesn't restart the Rev's timer.
@@ -641,8 +662,38 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
     [people, me]
   );
 
+  /** Where the person or day after `index` starts playing. */
+  const startOf = useCallback(
+    (index: number) =>
+      days ? 0 : firstUnseenIndex(people[index].revs, seenRef.current),
+    [people, days]
+  );
+
+  /** The next `count` Revs after `from`, in the order they will play. */
+  const upcomingRevs = useCallback(
+    (from: Position, count: number) => {
+      const upcoming: RevRow[] = [];
+      let index = from.person;
+      let rev = from.rev + 1;
+      while (index >= 0 && upcoming.length < count) {
+        const revs = people[index]?.revs ?? [];
+        upcoming.push(...revs.slice(rev, rev + count - upcoming.length));
+        index = shownPerson(index, 1);
+        if (index >= 0) rev = startOf(index);
+      }
+      return upcoming;
+    },
+    [people, shownPerson, startOf]
+  );
+
   const person = people[position.person];
   const row = person?.revs[position.rev];
+  // Whoever opened it can follow along, as a profile's calendar follows the
+  // days played.
+  const onShow = request.onShow;
+  useEffect(() => {
+    if (row) onShow?.(row);
+  }, [row, onShow]);
   const [ready, setReady] = useState<ReadyRev | null>(() =>
     row ? peekReadyRev(row.identifier) : null
   );
@@ -780,6 +831,33 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
     ready && row && ready.row.identifier === row.identifier ? ready : null;
   const currentRef = useRef(current);
   currentRef.current = current;
+  // The photo or video, and the poster, load straight away. One the node
+  // was still unpacking loads again once it is there, not left blank; one
+  // that fails again (a video this device can't play) is given up on.
+  const mediaFile = useQdnImageSrc(
+    current?.row.name ?? '',
+    current?.document.media.service ?? '',
+    current?.document.media.identifier ?? '',
+    { retries: 1 }
+  );
+  const posterFile = useQdnImageSrc(
+    row?.name ?? '',
+    'IMAGE',
+    current?.document.poster.identifier ??
+      (row ? revPosterIdentifier(row.identifier) : '')
+  );
+  // The photo or video that has come in: a photo's time starts once it shows.
+  const [shownSrc, setShownSrc] = useState<string | null>(null);
+  const mediaShown = Boolean(current) && shownSrc === mediaFile.src;
+  const photoComing = current?.document.media.type === 'image' && !mediaShown;
+  // A video that can play to its end without waiting for more.
+  const [throughSrc, setThroughSrc] = useState<string | null>(null);
+  // What's on screen has all it needs, so the next can come down without
+  // slowing it: a photo that shows, a video that can play through.
+  const settled =
+    current?.document.media.type === 'image'
+      ? mediaShown
+      : Boolean(current) && throughSrc === mediaFile.src;
   const replies = useRevReplies(
     row ? { name: row.name, identifier: row.identifier } : null,
     sheetOpen
@@ -788,10 +866,11 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
     row?.identifier ?? '',
     Boolean(current)
   );
-  const { hasLiked, isLoading: likeLoading } = useHasLiked(
-    row?.identifier ?? '',
-    Boolean(current)
-  );
+  const {
+    hasLiked,
+    likePending,
+    isLoading: likeLoading,
+  } = useHasLiked(row?.identifier ?? '', Boolean(current));
   // Whether it is liked already is looked up once the Rev has loaded; until
   // then a like can't be told from one that is already saved.
   const likeKnown = Boolean(current) && !likeLoading;
@@ -879,11 +958,17 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
         return;
       }
       const from = column.style.transform || 'none';
-      const origin = revClosingPoint(
-        people[positionRef.current.person]?.name,
-        startNameRef.current,
-        request.origin
-      );
+      const at = positionRef.current;
+      const shown = people[at.person]?.revs[at.rev];
+      // Played on past the day it grew from: into the day it stopped on.
+      const origin =
+        days && shown && at.person !== startPersonRef.current
+          ? revDayClosingPoint(dayKey(shown.created))
+          : revClosingPoint(
+              people[at.person]?.name,
+              startNameRef.current,
+              request.origin
+            );
       // Where it goes, from where the column sits at rest.
       let target: { x: number; y: number };
       let scale: number;
@@ -936,7 +1021,7 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
         ),
       ]).then(finish);
     },
-    [onClose, people, request.origin, phone]
+    [onClose, people, days, request.origin, phone]
   );
 
   const revealChrome = useCallback((ms: number) => {
@@ -1064,7 +1149,7 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
   );
 
   const moveTo = useCallback(
-    (to: Position | null, release?: TurnRelease) => {
+    (to: Position | null, release?: TurnRelease, turn = true) => {
       const from = positionRef.current;
       const forward =
         !to ||
@@ -1075,7 +1160,7 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
         closeAnimated();
         return;
       }
-      if (to.person === from.person) go(to);
+      if (to.person === from.person || !turn) go(to);
       else void turnTo(to, to.person > from.person ? 1 : -1, release);
     },
     [closeAnimated, go, turnTo, settleBar]
@@ -1087,39 +1172,35 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
     if (rev + 1 < (people[index]?.revs.length ?? 0)) {
       moveTo({ person: index, rev: rev + 1 });
     } else if (after >= 0) {
-      moveTo({
-        person: after,
-        rev: firstUnseenIndex(people[after].revs, seenRef.current),
-      });
+      // The next day runs on like the next Rev; the next person turns in.
+      moveTo({ person: after, rev: startOf(after) }, undefined, !days);
     } else {
       moveTo(null);
     }
-  }, [moveTo, people, shownPerson]);
+  }, [moveTo, people, shownPerson, startOf, days]);
 
   const previous = useCallback(() => {
     const { person: index, rev } = positionRef.current;
     const before = shownPerson(index, -1);
     if (rev > 0) moveTo({ person: index, rev: rev - 1 });
-    else if (before >= 0) moveTo({ person: before, rev: 0 });
+    // Back from a day's first Rev: the last Rev of the day before.
+    else if (before >= 0 && days) {
+      moveTo(
+        { person: before, rev: people[before].revs.length - 1 },
+        undefined,
+        false
+      );
+    } else if (before >= 0) moveTo({ person: before, rev: 0 });
     else go({ person: index, rev });
-  }, [go, moveTo, shownPerson]);
+  }, [go, moveTo, shownPerson, people, days]);
 
   const nextPerson = useCallback(
     (release?: TurnRelease) => {
       const after = shownPerson(positionRef.current.person, 1);
-      if (after >= 0) {
-        moveTo(
-          {
-            person: after,
-            rev: firstUnseenIndex(people[after].revs, seenRef.current),
-          },
-          release
-        );
-      } else {
-        moveTo(null);
-      }
+      if (after >= 0) moveTo({ person: after, rev: startOf(after) }, release);
+      else moveTo(null);
     },
-    [moveTo, people, shownPerson]
+    [moveTo, shownPerson, startOf]
   );
 
   const previousPerson = useCallback(
@@ -1193,18 +1274,65 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
     };
   }, [row]);
 
-  // The next few of this person's Revs are fetched next, ahead of the
-  // background, so watching a profile doesn't stop to wait at each one.
+  // A photo or video that still won't load after another try.
+  useEffect(() => {
+    if (mediaFile.failed) setUnavailable(true);
+  }, [mediaFile.failed]);
+
+  // The next few Revs are fetched next, ahead of the background, on into
+  // the next person or day, so watching doesn't stop to wait at each one.
   // Only the Rev on screen goes past the limit on downloads at once.
   useEffect(() => {
     if (!person) return;
-    for (const upcoming of person.revs.slice(
-      position.rev + 1,
-      position.rev + 1 + FETCH_AHEAD
-    )) {
+    upcomingRevs(position, FETCH_AHEAD).forEach((upcoming) => {
       void prepareRev(upcoming, { soon: true });
-    }
-  }, [person, position.rev]);
+    });
+  }, [person, position, upcomingRevs]);
+
+  // The very next photo, or video and its poster, comes down to this device
+  // too, to show at once. Not before what's on screen has all it needs: on
+  // a slow connection, the two would share it.
+  const upNext = person ? upcomingRevs(position, 1)[0] : undefined;
+  useEffect(() => {
+    if (!upNext || !settled) return;
+    let alive = true;
+    let video: HTMLVideoElement | null = null;
+    void prepareRev(upNext, { soon: true }).then((rev) => {
+      if (!alive || !rev) return;
+      const { media, poster } = rev.document;
+      const src = qdnArbitraryUrl(
+        rev.row.name,
+        media.service,
+        media.identifier
+      );
+      if (media.type === 'image') {
+        const image = new Image();
+        image.src = src;
+        return;
+      }
+      const still = new Image();
+      still.src = qdnArbitraryUrl(rev.row.name, 'IMAGE', poster.identifier);
+      // A player of its own loads the video's start, and the stage's player,
+      // on the same address, picks up what it loaded.
+      video = document.createElement('video');
+      video.muted = true;
+      video.preload = 'auto';
+      video.src = src;
+    });
+    return () => {
+      alive = false;
+      const ahead = video;
+      // Let go of it a moment after its turn, or once it won't play next.
+      // One that never started loading has nothing to let go of.
+      if (!ahead || ahead.networkState === HTMLMediaElement.NETWORK_EMPTY) {
+        return;
+      }
+      window.setTimeout(() => {
+        ahead.removeAttribute('src');
+        ahead.load();
+      }, VIDEO_HANDOVER_MS);
+    };
+  }, [upNext, settled]);
 
   // A Rev that will not arrive is skipped after a moment, but not off
   // screen: the next would start unseen.
@@ -1267,7 +1395,8 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
         cancelAnimationFrame(frame);
       };
     }
-    if (paused) return;
+    // A photo's time starts once it shows, not while it is on its way.
+    if (paused || photoComing) return;
     const duration = current.document.durationMs;
     const started = performance.now() - elapsedRef.current;
     // The clock itself, not the frame's timestamp, which some WebViews
@@ -1286,7 +1415,17 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [current, paused, next, restart, stageMounted, revealChrome]);
+  }, [
+    current,
+    paused,
+    next,
+    restart,
+    stageMounted,
+    revealChrome,
+    photoComing,
+    // A video loaded again after an error plays again.
+    mediaFile.src,
+  ]);
 
   // Back to the start of a video when the same Rev restarts.
   useEffect(() => {
@@ -1330,22 +1469,6 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
     linkOpened,
     hideChrome,
   ]);
-
-  // Next photo in the row, decoded before it is needed.
-  useEffect(() => {
-    if (!person) return;
-    const upcoming =
-      person.revs[position.rev + 1] ??
-      people[shownPerson(position.person, 1)]?.revs[0];
-    const rev = upcoming && peekReadyRev(upcoming.identifier);
-    if (rev?.document.media.type !== 'image') return;
-    const image = new Image();
-    image.src = qdnArbitraryUrl(
-      rev.row.name,
-      'IMAGE',
-      rev.document.media.identifier
-    );
-  }, [person, people, position, shownPerson]);
 
   const likeEmoji = current?.document.likeEmoji;
   const likedRev = useMemo(
@@ -1749,12 +1872,21 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
     }
   };
 
-  // A new post with this Rev's card, which plays it for anyone who taps it.
+  // Your own Rev becomes a Rev post, with its photo or video attached.
+  // Someone else's goes as its card, which plays it for anyone who taps it.
   const shareToFeed = () => {
     setMenuAnchor(null);
     if (!row) return;
+    const item = own
+      ? revPostItemFromRow(
+          row,
+          current?.row.identifier === row.identifier ? current.document : null
+        )
+      : null;
     const link = buildRevShareLink(row.name, row.identifier);
-    closeAnimated(() => setComposeSeed({ cards: [link] }));
+    closeAnimated(() =>
+      setComposeSeed(item ? { revs: [item] } : { cards: [link] })
+    );
   };
 
   // Your own Rev opens in the editor, to change it in place.
@@ -1782,9 +1914,7 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
   if (!person || !row) return null;
 
   const media = current?.document.media;
-  const posterUrl = current
-    ? qdnArbitraryUrl(person.name, 'IMAGE', current.document.poster.identifier)
-    : null;
+  const posterUrl = current ? posterFile.src : null;
   const avatarSources = qortalAvatarViewerSources(person.name);
   const stageActions: RevStageActions = {
     interactive: true,
@@ -1863,7 +1993,13 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
         }}
       >
         {!phone && posterUrl && (
-          <Backdrop src={posterUrl} alt="" aria-hidden draggable={false} />
+          <Backdrop
+            src={posterUrl}
+            alt=""
+            aria-hidden
+            draggable={false}
+            onError={posterFile.onError}
+          />
         )}
       </Scrim>
       <Column
@@ -1889,11 +2025,7 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
               <RevStage
                 media={{
                   type: media.type,
-                  src: qdnArbitraryUrl(
-                    person.name,
-                    media.service,
-                    media.identifier
-                  ),
+                  src: mediaFile.src,
                   width: media.width,
                   height: media.height,
                 }}
@@ -1919,22 +2051,23 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
                   muted,
                   playsInline: true,
                   onEnded: next,
-                  onError: () => setUnavailable(true),
+                  onLoadedData: () => setShownSrc(mediaFile.src),
+                  onCanPlayThrough: () => setThroughSrc(mediaFile.src),
+                  onError: mediaFile.onError,
                 }}
+                onPhotoLoad={() => setShownSrc(mediaFile.src)}
+                onPhotoError={mediaFile.onError}
               />
             </StageFade>
           ) : (
             <>
               <LoadingPoster
                 key={row.identifier}
-                src={qdnArbitraryUrl(
-                  row.name,
-                  'IMAGE',
-                  revPosterIdentifier(row.identifier)
-                )}
+                src={posterFile.src}
                 alt=""
                 aria-hidden
                 draggable={false}
+                onError={posterFile.onError}
               />
               {!unavailable && (
                 <Center>
@@ -1945,6 +2078,16 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
                 </Center>
               )}
             </>
+          )}
+          {current && !mediaShown && !unavailable && (
+            // Its wait starts again with each Rev, not with each new try. Its
+            // key can't be the stage's, its neighbour's.
+            <LateCenter
+              key={`loading-${current.row.identifier}`}
+              data-testid="rev-media-loading"
+            >
+              <CircularProgress sx={{ color: '#fff' }} />
+            </LateCenter>
           )}
           {unavailable && (
             // Also over a Rev whose video stopped loading, before it moves on.
@@ -2084,9 +2227,10 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
             }
             aria-pressed={own ? undefined : hasLiked}
             data-liked={hasLiked || (own && likeCount > 0) ? 'true' : undefined}
-            aria-busy={likeAsking || undefined}
+            aria-busy={likeAsking || likePending || undefined}
             // A like or unlike from an unknown state could undo a saved one.
-            disabled={likeAsking || (!own && !likeKnown)}
+            // A pending one shows dimmed until Hub answers.
+            disabled={likeAsking || likePending || (!own && !likeKnown)}
             onClick={() => {
               if (own) openSheet('likes', false);
               else void likeNow();
@@ -2145,7 +2289,7 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
 
       {shownPerson(position.person, -1) >= 0 && (
         <SideButton
-          aria-label="Previous person"
+          aria-label={days ? 'Previous day' : 'Previous person'}
           onClick={() => previousPerson()}
           sx={{ left: 'calc(50% - 47vh * 9 / 16 - 64px)' }}
         >
@@ -2154,7 +2298,7 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
       )}
       {shownPerson(position.person, 1) >= 0 && (
         <SideButton
-          aria-label="Next person"
+          aria-label={days ? 'Next day' : 'Next person'}
           onClick={() => nextPerson()}
           sx={{ right: 'calc(50% - 47vh * 9 / 16 - 64px)' }}
         >

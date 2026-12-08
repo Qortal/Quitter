@@ -50,7 +50,6 @@ i18n
     defaultNS: 'core',
     interpolation: { escapeValue: false },
     react: { useSuspense: false },
-    debug: import.meta.env.MODE === 'development',
   });
 
 export default i18n;

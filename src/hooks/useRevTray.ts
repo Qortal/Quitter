@@ -21,6 +21,7 @@ import {
   type ReadyRev,
 } from '../utils/revReadiness';
 import { activeRevsByName } from '../utils/revTray';
+import { afterStartup } from '../utils/startupSettled';
 
 const POLL_MS = 60_000;
 const POLL_MS_GO = 120_000;
@@ -257,11 +258,17 @@ export function useRevTray() {
       }
     };
 
-    const refresh = () => void loop();
+    // The first check, and the Revs it fetches in full, wait until the
+    // open's first page of posts is in.
+    const cancelFirst = afterStartup(() => void loop());
+    const refresh = () => {
+      cancelFirst();
+      void loop();
+    };
     refreshListeners.add(refresh);
-    void loop();
     return () => {
       cancelled = true;
+      cancelFirst();
       window.clearTimeout(timer);
       refreshListeners.delete(refresh);
       dropHiddenRef.current = null;

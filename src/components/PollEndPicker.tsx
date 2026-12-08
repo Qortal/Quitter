@@ -16,7 +16,7 @@ import {
   Typography,
   useMediaQuery,
 } from '@mui/material';
-import { alpha } from '@mui/material/styles';
+import { alpha, type Theme } from '@mui/material/styles';
 import type { TransitionProps } from '@mui/material/transitions';
 import CloseIcon from '@mui/icons-material/Close';
 import { POLL_MAX_DURATION_DAYS } from '../constants/polls';
@@ -139,7 +139,7 @@ export function PollEndPicker({
       PaperProps={
         {
           'data-testid': 'poll-end-picker',
-          sx: (theme) => ({
+          sx: (theme: Theme) => ({
             backgroundImage: 'none',
             backgroundColor: theme.palette.background.paper,
             border: `1px solid ${theme.palette.divider}`,

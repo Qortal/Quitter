@@ -10,6 +10,7 @@ import {
   peekLikeSnapshot,
   peekPollVotes,
   qdnBodyTtlMs,
+  type LikeSnapshot,
   qdnMemoryLimit,
   qdnSnapshotTtlMs,
   QDN_BODY_TTL_MOBILE_MS,
@@ -107,7 +108,7 @@ describe('qdnMemoryCache', () => {
   it('remembers likes and poll votes for a post', () => {
     writeLikeSnapshot('POST_4', {
       identifier: 'like-POST_4',
-      resources: [{ name: 'alice' }],
+      resources: [{ name: 'alice' }] as LikeSnapshot['resources'],
     });
     writePollVotes('POST_4', [
       { userName: 'bob', optionId: 'opt_1', timestamp: 10 },
@@ -115,7 +116,7 @@ describe('qdnMemoryCache', () => {
 
     expect(peekLikeSnapshot('POST_4')).toEqual({
       identifier: 'like-POST_4',
-      resources: [{ name: 'alice' }],
+      resources: [{ name: 'alice' }] as LikeSnapshot['resources'],
     });
     expect(peekPollVotes('POST_4')).toEqual([
       { userName: 'bob', optionId: 'opt_1', timestamp: 10 },

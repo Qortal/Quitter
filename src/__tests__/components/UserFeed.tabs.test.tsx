@@ -5,6 +5,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from '@testing-library/react';
 import { ThemeProvider, createTheme } from '@mui/material/styles';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
@@ -18,6 +19,7 @@ import {
 } from '../../state/global/settings';
 import { resetGroupMetadataCache } from '../../utils/groupMetadata';
 import { resetProfileSubscriptionCache } from '../../utils/profileSubscriptions';
+import { ENTITY_REPLY } from '../../constants/qdn';
 
 const { nameCheck, identifierOps } = vi.hoisted(() => {
   const listeners = new Set<() => void>();
@@ -61,7 +63,7 @@ vi.mock('qapp-core', () => ({
     updatePublish: vi.fn(),
     publishMultipleResources: vi.fn(),
   }),
-  useQortBalance: () => ({ value: null }),
+  useQortBalance: () => ({ value: null, getBalance: async () => null }),
   showError: vi.fn(),
   showSuccess: vi.fn(),
   objectToBase64: vi.fn(),
@@ -155,7 +157,7 @@ vi.mock('../../components/UserFollowingList', () => ({
   UserFollowingList: () => null,
 }));
 
-// The calendar inside Revs keeps sideways swipes for its months.
+// The Rev calendar at the top of Posts keeps sideways swipes for its months.
 vi.mock('../../components/revs/ProfileRevs', () => ({
   ProfileRevs: () => (
     <div data-testid="profile-revs-stub">
@@ -287,7 +289,6 @@ describe('UserFeed tabs', () => {
     const tabs = screen.getAllByRole('tab');
     expect(tabs.map((tab) => tab.textContent)).toEqual([
       'Posts',
-      'Revs',
       'Replies',
       'Likes',
       'Followers',
@@ -318,12 +319,12 @@ describe('UserFeed tabs', () => {
     const router = renderProfile('/user/alice');
     swipe(panel(), 300, 140);
     await waitFor(() =>
-      expect(router.state.location.pathname).toBe('/user/alice/revs')
+      expect(router.state.location.pathname).toBe('/user/alice/replies')
     );
     expect(router.state.historyAction).toBe('REPLACE');
     // The router moves on before React has drawn the new tab.
     await waitFor(() =>
-      expect(screen.getByTestId('profile-tab-revs')).toHaveAttribute(
+      expect(screen.getByTestId('profile-tab-replies')).toHaveAttribute(
         'aria-selected',
         'true'
       )
@@ -342,10 +343,10 @@ describe('UserFeed tabs', () => {
   });
 
   it('goes back a tab with a swipe to the right, coming in from the left', async () => {
-    const router = renderProfile('/user/alice/replies');
+    const router = renderProfile('/user/alice/likes');
     swipe(panel(), 140, 300);
     await waitFor(() =>
-      expect(router.state.location.pathname).toBe('/user/alice/revs')
+      expect(router.state.location.pathname).toBe('/user/alice/replies')
     );
     await waitFor(() =>
       expect(panel().firstElementChild).toHaveAttribute('data-enter', 'prev')
@@ -357,19 +358,19 @@ describe('UserFeed tabs', () => {
     swipe(panel(), 300, 140);
     swipe(panel(), 300, 140);
     await waitFor(() =>
-      expect(router.state.location.pathname).toBe('/user/alice/replies')
+      expect(router.state.location.pathname).toBe('/user/alice/likes')
     );
   });
 
   it('leaves sideways swipes on the Rev calendar to its months', async () => {
-    const router = renderProfile('/user/alice/revs');
+    const router = renderProfile('/user/alice');
     const calendar = await screen.findByTestId('rev-calendar-stub');
     panel();
     swipe(calendar, 300, 140);
     await new Promise((resolve) => setTimeout(resolve, 300));
-    expect(router.state.location.pathname).toBe('/user/alice/revs');
+    expect(router.state.location.pathname).toBe('/user/alice');
 
-    // The rest of the Revs tab still swipes.
+    // The rest of Posts, its Revs too, still swipes.
     swipe(screen.getByTestId('profile-revs-stub'), 300, 140);
     await waitFor(() =>
       expect(router.state.location.pathname).toBe('/user/alice/replies')
@@ -378,7 +379,7 @@ describe('UserFeed tabs', () => {
 
   it('plays the same slide when a tab is tapped', () => {
     renderProfile('/user/alice/likes');
-    fireEvent.click(screen.getByTestId('profile-tab-revs'));
+    fireEvent.click(screen.getByTestId('profile-tab-replies'));
     expect(panel().firstElementChild).toHaveAttribute('data-enter', 'prev');
     fireEvent.click(screen.getByTestId('profile-tab-following'));
     expect(panel().firstElementChild).toHaveAttribute('data-enter', 'next');
@@ -388,8 +389,10 @@ describe('UserFeed tabs', () => {
     const router = renderProfile('/user/alice');
     const list = screen.getByRole('tablist');
     fireEvent.keyDown(list, { key: 'ArrowRight' });
-    expect(router.state.location.pathname).toBe('/user/alice/revs');
-    expect(document.activeElement).toBe(screen.getByTestId('profile-tab-revs'));
+    expect(router.state.location.pathname).toBe('/user/alice/replies');
+    expect(document.activeElement).toBe(
+      screen.getByTestId('profile-tab-replies')
+    );
     fireEvent.keyDown(list, { key: 'End' });
     expect(router.state.location.pathname).toBe('/user/alice/following');
     fireEvent.keyDown(list, { key: 'ArrowRight' });
@@ -399,28 +402,25 @@ describe('UserFeed tabs', () => {
     expect(router.state.historyAction).toBe('REPLACE');
   });
 
-  it('has no Revs tab while Revs are off, and opens Posts at its address', async () => {
-    const store = createStore();
-    store.set(revsHiddenAtom, true);
-    const router = renderProfileWith('/user/alice/revs', 'alice', store);
-    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual([
-      'Posts',
-      'Replies',
-      'Likes',
-      'Followers',
-      'Following',
-    ]);
+  it('puts the Revs at the top of Posts, and opens Posts at the old Revs address', async () => {
+    renderProfile('/user/alice/revs');
     expect(screen.getByTestId('profile-tab-posts')).toHaveAttribute(
       'aria-selected',
       'true'
     );
-    expect(screen.queryByTestId('profile-revs-stub')).toBeNull();
-
-    // A swipe from Posts goes straight on to Replies.
-    swipe(panel(), 300, 140);
-    await waitFor(() =>
-      expect(router.state.location.pathname).toBe('/user/alice/replies')
+    expect(screen.queryByTestId('profile-tab-revs')).toBeNull();
+    const revs = await screen.findByTestId('profile-revs-stub');
+    expect(screen.getByRole('tabpanel').firstElementChild).toContainElement(
+      revs
     );
+  });
+
+  it('leaves the Revs out of Posts while Revs are off', async () => {
+    const store = createStore();
+    store.set(revsHiddenAtom, true);
+    renderProfileWith('/user/alice', 'alice', store);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(screen.queryByTestId('profile-revs-stub')).toBeNull();
   });
 
   it('swipes from Posts to Sub Posts when the profile has a subscription', async () => {
@@ -492,18 +492,18 @@ describe('UserFeed tab strip', () => {
       act(() => nameCheck.set(false));
       const list = screen.getByRole('tablist');
       expect(list).toHaveAttribute('data-mode', 'scroll');
-      // Likes is the fourth tab: 6 + 3 × 90 = 276 from the left, 90 wide.
+      // Likes is the third tab: 6 + 2 × 90 = 186 from the left, 90 wide.
       expect(strip.scrollTo).toHaveBeenLastCalledWith({
-        left: 276 + 45 - 195,
+        left: 186 + 45 - 195,
         behavior: 'auto',
       });
       const indicator = screen.getByTestId('profile-tab-indicator');
-      expect(indicator.style.transform).toBe('translateX(276px)');
+      expect(indicator.style.transform).toBe('translateX(186px)');
       expect(indicator.style.width).toBe('90px');
       expect(list).toHaveAttribute('data-fade-end');
 
       // Later changes glide, as far as the strip goes.
-      fireEvent.click(screen.getByTestId('profile-tab-followers'));
+      fireEvent.click(screen.getByTestId('profile-tab-following'));
       expect(strip.scrollTo).toHaveBeenLastCalledWith({
         left: 552 - 390,
         behavior: 'smooth',
@@ -543,5 +543,112 @@ describe('UserFeed tab strip', () => {
     } as DOMRect);
     fireEvent.click(screen.getByTestId('profile-tab-replies'));
     expect(root.scrollTop).toBe(100);
+  });
+});
+
+describe('UserFeed Replies tab', () => {
+  it('offers Retry when the reply search cannot be built', async () => {
+    let failReplies = true;
+    const buildSearchPrefix = vi.fn(async (...args: unknown[]) => {
+      if (args[0] === ENTITY_REPLY && failReplies) {
+        throw new Error('hash failed');
+      }
+      return 'prefix';
+    });
+    identifierOps.current = {
+      hashString: async () => 'hash',
+      buildSearchPrefix,
+    };
+    renderProfile('/user/alice/replies');
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent("Couldn't load replies");
+    // Not "No replies yet": Torq doesn't know.
+    expect(screen.queryByText('No replies yet')).toBeNull();
+
+    failReplies = false;
+    fireEvent.click(within(alert).getByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+    expect(
+      buildSearchPrefix.mock.calls.filter(([entity]) => entity === ENTITY_REPLY)
+    ).toHaveLength(2);
+  });
+});
+
+describe('UserFeed one-row bar', () => {
+  /** The tabs' bar, the profile above it, what joins it, and the page. */
+  function parts() {
+    const bar = screen.getByRole('tablist').parentElement as HTMLElement;
+    return {
+      bar,
+      info: bar.previousElementSibling as HTMLElement,
+      lead: screen.getByTestId('profile-tabs-lead'),
+      page: bar.parentElement as HTMLElement,
+    };
+  }
+
+  /** jsdom lays nothing out: the profile says where its bottom is. */
+  function scrollProfileTo(info: HTMLElement, bottom: number) {
+    vi.spyOn(info, 'getBoundingClientRect').mockReturnValue({
+      height: 300,
+      bottom,
+    } as DOMRect);
+    fireEvent.scroll(window);
+  }
+
+  it('folds the header into the tabs once the profile is scrolled by', async () => {
+    renderProfile('/user/alice');
+    const { info, lead, page } = parts();
+    const header = page.firstElementChild as HTMLElement;
+    // At the top the header shows, and nothing sits beside the tabs.
+    expect(page).not.toHaveAttribute('data-compact');
+    expect(lead).toHaveAttribute('aria-hidden', 'true');
+    expect(lead).toHaveAttribute('inert');
+    expect(header).not.toHaveAttribute('inert');
+
+    scrollProfileTo(info, -20);
+    await waitFor(() => expect(page).toHaveAttribute('data-compact'));
+    expect(lead).not.toHaveAttribute('aria-hidden');
+    expect(lead).not.toHaveAttribute('inert');
+    expect(
+      within(lead).getByRole('button', { name: 'Back' })
+    ).toBeInTheDocument();
+    expect(
+      within(lead).getByRole('button', { name: 'alice, back to the top' })
+    ).toBeInTheDocument();
+    // The header it stands in for is out of reach while it's away.
+    expect(header).toHaveAttribute('inert');
+
+    scrollProfileTo(info, 240);
+    await waitFor(() => expect(page).not.toHaveAttribute('data-compact'));
+    expect(lead).toHaveAttribute('aria-hidden', 'true');
+    expect(header).not.toHaveAttribute('inert');
+  });
+
+  it('leaves Back to the floating button on a phone', async () => {
+    const original = window.matchMedia;
+    window.matchMedia = ((query: string) => ({
+      matches: query.includes('max-width: 1000px'),
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })) as typeof window.matchMedia;
+    try {
+      renderProfile('/user/alice');
+      const { info, lead, page } = parts();
+
+      scrollProfileTo(info, -20);
+      await waitFor(() => expect(page).toHaveAttribute('data-compact'));
+      expect(within(lead).queryByRole('button', { name: 'Back' })).toBeNull();
+      expect(
+        within(lead).getByRole('button', { name: 'alice, back to the top' })
+      ).toBeInTheDocument();
+    } finally {
+      window.matchMedia = original;
+    }
   });
 });

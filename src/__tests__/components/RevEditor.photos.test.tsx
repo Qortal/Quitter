@@ -82,6 +82,7 @@ import { prepareRevPhoto, renderRevPoster } from '../../utils/revMedia';
 import { REV_MAX_PHOTO_LAYERS } from '../../constants/revs';
 import type { RevImageLayer, RevLayer } from '../../utils/revLayers';
 import { makeGlobalMock } from '../../test/qappCoreMock';
+import { FriendlyError } from '../../utils/friendlyError';
 import {
   failNextRevDraftFile,
   peekRevDraftMock,
@@ -211,7 +212,7 @@ describe('RevEditor photos on top', () => {
       )
     );
     vi.mocked(prepareRevPhoto).mockRejectedValueOnce(
-      new Error("This photo couldn't be read. Try another photo.")
+      new FriendlyError("This photo couldn't be read. Try another photo.")
     );
     fireEvent.change(input, {
       target: { files: [new File(['?'], 'odd.jpg', { type: 'image/jpeg' })] },

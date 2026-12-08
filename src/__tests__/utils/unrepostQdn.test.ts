@@ -43,7 +43,7 @@ describe('deleteUserRepost', () => {
           throw new Error('declined');
         },
       })
-    ).rejects.toThrow('Could not find your repost.');
+    ).rejects.toThrow("Couldn't find your repost.");
     expect(deleted).toEqual([]);
   });
 });

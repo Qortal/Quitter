@@ -3,6 +3,7 @@ import {
   objectToBase64,
   QortalMetadata,
 } from 'qapp-core';
+import { FriendlyError } from './friendlyError';
 
 export const PIN_ENTITY = 'pin';
 
@@ -11,9 +12,17 @@ export interface PinnedPostRef {
   postName: string;
 }
 
-export async function buildPinIdentifier(identifierOperations: {
-  hashString: (value: string, strength: string) => Promise<string | null>;
-}): Promise<string> {
+/**
+ * qapp-core's identifier operations. A method, so qapp-core's own, which
+ * takes its strength enum, fits.
+ */
+type PinIdentifierOperations = {
+  hashString(value: string, strength: unknown): Promise<string | null>;
+};
+
+export async function buildPinIdentifier(
+  identifierOperations: PinIdentifierOperations
+): Promise<string> {
   const pinHash = await identifierOperations.hashString(
     PIN_ENTITY,
     EnumCollisionStrength.HIGH
@@ -55,9 +64,7 @@ function readPinPayload(response: unknown): PinnedPostRef | null {
 
 export async function fetchPinnedPost(
   userName: string,
-  identifierOperations: {
-    hashString: (value: string, strength: string) => Promise<string | null>;
-  }
+  identifierOperations: PinIdentifierOperations
 ): Promise<PinnedPostRef | null> {
   if (!userName) return null;
 
@@ -81,9 +88,7 @@ export async function pinPost(
   postIdentifier: string,
   postName: string,
   currentUserName: string,
-  identifierOperations: {
-    hashString: (value: string, strength: string) => Promise<string | null>;
-  }
+  identifierOperations: PinIdentifierOperations
 ): Promise<string> {
   if (!currentUserName) {
     throw new Error('A Qortal name is required to pin a post');
@@ -92,7 +97,7 @@ export async function pinPost(
     throw new Error('Post identifier and name are required');
   }
   if (postName !== currentUserName) {
-    throw new Error('You can only pin your own posts');
+    throw new FriendlyError('You can only pin your own posts.');
   }
 
   const identifier = await buildPinIdentifier(identifierOperations);
@@ -114,9 +119,7 @@ export async function pinPost(
 
 export async function unpinPost(
   currentUserName: string,
-  identifierOperations: {
-    hashString: (value: string, strength: string) => Promise<string | null>;
-  },
+  identifierOperations: PinIdentifierOperations,
   deleteResourceFn: (resourcesToDelete: QortalMetadata[]) => Promise<boolean>
 ): Promise<void> {
   if (!currentUserName) {

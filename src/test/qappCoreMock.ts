@@ -90,5 +90,6 @@ export function qappCoreModuleMock() {
     showError: vi.fn(),
     showSuccess: vi.fn(),
     showLoading: vi.fn(),
+    dismissToast: vi.fn(),
   };
 }

@@ -71,17 +71,28 @@ export function orderTrayUsers(users: RevTrayUser[]): RevTrayUser[] {
   );
 }
 
-/** Watched Revs older than the active window are forgotten. */
+/** How long a watched Rev is remembered. */
+export const REV_SEEN_KEEP_MS = 180 * 24 * 60 * 60 * 1000;
+/** The most watched Revs remembered; the ones watched last stay. */
+export const REV_SEEN_KEEP_MAX = 2000;
+
+/**
+ * Watched Revs are remembered for half a year, long after they leave the
+ * top bar, so a profile's calendar can tell the days already watched.
+ */
 export function pruneSeen(
   seen: Record<string, number>,
   now = Date.now()
 ): Record<string, number> {
-  const keepAfter = now - REV_ACTIVE_WINDOW_MS - 24 * 60 * 60 * 1000;
-  const next: Record<string, number> = {};
-  for (const [identifier, at] of Object.entries(seen)) {
-    if (typeof at === 'number' && at >= keepAfter) next[identifier] = at;
+  const keepAfter = now - REV_SEEN_KEEP_MS;
+  const kept = Object.entries(seen).filter(
+    ([, at]) => typeof at === 'number' && at >= keepAfter
+  );
+  if (kept.length > REV_SEEN_KEEP_MAX) {
+    kept.sort((a, b) => b[1] - a[1]);
+    kept.length = REV_SEEN_KEEP_MAX;
   }
-  return next;
+  return Object.fromEntries(kept);
 }
 
 /** "New Rev from Ann", or "New Revs from Ann and 2 others". */

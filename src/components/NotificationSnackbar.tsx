@@ -1,6 +1,6 @@
 import { forwardRef, useEffect, useState, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { useAtom } from 'jotai';
+import { useAtom, useSetAtom } from 'jotai';
 import { keyframes } from '@mui/system';
 import { Snackbar, IconButton } from '@mui/material';
 import { styled, type Theme } from '@mui/material/styles';
@@ -13,6 +13,7 @@ import FavoriteIcon from '@mui/icons-material/Favorite';
 import AutoAwesomeRoundedIcon from '@mui/icons-material/AutoAwesomeRounded';
 import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutline';
 import {
+  arrivalShownAtom,
   visibleNotificationsAtom,
   shownNotificationIdsAtom,
   notificationSnackbarEnabledAtom,
@@ -358,7 +359,8 @@ function usePostCameIntoView(notification: Notification | null): boolean {
     setInView(false);
     if (!postId) return;
     const timer = window.setInterval(() => {
-      if (!isPostOnScreen(postId)) return;
+      // Nothing comes into view while Torq is hidden.
+      if (document.hidden || !isPostOnScreen(postId)) return;
       setInView(true);
       window.clearInterval(timer);
     }, POST_WATCH_MS);
@@ -628,6 +630,13 @@ export function NotificationSnackbar({
   const [moreCount, setMoreCount] = useState(0);
   const [open, setOpen] = useState(false);
   const postInView = usePostCameIntoView(open ? currentNotification : null);
+  const setArrivalShown = useSetAtom(arrivalShownAtom);
+
+  // Other notes in the same corner step aside while the card is up.
+  useEffect(() => {
+    setArrivalShown(open);
+    return () => setArrivalShown(false);
+  }, [open, setArrivalShown]);
 
   // Show the newest fresh notification, and count the rest that arrived with it
   useEffect(() => {

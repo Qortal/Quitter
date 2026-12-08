@@ -13,6 +13,7 @@ import {
   searchQdnResources,
 } from './qdnResourceSearch';
 import { qdnSearchTtlMs } from './qdnMemoryCache';
+import type { QdnSearchLists } from './qappTypes';
 
 type IdentifierOperations = {
   buildSearchPrefix: (
@@ -21,11 +22,7 @@ type IdentifierOperations = {
   ) => Promise<string | null | undefined>;
 };
 
-type Lists = {
-  fetchResourcesResultsOnly: (
-    params: Record<string, unknown>
-  ) => Promise<unknown[]>;
-};
+type Lists = QdnSearchLists;
 
 export function replyEntityType(groupId?: number): string {
   return readSubscriptionsEnabled() && groupId

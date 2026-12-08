@@ -45,12 +45,13 @@ import {
   showSuccess,
   showError,
 } from 'qapp-core';
-import { Post as PostType, base64ToBytes } from '../utils/postQdn';
+import { Post as PostType } from '../utils/postQdn';
 import { EditHistoryButton } from './EditHistoryButton';
-import { postImageDisplayUrls } from '../utils/postImageUrl';
-import { qortalAvatarUrl } from '../utils/mentionSearch';
-import { rememberLoadedAvatar, useLoadedAvatar } from '../utils/loadedAvatar';
+import { usePostImageUrls } from '../hooks/usePostImageUrls';
+import { rememberLoadedAvatar, useAvatarSrc } from '../utils/loadedAvatar';
+import { confirmAvatarMissing } from '../utils/missingAvatars';
 import { copyToClipboard } from '../utils/clipboard';
+import { changeBlock } from '../utils/blockActions';
 import {
   claimCopiedWebLink,
   releaseCopiedWebLink,
@@ -67,18 +68,21 @@ import {
   useLayoutEffect,
   useRef,
   Fragment,
+  Suspense,
   type ReactNode,
 } from 'react';
 import { useAtom, useAtomValue } from 'jotai';
 import {
   applyOptimisticEdit,
+  optimisticEditKeyFor,
   optimisticEditsAtom,
 } from '../utils/optimisticEdit';
 import { likeBurstAtom } from '../state/global/likes';
+import { useAtomEntries, useAtomEntry } from '../hooks/useAtomEntry';
 import { useSuperLikes, useSuperLikeShine } from '../hooks/useSuperLikes';
 import { SuperLikeButton } from './superlikes/SuperLikeButton';
 import { SuperLikers } from './superlikes/SuperLikers';
-import { SuperLikeDialog } from './superlikes/SuperLikeDialog';
+import { SuperLikeDialog } from './pageParts';
 import { superLikedCardRules } from './superlikes/superLikeStyle';
 import { SuperLikeReplyBadge } from './superlikes/SuperLikeReplyBadge';
 import {
@@ -102,6 +106,7 @@ import { QortalDisplayName } from './QortalDisplayName';
 import { useVideoMetadata } from '../hooks/useVideoMetadata';
 import { useParentPost } from '../hooks/useParentPost';
 import { useIntersectionObserver } from '../hooks/useIntersectionObserver';
+import { useNearInFeedWindow } from '../hooks/useFeedWindowNear';
 import { LazyImage } from './LazyImage';
 import { MediaContainer, MediaGrid, mediaCellMinHeight } from './PostMediaGrid';
 import { userNamesAtom } from '../state/global/userNames';
@@ -113,9 +118,8 @@ import { useIsFollowingFromList } from '../hooks/useFollows';
 import { useRevRing } from '../hooks/useRevRing';
 import { revOriginOf } from '../state/global/revs';
 import { WithRevRing } from './WithRevRing';
-import { useBookmarksList, useIsBookmarked } from '../hooks/useBookmarks';
+import { usePostBookmark } from '../hooks/useBookmarks';
 import { BookmarkFolderPickerButton } from './BookmarkFolderPicker';
-import { bookmarkId } from '../utils/bookmarkHelpers';
 import { CardEmbed, cardEmbedUrls } from './CardEmbeds';
 import { arrangePostBlocks, type PostBlock } from '../utils/postBlocks';
 import { QuotedPostEmbeds } from './QuotedPostEmbed';
@@ -137,6 +141,13 @@ import {
   type PostLibraryGif,
 } from '../utils/libraryGifs';
 import { findQdnImageEmbeds } from '../utils/qdnImageEmbeds';
+import {
+  isRevPostPhoto,
+  isRevPostRev,
+  readRevPostItems,
+} from '../utils/revPost';
+import { parseRevShareLink } from '../utils/revShareLinks';
+import { RevPostBlock, RevPostRibbon } from './revs/RevPostBlock';
 import { isValidPoll, type PostPoll as PostPollData } from '../utils/polls';
 import {
   cardEmbedTextParts,
@@ -168,11 +179,14 @@ import {
   rememberAncestryNode,
 } from '../utils/replyAncestry';
 import { rememberFeedScroll } from '../utils/pageScroll';
+import { isPostExpanded, rememberPostExpanded } from '../utils/expandedPosts';
 import { ImageViewer } from './ImageViewer';
 import { PostPhotoPeek, type PostPhotoPeekState } from './PostPhotoPeek';
 import { hiddenUsersAtom } from '../state/global/settings';
 import { publishedPollChoicesAtom } from '../state/global/polls';
 import { RichPostText } from './RichPostText';
+import { InlineAppChip, InlineMention } from './InlineMentions';
+import { appLinksAsNames, inlineAppLink } from '../utils/appMentions';
 import { hasRichFormatting, splitRichCardGaps } from '../utils/postRichText';
 import {
   addHiddenUsers,
@@ -200,7 +214,7 @@ const StyledAvatar = styled(Avatar)(({ theme }) => ({
   },
 }));
 
-const DesktopAvatar = styled('div')(({ theme }) => ({
+const DesktopAvatar = styled('div')(() => ({
   display: 'block',
   '@media (max-width: 1000px)': {
     display: 'none',
@@ -242,9 +256,11 @@ const PostContainer = styled('div', {
 }>(({ theme, $threadDepth, $inThread, $threadTint, $wide }) => ({
   display: 'flex',
   '--torq-avatar-gutter': POST_AVATAR_GUTTER,
-  padding: $inThread
+  // What a Rev post's gold line reaches past, to run edge to edge.
+  '--torq-post-pad': $inThread
     ? theme.spacing(($threadDepth || 0) > 0 ? 1.5 : 2)
     : theme.spacing(2.5),
+  padding: 'var(--torq-post-pad)',
   margin: $inThread
     ? ($threadDepth || 0) > 0
       ? '6px 0'
@@ -299,11 +315,20 @@ const PostContainer = styled('div', {
   '&:hover::before': {
     opacity: 1,
   },
+  // A Rev post's gold line is a row of its own, above the avatar and words.
+  '&[data-rev-post]': {
+    flexWrap: 'wrap',
+    alignContent: 'flex-start',
+  },
   // Mobile optimizations - change to column layout
   '@media (max-width: 1000px)': {
     flexDirection: 'column',
+    // Stacked already; wrapping a column would split a card that is
+    // sized before it is drawn (content-visibility) into two.
+    '&[data-rev-post]': { flexWrap: 'nowrap' },
     '--torq-avatar-gutter': '0px',
-    padding: theme.spacing(1.5),
+    '--torq-post-pad': theme.spacing(1.5),
+    padding: 'var(--torq-post-pad)',
     alignSelf: 'stretch',
     width: $inThread || $wide ? '100%' : `calc(100% - ${theme.spacing(2.5)})`,
     maxWidth: '100%',
@@ -365,7 +390,7 @@ const PostHeader = styled('div', {
   },
 }));
 
-const UserInfo = styled('div')(({ theme }) => ({
+const UserInfo = styled('div')(() => ({
   display: 'flex',
   alignItems: 'center',
   gap: '4px',
@@ -555,17 +580,6 @@ const EncryptedIndicator = styled('div')(({ theme }) => ({
 }));
 
 const Hashtag = styled('span')(({ theme }) => ({
-  color: theme.palette.primary.main,
-  fontWeight: 600,
-  cursor: 'pointer',
-  transition: 'all 0.2s ease',
-  '&:hover': {
-    textDecoration: 'underline',
-    color: theme.palette.primary.dark,
-  },
-}));
-
-const Mention = styled('span')(({ theme }) => ({
   color: theme.palette.primary.main,
   fontWeight: 600,
   cursor: 'pointer',
@@ -850,7 +864,10 @@ export function Post({
   const [anchorEl, setAnchorEl] = useState<null | HTMLElement>(null);
   const [blockMenuAnchorEl, setBlockMenuAnchorEl] =
     useState<null | HTMLElement>(null);
-  const [isExpanded, setIsExpanded] = useState(false);
+  // Opened with "Show more" before the feed let this card go off screen.
+  const [isExpanded, setIsExpanded] = useState(() =>
+    isPostExpanded(post.qortalMetadata.identifier)
+  );
   const [selectedImageIndex, setSelectedImageIndex] = useState<number | null>(
     null
   );
@@ -860,11 +877,15 @@ export function Post({
   const postRef = useRef<HTMLDivElement>(null);
   const postPointerStartRef = useRef<{ x: number; y: number } | null>(null);
   const openedFromPointerRef = useRef(false);
-  const isVisible = useIntersectionObserver(postRef, {
+  const seenOnScreen = useIntersectionObserver(postRef, {
     threshold: 0.1,
     rootMargin: '100px',
     triggerOnce: true,
   });
+  // A feed card loads its parts while still well off screen, so a reply's
+  // parent or a count doesn't grow the card in view when it comes back.
+  const nearInFeed = useNearInFeedWindow();
+  const isVisible = seenOnScreen || nearInFeed;
 
   const menuOpen = Boolean(anchorEl);
   const blockMenuOpen = Boolean(blockMenuAnchorEl);
@@ -926,22 +947,24 @@ export function Post({
   );
 
   // Fetch parent post if this is a reply
-  const optimisticEdits = useAtomValue(optimisticEditsAtom);
   const {
     parentPost: loadedParent,
     parentName,
     isLoadingParent,
   } = useParentPost(post.data?.location, isVisible);
+  const parentEdits = useAtomEntries(optimisticEditsAtom, [
+    optimisticEditKeyFor(loadedParent),
+  ]);
   const parentPost = useMemo(
     () =>
       loadedParent
-        ? applyOptimisticEdit(loadedParent, optimisticEdits)
+        ? applyOptimisticEdit(loadedParent, parentEdits)
         : loadedParent,
-    [loadedParent, optimisticEdits]
+    [loadedParent, parentEdits]
   );
   const replyToName =
     post.data?.location?.name?.trim() || parentName?.trim() || '';
-  const parentAvatar = useLoadedAvatar(parentPost?.qortalMetadata.name);
+  const parentAvatar = useAvatarSrc(parentPost?.qortalMetadata.name);
 
   // Attempt to decrypt encrypted group posts
   useEffect(() => {
@@ -1038,8 +1061,10 @@ export function Post({
     isVisible
   );
   const unrepost = useUnrepost();
-  const repostBusy =
-    useAtomValue(repostBusyAtom)[post.qortalMetadata.identifier];
+  const repostBusy = useAtomEntry(
+    repostBusyAtom,
+    post.qortalMetadata.identifier
+  );
   const repostRelease = useDidTurnOff(hasAlreadyReposted);
 
   // For reposts, use the original post identifier for likes
@@ -1047,11 +1072,11 @@ export function Post({
     ? post.data.repostMetadata?.originalPostIdentifier ||
       post.qortalMetadata.identifier
     : post.qortalMetadata.identifier;
-  const pollChoices = useAtomValue(publishedPollChoicesAtom)[likeIdentifier];
+  const pollChoices = useAtomEntry(publishedPollChoicesAtom, likeIdentifier);
 
   // Check if the current user has liked this post (or the original post for reposts) (only when visible)
-  const { hasLiked } = useHasLiked(likeIdentifier, isVisible);
-  const likeBurst = useAtomValue(likeBurstAtom)[likeIdentifier] ?? 0;
+  const { hasLiked, likePending } = useHasLiked(likeIdentifier, isVisible);
+  const likeBurst = useAtomEntry(likeBurstAtom, likeIdentifier) ?? 0;
 
   // Get likes for this post (or the original post for reposts) (only when visible)
   const {
@@ -1166,12 +1191,8 @@ export function Post({
       return;
     }
 
-    try {
-      // Block the original post author
-      await addToBlockedList([originalPostAuthor]);
-    } catch (error) {
-      console.error('Error blocking user:', error);
-    }
+    // Block the original post author
+    await changeBlock([originalPostAuthor], true, addToBlockedList);
   };
 
   // Check if the post author is one of the user's own names
@@ -1193,30 +1214,18 @@ export function Post({
   const canHideAuthor = Boolean(originalPostAuthor && !isOwnName);
   const authorIsHidden = isHiddenUser(originalPostAuthor, hiddenUsers);
   const {
-    toggleBookmark,
-    store: bookmarkStore,
+    isBookmarked,
+    folderId: bookmarkFolderId,
+    folders: bookmarkFolders,
+    toggle: toggleBookmark,
     moveToFolder,
-  } = useBookmarksList();
-  const isBookmarked = useIsBookmarked(
-    originalPostAuthor,
-    post.qortalMetadata.identifier
-  );
-  const currentBookmark = bookmarkStore.bookmarks.find(
-    (bookmark) =>
-      bookmark.id ===
-      bookmarkId(originalPostAuthor, post.qortalMetadata.identifier)
-  );
+  } = usePostBookmark(originalPostAuthor, post.qortalMetadata.identifier);
   const renderFolderPicker = () =>
     isBookmarked ? (
       <BookmarkFolderPickerButton
-        folders={bookmarkStore.folders}
-        currentFolderId={currentBookmark?.folderId ?? null}
-        onSelect={(folderId) =>
-          void moveToFolder(
-            bookmarkId(originalPostAuthor, post.qortalMetadata.identifier),
-            folderId
-          )
-        }
+        folders={bookmarkFolders}
+        currentFolderId={bookmarkFolderId}
+        onSelect={(folderId) => void moveToFolder(folderId)}
       />
     ) : null;
   const canBookmark = Boolean(
@@ -1253,7 +1262,7 @@ export function Post({
     handleBlockMenuClose();
     if (!canBookmark || !originalPostAuthor) return;
     const removing = isBookmarked;
-    void toggleBookmark(originalPostAuthor, post.qortalMetadata.identifier);
+    void toggleBookmark();
     showSuccess(removing ? 'Removed from Bookmarks' : 'Saved to Bookmarks');
   };
 
@@ -1515,10 +1524,7 @@ export function Post({
     setEncryptedBadgeAnchorEl(event.currentTarget);
   };
 
-  const handleEncryptedBadgeClose = (
-    event?: {},
-    reason?: 'backdropClick' | 'escapeKeyDown'
-  ) => {
+  const handleEncryptedBadgeClose = () => {
     setEncryptedBadgeAnchorEl(null);
   };
 
@@ -1569,7 +1575,7 @@ export function Post({
       } catch (err) {
         releaseCopiedWebLink();
         console.error('Failed to copy link:', err);
-        showError('Could not copy link');
+        showError("Couldn't copy the link. Try again.");
       }
     },
     []
@@ -1609,9 +1615,10 @@ export function Post({
   const handleShowMoreClick = useCallback(
     (event: React.MouseEvent) => {
       event.stopPropagation();
+      rememberPostExpanded(post.qortalMetadata.identifier, !isExpanded);
       setIsExpanded(!isExpanded);
     },
-    [isExpanded]
+    [isExpanded, post.qortalMetadata.identifier]
   );
 
   // Convert base64 images to data URLs with proper MIME type detection
@@ -1620,21 +1627,31 @@ export function Post({
   const activeDecrypted = post.data?.encryptedContent ? decryptedContent : null;
   const imagesToDisplay = activeDecrypted?.images || post.data?.images;
   const postTextForEmbeds = activeDecrypted?.text || post.data?.text || '';
-  // Pictures other Q-Apps share as `use-embed/IMAGE` links (Q-MEME memes)
-  // join the post's own photos.
-  const embeddedImages = useMemo(
+  // A Rev post's Revs, which show in gold instead of as photos and videos.
+  // Only its author's own count: see utils/revPost.
+  const postRevs = post.data?.encryptedContent ? undefined : post.data?.revs;
+  const revItems = useMemo(
+    () => readRevPostItems({ name: originalPostAuthor, revs: postRevs }),
+    [originalPostAuthor, postRevs]
+  );
+  const allEmbeddedImages = useMemo(
     () => findQdnImageEmbeds(postTextForEmbeds),
     [postTextForEmbeds]
   );
-  const imageUrls = useMemo(
+  // Pictures other Q-Apps share as `use-embed/IMAGE` links (Q-MEME memes)
+  // join the post's own photos; a Rev's own photo is shown with its Rev.
+  const embeddedImages = useMemo(
     () =>
-      Array.from(
-        new Set(
-          postImageDisplayUrls([...(imagesToDisplay || []), ...embeddedImages])
-        )
-      ),
+      revItems.length
+        ? allEmbeddedImages.filter((embed) => !isRevPostPhoto(revItems, embed))
+        : allEmbeddedImages,
+    [allEmbeddedImages, revItems]
+  );
+  const imageSources = useMemo(
+    () => [...(imagesToDisplay || []), ...embeddedImages],
     [embeddedImages, imagesToDisplay]
   );
+  const imageUrls = usePostImageUrls(imageSources);
 
   const handleImageClick = useCallback(
     (event: React.MouseEvent, imageIndex: number) => {
@@ -1760,18 +1777,11 @@ export function Post({
     () => findQdnImageEmbeds(parentPost?.data?.text || ''),
     [parentPost]
   );
-  const parentImageUrls = useMemo(
-    () =>
-      Array.from(
-        new Set(
-          postImageDisplayUrls([
-            ...(parentPost?.data?.images || []),
-            ...parentEmbeddedImages,
-          ])
-        )
-      ),
+  const parentImageSources = useMemo(
+    () => [...(parentPost?.data?.images || []), ...parentEmbeddedImages],
     [parentEmbeddedImages, parentPost]
   );
+  const parentImageUrls = usePostImageUrls(parentImageSources);
 
   const parentVisibleText = useMemo(() => {
     const text = parentPost?.data?.text || '';
@@ -1805,7 +1815,7 @@ export function Post({
         (activeDecrypted?.videos || post.data?.videos)?.length
       ),
       hasEmbeddedGif: displayGifs.length > 0,
-      hasEmbeddedImage: embeddedImages.length > 0,
+      hasEmbeddedImage: allEmbeddedImages.length > 0,
       hasEmbeddedAttachment: displayAttachments.length > 0,
       imageCount: imagesToDisplay?.length ?? 0,
       plainLinks: activeDecrypted?.plainLinks || post.data?.plainLinks,
@@ -1814,9 +1824,9 @@ export function Post({
       activeDecrypted?.plainLinks,
       activeDecrypted?.poll,
       activeDecrypted?.videos,
+      allEmbeddedImages.length,
       displayAttachments.length,
       displayGifs.length,
-      embeddedImages.length,
       imagesToDisplay?.length,
       isRepost,
       originalPostAuthor,
@@ -1836,8 +1846,12 @@ export function Post({
       cardEmbedUrls(postBodyText, {
         plainLinks: postPlainLinks,
         withQshareShares,
+      }).filter((url) => {
+        // A Rev post's own Revs show in gold, not as cards too.
+        const rev = revItems.length ? parseRevShareLink(url) : null;
+        return !(rev && isRevPostRev(revItems, rev));
       }),
-    [postBodyText, postPlainLinks, withQshareShares]
+    [postBodyText, postPlainLinks, revItems, withQshareShares]
   );
   // The order the author put the cards, photos and the rest in, if saved.
   const postLayout = activeDecrypted?.layout || post.data?.layout;
@@ -1935,18 +1949,32 @@ export function Post({
             ? displayMention.slice(1)
             : displayMention;
           elements.push(
-            <Mention
+            <InlineMention
               key={matchIndex}
+              name={mentionName}
               onClick={(e) => handleMentionClick(e, tag)}
-            >
-              <QortalDisplayName name={mentionName} prefix="@" />
-            </Mention>
+            />
           );
         }
         matchIndex++;
       } else if (url) {
+        const app = inlineAppLink(url);
         if (shouldHideQuitterCompatLink(url, hideLinkOptions)) {
           matchIndex++;
+        } else if (app) {
+          elements.push(
+            <InlineAppChip
+              key={matchIndex}
+              url={app.url}
+              name={app.name}
+              service={app.service}
+              identifier={app.identifier}
+              onOpen={(e) =>
+                handleQortalLinkClick(e as React.MouseEvent, app.url)
+              }
+            />
+          );
+          if (app.trail) elements.push(app.trail);
         } else if (url.startsWith('qortal://')) {
           elements.push(
             <QortalLinkText
@@ -2019,15 +2047,26 @@ export function Post({
   const postRichTextAfter =
     activeDecrypted?.richTextAfter || post.data?.richTextAfter || '';
   const hasRichAfterText = hasRichFormatting(postRichTextAfter);
-  const visibleRichAfterText = hasRichAfterText
-    ? visibleRichPostText(postRichTextAfter, hideLinkOptions)
-    : '';
+  // Worked out once per text, not on every render of the card.
+  const visibleRichAfterText = useMemo(
+    () =>
+      hasRichAfterText
+        ? visibleRichPostText(postRichTextAfter, hideLinkOptions)
+        : '',
+    [hasRichAfterText, hideLinkOptions, postRichTextAfter]
+  );
   const visibleAfterText = hasRichAfterText
     ? visibleRichAfterText
     : embedParts.after;
-  const visibleRichText = hasRichPostText
-    ? visibleRichPostText(postRichText, hideLinkOptions)
-    : '';
+  const visibleRichText = useMemo(
+    () =>
+      hasRichPostText ? visibleRichPostText(postRichText, hideLinkOptions) : '',
+    [hasRichPostText, hideLinkOptions, postRichText]
+  );
+  const shouldHideUrl = useCallback(
+    (url: string) => shouldHideQuitterCompatLink(url, hideLinkOptions),
+    [hideLinkOptions]
+  );
   const richCanCollapse =
     hasRichPostText && visibleRichText.length > COLLAPSE_TEXT_OVER;
   const richTextRef = useRef<HTMLDivElement | null>(null);
@@ -2062,9 +2101,7 @@ export function Post({
         onLinkClick={handleLinkClick}
         onLinkContextMenu={handleLinkContextMenu}
         onQortalLinkClick={handleQortalLinkClick}
-        shouldHideUrl={(url) =>
-          shouldHideQuitterCompatLink(url, hideLinkOptions)
-        }
+        shouldHideUrl={shouldHideUrl}
       />
     </Box>
   );
@@ -2087,7 +2124,15 @@ export function Post({
 
   // Fetch video metadata for new format videos
   // Use decrypted videos if available, otherwise use original post videos
-  const videosToFetch = activeDecrypted?.videos || post.data?.videos;
+  // A Rev post's videos play as Revs, so they get no player of their own.
+  const storedVideos = activeDecrypted?.videos || post.data?.videos;
+  const videosToFetch = useMemo(
+    () =>
+      revItems.length
+        ? storedVideos?.filter((video) => video?.source !== 'rev')
+        : storedVideos,
+    [revItems.length, storedVideos]
+  );
   const { videosWithMetadata, isLoading: isLoadingVideos } = useVideoMetadata(
     videosToFetch,
     post.data?.groupId
@@ -2109,8 +2154,17 @@ export function Post({
     isRepost && originalPostAuthor
       ? originalPostAuthor
       : post.qortalMetadata.name;
-  const cachedAvatar = useLoadedAvatar(avatarName);
-  const avatarSrc = cachedAvatar || qortalAvatarUrl(avatarName);
+  // No picture for a name that never published one: its initial shows.
+  const avatarSrc = useAvatarSrc(avatarName);
+  const avatarImgProps = {
+    onLoad: (event: React.SyntheticEvent<HTMLImageElement>) =>
+      rememberLoadedAvatar(
+        avatarName,
+        event.currentTarget.currentSrc,
+        event.currentTarget
+      ),
+    onError: () => void confirmAvatarMissing(avatarName),
+  };
   // An avatar with a Rev ring plays their Revs; otherwise it opens the profile.
   const revRing = useRevRing(avatarName);
   const handleAvatarClick = (event: React.MouseEvent) => {
@@ -2143,7 +2197,8 @@ export function Post({
   ];
 
   const pictureMedia = allMedia.filter(
-    (media) => media.type === 'image' && media.url
+    (media): media is Extract<(typeof allMedia)[number], { type: 'image' }> =>
+      media.type === 'image' && Boolean(media.url)
   );
   const videoMedia = allMedia.filter((media) => media.type === 'video');
   const replyAuthorLeads = Boolean(post.data?.location) && !isReplyInThread;
@@ -2412,19 +2467,23 @@ export function Post({
       data-superliked={superLiked ? '' : undefined}
       data-superlike-reply={superLikeReply ? '' : undefined}
       data-superlike-shine={superLiked && superLikeShine ? '' : undefined}
+      data-rev-post={revItems.length ? '' : undefined}
       $inThread={isReplyInThread}
       $wide={wide}
       $threadDepth={threadDepth}
       $threadTint={threadTint}
     >
+      {revItems.length ? (
+        <RevPostRibbon
+          items={revItems}
+          sharedAt={post.qortalMetadata.created || post.data?.timestamp || 0}
+        />
+      ) : null}
       <DesktopAvatar>
         <StyledAvatar
           src={compactLayout ? undefined : avatarSrc}
           alt={`${avatarName} avatar`}
-          imgProps={{
-            onLoad: (event) =>
-              rememberLoadedAvatar(avatarName, event.currentTarget.currentSrc),
-          }}
+          imgProps={avatarImgProps}
           onClick={handleAvatarClick}
           data-post-control=""
           data-rev-ring={revRing.ring}
@@ -2439,13 +2498,7 @@ export function Post({
           <StyledAvatar
             src={compactLayout ? avatarSrc : undefined}
             alt={`${avatarName} avatar`}
-            imgProps={{
-              onLoad: (event) =>
-                rememberLoadedAvatar(
-                  avatarName,
-                  event.currentTarget.currentSrc
-                ),
-            }}
+            imgProps={avatarImgProps}
             onClick={handleAvatarClick}
             data-post-control=""
             data-rev-ring={revRing.ring}
@@ -2626,10 +2679,11 @@ export function Post({
           >
             <WithRevRing name={parentPost.qortalMetadata.name}>
               <StyledAvatar
-                src={
-                  parentAvatar ||
-                  qortalAvatarUrl(parentPost.qortalMetadata.name)
-                }
+                src={parentAvatar}
+                imgProps={{
+                  onError: () =>
+                    void confirmAvatarMissing(parentPost.qortalMetadata.name),
+                }}
                 alt={`${parentPost.qortalMetadata.name} avatar`}
                 sx={{
                   width: 40,
@@ -2656,7 +2710,10 @@ export function Post({
               </ParentPostHeader>
               {parentVisibleText && (
                 <ParentPostText>
-                  {parentVisibleText.replace(/@\{([^}]+)\}/g, '@$1')}
+                  {appLinksAsNames(parentVisibleText).replace(
+                    /@\{([^}]+)\}/g,
+                    '@$1'
+                  )}
                 </ParentPostText>
               )}
               {parentFileAttachments.length > 0 && (
@@ -2976,9 +3033,7 @@ export function Post({
                         onLinkClick={handleLinkClick}
                         onLinkContextMenu={handleLinkContextMenu}
                         onQortalLinkClick={handleQortalLinkClick}
-                        shouldHideUrl={(url) =>
-                          shouldHideQuitterCompatLink(url, hideLinkOptions)
-                        }
+                        shouldHideUrl={shouldHideUrl}
                       />
                     </div>
                   </Box>
@@ -3024,6 +3079,7 @@ export function Post({
                     : continuationHtml(embedParts.after)
                 )
               : null}
+            {revItems.length ? <RevPostBlock items={revItems} /> : null}
             {postBlocks.map((block) => (
               <Fragment
                 key={
@@ -3211,6 +3267,7 @@ export function Post({
                   size="small"
                   aria-label="Like"
                   aria-pressed={showLiked}
+                  aria-busy={likePending || undefined}
                   onClick={(e) => {
                     e.stopPropagation();
                     // For reposts, like the original post instead
@@ -3237,6 +3294,7 @@ export function Post({
                   <LikeHeart
                     liked={showLiked}
                     burst={hasLiked ? likeBurst : 0}
+                    pending={likePending}
                   />
                 </ActionButton>
               </LikedBy>
@@ -3282,16 +3340,21 @@ export function Post({
       </PostContent>
 
       {superLikeUsed && canSuperLike ? (
-        <SuperLikeDialog
-          open={superLikeOpen}
-          target={{
-            postId: likeIdentifier,
-            author: originalPostAuthor,
-            snippet: (post.data?.text || '').replace(/\s+/g, ' ').slice(0, 120),
-            isReply: Boolean(readReplyLocation(post.data)),
-          }}
-          onClose={() => setSuperLikeOpen(false)}
-        />
+        // Its own file: the post stays as it is until the dialog can open.
+        <Suspense fallback={null}>
+          <SuperLikeDialog
+            open={superLikeOpen}
+            target={{
+              postId: likeIdentifier,
+              author: originalPostAuthor,
+              snippet: (post.data?.text || '')
+                .replace(/\s+/g, ' ')
+                .slice(0, 120),
+              isReply: Boolean(readReplyLocation(post.data)),
+            }}
+            onClose={() => setSuperLikeOpen(false)}
+          />
+        </Suspense>
       ) : null}
 
       <ImageViewer

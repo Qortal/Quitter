@@ -9,8 +9,10 @@ import {
 } from '../state/global/revPending';
 import { rememberSentRevReply } from './useRevReplies';
 import { buildRevBatch, publishRevBatch } from '../utils/revPendingPublish';
+import { recordError } from '../utils/errorLog';
+import { isHubDecline } from '../utils/hubDecline';
 
-export type RevFlushResult = 'saved' | 'nothing' | 'declined';
+export type RevFlushResult = 'saved' | 'nothing' | 'declined' | 'failed';
 
 type Operations = Parameters<typeof buildRevBatch>[1]['identifierOperations'];
 
@@ -21,7 +23,8 @@ let inFlight: Promise<RevFlushResult> | null = null;
 /**
  * Saves everything waiting from watching Revs, in one Hub approval. On
  * success the likes count straight away (before searches catch up) and the
- * reactions show as replies; on a decline everything stays waiting.
+ * reactions show as replies; on a decline or a failure everything stays
+ * waiting.
  */
 export function useRevPendingFlush(): {
   flush: () => Promise<RevFlushResult>;
@@ -63,8 +66,10 @@ export function useRevPendingFlush(): {
         reactions: batch.reactions.map(({ pending: reaction }) => reaction),
       });
       return 'saved';
-    } catch {
-      return 'declined';
+    } catch (error) {
+      if (isHubDecline(error)) return 'declined';
+      recordError(error, 'Rev likes and replies');
+      return 'failed';
     }
   }, [auth?.name, identifierOperations, store, clearSaved, setOptimisticLikes]);
 

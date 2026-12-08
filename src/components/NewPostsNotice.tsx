@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Box, ButtonBase, Typography, Avatar } from '@mui/material';
+import { Box, ButtonBase, Typography } from '@mui/material';
 import { keyframes, styled } from '@mui/system';
 import ArrowUpwardIcon from '@mui/icons-material/ArrowUpward';
 import { REV_EASE_IN, playMotion } from '../utils/revMotion';
+import { QortalAvatar } from './QortalAvatar';
 
 const Notice = styled(ButtonBase)({
   marginLeft: 'auto',
@@ -87,7 +88,7 @@ const AvatarGroup = styled(Box)({
   alignItems: 'center',
 });
 
-const StyledAvatar = styled(Avatar)(({ theme }) => ({
+const StyledAvatar = styled(QortalAvatar)(({ theme }) => ({
   width: 26,
   height: 26,
   border: `2px solid ${theme.palette.primary.contrastText}`,
@@ -111,7 +112,8 @@ function Faces({ names }: { names: string[] }) {
       {faces.map((user, index) => (
         <StyledAvatar
           key={user}
-          src={`/arbitrary/THUMBNAIL/${encodeURIComponent(user)}/qortal_avatar?apiVersion=2`}
+          name={user}
+          revRing={false}
           alt={user}
           sx={{ zIndex: faces.length - index }}
         >

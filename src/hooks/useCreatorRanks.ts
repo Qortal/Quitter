@@ -12,16 +12,9 @@ import {
 
 const CREATOR_CACHE_MS = 10 * 60 * 1000;
 
-type IdentifierOperations = {
-  hashString: (
-    value: string,
-    strength: unknown
-  ) => Promise<string | null | undefined>;
-  buildSearchPrefix: (
-    entityType: string,
-    parentId: string
-  ) => Promise<string | null | undefined>;
-};
+/** What the cached hash and prefix helpers need of qapp-core's operations. */
+type IdentifierOperations = Parameters<typeof cachedHashString>[0] &
+  Parameters<typeof cachedSearchPrefix>[0];
 
 let cachedCreators: { creators: CreatorRank[]; at: number } | null = null;
 let creatorInflight: Promise<CreatorRank[]> | null = null;

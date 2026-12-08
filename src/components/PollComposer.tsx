@@ -183,7 +183,6 @@ export function PollComposer({
       optionsRef.current.map((option) => {
         if (option.id !== id) return option;
         if (image) return { ...option, image };
-        // eslint-disable-next-line @typescript-eslint/no-unused-vars
         const { image: _removed, ...rest } = option;
         return rest;
       })

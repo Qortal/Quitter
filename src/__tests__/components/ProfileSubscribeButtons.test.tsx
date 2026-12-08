@@ -5,14 +5,22 @@ import { MemoryRouter, useLocation } from 'react-router-dom';
 import { resolveTorqTheme, UI_THEME_HUB } from '../../styles/theme/theme';
 import { createStore, Provider } from 'jotai';
 
+type StatusSnapshot = {
+  status: string;
+  isSubscribed: boolean;
+  needsPayment: boolean;
+  isOwner: boolean;
+  loading?: boolean;
+};
+
 const { checkGroupHasSubscription, identifierOperations, statusForGroup, refreshStatus } =
   vi.hoisted(() => ({
     checkGroupHasSubscription: vi.fn(),
     identifierOperations: { hashString: vi.fn() },
     refreshStatus: vi.fn(),
     statusForGroup: {
-      current: (_groupId: number) => ({
-        status: 'not-subscribed' as const,
+      current: (_groupId: number): StatusSnapshot => ({
+        status: 'not-subscribed',
         isSubscribed: false,
         needsPayment: false,
         isOwner: false,
@@ -36,7 +44,7 @@ vi.mock('qapp-core', () => ({
       isMember: snapshot.isSubscribed,
       hasPaymentRecord: snapshot.isSubscribed,
       hasSubscriptionEnabled: true,
-      loading: false,
+      loading: snapshot.loading ?? false,
       error: null,
       refresh: refreshStatus,
     };
@@ -45,7 +53,11 @@ vi.mock('qapp-core', () => ({
 
 import { ProfileSubscribeButtons } from '../../components/ProfileSubscribeButtons';
 import { subscriptionsEnabledAtom } from '../../state/global/settings';
-import { resetProfileSubscriptionCache } from '../../utils/profileSubscriptions';
+import {
+  lastSubscriptionButtonState,
+  rememberSubscriptionButtonState,
+  resetProfileSubscriptionCache,
+} from '../../utils/profileSubscriptions';
 
 function LocationProbe() {
   const location = useLocation();
@@ -247,6 +259,75 @@ describe('ProfileSubscribeButtons', () => {
     const selected = await screen.findByTestId('profile-subscribe-8');
     expect(selected).toHaveTextContent('Subscribed');
     expect(selected).toHaveAttribute('data-state', 'subscribed');
+  });
+
+  it('shows the button from the last visit before the checks finish', () => {
+    localStorage.setItem(
+      'torq-profile-subscriptions-v1',
+      JSON.stringify({
+        'Simon James': {
+          subscriptions: [{ groupId: 7, title: 'Mansion' }],
+          subscriberCount: 3,
+          at: Date.now(),
+        },
+      })
+    );
+    checkGroupHasSubscription.mockImplementation(() => new Promise(() => {}));
+
+    renderButtons(true, [7]);
+
+    expect(screen.getByTestId('profile-subscribe-7')).toHaveTextContent(
+      'Subscribe'
+    );
+  });
+
+  it('says what it said last time until the check answers', async () => {
+    rememberSubscriptionButtonState('Qviewer:viewer', 7, 'owner');
+    // What the hook says before its first check has started.
+    statusForGroup.current = () => ({
+      status: 'no-subscription',
+      isSubscribed: false,
+      needsPayment: false,
+      isOwner: false,
+    });
+
+    renderButtons(true, [7]);
+
+    const button = await screen.findByTestId('profile-subscribe-7');
+    expect(button).toHaveTextContent('Manage Subs');
+    expect(button).toHaveAttribute('data-state', 'owner');
+    expect(lastSubscriptionButtonState('Qviewer:viewer', 7)).toBe('owner');
+  });
+
+  it('keeps its label while a check runs again', async () => {
+    rememberSubscriptionButtonState('Qviewer:viewer', 7, 'subscribed');
+    statusForGroup.current = () => ({
+      status: 'no-subscription',
+      isSubscribed: false,
+      needsPayment: false,
+      isOwner: false,
+      loading: true,
+    });
+
+    renderButtons(true, [7]);
+
+    expect(await screen.findByTestId('profile-subscribe-7')).toHaveTextContent(
+      'Subscribed'
+    );
+  });
+
+  it('remembers what it said for the next visit', async () => {
+    statusForGroup.current = () => ({
+      status: 'owner',
+      isSubscribed: false,
+      needsPayment: false,
+      isOwner: true,
+    });
+
+    renderButtons(true, [7]);
+
+    await screen.findByRole('button', { name: 'Manage Subs' });
+    expect(lastSubscriptionButtonState('Qviewer:viewer', 7)).toBe('owner');
   });
 
   it('hides the button when the group has no subscription', async () => {

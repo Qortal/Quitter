@@ -221,10 +221,12 @@ describe('labels', () => {
   it('titles the month', () => {
     expect(monthTitle(2026, 2, 'en-US')).toEqual({
       month: 'March',
+      short: 'Mar',
       year: '2026',
     });
     // French writes month names in lower case.
     expect(monthTitle(2026, 2, 'fr-FR').month).toBe('Mars');
+    expect(monthTitle(2026, 10, 'fr-FR').short).toBe('Nov.');
   });
 
   it('sums up a month', () => {

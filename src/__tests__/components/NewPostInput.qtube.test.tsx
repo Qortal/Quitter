@@ -97,7 +97,7 @@ describe('NewPostInput Q-Tube paste', () => {
       title: 'Hello from Q-Tube',
     });
     (
-      global as unknown as { qortalRequest: typeof qortalRequestMock }
+      globalThis as unknown as { qortalRequest: typeof qortalRequestMock }
     ).qortalRequest = qortalRequestMock;
   });
 

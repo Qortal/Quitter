@@ -1,13 +1,16 @@
 import '@testing-library/jest-dom';
 import { vi } from 'vitest';
 import { resetQdnResourceCaches } from '../utils/qdnResourceSearch';
+import { resetOwnNames } from '../utils/ownNames';
+import { resetMissingAvatars } from '../utils/missingAvatars';
+import { markStartupSettled } from '../utils/startupSettled';
 
 // ---------------------------------------------------------------------------
 // IndexedDB polyfill for jsdom (jsdom does not ship IDB by default)
 // ---------------------------------------------------------------------------
 import { IDBFactory, IDBKeyRange } from 'fake-indexeddb';
-global.indexedDB = new IDBFactory();
-global.IDBKeyRange = IDBKeyRange;
+globalThis.indexedDB = new IDBFactory();
+globalThis.IDBKeyRange = IDBKeyRange;
 
 // ---------------------------------------------------------------------------
 // localStorage stub (jsdom provides one, but let's make it spy-able)
@@ -31,7 +34,7 @@ const localStorageMock = {
   key: vi.fn((index: number) => Object.keys(localStorageStore)[index] ?? null),
 };
 
-Object.defineProperty(global, 'localStorage', {
+Object.defineProperty(globalThis, 'localStorage', {
   value: localStorageMock,
   writable: true,
 });
@@ -58,7 +61,7 @@ if (typeof window.matchMedia !== 'function') {
   });
 }
 
-Object.defineProperty(global.navigator, 'clipboard', {
+Object.defineProperty(globalThis.navigator, 'clipboard', {
   value: {
     writeText: vi.fn(() => Promise.resolve()),
     readText: vi.fn(() => Promise.resolve('')),
@@ -110,4 +113,10 @@ beforeEach(() => {
   vi.clearAllMocks();
   localStorageMock.clear();
   resetQdnResourceCaches();
+  // Module caches that would carry one test's answers into the next.
+  resetOwnNames();
+  resetMissingAvatars();
+  // Tests start with the app's first page in. startupSettled's own test
+  // starts it afresh.
+  markStartupSettled();
 });

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { ThemeProvider, createTheme } from '@mui/material/styles';
 import { Provider, createStore, useAtomValue } from 'jotai';
 import { publishedPollChoicesAtom } from '../../state/global/polls';
@@ -254,5 +254,39 @@ describe('PostPoll', () => {
     );
 
     expect(screen.getByTestId('anon-choice')).toHaveTextContent('none');
+  });
+
+  it('counts its time left down each minute and shows the final results at the close', () => {
+    vi.useFakeTimers();
+    try {
+      const endsAt = Date.now() + 2 * 60_000 + 30_000;
+      render(
+        <ThemeProvider theme={createTheme()}>
+          <PostPoll
+            postId="post-clock"
+            poll={{
+              options: [
+                { id: 'opt_1', text: 'Sunrise' },
+                { id: 'opt_2', text: 'Sunset' },
+              ],
+              endsAt,
+            }}
+          />
+        </ThemeProvider>
+      );
+      expect(screen.getByText(/2 minutes left/)).toBeInTheDocument();
+
+      act(() => {
+        vi.advanceTimersByTime(60_000);
+      });
+      expect(screen.getByText(/1 minute left/)).toBeInTheDocument();
+
+      act(() => {
+        vi.advanceTimersByTime(90_000 + 50);
+      });
+      expect(screen.getByText(/Final results/)).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

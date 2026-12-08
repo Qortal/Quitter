@@ -3,7 +3,13 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 vi.mock('../../utils/avatarTransparency', () => ({
   knockOutNearBlackFromImage: () => 'data:image/png;base64,seeThrough',
 }));
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from '@testing-library/react';
 import { ThemeProvider, createTheme } from '@mui/material/styles';
 import {
   QortalAvatar,
@@ -16,6 +22,27 @@ import {
   rememberLoadedAvatar,
   resetLoadedAvatars,
 } from '../../utils/loadedAvatar';
+import {
+  isAvatarMissing,
+  markAvatarMissing,
+  resetMissingAvatars,
+} from '../../utils/missingAvatars';
+
+import { fakeIntersectionObserver } from '../../test/fakeIntersectionObserver';
+
+/** A node whose avatar search knows only these names. */
+function nodeWithAvatars(...published: string[]) {
+  const fetchMock = vi.fn(async (url: string) => ({
+    ok: true,
+    json: async () =>
+      new URL(url, 'http://node').searchParams
+        .getAll('name')
+        .filter((name) => published.includes(name))
+        .map((name) => ({ name })),
+  }));
+  vi.stubGlobal('fetch', fetchMock);
+  return fetchMock;
+}
 
 function renderAvatar(name?: string, src?: string) {
   render(
@@ -27,8 +54,12 @@ function renderAvatar(name?: string, src?: string) {
 
 describe('QortalAvatar', () => {
   afterEach(() => {
+    // Unmount first: the resets below would update avatars still on screen.
+    cleanup();
     vi.useRealTimers();
+    vi.unstubAllGlobals();
     resetLoadedAvatars();
+    resetMissingAvatars();
   });
 
   it('reuses an avatar that already loaded in another place', () => {
@@ -96,12 +127,17 @@ describe('QortalAvatar', () => {
     ]);
   });
 
-  it('retries the same thumbnail without cache-busting after a first-load 404', () => {
+  it('retries the same thumbnail without cache-busting after a first-load 404', async () => {
     vi.useFakeTimers();
+    nodeWithAvatars('alice');
     renderAvatar('alice');
 
     fireEvent.error(screen.getByAltText('alice'));
 
+    // The node says it was published: only not here yet.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(120);
+    });
     act(() => {
       vi.advanceTimersByTime(350);
     });
@@ -115,8 +151,9 @@ describe('QortalAvatar', () => {
     );
   });
 
-  it('falls back to the original image only after both thumbnail attempts fail', () => {
+  it('falls back to the original image only after both thumbnail attempts fail', async () => {
     vi.useFakeTimers();
+    nodeWithAvatars('alice');
     render(
       <ThemeProvider theme={createTheme()}>
         <QortalAvatar name="alice" preferOriginal alt="alice" />
@@ -124,6 +161,9 @@ describe('QortalAvatar', () => {
     );
 
     fireEvent.error(screen.getByAltText('alice'));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(120);
+    });
     act(() => {
       vi.advanceTimersByTime(350);
     });
@@ -136,6 +176,136 @@ describe('QortalAvatar', () => {
       'src',
       qortalAvatarUrl('alice', 'IMAGE', { async: false })
     );
+  });
+
+  it('shows the initial at once for a name that never published an avatar', () => {
+    markAvatarMissing('bob');
+    render(
+      <ThemeProvider theme={createTheme()}>
+        <QortalAvatar name="bob" alt="bob">
+          B
+        </QortalAvatar>
+      </ThemeProvider>
+    );
+    expect(screen.queryByRole('img')).not.toBeInTheDocument();
+    expect(screen.getByText('B')).toBeInTheDocument();
+  });
+
+  it('goes straight to the original picture when only the thumbnail is missing', () => {
+    markAvatarMissing('bob');
+    render(
+      <ThemeProvider theme={createTheme()}>
+        <QortalAvatar name="bob" preferOriginal alt="bob" />
+      </ThemeProvider>
+    );
+    expect(screen.getByAltText('bob')).toHaveAttribute(
+      'src',
+      qortalAvatarUrl('bob', 'IMAGE', { async: false })
+    );
+  });
+
+  it('stops at the initial once the node says there is no avatar, asking once for all', async () => {
+    vi.useFakeTimers();
+    const fetchMock = nodeWithAvatars();
+    render(
+      <ThemeProvider theme={createTheme()}>
+        <QortalAvatar name="bob" alt="bob">
+          B
+        </QortalAvatar>
+        <QortalAvatar name="carol" alt="carol">
+          C
+        </QortalAvatar>
+      </ThemeProvider>
+    );
+
+    fireEvent.error(screen.getByAltText('bob'));
+    fireEvent.error(screen.getByAltText('carol'));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(120);
+    });
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+
+    expect(screen.queryByRole('img')).not.toBeInTheDocument();
+    expect(screen.getByText('B')).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(isAvatarMissing('carol')).toBe(true);
+  });
+
+  it('keeps an explicit src even for a name with no avatar', () => {
+    markAvatarMissing('bob');
+    renderAvatar('bob', '/custom.png');
+    expect(screen.getByAltText('bob')).toHaveAttribute('src', '/custom.png');
+  });
+
+  it('fetches a lazy avatar only once it scrolls into view', () => {
+    const observer = fakeIntersectionObserver();
+    try {
+      const { container } = render(
+        <ThemeProvider theme={createTheme()}>
+          <QortalAvatar name="alice" alt="alice" lazy>
+            A
+          </QortalAvatar>
+        </ThemeProvider>
+      );
+      const root = container.querySelector('.MuiAvatar-root')!;
+      expect(screen.queryByRole('img')).not.toBeInTheDocument();
+      expect(observer.watched(root)).toBe(true);
+
+      observer.report(root, true);
+      expect(screen.getByAltText('alice')).toHaveAttribute(
+        'src',
+        qortalAvatarUrl('alice')
+      );
+      expect(observer.watched(root)).toBe(false);
+    } finally {
+      observer.restore();
+    }
+  });
+
+  it('shows a picture loaded elsewhere at once, even out of view', () => {
+    const observer = fakeIntersectionObserver();
+    try {
+      const real = qortalAvatarUrl('alice', 'THUMBNAIL', { async: false });
+      rememberLoadedAvatar('alice', real);
+      render(
+        <ThemeProvider theme={createTheme()}>
+          <QortalAvatar name="alice" alt="alice" lazy />
+        </ThemeProvider>
+      );
+      expect(screen.getByAltText('alice')).toHaveAttribute('src', real);
+    } finally {
+      observer.restore();
+    }
+  });
+
+  it('loads a lazy avatar at once where nothing can tell what is in view', async () => {
+    render(
+      <ThemeProvider theme={createTheme()}>
+        <QortalAvatar name="alice" alt="alice" lazy />
+      </ThemeProvider>
+    );
+    expect(await screen.findByAltText('alice')).toHaveAttribute(
+      'src',
+      qortalAvatarUrl('alice')
+    );
+  });
+
+  it('still hands its element to a ref', () => {
+    let element: HTMLDivElement | null = null;
+    render(
+      <ThemeProvider theme={createTheme()}>
+        <QortalAvatar
+          name="alice"
+          alt="alice"
+          ref={(node: HTMLDivElement | null) => {
+            element = node;
+          }}
+        />
+      </ThemeProvider>
+    );
+    expect(element).toHaveClass('MuiAvatar-root');
   });
 
   it('builds step URLs without rewriting an explicit src', () => {

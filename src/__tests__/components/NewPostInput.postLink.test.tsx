@@ -48,7 +48,7 @@ describe('NewPostInput post link paste', () => {
       timestamp: 1,
       name: 'alice',
     });
-    (global as unknown as { qortalRequest: typeof qortalRequestMock }).qortalRequest =
+    (globalThis as unknown as { qortalRequest: typeof qortalRequestMock }).qortalRequest =
       qortalRequestMock;
   });
 
@@ -230,5 +230,46 @@ describe('NewPostInput post link paste', () => {
         })
       );
     });
+  });
+
+  it("opens from Repost's Quote with the post attached and words added over it", async () => {
+    const onPost = vi.fn().mockResolvedValue(undefined);
+    const link = {
+      url: 'qortal://APP/Torq/post/alice/POST_9',
+      name: 'alice',
+      identifier: 'POST_9',
+    };
+    const Wrapper = jotaiWrapper(createTestStore());
+    render(
+      <Wrapper>
+        <ThemeProvider theme={createTheme()}>
+          <NewPostInput userName="bob" onPost={onPost} initialQuotedPost={link} />
+        </ThemeProvider>
+      </Wrapper>
+    );
+
+    expect(screen.getByTestId('quoted-post-card')).toBeInTheDocument();
+    expect(await screen.findByText('Hello from Alice')).toBeInTheDocument();
+    expect(qortalRequestMock).toHaveBeenCalledWith(
+      expect.objectContaining({ name: 'alice', identifier: 'POST_9' })
+    );
+    // Nothing written yet: it would go out as a plain repost.
+    expect(screen.getByRole('button', { name: 'Repost' })).toBeEnabled();
+
+    const editor = screen.getByTestId('new-post-composer');
+    editor.textContent = 'So true';
+    fireEvent.input(editor);
+    const post = await screen.findByRole('button', { name: 'Post' });
+    fireEvent.click(post);
+
+    await waitFor(() => {
+      expect(onPost).toHaveBeenCalledWith(
+        expect.objectContaining({
+          quotedPost: link,
+          text: expect.stringContaining('So true'),
+        })
+      );
+    });
+    expect(onPost.mock.calls[0][0].text).toContain(link.url);
   });
 });

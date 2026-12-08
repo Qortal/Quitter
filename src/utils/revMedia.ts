@@ -26,6 +26,7 @@ import {
   type RevTransform,
 } from './revLayers';
 import { averageColor } from './revText';
+import { FriendlyError } from './friendlyError';
 
 export interface Size {
   width: number;
@@ -157,14 +158,18 @@ export function readVideoDetails(
     };
     const timer = window.setTimeout(
       () =>
-        finish(new Error("This video couldn't be read. Try another video.")),
+        finish(
+          new FriendlyError("This video couldn't be read. Try another video.")
+        ),
       timeoutMs
     );
     video.preload = 'metadata';
     video.muted = true;
     video.playsInline = true;
     video.onerror = () =>
-      finish(new Error("This video couldn't be read. Try another video."));
+      finish(
+        new FriendlyError("This video couldn't be read. Try another video.")
+      );
     video.onloadedmetadata = () => {
       if (Number.isFinite(video.duration)) {
         finish();
@@ -302,7 +307,9 @@ export function readImageSize(blob: Blob): Promise<Size> {
     };
     image.onerror = () => {
       URL.revokeObjectURL(url);
-      reject(new Error("This photo couldn't be read. Try another photo."));
+      reject(
+        new FriendlyError("This photo couldn't be read. Try another photo.")
+      );
     };
     image.src = url;
   });
@@ -313,7 +320,9 @@ export function loadImage(url: string): Promise<HTMLImageElement> {
     const image = new Image();
     image.onload = () => resolve(image);
     image.onerror = () =>
-      reject(new Error("This photo couldn't be read. Try another photo."));
+      reject(
+        new FriendlyError("This photo couldn't be read. Try another photo.")
+      );
     image.src = url;
   });
 }
@@ -330,7 +339,7 @@ export function encodeCanvas(
   return encode('image/webp').then(async (webp) => {
     if (webp && webp.type === 'image/webp') return webp;
     const jpeg = await encode('image/jpeg');
-    if (!jpeg) throw new Error("The Rev's picture couldn't be made.");
+    if (!jpeg) throw new FriendlyError("The Rev's picture couldn't be made.");
     return jpeg;
   });
 }
@@ -415,7 +424,7 @@ export function drawRevComposite(
   canvas.width = box.width;
   canvas.height = box.height;
   const context = canvas.getContext('2d');
-  if (!context) throw new Error("The Rev's picture couldn't be made.");
+  if (!context) throw new FriendlyError("The Rev's picture couldn't be made.");
 
   if (frame.background === REV_DEFAULT_BACKGROUND) {
     // Draw tiny, then stretch: a blur every WebView can do, unlike ctx.filter.

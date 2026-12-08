@@ -32,6 +32,7 @@ import { showError, showSuccess, useGlobal } from 'qapp-core';
 import { QortalAvatar } from '../QortalAvatar';
 import { EmojiPickerLoader, preloadEmojiPicker } from '../EmojiPickerLoader';
 import { useBottomSheetDrag } from '../../hooks/useBottomSheetDrag';
+import { useTextFieldMentions } from '../../hooks/useTextFieldMentions';
 import {
   useSendSuperLike,
   usableUnfinished,
@@ -46,13 +47,16 @@ import {
   SUPER_LIKE_MIN,
   SUPER_LIKE_PRESETS,
 } from '../../utils/superLikes';
-import { qortalRequestErrorMessage } from '../../utils/qtubeStats';
 import { suppressPostNavigation } from '../../utils/textSelection';
+import { plainMentionText } from '../../utils/plainMentions';
 import {
   SUPER_GOLD,
   SUPER_GOLD_GRADIENT,
   superGoldText,
 } from './superLikeStyle';
+import { showFailure } from '../../utils/showFailure';
+import { isHubDecline } from '../../utils/hubDecline';
+import { recordError } from '../../utils/errorLog';
 
 /** A payment costs a small fee on top of the amount. */
 const FEE_ROOM = 0.01;
@@ -193,6 +197,10 @@ export interface SuperLikeTarget {
   isReply?: boolean;
 }
 
+// Hub may never answer (its window closed, or the node went quiet), so after
+// this long the dialog can be closed. That doesn't withdraw Hub's request.
+const CANCEL_AFTER_MS = 20_000;
+
 /**
  * Pick an emoji, an amount and a message, then send: Hub asks to approve the
  * payment, then the SuperLike. The SuperLike shows on the post as soon as
@@ -225,16 +233,18 @@ export function SuperLikeDialog({
 
   useEffect(() => {
     if (!open) return;
-    setStage(null);
     setPickerOpen(false);
-    if (unfinished) {
-      setEmoji(unfinished.emoji);
-      setAmount(String(unfinished.amount));
-      setMessage(unfinished.message);
-    } else {
-      setEmoji(DEFAULT_SUPER_LIKE_EMOJI);
-      setAmount(String(SUPER_LIKE_PRESETS[1]));
-      setMessage('');
+    // Closed while Hub was still asking: it opens on that SuperLike again.
+    if (stage === null) {
+      if (unfinished) {
+        setEmoji(unfinished.emoji);
+        setAmount(String(unfinished.amount));
+        setMessage(unfinished.message);
+      } else {
+        setEmoji(DEFAULT_SUPER_LIKE_EMOJI);
+        setAmount(String(SUPER_LIKE_PRESETS[1]));
+        setMessage('');
+      }
     }
     preloadEmojiPicker();
     let alive = true;
@@ -255,6 +265,27 @@ export function SuperLikeDialog({
     !unfinished && balance != null && wholeAmount && value + FEE_ROOM > balance;
   const valid = Boolean(unfinished) || (!tooLittle && !tooMuch);
   const sending = stage !== null;
+  const [cancelable, setCancelable] = useState(false);
+  useEffect(() => {
+    if (!sending) {
+      setCancelable(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setCancelable(true), CANCEL_AFTER_MS);
+    return () => window.clearTimeout(timer);
+  }, [sending]);
+  // Hub is asking, and hasn't been for long: the dialog stays.
+  const locked = sending && !cancelable;
+  // Typing @ lists people, and the Q-Apps, websites and widgets they publish.
+  const mentions = useTextFieldMentions({
+    onChange: setMessage,
+    maxLength: SUPER_LIKE_MESSAGE_MAX,
+    enabled: open && !sending,
+    onTooLong: () =>
+      showError(
+        `That won’t fit: a message can be up to ${SUPER_LIKE_MESSAGE_MAX} characters.`
+      ),
+  });
 
   const choices = useMemo(
     () =>
@@ -270,7 +301,7 @@ export function SuperLikeDialog({
   };
 
   const close = () => {
-    if (sending) return;
+    if (locked) return;
     suppressPostNavigation();
     onClose();
   };
@@ -298,12 +329,19 @@ export function SuperLikeDialog({
       showSuccess(`SuperLike sent to ${target.author}`);
     } catch (error) {
       setStage(null);
-      const reason = qortalRequestErrorMessage(error, '');
-      showError(
-        reached.stage === 'publishing'
-          ? `The QORT reached ${target.author}, but the SuperLike wasn’t published${reason ? ` (${reason})` : ''}. Press Finish SuperLike to try again.`
-          : reason || 'The SuperLike was not sent'
-      );
+      if (reached.stage === 'publishing') {
+        // Paid, so it's said even after a decline: the next try only publishes.
+        if (!isHubDecline(error)) recordError(error, 'SuperLike');
+        showError(
+          `The QORT reached ${target.author}, but the SuperLike wasn’t published. Press Finish SuperLike to try again.`
+        );
+      } else {
+        showFailure(
+          error,
+          'The SuperLike wasn’t sent. Try again.',
+          'SuperLike'
+        );
+      }
     }
   };
 
@@ -477,11 +515,16 @@ export function SuperLikeDialog({
         placeholder="Say why you loved it"
         value={message}
         disabled={sending}
-        onChange={(event) =>
-          setMessage(event.target.value.slice(0, SUPER_LIKE_MESSAGE_MAX))
-        }
+        inputRef={mentions.fieldRef}
+        inputProps={mentions.inputProps}
+        onChange={(event) => {
+          setMessage(event.target.value.slice(0, SUPER_LIKE_MESSAGE_MAX));
+          mentions.follow();
+        }}
         helperText={`${message.length}/${SUPER_LIKE_MESSAGE_MAX} · Posted as your reply too, in gold, so people can answer it.`}
       />
+      {/* Inside the dialog, so the list's taps stop where the dialog's do. */}
+      {mentions.menu}
 
       <PreviewCard aria-label="Preview">
         <Box sx={{ position: 'relative', flexShrink: 0 }}>
@@ -533,7 +576,7 @@ export function SuperLikeDialog({
               fontStyle: message.trim() ? 'normal' : 'italic',
             }}
           >
-            {message.trim() || 'No message'}
+            {plainMentionText(message).trim() || 'No message'}
           </Typography>
         </Box>
         <Typography
@@ -561,6 +604,14 @@ export function SuperLikeDialog({
           ? `Hub asks you to approve the SuperLike${message.trim() ? ' and your reply' : ''}. The payment is already made.`
           : `Hub asks you to approve the payment to ${target.author}, then the SuperLike${message.trim() ? ' and your reply' : ''}. Sent QORT can’t be taken back.`}
       </Typography>
+      {sending && cancelable ? (
+        <Typography
+          role="status"
+          sx={{ color: 'text.primary', fontSize: 12.5, lineHeight: 1.5 }}
+        >
+          Still waiting for Hub. Closing this won’t cancel the request there.
+        </Typography>
+      ) : null}
     </Box>
   );
 
@@ -577,7 +628,7 @@ export function SuperLikeDialog({
     >
       <Button
         onClick={close}
-        disabled={sending}
+        disabled={locked}
         variant="outlined"
         sx={{ borderRadius: 999, fontWeight: 650, textTransform: 'none' }}
       >
@@ -641,7 +692,7 @@ export function SuperLikeDialog({
       <IconButton
         aria-label="Close"
         onClick={close}
-        disabled={sending}
+        disabled={locked}
         size="small"
       >
         <CloseRoundedIcon fontSize="small" />

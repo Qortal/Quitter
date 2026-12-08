@@ -41,6 +41,7 @@ import {
   type RevMediaType,
 } from './revLayers';
 import { REV_BATCH_ID_PATTERN, sortRevRows } from './revOrder';
+import { FriendlyError } from './friendlyError';
 
 declare const qortalRequest: (
   params: Record<string, unknown>
@@ -458,7 +459,7 @@ export interface PublishedRev {
 }
 
 /** One Rev of a set couldn't be made into a document. */
-export class RevBatchItemError extends Error {
+export class RevBatchItemError extends FriendlyError {
   /** Which Rev, from 0. */
   readonly revIndex: number;
 
@@ -617,10 +618,10 @@ export async function publishRevBatch({
     throw new Error('A Qortal name is required to post a Rev');
   }
   if (!items.length) {
-    throw new Error('Choose a photo or video to post.');
+    throw new FriendlyError('Choose a photo or video to post.');
   }
   if (items.length > REV_MAX_BATCH) {
-    throw new Error(`A set holds up to ${REV_MAX_BATCH} Revs.`);
+    throw new FriendlyError(`A set holds up to ${REV_MAX_BATCH} Revs.`);
   }
 
   const single = items.length === 1;
@@ -643,8 +644,8 @@ export async function publishRevBatch({
     if (!document) {
       throw new RevBatchItemError(
         single
-          ? 'This Rev could not be prepared. Choose the photo or video again.'
-          : `Rev ${index + 1} could not be prepared. Choose its photo or video again.`,
+          ? "This Rev couldn't be prepared. Choose the photo or video again."
+          : `Rev ${index + 1} couldn't be prepared. Choose its photo or video again.`,
         index
       );
     }
@@ -689,7 +690,7 @@ export async function publishRevBatch({
   } catch (error) {
     // Hub's dialog has already said what went wrong.
     throw Object.assign(
-      new Error(
+      new FriendlyError(
         single
           ? "This Rev didn't finish posting. Share again to finish it."
           : "These Revs didn't all finish posting. Share again to finish them; none will be posted twice."
@@ -747,7 +748,7 @@ export async function findRevResources(
       { fresh: true }
     );
     for (const resource of resources) {
-      const source = resource as Record<string, unknown>;
+      const source: { name?: unknown; identifier?: unknown } = resource;
       const id = source.identifier;
       if (
         source.name !== name ||
@@ -814,7 +815,7 @@ export async function publishRevEdit({
 }: PublishRevEditParams): Promise<RevDocument> {
   const { original, identifier } = item;
   if (!userName || original.name !== userName) {
-    throw new Error('Only your own Revs can be edited.');
+    throw new FriendlyError('Only your own Revs can be edited.');
   }
   const pictures = new Map(
     (item.photos ?? []).map((photo) => [photo.layerId, photo])
@@ -881,7 +882,7 @@ export async function publishRevEdit({
     identifier
   );
   if (!document) {
-    throw new Error("This Rev couldn't be saved. Try again.");
+    throw new FriendlyError("This Rev couldn't be saved. Try again.");
   }
 
   const posterType = item.poster.file.type || 'image/jpeg';

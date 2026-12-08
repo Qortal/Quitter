@@ -5,8 +5,9 @@ import { Typography } from '@mui/material';
 import TagIcon from '@mui/icons-material/Tag';
 import { PostData } from '../Post';
 import { PostWrapper } from '../PostWrapper';
+import { FeedWindowSlot } from '../FeedWindowSlot';
 import { ResourceListDisplay, LoaderListStatus, useGlobal, QortalSearchParams } from 'qapp-core';
-import { LoaderState, LoaderItem } from '../LoaderState';
+import { LoaderState, renderFeedLoaderItem } from '../LoaderState';
 import {
   ENTITY_POST,
   ENTITY_REPLY,
@@ -156,10 +157,6 @@ export function HashtagSearchResults({
   }, []);
 
   // Loader for individual post items
-  const loaderItem = useCallback((status?: string) => {
-    return <LoaderItem status={status} />;
-  }, []);
-
   // Handle hashtag click from posts in search results
   const handleHashtagClickInResults = useCallback(
     (hashtag: string) => {
@@ -172,22 +169,24 @@ export function HashtagSearchResults({
   const listItem = useCallback(
     (item: { qortalMetadata: any; data: any }, _index: number) => {
       return (
-        <PostWrapper
-          post={item}
-          onLike={onLike}
-          onRetweet={onRetweet}
-          onReply={onReply}
-          onShare={onShare}
-          onEdit={onEdit}
-          onDelete={onDelete}
-          onPin={onPin}
-          onClick={onPostClick}
-          onUserClick={onUserClick}
-          onHashtagClick={handleHashtagClickInResults}
-          onFollow={onFollow}
-          onUnfollow={onUnfollow}
-          isPinned={pinnedPostIds.has(item.qortalMetadata.identifier)}
-        />
+        <FeedWindowSlot>
+          <PostWrapper
+            post={item}
+            onLike={onLike}
+            onRetweet={onRetweet}
+            onReply={onReply}
+            onShare={onShare}
+            onEdit={onEdit}
+            onDelete={onDelete}
+            onPin={onPin}
+            onClick={onPostClick}
+            onUserClick={onUserClick}
+            onHashtagClick={handleHashtagClickInResults}
+            onFollow={onFollow}
+            onUnfollow={onUnfollow}
+            isPinned={pinnedPostIds.has(item.qortalMetadata.identifier)}
+          />
+        </FeedWindowSlot>
       );
     },
     [
@@ -244,7 +243,7 @@ export function HashtagSearchResults({
         search={hashtagSearch}
         secondaryDataSources={secondaryDataSources}
         listItem={listItem}
-        loaderItem={loaderItem}
+        loaderItem={renderFeedLoaderItem}
         filterDuplicateIdentifiers={{
           enabled: true,
         }}

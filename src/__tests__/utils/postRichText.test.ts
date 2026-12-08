@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import {
   caretIsAtStartOfListItem,
   getEditorFormatState,
@@ -312,5 +312,16 @@ describe('list helpers', () => {
     expect(root.querySelectorAll('li')).toHaveLength(2);
     expect(root.querySelector('ul')?.getAttribute('data-list')).toBe('dash');
     root.remove();
+  });
+
+  it('sanitizes the same HTML once, however many helpers ask', () => {
+    const html = '<b>Kept</b> <span style="font-weight:700">once</span>';
+    const first = sanitizePostRichText(html);
+    const setter = vi.spyOn(Element.prototype, 'innerHTML', 'set');
+    expect(sanitizePostRichText(html)).toBe(first);
+    expect(hasRichFormatting(html)).toBe(true);
+    expect(setter).not.toHaveBeenCalled();
+    setter.mockRestore();
+    expect(sanitizePostRichText('')).toBe('');
   });
 });

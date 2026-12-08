@@ -38,11 +38,15 @@ export const AppWrapper = () => {
   return (
     <GlobalProvider
       config={{
-        appName: 'quitter', // change to your own
+        // Part of every identifier Torq publishes and searches: changing it
+        // would hide every post, like and follow already on QDN.
+        appName: 'quitter',
         auth: {
+          // Once at startup, not every 3 minutes for the life of the app:
+          // only Edit Profile reads it, and asks again as it opens (the
+          // SuperLike dialog reads its own).
           balanceSetting: {
-            interval: 180000,
-            onlyOnMount: false,
+            onlyOnMount: true,
           },
           authenticateOnMount: true,
         },

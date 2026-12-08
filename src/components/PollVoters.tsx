@@ -126,8 +126,8 @@ export function PollVoters({
   });
   const triggerRef = useRef<HTMLSpanElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
-  const closeTimerRef = useRef<number>();
-  const longPressTimerRef = useRef<number>();
+  const closeTimerRef = useRef<number | undefined>(undefined);
+  const longPressTimerRef = useRef<number | undefined>(undefined);
   const longPressFiredRef = useRef(false);
   const pointerStartRef = useRef<{ x: number; y: number } | null>(null);
 

@@ -14,7 +14,7 @@ import EmojiEmotionsOutlinedIcon from '@mui/icons-material/EmojiEmotionsOutlined
 import GifBoxOutlinedIcon from '@mui/icons-material/GifBoxOutlined';
 import LinkIcon from '@mui/icons-material/Link';
 import PollOutlinedIcon from '@mui/icons-material/PollOutlined';
-import torqMark from '../../assets/images/torq-mark.png';
+import torqMark from '../../assets/images/torq-mark.webp';
 import { QortalAvatar } from '../QortalAvatar';
 import { useFollowedNamesDB } from '../../hooks/useFollowingListDB';
 import { useLinkPreview } from '../../hooks/useLinkPreview';

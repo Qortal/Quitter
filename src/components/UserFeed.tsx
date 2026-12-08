@@ -12,6 +12,7 @@ import {
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import PersonAddIcon from '@mui/icons-material/PersonAdd';
 import PersonRemoveIcon from '@mui/icons-material/PersonRemove';
+import RefreshIcon from '@mui/icons-material/Refresh';
 import BlockIcon from '@mui/icons-material/Block';
 import LockOpenIcon from '@mui/icons-material/LockOpen';
 import {
@@ -35,22 +36,23 @@ import {
 } from 'qapp-core';
 import { PostData } from './Post';
 import { PostWrapper } from './PostWrapper';
+import { FeedWindowSlot } from './FeedWindowSlot';
 import { QortalDisplayName } from './QortalDisplayName';
 import { HiddenUserNotice } from './HiddenUserNotice';
 import {
   ENTITY_POST,
   ENTITY_ROOT,
   ENTITY_REPLY,
-  LIST_POSTS_FEED,
   GROUP_PRIVATE,
 } from '../constants/qdn';
 import { useIsFollowing } from '../hooks/useIsFollowing';
 import { useFollowerCount } from '../hooks/useFollowerCount';
 import { useProfileSubscriptions } from '../hooks/useProfileSubscriptions';
-import { LoaderState, LoaderItem } from './LoaderState';
+import { LoaderState, LoaderItem, renderFeedLoaderItem } from './LoaderState';
 import { HiddenPostRow } from './HiddenPostRow';
-import { FollowersList } from './FollowersList';
-import { UserFollowingList } from './UserFollowingList';
+import { FollowersList, UserFollowingList } from './pageParts';
+import { dropHomeFeedList } from '../utils/homeFeedRefresh';
+import { PageWaiting } from './PageWaiting';
 import { useFollowingList } from '../hooks/useFollowingList';
 import { useFetchProfile } from '../hooks/useFetchProfile';
 import { useNameExists } from '../hooks/useNameExists';
@@ -58,6 +60,7 @@ import { EditProfileModal } from './EditProfileModal';
 import EditIcon from '@mui/icons-material/Edit';
 import { useBlockedNames as useBlockedNamesQapp } from 'qapp-core';
 import { useBlockedNames } from '../hooks/useBlockedNames';
+import { changeBlock } from '../utils/blockActions';
 import { useAtom, useAtomValue } from 'jotai';
 import { userNamesAtom } from '../state/global/userNames';
 import { isPublicNodeAtom } from '../state/global/system';
@@ -77,10 +80,16 @@ import { BioText } from './BioText';
 import { ProfileAvatarButton } from './ProfileAvatarButton';
 import { ProfileLikes } from './ProfileLikes';
 import { RenderBoundary } from './RenderBoundary';
-import { qortalAvatarUrl } from '../utils/mentionSearch';
-import { useLoadedAvatar } from '../utils/loadedAvatar';
+import { rememberLoadedAvatar, useAvatarSrc } from '../utils/loadedAvatar';
+import { confirmAvatarMissing } from '../utils/missingAvatars';
 import { useTabSwipe } from '../hooks/useTabSwipe';
-import { pageScrollTop, setPageScrollTop } from '../utils/pageScroll';
+import {
+  glidePageToTop,
+  pageScrollTop,
+  setPageScrollTop,
+  subscribePageScroll,
+} from '../utils/pageScroll';
+import { usePhoneLayout } from '../hooks/usePhoneLayout';
 import { prefersReducedMotion, REV_EASE_OUT } from '../utils/revMotion';
 import {
   centredScrollLeft,
@@ -90,10 +99,12 @@ import {
   visibleProfileTabs,
   type ProfileTabId,
 } from '../utils/profileTabs';
+import { LoadFailed } from './LoadFailed';
+import { recordError } from '../utils/errorLog';
 
 const loadProfileRevs = () => import('./revs/ProfileRevs');
 
-// The Revs tab loads the first time someone opens it.
+// The Revs at the top of Posts come in a file of their own.
 const ProfileRevs = lazy(() =>
   loadProfileRevs().then((module) => ({
     default: module.ProfileRevs,
@@ -101,8 +112,10 @@ const ProfileRevs = lazy(() =>
 );
 
 const PHONE_QUERY = '(max-width: 1000px)';
+// How the header gives way to the one-row bar, and back.
+const BAR_EASE = 'cubic-bezier(0.2, 0.8, 0.2, 1)';
 
-const PageContainer = styled('div')(({ theme }) => ({
+const PageContainer = styled('div')(() => ({
   width: '100%',
   maxWidth: 'var(--torq-center-max, 650px)',
   margin: '0 auto',
@@ -135,10 +148,18 @@ const PageHeader = styled('div')(({ theme }) => ({
     padding: theme.spacing(1.5),
     gap: theme.spacing(1.5),
   },
+  transition: `transform 240ms ${BAR_EASE}, opacity 180ms ease`,
+  // Scrolled past the profile: it slides away, and the tabs take its place.
+  '[data-compact] > &': {
+    transform: 'translateY(-100%)',
+    opacity: 0,
+    pointerEvents: 'none',
+  },
   // Phones have the floating Back button, so only the tabs stay pinned.
   '@media (max-width: 1000px)': {
     position: 'relative',
   },
+  '@media (prefers-reduced-motion: reduce)': { transition: 'none' },
 }));
 
 const BackButton = styled(IconButton)(({ theme }) => ({
@@ -339,13 +360,25 @@ const TabsBar = styled('div')(({ theme }) => {
     // Right under the header, measured as it renders.
     top: 'var(--profile-header-h, 69px)',
     zIndex: 9,
+    display: 'flex',
+    alignItems: 'center',
     background: fill,
     backdropFilter: 'blur(20px) saturate(180%)',
     WebkitBackdropFilter: 'blur(20px) saturate(180%)',
     borderBottom: `1px solid ${theme.palette.divider}`,
+    transition: `top 240ms ${BAR_EASE}, box-shadow 240ms ease`,
+    // The header gone, the tabs rise to the top: one row.
+    '[data-compact] > &': {
+      top: 0,
+      boxShadow:
+        theme.palette.mode === 'dark'
+          ? '0 2px 8px rgba(0, 0, 0, 0.3)'
+          : '0 2px 8px rgba(0, 0, 0, 0.08)',
+    },
     '@media (max-width: 1000px)': {
       top: 0,
     },
+    '@media (prefers-reduced-motion: reduce)': { transition: 'none' },
     // Touch screens get no blur (index.css): the fill sits on the page
     // colour, so posts don't show through as they pass under.
     '@media (pointer: coarse)': {
@@ -359,7 +392,58 @@ const TabsBar = styled('div')(({ theme }) => {
 const TABS_FADE =
   'linear-gradient(to right, transparent 0, #000 var(--tabs-fade-start, 0px), #000 calc(100% - var(--tabs-fade-end, 0px)), transparent 100%)';
 
+// Back and their picture, beside the tabs once the profile is scrolled by.
+const TabsLead = styled('div')(({ theme }) => ({
+  display: 'flex',
+  alignItems: 'center',
+  gap: theme.spacing(0.25),
+  flex: '0 0 auto',
+  maxWidth: 0,
+  overflow: 'hidden',
+  // Room for the buttons' hover growth and focus rings.
+  paddingBlock: 4,
+  opacity: 0,
+  transform: 'translateX(-10px)',
+  transition: [
+    `max-width 260ms ${BAR_EASE}`,
+    `padding 260ms ${BAR_EASE}`,
+    `transform 260ms ${BAR_EASE}`,
+    'opacity 200ms ease',
+  ].join(', '),
+  '[data-compact] &': {
+    maxWidth: 112,
+    paddingLeft: theme.spacing(1),
+    opacity: 1,
+    transform: 'none',
+  },
+  '@media (prefers-reduced-motion: reduce)': { transition: 'none' },
+}));
+
+const LeadPicture = styled('button')(({ theme }) => ({
+  display: 'inline-flex',
+  padding: 4,
+  border: 'none',
+  borderRadius: '50%',
+  background: 'transparent',
+  cursor: 'pointer',
+  '& .MuiAvatar-root': {
+    width: 32,
+    height: 32,
+    border: `2px solid ${theme.palette.primary.main}`,
+    transition: 'transform 0.2s ease',
+  },
+  [HOVER_MEDIA]: {
+    '&:hover .MuiAvatar-root': { transform: 'scale(1.06)' },
+  },
+  '&:focus-visible': {
+    outline: `2px solid ${theme.palette.primary.main}`,
+    outlineOffset: -2,
+  },
+}));
+
 const TabsScroller = styled('div')({
+  flex: '1 1 auto',
+  minWidth: 0,
   position: 'relative',
   display: 'flex',
   flexWrap: 'nowrap',
@@ -678,6 +762,12 @@ export function UserFeed({
     useState<string>('');
   const [groupPostsIdentifierPrefix, setGroupPostsIdentifierPrefix] =
     useState<string>('');
+  // A prefix that couldn't be built leaves its tab with Retry. Searching
+  // without one would list everything this person published.
+  const [replyPrefixFailed, setReplyPrefixFailed] = useState(false);
+  const [groupPrefixFailed, setGroupPrefixFailed] = useState(false);
+  const [prefixAttempt, setPrefixAttempt] = useState(0);
+  const retryPrefixes = () => setPrefixAttempt((count) => count + 1);
   const { identifierOperations, auth, lists } = useGlobal();
 
   // Check if name exists on Qortal
@@ -705,9 +795,15 @@ export function UserFeed({
   const isOwnName = userNames.includes(userName);
 
   // Only fetch profile and other data if user is not blocked
-  const { isFollowing, isLoading: isFollowLoading } = useIsFollowing(userName);
+  const {
+    isFollowing,
+    isLoading: isFollowLoading,
+    failed: followCheckFailed,
+    retry: retryFollowCheck,
+  } = useIsFollowing(userName);
   const followerCount = useFollowerCount(userName);
-  const profileAvatar = useLoadedAvatar(userName);
+  const profileAvatar = useAvatarSrc(userName);
+  const phone = usePhoneLayout();
   const { followingCount } = useFollowingList(userName);
 
   // Fetch user profile for bio (only if not blocked)
@@ -744,6 +840,11 @@ export function UserFeed({
 
   const handleFollowClick = () => {
     if (!auth?.name) return; // Don't allow follow/unfollow if no auth.name
+    // Unknown, so a follow could be a second one: check again instead.
+    if (followCheckFailed) {
+      retryFollowCheck();
+      return;
+    }
     if (isFollowing && onUnfollow) {
       onUnfollow(userName);
     } else if (!isFollowing && onFollow) {
@@ -760,26 +861,20 @@ export function UserFeed({
       return;
     }
 
-    try {
-      if (isBlocked) {
-        await removeFromBlockedList([userName]);
-        // Delete the posts feed list after unblocking to refresh the feed
-        lists.deleteList(LIST_POSTS_FEED);
-      } else {
-        await addToBlockedList([userName]);
+    if (isBlocked) {
+      // Delete the posts feed list after unblocking to refresh the feed
+      if (await changeBlock([userName], false, removeFromBlockedList)) {
+        dropHomeFeedList(lists);
       }
-    } catch (error) {
-      console.error('Error blocking/unblocking user:', error);
+    } else {
+      await changeBlock([userName], true, addToBlockedList);
     }
   };
 
-  // With Revs off there is no Revs tab, and its address opens Posts.
-  const visibleTabs = visibleProfileTabs(showSubPosts, !revsHidden);
-  const activeTab = profileTabFromPath(
-    location.pathname,
-    showSubPosts,
-    !revsHidden
-  );
+  // Revs have no tab of their own: they head Posts, and their old address
+  // opens Posts.
+  const visibleTabs = visibleProfileTabs(showSubPosts);
+  const activeTab = profileTabFromPath(location.pathname, showSubPosts);
   const activeIndex = visibleTabs.findIndex((tab) => tab.id === activeTab);
 
   // Tabs replace one another, so Back leaves the profile.
@@ -841,19 +936,56 @@ export function UserFeed({
 
   const headerRef = useRef<HTMLDivElement>(null);
   const userInfoRef = useRef<HTMLDivElement>(null);
+  const [userInfo, setUserInfoNode] = useState<HTMLDivElement | null>(null);
+  const setUserInfo = useCallback((node: HTMLDivElement | null) => {
+    userInfoRef.current = node;
+    setUserInfoNode(node);
+  }, []);
   const [page, setPage] = useState<HTMLDivElement | null>(null);
+  const [headerHeight, setHeaderHeight] = useState(0);
   // The tabs stick right under the header, however tall the theme makes it.
   useLayoutEffect(() => {
     const header = headerRef.current;
     if (!page || !header) return;
-    const measure = () =>
+    const measure = () => {
       page.style.setProperty('--profile-header-h', `${header.offsetHeight}px`);
+      setHeaderHeight(header.offsetHeight);
+    };
     measure();
     if (typeof ResizeObserver !== 'function') return;
     const observer = new ResizeObserver(measure);
     observer.observe(header);
     return () => observer.disconnect();
   }, [page]);
+
+  // Scrolled past the profile, the header gives way: the tabs rise to the
+  // top with Back and their picture beside them, all in one row.
+  const [compact, setCompact] = useState(false);
+  const compactRef = useRef(false);
+  useEffect(() => {
+    compactRef.current = compact;
+  }, [compact]);
+  useEffect(() => {
+    if (!userInfo) return;
+    // Where the tabs stop: under the header where it stays, else the top.
+    const line = phone ? 0 : headerHeight;
+    let frame = 0;
+    const check = () => {
+      frame = 0;
+      const rect = userInfo.getBoundingClientRect();
+      // Nothing laid out (a hidden page) is never scrolled past.
+      setCompact(rect.height > 0 && rect.bottom <= line + 0.5);
+    };
+    const onScroll = () => {
+      if (!frame) frame = window.requestAnimationFrame(check);
+    };
+    check();
+    const stop = subscribePageScroll(onScroll);
+    return () => {
+      stop();
+      window.cancelAnimationFrame(frame);
+    };
+  }, [userInfo, phone, headerHeight]);
 
   const shownTabRef = useRef(activeTab);
   useLayoutEffect(() => {
@@ -866,8 +998,11 @@ export function UserFeed({
     const info = userInfoRef.current;
     if (!info) return;
     const header = headerRef.current;
+    // In one row the tabs stop at the top; otherwise under a pinned header.
     const pinned =
-      header && window.getComputedStyle(header).position === 'sticky'
+      !compactRef.current &&
+      header &&
+      window.getComputedStyle(header).position === 'sticky'
         ? header.offsetHeight
         : 0;
     const scrollTop = pageScrollTop();
@@ -915,8 +1050,8 @@ export function UserFeed({
     };
   }, [strip, activeTab, visibleTabs]);
 
-  // Load the Revs tab's code once the profile is idle, so swiping to it
-  // doesn't wait. Not while Revs are off: there is no tab to swipe to.
+  // Load the Revs' code once the profile is idle, so coming back to Posts
+  // from another tab doesn't wait. Not while Revs are off.
   useEffect(() => {
     if (revsHidden) return;
     const load = () => {
@@ -935,6 +1070,7 @@ export function UserFeed({
     const buildReplyPrefix = async () => {
       try {
         if (!identifierOperations) return;
+        setReplyPrefixFailed(false);
 
         const prefix = await identifierOperations.buildSearchPrefix(
           ENTITY_REPLY,
@@ -943,20 +1079,25 @@ export function UserFeed({
 
         if (prefix) {
           setReplyIdentifierPrefix(prefix);
+        } else {
+          setReplyPrefixFailed(true);
         }
       } catch (error) {
         console.error('Error building reply identifier prefix:', error);
+        recordError(error, 'Profile replies');
+        setReplyPrefixFailed(true);
       }
     };
 
     buildReplyPrefix();
-  }, [identifierOperations]);
+  }, [identifierOperations, prefixAttempt]);
 
   // Build the group posts identifier prefix
   useEffect(() => {
     const buildGroupPostsPrefix = async () => {
       try {
         if (!subscriptionsEnabled || !identifierOperations) return;
+        setGroupPrefixFailed(false);
 
         const prefix = await identifierOperations.buildSearchPrefix(
           null,
@@ -966,18 +1107,18 @@ export function UserFeed({
 
         if (prefix) {
           setGroupPostsIdentifierPrefix(prefix);
+        } else {
+          setGroupPrefixFailed(true);
         }
       } catch (error) {
         console.error('Error building group posts identifier prefix:', error);
+        recordError(error, 'Profile sub posts');
+        setGroupPrefixFailed(true);
       }
     };
 
     buildGroupPostsPrefix();
-  }, [identifierOperations, subscriptionsEnabled]);
-
-  const loaderItem = useCallback((status?: string) => {
-    return <LoaderItem status={status} />;
-  }, []);
+  }, [identifierOperations, subscriptionsEnabled, prefixAttempt]);
 
   const loaderList = useCallback(
     (status: LoaderListStatus) => {
@@ -1050,23 +1191,25 @@ export function UserFeed({
       }
 
       return (
-        <PostWrapper
-          post={item}
-          ignoreHiddenUserFilter={showHiddenFeedThisVisit}
-          onLike={onLike}
-          onRetweet={onRetweet}
-          onReply={onReply}
-          onShare={onShare}
-          onEdit={onEdit}
-          onDelete={onDelete}
-          onPin={onPin}
-          onClick={onPostClick}
-          onUserClick={onUserClick}
-          onHashtagClick={onHashtagClick}
-          onFollow={onFollow}
-          onUnfollow={onUnfollow}
-          isPinned={false}
-        />
+        <FeedWindowSlot>
+          <PostWrapper
+            post={item}
+            ignoreHiddenUserFilter={showHiddenFeedThisVisit}
+            onLike={onLike}
+            onRetweet={onRetweet}
+            onReply={onReply}
+            onShare={onShare}
+            onEdit={onEdit}
+            onDelete={onDelete}
+            onPin={onPin}
+            onClick={onPostClick}
+            onUserClick={onUserClick}
+            onHashtagClick={onHashtagClick}
+            onFollow={onFollow}
+            onUnfollow={onUnfollow}
+            isPinned={false}
+          />
+        </FeedWindowSlot>
       );
     },
     [
@@ -1201,8 +1344,8 @@ export function UserFeed({
   }
 
   return (
-    <PageContainer ref={setPage}>
-      <PageHeader ref={headerRef}>
+    <PageContainer ref={setPage} data-compact={compact ? '' : undefined}>
+      <PageHeader ref={headerRef} inert={compact}>
         <BackButton onClick={onBack} size="small">
           <ArrowBackIcon />
         </BackButton>
@@ -1234,7 +1377,7 @@ export function UserFeed({
         </HiddenVisitBanner>
       ) : null}
 
-      <UserInfo ref={userInfoRef}>
+      <UserInfo ref={setUserInfo}>
         <ProfileTop sx={isOwnProfile ? { alignItems: 'stretch' } : undefined}>
           <ProfileMain>
             <UserInfoContent
@@ -1242,7 +1385,16 @@ export function UserFeed({
             >
               <ProfileAvatarButton name={userName}>
                 <UserAvatar
-                  src={profileAvatar || qortalAvatarUrl(userName)}
+                  src={profileAvatar}
+                  imgProps={{
+                    onLoad: (event) =>
+                      rememberLoadedAvatar(
+                        userName,
+                        event.currentTarget.currentSrc,
+                        event.currentTarget
+                      ),
+                    onError: () => void confirmAvatarMissing(userName),
+                  }}
                   alt={`${userName} avatar`}
                 >
                   {userName[0]}
@@ -1331,11 +1483,15 @@ export function UserFeed({
             <ButtonContainer>
               <FollowRow data-testid="profile-follow-row">
                 <FollowButton
-                  variant={isFollowing ? 'outlined' : 'contained'}
+                  variant={
+                    isFollowing || followCheckFailed ? 'outlined' : 'contained'
+                  }
                   color="primary"
                   startIcon={
                     isFollowLoading ? (
                       <CircularProgress size={16} color="inherit" />
+                    ) : followCheckFailed ? (
+                      <RefreshIcon />
                     ) : isFollowing ? (
                       <PersonRemoveIcon />
                     ) : (
@@ -1344,12 +1500,19 @@ export function UserFeed({
                   }
                   onClick={handleFollowClick}
                   disabled={!auth?.name || isFollowLoading}
+                  title={
+                    followCheckFailed && !isFollowLoading
+                      ? `Couldn't check whether you follow ${userName}`
+                      : undefined
+                  }
                 >
                   {isFollowLoading
                     ? 'Loading...'
-                    : isFollowing
-                      ? 'Unfollow'
-                      : 'Follow'}
+                    : followCheckFailed
+                      ? 'Retry'
+                      : isFollowing
+                        ? 'Unfollow'
+                        : 'Follow'}
                 </FollowButton>
                 <ProfileSubscribeButtons
                   userName={userName}
@@ -1381,6 +1544,28 @@ export function UserFeed({
       </UserInfo>
 
       <TabsBar>
+        <TabsLead
+          inert={!compact}
+          aria-hidden={compact ? undefined : true}
+          data-testid="profile-tabs-lead"
+        >
+          {/* Phones have the floating Back button. */}
+          {phone ? null : (
+            <BackButton onClick={onBack} size="small" aria-label="Back">
+              <ArrowBackIcon />
+            </BackButton>
+          )}
+          <LeadPicture
+            type="button"
+            onClick={() => glidePageToTop()}
+            aria-label={`${userName}, back to the top`}
+            title={userName}
+          >
+            <Avatar src={profileAvatar} alt="">
+              {userName.charAt(0).toUpperCase()}
+            </Avatar>
+          </LeadPicture>
+        </TabsLead>
         <TabsScroller
           ref={setStrip}
           role="tablist"
@@ -1439,6 +1624,17 @@ export function UserFeed({
         >
           {activeTab === 'posts' && (
             <>
+              {/* Their Revs first: today's and the calendar of the rest. */}
+              {!revsHidden ? (
+                <RenderBoundary
+                  label="Revs couldn't be shown."
+                  resetKey={userName}
+                >
+                  <Suspense fallback={null}>
+                    <ProfileRevs key={userName} userName={userName} />
+                  </Suspense>
+                </RenderBoundary>
+              ) : null}
               {isLoadingPinned && !pinnedPost ? <LoaderItem /> : null}
               {pinnedPost ? (
                 <div style={{ marginBottom: 20 }}>
@@ -1477,23 +1673,9 @@ export function UserFeed({
                 }}
                 search={userPostsSearch}
                 listItem={renderPost}
-                loaderItem={loaderItem}
+                loaderItem={renderFeedLoaderItem}
               />
             </>
-          )}
-
-          {activeTab === 'revs' && (
-            <RenderBoundary label="Revs couldn't be shown." resetKey={userName}>
-              <Suspense
-                fallback={
-                  <LoadingContainer>
-                    <CircularProgress size={28} />
-                  </LoadingContainer>
-                }
-              >
-                <ProfileRevs key={userName} userName={userName} />
-              </Suspense>
-            </RenderBoundary>
           )}
 
           {activeTab === 'likes' && (
@@ -1515,46 +1697,70 @@ export function UserFeed({
             />
           )}
 
-          {activeTab === 'replies' && (
-            <ResourceListDisplay
-              styles={{
-                gap: 20,
-              }}
-              retryAttempts={3}
-              listName={`user-replies-${userName}`}
-              direction="VERTICAL"
-              disableVirtualization
-              returnType="JSON"
-              loaderList={loaderList}
-              search={userRepliesSearch}
-              listItem={renderPost}
-              loaderItem={loaderItem}
-            />
-          )}
+          {activeTab === 'replies' &&
+            (replyIdentifierPrefix ? (
+              <ResourceListDisplay
+                styles={{
+                  gap: 20,
+                }}
+                retryAttempts={3}
+                listName={`user-replies-${userName}`}
+                direction="VERTICAL"
+                disableVirtualization
+                returnType="JSON"
+                loaderList={loaderList}
+                search={userRepliesSearch}
+                listItem={renderPost}
+                loaderItem={renderFeedLoaderItem}
+              />
+            ) : replyPrefixFailed ? (
+              <LoadFailed
+                title="Couldn't load replies"
+                onRetry={retryPrefixes}
+              />
+            ) : (
+              <LoaderState status="LOADING" />
+            ))}
 
-          {showSubPosts && activeTab === 'group-posts' && (
-            <ResourceListDisplay
-              styles={{
-                gap: 20,
-              }}
-              retryAttempts={3}
-              listName={`user-group-posts-${userName}`}
-              direction="VERTICAL"
-              disableVirtualization
-              returnType="JSON"
-              loaderList={loaderList}
-              search={userGroupPostsSearch}
-              listItem={renderPost}
-              loaderItem={loaderItem}
-            />
-          )}
+          {showSubPosts &&
+            activeTab === 'group-posts' &&
+            (groupPostsIdentifierPrefix ? (
+              <ResourceListDisplay
+                styles={{
+                  gap: 20,
+                }}
+                retryAttempts={3}
+                listName={`user-group-posts-${userName}`}
+                direction="VERTICAL"
+                disableVirtualization
+                returnType="JSON"
+                loaderList={loaderList}
+                search={userGroupPostsSearch}
+                listItem={renderPost}
+                loaderItem={renderFeedLoaderItem}
+              />
+            ) : groupPrefixFailed ? (
+              <LoadFailed
+                title="Couldn't load sub posts"
+                onRetry={retryPrefixes}
+              />
+            ) : (
+              <LoaderState status="LOADING" />
+            ))}
 
           {activeTab === 'followers' && (
-            <FollowersList userName={userName} onUserClick={onUserClick} />
+            <Suspense fallback={<PageWaiting />}>
+              <FollowersList userName={userName} onUserClick={onUserClick} />
+            </Suspense>
           )}
 
           {activeTab === 'following' && (
-            <UserFollowingList userName={userName} onUserClick={onUserClick} />
+            <Suspense fallback={<PageWaiting />}>
+              <UserFollowingList
+                userName={userName}
+                onUserClick={onUserClick}
+              />
+            </Suspense>
           )}
         </TabPanelBody>
       </PostsContainer>

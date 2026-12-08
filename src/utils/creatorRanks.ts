@@ -329,6 +329,70 @@ export function sortCreators(
     .slice(0, limit);
 }
 
+export type CreatorMatch = {
+  creator: CreatorRank;
+  /** Their place in the ranking, or null when it leaves them out. */
+  rank: number | null;
+};
+
+/**
+ * Creators with the query in their name: one named exactly that first,
+ * then in ranking order, then the rest by the sort's count.
+ */
+export function searchCreators(
+  creators: CreatorRank[],
+  sort: CreatorSort,
+  query: string,
+  limit = CREATOR_LIST_LIMIT
+): CreatorMatch[] {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return [];
+  const ranked = sortCreators(creators, sort, Infinity);
+  const rankOf = new Map(
+    ranked.map((creator, index) => [creator.name.toLowerCase(), index + 1])
+  );
+  const exact = (match: CreatorMatch) =>
+    match.creator.name.toLowerCase() === needle ? 1 : 0;
+  return creators
+    .filter((creator) => creator.name.toLowerCase().includes(needle))
+    .map((creator) => ({
+      creator,
+      rank: rankOf.get(creator.name.toLowerCase()) ?? null,
+    }))
+    .sort((a, b) => {
+      const first = exact(b) - exact(a);
+      if (first) return first;
+      if (a.rank !== null && b.rank !== null) return a.rank - b.rank;
+      if (a.rank !== null) return -1;
+      if (b.rank !== null) return 1;
+      const diff =
+        creatorSortValue(b.creator, sort) - creatorSortValue(a.creator, sort);
+      return diff || a.creator.name.localeCompare(b.creator.name);
+    })
+    .slice(0, limit);
+}
+
+/** Names a name search found that aren't creators, with the query in them. */
+export function otherPeople(
+  names: string[],
+  creators: CreatorRank[],
+  query: string,
+  limit = 20
+): string[] {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return [];
+  const taken = new Set(creators.map((creator) => creator.name.toLowerCase()));
+  const people: string[] = [];
+  for (const name of names) {
+    const key = name.trim().toLowerCase();
+    if (!key || taken.has(key) || !key.includes(needle)) continue;
+    taken.add(key);
+    people.push(name.trim());
+    if (people.length >= limit) break;
+  }
+  return people;
+}
+
 /** Creators ordered by followers, then by how much they have published. */
 export function rankCreators(
   creators: CreatorRank[],

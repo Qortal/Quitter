@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { act, render, renderHook, waitFor } from '@testing-library/react';
 
 vi.mock('qapp-core', () => ({
   useGlobal: vi.fn(),
@@ -10,13 +10,12 @@ vi.mock('../../utils/bookmarkStorageDB', () => ({
   saveBookmarkStore: vi.fn(),
 }));
 
-vi.mock('../../utils/bookmarkQdn', () => ({
-  fetchBookmarksFromQdn: vi.fn(),
-  publishBookmarksToQdn: vi.fn(),
-}));
-
 import { useGlobal } from 'qapp-core';
-import { useBookmarksList } from '../../hooks/useBookmarks';
+import {
+  useBookmarksList,
+  useBookmarksLoader,
+  usePostBookmark,
+} from '../../hooks/useBookmarks';
 import { makeGlobalMock } from '../../test/qappCoreMock';
 import { createTestStore, jotaiWrapper } from '../../test/jotaiTestHelpers';
 import {
@@ -27,15 +26,16 @@ import {
   addBookmark,
   createFolder,
   emptyBookmarkStore,
+  type BookmarkStore,
 } from '../../utils/bookmarkHelpers';
 import {
   loadBookmarkStore,
   saveBookmarkStore,
 } from '../../utils/bookmarkStorageDB';
 import {
-  fetchBookmarksFromQdn,
-  publishBookmarksToQdn,
-} from '../../utils/bookmarkQdn';
+  markStartupSettled,
+  resetStartupSettled,
+} from '../../utils/startupSettled';
 
 describe('useBookmarksList', () => {
   beforeEach(() => {
@@ -43,11 +43,9 @@ describe('useBookmarksList', () => {
     vi.mocked(useGlobal).mockReturnValue(makeGlobalMock() as any);
     vi.mocked(loadBookmarkStore).mockResolvedValue(emptyBookmarkStore());
     vi.mocked(saveBookmarkStore).mockResolvedValue();
-    vi.mocked(fetchBookmarksFromQdn).mockResolvedValue(null);
-    vi.mocked(publishBookmarksToQdn).mockResolvedValue('BOOKMARK_HASH');
   });
 
-  it('keeps the same empty store while logged-out cards mount', async () => {
+  it('keeps the same empty store when signed out', async () => {
     vi.mocked(useGlobal).mockReturnValue(
       makeGlobalMock({ authName: '' }) as unknown as ReturnType<
         typeof useGlobal
@@ -56,20 +54,16 @@ describe('useBookmarksList', () => {
     const store = createTestStore();
     const empty = store.get(bookmarksStoreAtom);
 
-    renderHook(() => useBookmarksList(), { wrapper: jotaiWrapper(store) });
-    renderHook(() => useBookmarksList(), { wrapper: jotaiWrapper(store) });
+    renderHook(() => useBookmarksLoader(), { wrapper: jotaiWrapper(store) });
 
     await waitFor(() => expect(store.get(bookmarksLoadedForAtom)).toBeNull());
-    // A new object here re-rendered every mounted post card.
+    // A new object here re-rendered everything showing bookmarks.
     expect(store.get(bookmarksStoreAtom)).toBe(empty);
+    expect(loadBookmarkStore).not.toHaveBeenCalled();
   });
 
-  it('uses the newer QDN bookmark store when loading an account', async () => {
+  it("loads the account's bookmarks from this device", async () => {
     const local = {
-      ...addBookmark(emptyBookmarkStore(), 'bob', 'OLD', 1),
-      updatedAt: 10,
-    };
-    const remote = {
       ...addBookmark(
         createFolder(emptyBookmarkStore(), 'Ideas', 2, 'folder_ideas'),
         'carol',
@@ -79,70 +73,224 @@ describe('useBookmarksList', () => {
       updatedAt: 50,
     };
     vi.mocked(loadBookmarkStore).mockResolvedValueOnce(local);
-    vi.mocked(fetchBookmarksFromQdn).mockResolvedValueOnce(remote);
     const store = createTestStore();
 
-    const { result } = renderHook(() => useBookmarksList(), {
-      wrapper: jotaiWrapper(store),
-    });
+    const { result } = renderHook(
+      () => {
+        useBookmarksLoader();
+        return useBookmarksList();
+      },
+      { wrapper: jotaiWrapper(store) }
+    );
 
-    await waitFor(() => expect(result.current.isLoading).toBe(false));
-    expect(result.current.store.updatedAt).toBe(50);
-    expect(result.current.store.bookmarks[0].postIdentifier).toBe('NEW');
-    expect(saveBookmarkStore).toHaveBeenCalledWith('alice', remote);
+    await waitFor(() =>
+      expect(store.get(bookmarksLoadedForAtom)).toBe('alice')
+    );
+    expect(result.current.isLoading).toBe(false);
+    expect(result.current.store).toBe(local);
+    expect(loadBookmarkStore).toHaveBeenCalledWith('alice');
+    // Nothing new to keep: the backup brings in newer ones from QDN.
+    expect(saveBookmarkStore).not.toHaveBeenCalled();
   });
 
-  it('publishes the current folders and bookmarks to QDN', async () => {
-    const seeded = addBookmark(emptyBookmarkStore(), 'bob', 'POST_1', 1);
+  it('reads bookmarks once the first page of posts is in, loading meanwhile', async () => {
+    resetStartupSettled();
+    const store = createTestStore();
+    const { result } = renderHook(
+      () => {
+        useBookmarksLoader();
+        return useBookmarksList();
+      },
+      { wrapper: jotaiWrapper(store) }
+    );
+
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+    expect(loadBookmarkStore).not.toHaveBeenCalled();
+    // The Bookmarks page shows it is loading, not an empty list.
+    expect(result.current.isLoading).toBe(true);
+
+    act(() => markStartupSettled());
+    await waitFor(() =>
+      expect(store.get(bookmarksLoadedForAtom)).toBe('alice')
+    );
+    expect(loadBookmarkStore).toHaveBeenCalledTimes(1);
+    expect(result.current.isLoading).toBe(false);
+  });
+
+  it('loads once however many post cards are on screen', async () => {
+    let finishLoad: (store: BookmarkStore) => void = () => {};
+    vi.mocked(loadBookmarkStore).mockImplementationOnce(
+      () => new Promise((resolve) => (finishLoad = resolve))
+    );
+    const store = createTestStore();
+    const Card = ({ id }: { id: string }) => {
+      usePostBookmark('bob', id);
+      return null;
+    };
+    const App = () => {
+      useBookmarksLoader();
+      return (
+        <>
+          {Array.from({ length: 20 }, (_, i) => (
+            <Card key={i} id={`POST_${i}`} />
+          ))}
+        </>
+      );
+    };
+
+    render(<App />, { wrapper: jotaiWrapper(store) });
+    await act(async () => {
+      finishLoad(addBookmark(emptyBookmarkStore(), 'bob', 'POST_3', 1));
+    });
+
+    await waitFor(() =>
+      expect(store.get(bookmarksLoadedForAtom)).toBe('alice')
+    );
+    expect(loadBookmarkStore).toHaveBeenCalledTimes(1);
+  });
+
+  it('re-renders a card only for its own post', async () => {
+    const store = createTestStore([
+      [bookmarksStoreAtom, emptyBookmarkStore()],
+      [bookmarksLoadedForAtom, 'alice'],
+    ]);
+    const renders: Record<string, number> = {};
+    const toggles: Record<string, () => Promise<boolean>> = {};
+    const Card = ({ id }: { id: string }) => {
+      const { isBookmarked, toggle } = usePostBookmark('bob', id);
+      renders[id] = (renders[id] ?? 0) + 1;
+      toggles[id] = toggle;
+      return (
+        <span data-testid={id}>{isBookmarked ? 'saved' : 'not saved'}</span>
+      );
+    };
+
+    const view = render(
+      <>
+        <Card id="A" />
+        <Card id="B" />
+      </>,
+      { wrapper: jotaiWrapper(store) }
+    );
+    const before = { ...renders };
+
+    let added = false;
+    await act(async () => {
+      added = await toggles.B();
+    });
+
+    expect(added).toBe(true);
+    expect(view.getByTestId('B')).toHaveTextContent('saved');
+    expect(view.getByTestId('A')).toHaveTextContent('not saved');
+    expect(renders.A).toBe(before.A);
+    expect(renders.B).toBeGreaterThan(before.B);
+    expect(saveBookmarkStore).toHaveBeenLastCalledWith(
+      'alice',
+      expect.objectContaining({
+        bookmarks: [expect.objectContaining({ id: 'bob::B' })],
+      })
+    );
+  });
+
+  it('files a post into a folder from its card', async () => {
+    const seeded = createFolder(
+      addBookmark(emptyBookmarkStore(), 'bob', 'POST_1', 1),
+      'Ideas',
+      2,
+      'folder_ideas'
+    );
     const store = createTestStore([
       [bookmarksStoreAtom, seeded],
       [bookmarksLoadedForAtom, 'alice'],
     ]);
 
-    const { result } = renderHook(() => useBookmarksList(), {
+    const { result } = renderHook(() => usePostBookmark('bob', 'POST_1'), {
       wrapper: jotaiWrapper(store),
     });
-
-    expect(result.current.hasUnsaved).toBe(true);
-
-    await act(async () => {
-      await result.current.saveToQdn();
-    });
-
-    expect(publishBookmarksToQdn).toHaveBeenCalledWith(
-      'alice',
-      expect.objectContaining({
-        bookmarks: expect.arrayContaining([
-          expect.objectContaining({ postIdentifier: 'POST_1' }),
-        ]),
-      }),
-      expect.anything()
-    );
-    expect(result.current.hasUnsaved).toBe(false);
-  });
-
-  it('replaces local bookmarks with the latest QDN state', async () => {
-    const local = addBookmark(emptyBookmarkStore(), 'bob', 'LOCAL', 1);
-    const remote = {
-      ...addBookmark(emptyBookmarkStore(), 'carol', 'REMOTE', 2),
-      updatedAt: 80,
-    };
-    vi.mocked(fetchBookmarksFromQdn).mockResolvedValueOnce(remote);
-    const store = createTestStore([
-      [bookmarksStoreAtom, local],
-      [bookmarksLoadedForAtom, 'alice'],
+    expect(result.current.isBookmarked).toBe(true);
+    expect(result.current.folderId).toBeNull();
+    expect(result.current.folders.map((folder) => folder.name)).toEqual([
+      'Ideas',
     ]);
 
-    const { result } = renderHook(() => useBookmarksList(), {
-      wrapper: jotaiWrapper(store),
+    await act(async () => {
+      await result.current.moveToFolder('folder_ideas');
     });
+
+    expect(result.current.folderId).toBe('folder_ideas');
+    expect(store.get(bookmarksStoreAtom).bookmarks[0].folderId).toBe(
+      'folder_ideas'
+    );
+  });
+
+  it('keeps a bookmark saved while the stored ones still load', async () => {
+    let finishLoad: (store: BookmarkStore) => void = () => {};
+    vi.mocked(loadBookmarkStore).mockImplementationOnce(
+      () => new Promise((resolve) => (finishLoad = resolve))
+    );
+    const store = createTestStore();
+
+    const { result } = renderHook(
+      () => {
+        useBookmarksLoader();
+        return usePostBookmark('carol', 'NEW');
+      },
+      { wrapper: jotaiWrapper(store) }
+    );
+    await waitFor(() => expect(loadBookmarkStore).toHaveBeenCalled());
 
     await act(async () => {
-      await result.current.fetchFromQdn();
+      await result.current.toggle();
+    });
+    await act(async () => {
+      finishLoad(addBookmark(emptyBookmarkStore(), 'bob', 'OLD', 1));
     });
 
-    expect(result.current.store.bookmarks[0].postIdentifier).toBe('REMOTE');
-    expect(saveBookmarkStore).toHaveBeenCalledWith('alice', remote);
-    expect(result.current.hasUnsaved).toBe(false);
+    await waitFor(() =>
+      expect(
+        store.get(bookmarksStoreAtom).bookmarks.map((bookmark) => bookmark.id)
+      ).toEqual(['carol::NEW', 'bob::OLD'])
+    );
+    expect(result.current.isBookmarked).toBe(true);
+    expect(saveBookmarkStore).toHaveBeenLastCalledWith(
+      'alice',
+      expect.objectContaining({
+        bookmarks: [
+          expect.objectContaining({ id: 'carol::NEW' }),
+          expect.objectContaining({ id: 'bob::OLD' }),
+        ],
+      })
+    );
+  });
+
+  it("does not keep the last name's bookmarks when switching names", async () => {
+    const store = createTestStore([
+      [bookmarksStoreAtom, addBookmark(emptyBookmarkStore(), 'bob', 'B1', 1)],
+      [bookmarksLoadedForAtom, 'alice'],
+    ]);
+    let finishLoad: (store: BookmarkStore) => void = () => {};
+    vi.mocked(loadBookmarkStore).mockImplementationOnce(
+      () => new Promise((resolve) => (finishLoad = resolve))
+    );
+    vi.mocked(useGlobal).mockReturnValue(
+      makeGlobalMock({ authName: 'dave' }) as unknown as ReturnType<
+        typeof useGlobal
+      >
+    );
+
+    renderHook(() => useBookmarksLoader(), { wrapper: jotaiWrapper(store) });
+
+    // Alice's bookmark is gone at once, not shown while Dave's load.
+    expect(store.get(bookmarksStoreAtom).bookmarks).toEqual([]);
+    expect(loadBookmarkStore).toHaveBeenCalledWith('dave');
+    await act(async () => {
+      finishLoad(addBookmark(emptyBookmarkStore(), 'erin', 'D1', 2));
+    });
+    await waitFor(() => expect(store.get(bookmarksLoadedForAtom)).toBe('dave'));
+    expect(store.get(bookmarksStoreAtom).bookmarks.map((b) => b.id)).toEqual([
+      'erin::D1',
+    ]);
   });
 });

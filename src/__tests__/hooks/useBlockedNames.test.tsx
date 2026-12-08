@@ -12,7 +12,7 @@ import { createTestStore, jotaiWrapper } from '../../test/jotaiTestHelpers';
 
 // qortalRequest is a global injected at runtime; stub it
 const qortalRequestMock = vi.fn();
-(global as any).qortalRequest = qortalRequestMock;
+(globalThis as any).qortalRequest = qortalRequestMock;
 
 describe('useBlockedNames', () => {
   beforeEach(() => {
@@ -101,6 +101,39 @@ describe('useBlockedNames', () => {
     expect(result.current.error).toBe('QDN unavailable');
     expect(result.current.blockedNames).toEqual(new Set());
     expect(result.current.hasFetched).toBe(false);
+  });
+
+  it('keeps the list from the last launch when the refresh fails', async () => {
+    qortalRequestMock.mockRejectedValueOnce(new Error('QDN unavailable'));
+
+    const store = createTestStore([[blockedNamesAtom, new Set(['spammer'])]]);
+    const { result } = renderHook(() => useBlockedNames(), {
+      wrapper: jotaiWrapper(store),
+    });
+
+    await act(async () => {
+      await result.current.refetch();
+    });
+
+    expect(result.current.blockedNames).toEqual(new Set(['spammer']));
+    expect(result.current.hasFetched).toBe(false);
+  });
+
+  it('keeps the list it fetched for the next launch', async () => {
+    qortalRequestMock.mockResolvedValueOnce(['spammer']);
+
+    const store = createTestStore();
+    const { result } = renderHook(() => useBlockedNames(), {
+      wrapper: jotaiWrapper(store),
+    });
+
+    await act(async () => {
+      await result.current.refetch();
+    });
+
+    expect(JSON.parse(localStorage.getItem('torq-blocked-names')!)).toEqual([
+      'spammer',
+    ]);
   });
 
   it('sets isLoading to false after refetch completes', async () => {

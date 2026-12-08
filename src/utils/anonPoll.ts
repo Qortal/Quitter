@@ -1,3 +1,5 @@
+import { FriendlyError } from './friendlyError';
+
 export const ANON_VOTE_TITLE = 'anon-vote';
 
 function isVoteOptionId(value: string) {
@@ -56,7 +58,9 @@ export async function encryptAnonVote(
   voteKey: string
 ): Promise<string> {
   if (!crypto.subtle) {
-    throw new Error('Anonymous votes need Qortal running on this device');
+    throw new FriendlyError(
+      'Anonymous votes need Qortal running on this device.'
+    );
   }
   if (!isVoteOptionId(optionId)) {
     throw new Error('A poll option is required');

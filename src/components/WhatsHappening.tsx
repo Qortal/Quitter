@@ -97,7 +97,7 @@ interface WhatsHappeningProps {
 
 export function WhatsHappening({
   onTrendClick = () => {},
-  heading = "What's happening",
+  heading = 'Trending',
   layout = 'panel',
 }: WhatsHappeningProps) {
   const { trends, isLoading, error } = useHashtagTrends();

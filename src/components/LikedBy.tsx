@@ -1,8 +1,10 @@
+import { appLinksAsNames } from '../utils/appMentions';
 import {
   useEffect,
   useLayoutEffect,
   useRef,
   useState,
+  type ElementType,
   type KeyboardEvent,
   type MouseEvent,
   type ReactNode,
@@ -25,7 +27,6 @@ import {
   type HoverPanelPlacement,
 } from '../utils/hoverPanelPlacement';
 import {
-  Avatar,
   Box,
   Button,
   CircularProgress,
@@ -38,7 +39,7 @@ import {
 } from '@mui/material';
 import { useAtomValue } from 'jotai';
 import { styled } from '@mui/system';
-import { alpha } from '@mui/material/styles';
+import { alpha, type Theme } from '@mui/material/styles';
 import AddCommentOutlinedIcon from '@mui/icons-material/AddCommentOutlined';
 import AttachFileOutlinedIcon from '@mui/icons-material/AttachFileOutlined';
 import AudiotrackOutlinedIcon from '@mui/icons-material/AudiotrackOutlined';
@@ -65,12 +66,14 @@ import {
 import type { ReplyPreview } from '../hooks/useReplyThread';
 import type { Liker } from '../hooks/useLikes';
 import { WithRevRing } from './WithRevRing';
+import { QortalAvatar } from './QortalAvatar';
 import {
   formatSuperLikeQort,
   superLikeMarkFor,
   type SuperLikeMark,
 } from '../utils/superLikes';
 import { SUPER_GOLD, superGoldText } from './superlikes/superLikeStyle';
+import { withQuietBoundary } from './RenderBoundary';
 
 export type ReactionKind = 'like' | 'repost' | 'reply';
 
@@ -120,6 +123,10 @@ const CountText = styled(Typography, {
     prop !== '$underline' &&
     prop !== '$joined',
 })<{
+  /** Passed on to Typography, which renders as this element. */
+  component?: ElementType;
+  /** For when it renders as a button. */
+  type?: 'button';
   $interactive?: boolean;
   $accentColor?: string;
   $underline?: boolean;
@@ -176,24 +183,27 @@ const CountText = styled(Typography, {
 
 const HoverRoot = styled(Box, {
   shouldForwardProp: (prop) => prop !== '$accent' && prop !== '$interactive',
-})<{ $accent: string; $interactive?: boolean }>(
-  ({ $accent, $interactive }) => ({
-    position: 'relative',
-    display: 'inline-flex',
-    alignItems: 'center',
-    gap: 0,
-    borderRadius: 999,
-    paddingRight: 8,
-    transition: 'background-color 0.15s ease',
-    ...($interactive
-      ? {
-          '&:hover': {
-            backgroundColor: `color-mix(in srgb, ${$accent} 16%, transparent)`,
-          },
-        }
-      : {}),
-  })
-);
+})<{
+  /** Passed on to Box, which renders as this element. */
+  component?: ElementType;
+  $accent: string;
+  $interactive?: boolean;
+}>(({ $accent, $interactive }) => ({
+  position: 'relative',
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: 0,
+  borderRadius: 999,
+  paddingRight: 8,
+  transition: 'background-color 0.15s ease',
+  ...($interactive
+    ? {
+        '&:hover': {
+          backgroundColor: `color-mix(in srgb, ${$accent} 16%, transparent)`,
+        },
+      }
+    : {}),
+}));
 
 /** Hover bridge between the count and its panel. */
 const HOVER_PANEL_GAP = 10;
@@ -309,7 +319,7 @@ const SheetFrame = styled(Box)(({ theme }) => ({
   backgroundColor: theme.palette.background.paper,
   borderTopLeftRadius: 20,
   borderTopRightRadius: 20,
-  boxShadow: theme.shadows[16],
+  boxShadow: (theme as Theme).shadows[16],
   display: 'flex',
   flexDirection: 'column',
   maxHeight: 'calc(var(--torq-app-height) * 0.75)',
@@ -396,7 +406,7 @@ function commentMediaKinds(comment: ReplyPreview): CommentMediaKind[] {
 /** The comment as written, with each paragraph on its own line. */
 function writtenCommentText(comment: ReplyPreview): string {
   if (!comment.body) return comment.text;
-  return comment.body
+  return appLinksAsNames(comment.body)
     .replace(/@\{([^}]+)\}/g, '@$1')
     .replace(/[ \t]+\n/g, '\n')
     .replace(/\n{2,}/g, '\n')
@@ -723,8 +733,10 @@ function CommentNode({
           >
             <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 0.5 }}>
               <WithRevRing name={comment.userName}>
-                <Avatar
-                  src={`/arbitrary/THUMBNAIL/${comment.userName}/qortal_avatar?async=true`}
+                <QortalAvatar
+                  name={comment.userName}
+                  revRing={false}
+                  lazy
                   alt=""
                   sx={{
                     width: compact ? 28 : 34,
@@ -735,7 +747,7 @@ function CommentNode({
                   }}
                 >
                   {comment.userName[0]?.toUpperCase()}
-                </Avatar>
+                </QortalAvatar>
               </WithRevRing>
               <CommentAccountButton
                 type="button"
@@ -1095,8 +1107,10 @@ function AccountList({
             }}
           >
             <WithRevRing name={user.userName}>
-              <Avatar
-                src={`/arbitrary/THUMBNAIL/${user.userName}/qortal_avatar?async=true`}
+              <QortalAvatar
+                name={user.userName}
+                revRing={false}
+                lazy
                 alt={`${user.userName} avatar`}
                 sx={{
                   width: compact ? 32 : 40,
@@ -1106,7 +1120,7 @@ function AccountList({
                 }}
               >
                 {user.userName[0]?.toUpperCase()}
-              </Avatar>
+              </QortalAvatar>
             </WithRevRing>
             <Box sx={{ minWidth: 0 }}>
               <Typography
@@ -1152,7 +1166,7 @@ function ReactionIcon({ kind, color }: { kind: ReactionKind; color: string }) {
   return <FavoriteIcon sx={sx} />;
 }
 
-export function ReactionUsers({
+function ReactionUsersContent({
   kind,
   count,
   users,
@@ -1534,7 +1548,7 @@ export function ReactionUsers({
               },
             },
             paper: {
-              onClick: (event) => event.stopPropagation(),
+              onClick: (event: MouseEvent) => event.stopPropagation(),
               sx: {
                 backgroundColor: 'transparent',
                 boxShadow: 'none',
@@ -1567,9 +1581,17 @@ interface LikedByProps {
   alsoReposted?: ReactionUser[];
   alsoCommented?: ReactionUser[];
   inModal?: boolean;
+  /** Own-post preview: the icon and the count both open who liked it. */
+  openOnPress?: boolean;
   children?: ReactNode;
 }
 
 export function LikedBy({ likers, ...props }: LikedByProps) {
   return <ReactionUsers kind="like" users={likers} {...props} />;
 }
+
+// One that breaks hides itself, not the post around it.
+export const ReactionUsers = withQuietBoundary(
+  ReactionUsersContent,
+  'ReactionUsers'
+);

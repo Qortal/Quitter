@@ -15,9 +15,15 @@ vi.mock('qapp-core', () => ({
   showError: vi.fn(),
 }));
 
-vi.mock('../../utils/bookmarkQdn', () => ({
-  fetchBookmarksFromQdn: vi.fn(),
-  publishBookmarksToQdn: vi.fn(),
+// Bookmarks back up with the settings: see backupSync.test.ts.
+const backupSync = vi.hoisted(() => ({
+  saveNow: vi.fn(),
+  dismissOffer: vi.fn(),
+  restore: vi.fn(),
+  stop: vi.fn(),
+}));
+vi.mock('../../utils/backupSync', () => ({
+  createBackupSync: vi.fn(() => backupSync),
 }));
 
 vi.mock('../../components/PostWrapper', () => ({
@@ -41,12 +47,16 @@ import {
   emptyBookmarkStore,
 } from '../../utils/bookmarkHelpers';
 import { BookmarksPage } from '../../components/BookmarksPage';
-import {
-  fetchBookmarksFromQdn,
-  publishBookmarksToQdn,
-} from '../../utils/bookmarkQdn';
+import { useQdnBackupSync } from '../../hooks/useQdnBackup';
+import { backupStatusAtom, type BackupStatus } from '../../state/global/backup';
 
-function renderPage() {
+/** The app keeps the backup going; the page shows how it stands. */
+function BackupHost() {
+  useQdnBackupSync();
+  return null;
+}
+
+function renderPage(backup: BackupStatus = { state: 'idle' }) {
   vi.mocked(useGlobal).mockReturnValue(
     makeGlobalMock({ authName: 'alice' }) as ReturnType<typeof useGlobal>
   );
@@ -65,6 +75,7 @@ function renderPage() {
   const jotai = createTestStore([
     [bookmarksStoreAtom, store],
     [bookmarksLoadedForAtom, 'alice'],
+    [backupStatusAtom, backup],
   ]);
   const Wrapper = jotaiWrapper(jotai);
 
@@ -72,15 +83,30 @@ function renderPage() {
     <Wrapper>
       <ThemeProvider theme={createTheme()}>
         <BookmarksPage />
+        <BackupHost />
       </ThemeProvider>
     </Wrapper>
   );
 }
 
+// The hooks download posts through fetchPublishJson: hand those to the
+// fetchPublish each test sets up on usePublish.
+vi.mock('../../utils/fetchPublishJson', async () => {
+  // The test's stand-in for usePublish, called here as a plain function.
+  const { usePublish: publishStandIn } = await import('qapp-core');
+  return {
+    fetchPublishJson: (ref: unknown) =>
+      (
+        publishStandIn() as unknown as {
+          fetchPublish: (ref: unknown) => unknown;
+        }
+      ).fetchPublish(ref),
+  };
+});
+
 describe('BookmarksPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.mocked(publishBookmarksToQdn).mockResolvedValue('BOOKMARK_HASH');
     Object.defineProperty(window, 'scrollY', { configurable: true, value: 0 });
   });
 
@@ -109,33 +135,31 @@ describe('BookmarksPage', () => {
     expect(await screen.findByText('Later')).toBeInTheDocument();
   });
 
-  it('saves the current folders and bookmarks to QDN', async () => {
-    renderPage();
+  it('says when the bookmarks are backed up', async () => {
+    renderPage({ state: 'saved', at: 1 });
 
-    expect(screen.getByText('Unsaved (1)')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Save to QDN' }));
-    await waitFor(() => {
-      expect(publishBookmarksToQdn).toHaveBeenCalled();
-      expect(showSuccess).toHaveBeenCalledWith('Bookmarks saved to QDN');
-    });
-    await waitFor(() => {
-      expect(screen.queryByText('Unsaved (1)')).not.toBeInTheDocument();
-    });
+    expect(await screen.findByText('POST_1')).toBeInTheDocument();
+    expect(screen.getByTestId('bookmarks-backup')).toHaveTextContent(
+      'Backed up'
+    );
+    expect(screen.queryByRole('button', { name: 'Back up now' })).toBeNull();
   });
 
-  it('fetches the latest bookmarks saved to QDN for the account', async () => {
-    vi.mocked(fetchBookmarksFromQdn).mockResolvedValueOnce({
-      ...addBookmark(emptyBookmarkStore(), 'carol', 'POST_9', 9),
-      updatedAt: 99,
-    });
-    renderPage();
+  it('backs up now while changes wait for the next backup', async () => {
+    backupSync.saveNow.mockResolvedValueOnce(true);
+    renderPage({ state: 'pending', at: null });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Fetch from QDN' }));
+    expect(screen.getByTestId('bookmarks-backup')).toHaveTextContent(
+      'Not backed up yet'
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Back up now' }));
+
     await waitFor(() => {
-      expect(fetchBookmarksFromQdn).toHaveBeenCalled();
-      expect(showSuccess).toHaveBeenCalledWith('Bookmarks restored from QDN');
+      expect(showSuccess).toHaveBeenCalledWith(
+        'Settings and bookmarks backed up'
+      );
     });
-    expect(await screen.findByText('POST_9')).toBeInTheDocument();
+    expect(backupSync.saveNow).toHaveBeenCalledTimes(1);
   });
 
   it('hides the top panel when scrolling down through bookmarks', async () => {

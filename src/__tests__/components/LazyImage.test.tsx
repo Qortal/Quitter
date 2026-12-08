@@ -31,6 +31,12 @@ vi.mock('../../utils/qdnImageWait', async (importOriginal) => {
 
 import { LazyImage } from '../../components/LazyImage';
 import { QDN_IMAGE_WAIT_MS, waitForQdnImage } from '../../utils/qdnImageWait';
+import {
+  holdPostImageUrls,
+  resetPostImageObjectUrls,
+  shownPostImageUrl,
+} from '../../utils/postImageObjectUrls';
+import { FeedWindowNearContext } from '../../hooks/useFeedWindowNear';
 
 // The meme Juan Qortal linked in a post, as the feed card asks for it.
 const MEME = '/arbitrary/IMAGE/Juan%20Qortal/meme-698fd6808536';
@@ -189,6 +195,92 @@ describe('LazyImage', () => {
     expect(getComputedStyle(again.wrapper).aspectRatio).toBe('600/1800');
   });
 
+  it('holds the shape of a stored picture that comes back under a new blob: URL', () => {
+    vi.useFakeTimers();
+    const original = {
+      create: URL.createObjectURL,
+      revoke: URL.revokeObjectURL,
+    };
+    let made = 0;
+    URL.createObjectURL = vi.fn(() => {
+      made += 1;
+      return `blob:torq/${made}`;
+    }) as typeof URL.createObjectURL;
+    URL.revokeObjectURL = vi.fn();
+    try {
+      // A tall picture stored in the post, as base64.
+      const stored = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAAC';
+      const firstUrl = shownPostImageUrl(stored);
+      const release = holdPostImageUrls([firstUrl]);
+      const first = renderNearScreen(firstUrl);
+      loadAs(screen.getByAltText('Media 1'), 600, 1800);
+      first.unmount();
+      release();
+      // A minute later the feed has let it go, and its blob: URL with it.
+      act(() => {
+        vi.advanceTimersByTime(60_000);
+      });
+
+      const secondUrl = shownPostImageUrl(stored);
+      expect(secondUrl).not.toBe(firstUrl);
+      const again = renderNearScreen(secondUrl);
+      expect(getComputedStyle(again.wrapper).aspectRatio).toBe('600/1800');
+    } finally {
+      resetPostImageObjectUrls();
+      URL.createObjectURL = original.create;
+      URL.revokeObjectURL = original.revoke;
+      vi.useRealTimers();
+    }
+  });
+
+  it('loads in a feed card the window brought near, before it is on screen', () => {
+    const off = render(<LazyImage src={MEME} alt="Off screen" />);
+    expect(screen.queryByAltText('Off screen')).toBeNull();
+    off.unmount();
+
+    render(
+      <FeedWindowNearContext.Provider value={true}>
+        <LazyImage src={MEME} alt="Near" />
+      </FeedWindowNearContext.Provider>
+    );
+    // Not lazy: in Hub's frame Chrome would wait until it is on screen.
+    expect(screen.getByAltText('Near')).toHaveAttribute('loading', 'eager');
+  });
+
+  it('measures for the crop hint when the box is laid out, not while it mounts', () => {
+    let report: (() => void) | undefined;
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(callback: () => void) {
+          report = callback;
+        }
+        observe() {}
+        disconnect() {}
+      }
+    );
+    try {
+      const view = render(
+        <LazyImage src={MEME} alt="Tall meme" showCropHint />
+      );
+      io.report(view.container.firstElementChild!, true);
+      const image = screen.getByAltText('Tall meme');
+      const readHeight = vi.fn(() => 400);
+      Object.defineProperty(image, 'clientWidth', { value: 600 });
+      Object.defineProperty(image, 'clientHeight', { get: readHeight });
+      loadAs(image, 600, 1800);
+
+      // Reading it now would make the browser lay out the page there and then.
+      expect(readHeight).not.toHaveBeenCalled();
+      expect(screen.queryByTestId('image-crop-hint')).toBeNull();
+
+      act(() => report?.());
+      expect(screen.getByTestId('image-crop-hint')).toBeInTheDocument();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("holds a new picture's space, not the last picture's", () => {
     const { wrapper, rerender } = renderNearScreen(
       '/arbitrary/IMAGE/Juan%20Qortal/tall-meme-before'
@@ -214,5 +306,17 @@ describe('LazyImage', () => {
 
     const second = renderNearScreen(`${post}0002`);
     expect(getComputedStyle(second.wrapper).aspectRatio).toBe('16/9');
+  });
+
+  it('runs no timer of its own just by being loaded', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.resetModules();
+      await import('../../components/LazyImage');
+      // Its picture-shape cache used to be swept by a timer that never stopped.
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

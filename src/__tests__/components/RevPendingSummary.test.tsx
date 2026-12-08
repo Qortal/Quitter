@@ -32,6 +32,7 @@ import {
 import { createTestStore, jotaiWrapper } from '../../test/jotaiTestHelpers';
 import { makeGlobalMock } from '../../test/qappCoreMock';
 import { resetQdnResourceCaches } from '../../utils/qdnResourceSearch';
+import { clearErrorLog, getErrorLog } from '../../utils/errorLog';
 
 const ann = { identifier: 'rev-ann', name: 'ann' };
 const bob = { identifier: 'rev-bob', name: 'bob' };
@@ -161,6 +162,26 @@ describe('Rev likes waiting for approval', () => {
     expect(await screen.findByText('Saved')).toBeInTheDocument();
     expect(qortalRequest).toHaveBeenCalledTimes(2);
     expect(store.get(revPendingCountAtom)).toBe(0);
+  });
+
+  it('says it couldn’t save them when Hub fails, not that it was declined', async () => {
+    clearErrorLog();
+    qortalRequest.mockRejectedValue(new Error('Failed to publish'));
+    const store = setup({ auto: true });
+
+    expect(
+      await screen.findByText(
+        'Couldn’t save them. They’ll wait in your notifications.'
+      )
+    ).toBeInTheDocument();
+    expect(store.get(revPendingCountAtom)).toBe(3);
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeEnabled();
+    expect(getErrorLog()).toEqual([
+      expect.objectContaining({
+        source: 'Rev likes and replies',
+        message: 'Failed to publish',
+      }),
+    ]);
   });
 
   it('waits for a tap when opened from notifications', async () => {

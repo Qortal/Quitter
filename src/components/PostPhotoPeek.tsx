@@ -85,7 +85,7 @@ export function PostPhotoPeek({
             });
           } catch (error) {
             console.error('Could not start a post with this photo:', error);
-            showError('Could not use this photo');
+            showError("Couldn't use this photo. Try again.");
           }
         },
       });
@@ -102,7 +102,7 @@ export function PostPhotoPeek({
             if (result === 'saved') showSuccess('Image saved');
           } catch (error) {
             console.error('Failed to save image:', error);
-            showError('Could not save this image');
+            showError("Couldn't save this image. Try again.");
           }
         },
       },

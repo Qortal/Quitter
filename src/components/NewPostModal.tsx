@@ -16,7 +16,9 @@ import {
 import type { TransitionProps } from '@mui/material/transitions';
 import { styled } from '@mui/system';
 import CloseIcon from '@mui/icons-material/Close';
-import { NewPostInput, PostContent, MediaAttachment } from './NewPostInput';
+import { NewPostInput, PostContent } from './NewPostInput';
+import type { TorqPostLink } from '../utils/quitterCompat';
+import type { RevPostItem } from '../utils/revPost';
 import { QortalAvatar } from './QortalAvatar';
 import { ReplyTargetPreview } from './ReplyTargetPreview';
 import type { PostPoll } from '../utils/polls';
@@ -24,8 +26,10 @@ import { usePhoneLayout } from '../hooks/usePhoneLayout';
 import {
   NEW_POST_DRAFT_KEY,
   discardComposerDraft,
+  offerDraftUndo,
   replyDraftKey,
 } from '../utils/composerDrafts';
+import type { MediaAttachment } from '../utils/postQdn';
 
 /** On a phone the full-screen composer rises from the bottom like a sheet. */
 const SlideUp = forwardRef(function SlideUp(
@@ -154,6 +158,8 @@ interface NewPostModalProps {
    */
   hidden?: boolean;
   onClose: () => void;
+  /** Opens this composer again, for Undo after its ✕ threw the draft away. */
+  onReopen?: () => void;
   onPost: (content: PostContent) => void | Promise<void>;
   userAvatar?: string;
   userName?: string;
@@ -168,6 +174,10 @@ interface NewPostModalProps {
   initialLayout?: string[];
   /** Cards a new post starts with, such as a shared Rev. */
   initialCards?: string[];
+  /** A post a new post starts by quoting, from Repost's Quote. */
+  initialQuotedPost?: TorqPostLink | null;
+  /** Your Revs a new post shares, or an edited Rev post's. */
+  initialRevs?: RevPostItem[];
   isEditing?: boolean;
   isReplying?: boolean;
   replyToUsername?: string;
@@ -181,6 +191,7 @@ export function NewPostModal({
   open,
   hidden = false,
   onClose,
+  onReopen,
   onPost,
   userAvatar,
   userName,
@@ -193,6 +204,8 @@ export function NewPostModal({
   initialPlainLinks,
   initialLayout,
   initialCards,
+  initialQuotedPost,
+  initialRevs,
   isEditing = false,
   isReplying = false,
   replyToUsername,
@@ -228,11 +241,15 @@ export function NewPostModal({
         ? replyDraftKey(replyToIdentifier)
         : undefined
       : NEW_POST_DRAFT_KEY;
-  // The ✕ throws the draft away. Closing any other way (outside the dialog,
-  // Escape, Back) keeps it, and its button shows a Draft tab.
+  // The ✕ throws the draft away, with a moment to undo it. Closing any other
+  // way (outside the dialog, Escape, Back) keeps it, and its button shows a
+  // Draft tab.
   const discardAndClose = () => {
-    if (draftKey) discardComposerDraft(draftKey);
+    const discarded = draftKey ? discardComposerDraft(draftKey) : null;
     onClose();
+    if (draftKey && discarded) {
+      offerDraftUndo({ key: draftKey, draft: discarded, reopen: onReopen });
+    }
   };
 
   const title = isEditing
@@ -311,6 +328,8 @@ export function NewPostModal({
           initialPlainLinks={initialPlainLinks}
           initialLayout={initialLayout}
           initialCards={initialCards}
+          initialQuotedPost={initialQuotedPost}
+          initialRevs={initialRevs}
           isEditing={isEditing}
           placeholder={isReplying ? 'Post your reply...' : undefined}
           editingPostGroupId={editingPostGroupId}

@@ -35,8 +35,10 @@ import { NewPostModal } from '../../components/NewPostModal';
 import {
   NEW_POST_DRAFT_KEY,
   readComposerDraft,
+  readDiscardedDraft,
   resetComposerDrafts,
   saveComposerDraft,
+  undoDiscardedDraft,
   type ComposerDraft,
 } from '../../utils/composerDrafts';
 
@@ -72,11 +74,20 @@ function draftOf(text: string): ComposerDraft {
   };
 }
 
-function renderNewPost(onClose = vi.fn()) {
-  saveComposerDraft(NEW_POST_DRAFT_KEY, draftOf('Half a post'));
+function renderNewPost(
+  onClose = vi.fn(),
+  onReopen = vi.fn(),
+  text = 'Half a post'
+) {
+  if (text) saveComposerDraft(NEW_POST_DRAFT_KEY, draftOf(text));
   render(
     <ThemeProvider theme={createTheme()}>
-      <NewPostModal open onClose={onClose} onPost={() => {}} />
+      <NewPostModal
+        open
+        onClose={onClose}
+        onReopen={onReopen}
+        onPost={() => {}}
+      />
     </ThemeProvider>
   );
   return onClose;
@@ -106,6 +117,27 @@ describe('NewPostModal drafts', () => {
 
     expect(onClose).toHaveBeenCalled();
     expect(readComposerDraft(NEW_POST_DRAFT_KEY)).toBeNull();
+  });
+
+  it('gives a moment to undo the ✕, which brings the draft and the composer back', () => {
+    const onReopen = vi.fn();
+    renderNewPost(vi.fn(), onReopen);
+
+    fireEvent.click(screen.getByRole('button', { name: 'close' }));
+
+    expect(readDiscardedDraft()?.key).toBe(NEW_POST_DRAFT_KEY);
+    undoDiscardedDraft();
+    expect(readComposerDraft(NEW_POST_DRAFT_KEY)?.text).toBe('Half a post');
+    expect(onReopen).toHaveBeenCalledTimes(1);
+    expect(readDiscardedDraft()).toBeNull();
+  });
+
+  it('offers no Undo when the ✕ closes an empty composer', () => {
+    renderNewPost(vi.fn(), vi.fn(), '');
+
+    fireEvent.click(screen.getByRole('button', { name: 'close' }));
+
+    expect(readDiscardedDraft()).toBeNull();
   });
 
   it('keeps the draft when closed with Escape', () => {

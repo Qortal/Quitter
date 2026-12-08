@@ -1,7 +1,9 @@
 import { useState, useEffect } from 'react';
 import { useGlobal } from 'qapp-core';
-import { PostData } from '../utils/postQdn';
+import type { PostData } from '../components/Post';
 import { useCachedFetchPublish } from './useCachedFetchPublish';
+import type { Service } from 'qapp-core';
+import type { QdnSearchLists } from '../utils/qappTypes';
 
 type ReplyLocation = {
   name?: string;
@@ -9,11 +11,7 @@ type ReplyLocation = {
   service?: string;
 };
 
-type NameSearch = {
-  fetchResourcesResultsOnly?: (
-    params: Record<string, unknown>
-  ) => Promise<Array<{ name?: string }>>;
-};
+type NameSearch = Partial<QdnSearchLists>;
 
 /** Publisher name for a reply target. Searches by identifier when the name was not stored. */
 export async function resolveParentPublisherName(
@@ -25,13 +23,16 @@ export async function resolveParentPublisherName(
   const identifier = location.identifier?.trim() || '';
   if (!identifier || !lists?.fetchResourcesResultsOnly) return '';
   const rows = await lists.fetchResourcesResultsOnly({
-    service: location.service || 'DOCUMENT',
+    service: (location.service || 'DOCUMENT') as Service,
     identifier,
     limit: 1,
     mode: 'ALL',
     prefix: false,
   });
-  const found = Array.isArray(rows) ? rows[0]?.name : '';
+  const first = (Array.isArray(rows) ? rows[0] : null) as {
+    name?: unknown;
+  } | null;
+  const found = first?.name;
   return typeof found === 'string' ? found.trim() : '';
 }
 
@@ -64,7 +65,11 @@ export function useParentPost(location?: ReplyLocation, enabled = true) {
         setIsLoadingParent(true);
         const name = await resolveParentPublisherName(
           { fetchResourcesResultsOnly: searchParents },
-          location || {}
+          {
+            name: location?.name,
+            identifier: location?.identifier,
+            service: location?.service,
+          }
         );
         if (!isMounted) return;
         setParentName(name);
@@ -87,7 +92,7 @@ export function useParentPost(location?: ReplyLocation, enabled = true) {
               service: (location?.service ||
                 'DOCUMENT') as PostData['qortalMetadata']['service'],
               created: response.resource.qortalMetadata?.created || Date.now(),
-            },
+            } as PostData['qortalMetadata'],
             data: response.resource.data,
           };
 

@@ -1,26 +1,32 @@
+/* Inter 3.19 (rsms/inter release, "Inter Web"), the weights Torq uses. */
 @font-face {
   font-family: 'Inter';
-  src: url('./styles/fonts/Inter-SemiBold.ttf') format('truetype');
+  src: url('./styles/fonts/Inter-Regular.woff2') format('woff2');
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Inter';
+  src: url('./styles/fonts/Inter-Medium.woff2') format('woff2');
+  font-weight: 500;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Inter';
+  src: url('./styles/fonts/Inter-SemiBold.woff2') format('woff2');
   font-weight: 600;
   font-display: swap;
 }
-
 @font-face {
   font-family: 'Inter';
-  src: url('./styles/fonts/Inter-ExtraBold.ttf') format('truetype');
-  font-weight: 800;
-  font-display: swap;
-}
-@font-face {
-  font-family: 'Inter';
-  src: url('./styles/fonts/Inter-Bold.ttf') format('truetype');
+  src: url('./styles/fonts/Inter-Bold.woff2') format('woff2');
   font-weight: 700;
   font-display: swap;
 }
 @font-face {
   font-family: 'Inter';
-  src: url('./styles/fonts/Inter-Regular.ttf') format('truetype');
-  font-weight: 400;
+  src: url('./styles/fonts/Inter-ExtraBold.woff2') format('woff2');
+  font-weight: 800;
   font-display: swap;
 }
 
@@ -106,6 +112,30 @@ video {
 :-webkit-full-screen .video-js,
 :-webkit-full-screen video {
   z-index: 0 !important;
+}
+
+/* Nothing but the picture once the controls have gone from a fullscreen video. */
+[data-player-key][data-controls-idle='true'],
+[data-player-key][data-controls-idle='true'] * {
+  cursor: none !important;
+}
+
+/* The player sizes its time readout for a small frame. Fullscreen has room to read it. */
+:fullscreen [data-torq-video-time],
+:-webkit-full-screen [data-torq-video-time],
+[data-portrait-stage='true'] [data-torq-video-time] {
+  font-size: 18px !important;
+  font-weight: 600 !important;
+  line-height: 1.4 !important;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.7);
+}
+
+@media (hover: none), (pointer: coarse), (max-width: 1000px) {
+  :fullscreen [data-torq-video-time],
+  :-webkit-full-screen [data-torq-video-time],
+  [data-portrait-stage='true'] [data-torq-video-time] {
+    font-size: 15px !important;
+  }
 }
 
 /* The player fades its bar with inline styles. Hold it open while the pointer stays. */
@@ -281,6 +311,16 @@ video {
 }
 
 [data-torq-post-card][data-feed-anchor]:has([data-portrait-stage='true']) {
+  content-visibility: visible;
+}
+
+/*
+ * A windowed feed mounts only the cards near the screen, so they render in
+ * full. A card that came back is a new element with no remembered size:
+ * skipped, it sat at the 480px guess and grew as it reached the screen,
+ * pushing the feed while scrolling up.
+ */
+[data-feed-slot] [data-torq-post-card][data-feed-anchor] {
   content-visibility: visible;
 }
 

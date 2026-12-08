@@ -5,7 +5,7 @@ import { resetQdnMemoryCache } from '../../utils/qdnMemoryCache';
 describe('fetchReadyNewPosts', () => {
   afterEach(() => {
     resetQdnMemoryCache();
-    delete (global as { qortalRequest?: unknown }).qortalRequest;
+    delete (globalThis as { qortalRequest?: unknown }).qortalRequest;
   });
 
   it('keeps only posts whose bodies have already loaded', async () => {
@@ -13,7 +13,7 @@ describe('fetchReadyNewPosts', () => {
       if (params.identifier === 'slow') throw new Error('still fetching');
       return { text: 'ready', name: params.name };
     });
-    (global as { qortalRequest?: unknown }).qortalRequest = qortalRequest;
+    (globalThis as { qortalRequest?: unknown }).qortalRequest = qortalRequest;
 
     const ready = await fetchReadyNewPosts([
       { name: 'alice', service: 'DOCUMENT', identifier: 'ok', size: 120 },

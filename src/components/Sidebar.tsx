@@ -1,5 +1,5 @@
 import { styled } from '@mui/system';
-import { accentWash, primarySoft } from '../styles/theme/theme';
+import { accentWash, primarySoft, torqTokens } from '../styles/theme/theme';
 import HomeIcon from '@mui/icons-material/Home';
 import ExploreIcon from '@mui/icons-material/Explore';
 import PersonIcon from '@mui/icons-material/Person';
@@ -66,7 +66,7 @@ const NavButton = styled('button', {
     alignItems: 'center',
     gap: theme.spacing(2),
     padding: theme.spacing(1.5, 2.5),
-    borderRadius: theme.torq?.id === 'hub30' ? 10 : 28,
+    borderRadius: torqTokens(theme)?.id === 'hub30' ? 10 : 28,
     border: 'none',
     backgroundColor: active ? primarySoft(theme) : 'transparent',
     cursor: disabled ? 'not-allowed' : 'pointer',
@@ -225,7 +225,7 @@ const TweetButton = styled('button')<{ disabled?: boolean }>(
     background: theme.palette.primary.main,
     color: theme.palette.primary.contrastText,
     border: 'none',
-    borderRadius: theme.torq?.id === 'hub30' ? 8 : 28,
+    borderRadius: torqTokens(theme)?.id === 'hub30' ? 8 : 28,
     padding: theme.spacing(2),
     fontWeight: 700,
     fontSize: '17px',
@@ -352,7 +352,6 @@ interface SidebarProps {
   onTweet?: () => void;
   onSearch?: (query: string) => void;
   onTrendClick?: (trend: string) => void;
-  onFollow?: (userId: string) => void;
   activePage?: string;
 }
 
@@ -445,7 +444,7 @@ export function Sidebar({
                 },
               }}
             >
-              <NavAvatar name={auth?.name} alt="" aria-hidden>
+              <NavAvatar name={auth?.name ?? undefined} alt="" aria-hidden>
                 {auth?.name?.[0]?.toUpperCase() || <PersonIcon fontSize="small" />}
               </NavAvatar>
             </Badge>
@@ -486,7 +485,7 @@ export function Sidebar({
             onClick={handleProfileClick}
             disabled={!auth?.name}
           >
-            <NavAvatar name={auth?.name} alt="" aria-hidden>
+            <NavAvatar name={auth?.name ?? undefined} alt="" aria-hidden>
               {auth?.name?.[0]?.toUpperCase() || <PersonIcon fontSize="small" />}
             </NavAvatar>
             <NavLabel>Profile</NavLabel>
@@ -720,41 +719,6 @@ export function RightSidebar({
       </NotificationsPanel>
       ) : null}
       {trendingEnabled ? <WhatsHappening onTrendClick={onTrendClick} /> : null}
-
-      {/* <WhoToFollowContainer>
-        <WhoToFollowHeader>Who to follow</WhoToFollowHeader>
-        {suggestedUsers.map((user) => (
-          <FollowUserItem key={user.id}>
-            <UserInfo>
-              <UserAvatar>{user.name[0]}</UserAvatar>
-              <UserDetails>
-                <UserNameRow>
-                  <Typography
-                    variant="body1"
-                    fontWeight={700}
-                    sx={{ fontSize: '15px' }}
-                  >
-                    {user.name}
-                  </Typography>
-                  {user.verified && (
-                    <VerifiedIcon sx={{ fontSize: '18px', color: 'primary.main' }} />
-                  )}
-                </UserNameRow>
-                <Typography
-                  variant="body2"
-                  color="text.secondary"
-                  sx={{ fontSize: '15px' }}
-                >
-                  @{user.username}
-                </Typography>
-              </UserDetails>
-            </UserInfo>
-            <FollowButton onClick={() => onFollow(user.id)}>
-              Follow
-            </FollowButton>
-          </FollowUserItem>
-        ))}
-      </WhoToFollowContainer> */}
     </SidebarContainer>
   );
 }

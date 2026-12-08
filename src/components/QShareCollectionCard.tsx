@@ -66,6 +66,7 @@ import {
   resolveTorqTheme,
 } from '../styles/theme/theme';
 import { normalizeUiTheme, uiThemeAtom } from '../state/global/settings';
+import { withQuietBoundary } from './RenderBoundary';
 
 /**
  * A Q-Share+ collection, or one of its folders, drawn in the look its owner
@@ -1767,7 +1768,7 @@ function AlbumLook({ link, collection, place }: LookProps) {
 
 // ---------------------------------------------------------------------------
 
-export function QShareCollectionCard({
+function QShareCollectionCardContent({
   link,
   accent,
   onDismiss,
@@ -1859,3 +1860,9 @@ export function QShareCollectionCard({
     </ThemeProvider>
   );
 }
+
+// One that breaks hides itself, not the post around it.
+export const QShareCollectionCard = withQuietBoundary(
+  QShareCollectionCardContent,
+  'QShareCollectionCard'
+);

@@ -9,7 +9,7 @@ import {
 } from '@mui/material';
 import { styled } from '@mui/system';
 import CloseIcon from '@mui/icons-material/Close';
-import torqMark from '../assets/images/torq-mark.png';
+import torqMark from '../assets/images/torq-mark.webp';
 import {
   DEFAULT_TORQ_HEADLINE,
   TORQ_HEADLINE_FADE_MS,
@@ -19,6 +19,7 @@ import {
 import { requestHomeRefresh } from '../utils/homeFeedRefresh';
 import { usePhoneLayout } from '../hooks/usePhoneLayout';
 import { useDialogSwipeBack } from '../hooks/useSwipeBack';
+import { useShownOnScreen } from '../hooks/useShownOnScreen';
 
 export const TORQ_SLOGAN = DEFAULT_TORQ_HEADLINE;
 
@@ -287,11 +288,14 @@ export function TorqBrandMark({ lead }: TorqBrandMarkProps = {}) {
   const [aboutOpen, setAboutOpen] = useState(false);
   const [headline, setHeadline] = useState(DEFAULT_TORQ_HEADLINE);
   const [sloganVisible, setSloganVisible] = useState(true);
+  const [brandNode, setBrandNode] = useState<HTMLElement | null>(null);
+  // Not while Torq is hidden, nor under another page or in a hidden Hub tab.
+  const onScreen = useShownOnScreen(brandNode);
 
   const showSlogan = !lead;
 
   useEffect(() => {
-    if (aboutOpen || !showSlogan) return;
+    if (aboutOpen || !showSlogan || !onScreen) return;
     let fadeTimer = 0;
     const cycle = window.setInterval(() => {
       setSloganVisible(false);
@@ -304,7 +308,7 @@ export function TorqBrandMark({ lead }: TorqBrandMarkProps = {}) {
       window.clearInterval(cycle);
       window.clearTimeout(fadeTimer);
     };
-  }, [aboutOpen, showSlogan]);
+  }, [aboutOpen, onScreen, showSlogan]);
 
   const goHome = () => {
     requestHomeRefresh();
@@ -314,7 +318,7 @@ export function TorqBrandMark({ lead }: TorqBrandMarkProps = {}) {
 
   return (
     <>
-      <BrandRoot data-testid="torq-brand">
+      <BrandRoot ref={setBrandNode} data-testid="torq-brand">
         {lead ?? (
           <LogoButton type="button" aria-label="Torq home" onClick={goHome}>
             <LogoImage src={torqMark} alt="Torq" width={1024} height={1024} />

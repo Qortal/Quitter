@@ -17,6 +17,7 @@ vi.mock('react-router-dom', async () => {
 });
 
 import { TORQ_SLOGAN, TorqBrandMark } from '../../components/TorqBrandMark';
+import { fakeIntersectionObserver } from '../../test/fakeIntersectionObserver';
 import { DEFAULT_TORQ_HEADLINE } from '../../data/torqHeadlines';
 import {
   TORQ_HEADLINE_FADE_MS,
@@ -100,5 +101,56 @@ describe('TorqBrandMark', () => {
       screen.queryByRole('button', { name: DEFAULT_TORQ_HEADLINE })
     ).not.toBeInTheDocument();
     expect(screen.getByTestId('torq-brand').textContent).not.toBe('');
+  });
+
+  it('keeps its slogan while it is off screen or Torq is hidden', () => {
+    const observer = fakeIntersectionObserver();
+    try {
+      renderBrand();
+      const brand = screen.getByTestId('torq-brand');
+      const waitOneTurn = () =>
+        act(() => {
+          vi.advanceTimersByTime(
+            TORQ_HEADLINE_ROTATE_MS + TORQ_HEADLINE_FADE_MS + 50
+          );
+        });
+
+      // Under another page, or in a Hub tab that isn't in front.
+      observer.report(brand, false);
+      waitOneTurn();
+      expect(
+        screen.getByRole('button', { name: DEFAULT_TORQ_HEADLINE })
+      ).toBeInTheDocument();
+
+      // Torq itself in the background.
+      observer.report(brand, true);
+      Object.defineProperty(document, 'hidden', {
+        configurable: true,
+        get: () => true,
+      });
+      act(() => {
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      waitOneTurn();
+      expect(
+        screen.getByRole('button', { name: DEFAULT_TORQ_HEADLINE })
+      ).toBeInTheDocument();
+
+      // Back in front: it turns again.
+      Object.defineProperty(document, 'hidden', {
+        configurable: true,
+        get: () => false,
+      });
+      act(() => {
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      waitOneTurn();
+      expect(
+        screen.queryByRole('button', { name: DEFAULT_TORQ_HEADLINE })
+      ).not.toBeInTheDocument();
+    } finally {
+      observer.restore();
+      delete (document as { hidden?: boolean }).hidden;
+    }
   });
 });

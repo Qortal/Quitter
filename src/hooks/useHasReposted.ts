@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useSearchRetry } from './useSearchRetry';
-import { useAtomValue } from 'jotai';
+import { useAtomEntry } from './useAtomEntry';
 import { useGlobal } from 'qapp-core';
 import { ENTITY_REPOST } from '../constants/qdn';
 import { optimisticRepostsAtom } from '../state/global/reposts';
@@ -43,7 +43,7 @@ export function useHasReposted(
   const { attempt, retryLater } = useSearchRetry(
     `${postId}:${originalAuthor}:${auth?.name ?? ''}`
   );
-  const optimistic = useAtomValue(optimisticRepostsAtom)[postId];
+  const optimistic = useAtomEntry(optimisticRepostsAtom, postId);
 
   useEffect(() => {
     // Reset hasFetched when postId or originalAuthor changes
@@ -86,6 +86,11 @@ export function useHasReposted(
           ENTITY_REPOST,
           postId
         );
+        if (!repostIdentifier) {
+          setIsLoading(false);
+          setHasFetched(true);
+          return;
+        }
         await feedCountsReady();
         const response = await searchQdnResources(lists, {
           service: 'DOCUMENT',

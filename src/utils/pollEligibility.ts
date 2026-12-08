@@ -8,10 +8,12 @@ export interface VoterAccount {
   weight: number;
 }
 
-export interface PublicGroup {
+export interface JoinedGroup {
   groupId: number;
   groupName: string;
   memberCount: number;
+  /** False for a private group, which people join only when let in. */
+  isOpen: boolean;
   /** The owner's name, which the group avatar is published under. */
   ownerName: string;
 }
@@ -19,8 +21,23 @@ export interface PublicGroup {
 const ACCOUNT_TTL_MS = 5 * 60_000;
 const MEMBERS_TTL_MS = 2 * 60_000;
 const GROUPS_TTL_MS = 60_000;
+/**
+ * A lookup Core hasn't answered by now is given up on, so the next try asks
+ * again instead of waiting on the same stuck request.
+ */
+const LOOKUP_TIMEOUT_MS = 10_000;
 
 type Cached<T> = { at: number; ttl: number; value: T };
+
+async function fetchWithTimeout(url: string): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), LOOKUP_TIMEOUT_MS);
+  try {
+    return await fetch(url, { signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 const voterCache = new Map<string, Cached<VoterAccount | null>>();
 const voterInflight = new Map<string, Promise<VoterAccount | null>>();
@@ -28,7 +45,7 @@ const addressCache = new Map<string, Cached<VoterAccount>>();
 const addressInflight = new Map<string, Promise<VoterAccount>>();
 const membersCache = new Map<number, Cached<Set<string>>>();
 const membersInflight = new Map<number, Promise<Set<string>>>();
-const groupsCache = new Map<string, Cached<PublicGroup[]>>();
+const groupsCache = new Map<string, Cached<JoinedGroup[]>>();
 
 function fresh<T>(entry: Cached<T> | undefined): entry is Cached<T> {
   return Boolean(entry && Date.now() - entry.at < entry.ttl);
@@ -91,7 +108,9 @@ export function fetchAccountByAddress(address: string): Promise<VoterAccount> {
     key,
     ACCOUNT_TTL_MS,
     async () => {
-      const response = await fetch(`/addresses/${encodeURIComponent(key)}`);
+      const response = await fetchWithTimeout(
+        `/addresses/${encodeURIComponent(key)}`
+      );
       if (response.ok) return readAccount(key, await response.json());
       // An address that has never been used has no account yet: level 0.
       if (response.status < 500) return readAccount(key, null);
@@ -109,7 +128,9 @@ export function fetchVoterAccount(name: string): Promise<VoterAccount | null> {
     trimmed.toLowerCase(),
     ACCOUNT_TTL_MS,
     async () => {
-      const response = await fetch(`/names/${encodeURIComponent(trimmed)}`);
+      const response = await fetchWithTimeout(
+        `/names/${encodeURIComponent(trimmed)}`
+      );
       if (response.status === 404) return null;
       if (!response.ok) throw new Error('Could not look up the name');
       const data = (await response.json()) as { owner?: unknown };
@@ -141,7 +162,9 @@ export function fetchGroupMemberAddresses(
     groupId,
     MEMBERS_TTL_MS,
     async () => {
-      const response = await fetch(`/groups/members/${groupId}?limit=0`);
+      const response = await fetchWithTimeout(
+        `/groups/members/${groupId}?limit=0`
+      );
       if (!response.ok) throw new Error('Could not load the group members');
       const data = (await response.json()) as {
         members?: Array<{ member?: unknown }>;
@@ -164,10 +187,13 @@ function isOpenGroup(group: { isOpen?: unknown; open?: unknown }) {
   return group.isOpen === true || group.open === true;
 }
 
-/** The public groups an address belongs to, by name. */
-export async function fetchJoinedPublicGroups(
+/**
+ * The groups an address belongs to, public and private, by name. Membership
+ * of a private group is on chain too, so a poll can check its voters alike.
+ */
+export async function fetchJoinedGroups(
   address: string
-): Promise<PublicGroup[]> {
+): Promise<JoinedGroup[]> {
   const key = address.trim();
   if (!key) return [];
   const cached = groupsCache.get(key);
@@ -182,17 +208,17 @@ export async function fetchJoinedPublicGroups(
     isOpen?: unknown;
     open?: unknown;
   }>;
-  const groups: PublicGroup[] = [];
+  const groups: JoinedGroup[] = [];
   for (const group of Array.isArray(data) ? data : []) {
     const groupId = Number(group?.groupId);
     const groupName =
       typeof group?.groupName === 'string' ? group.groupName.trim() : '';
     if (!Number.isSafeInteger(groupId) || groupId <= 0 || !groupName) continue;
-    if (!isOpenGroup(group)) continue;
     groups.push({
       groupId,
       groupName,
       memberCount: Number(group.memberCount) || 0,
+      isOpen: isOpenGroup(group),
       ownerName:
         typeof group.ownerPrimaryName === 'string'
           ? group.ownerPrimaryName

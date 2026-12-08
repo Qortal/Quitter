@@ -1,7 +1,7 @@
 {
   "name": "quitter",
   "private": true,
-  "version": "1.7.6",
+  "version": "2.0.0",
   "type": "module",
   "scripts": {
     "build": "vite build",
@@ -15,7 +15,8 @@
     "qortal": "rm -rf dist && npm run build && node scripts/zip-qortal.js",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:ui": "vitest --ui"
+    "test:ui": "vitest --ui",
+    "typecheck": "tsc -p tsconfig.app.json --noEmit"
   },
   "dependencies": {
     "@emotion/react": "^11.14.0",
@@ -60,7 +61,6 @@
     "typescript": "~5.7.2",
     "typescript-eslint": "^8.24.1",
     "vite": "^6.3.5",
-    "vite-plugin-compression": "^0.5.1",
     "vitest": "^4.0.18"
   }
 }

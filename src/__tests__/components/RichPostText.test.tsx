@@ -57,4 +57,22 @@ describe('RichPostText', () => {
     expect(screen.getByText('testo5')).toBeInTheDocument();
     expect(container.querySelectorAll('p')).toHaveLength(1);
   });
+
+  it('parses its text once, however often its card renders', () => {
+    const parse = vi.spyOn(DOMParser.prototype, 'parseFromString');
+    const view = (html: string) => (
+      <ThemeProvider theme={createTheme()}>
+        <RichPostText html={html} {...handlers} />
+      </ThemeProvider>
+    );
+    const { rerender } = render(view('<b>Once</b> only'));
+    rerender(view('<b>Once</b> only'));
+    rerender(view('<b>Once</b> only'));
+    expect(parse).toHaveBeenCalledTimes(1);
+
+    rerender(view('<b>Now</b> changed'));
+    expect(screen.getByText('Now').closest('b')).not.toBeNull();
+    expect(parse).toHaveBeenCalledTimes(2);
+    parse.mockRestore();
+  });
 });

@@ -13,7 +13,9 @@ import { mapWithLimit } from '../utils/pollQdn';
 import type { PollVoterRules, PollWeighting } from '../utils/polls';
 
 const LOOKUP_CONCURRENCY = 4;
-/** A lookup that failed is tried again after this long. */
+/** A lookup that failed is tried again after this long… */
+const FIRST_RETRY_MS = 2_000;
+/** …doubling each time it fails again, up to this. */
 const RETRY_MS = 30_000;
 /** Answers that land close together are drawn in one go. */
 const FLUSH_MS = 80;
@@ -66,6 +68,8 @@ export function usePollVoterChecks({
   );
   const [me, setMe] = useState<VoterAccount | undefined>(undefined);
   const [retry, setRetry] = useState(0);
+  const [voterRetry, setVoterRetry] = useState(0);
+  const voterFailures = useRef(0);
 
   useEffect(() => {
     if (!shouldFetch || !groupId) return;
@@ -106,8 +110,13 @@ export function usePollVoterChecks({
       setAccounts((current) => ({ ...current, ...next }));
     };
     void mapWithLimit(missing, LOOKUP_CONCURRENCY, async (name) => {
+      // A newer run (more voters came in) does the rest.
+      if (cancelled) return;
       try {
-        found[name] = await fetchVoterAccount(name);
+        // Read `found` only once the answer is in: a flush meanwhile swaps
+        // it for a new object, and writing into the old one loses the voter.
+        const account = await fetchVoterAccount(name);
+        found[name] = account;
         if (!flushTimer) flushTimer = window.setTimeout(flush, FLUSH_MS);
       } catch {
         failed = true;
@@ -115,16 +124,23 @@ export function usePollVoterChecks({
     }).then(() => {
       if (cancelled) return;
       flush();
-      if (failed) {
-        retryTimer = window.setTimeout(() => setRetry((n) => n + 1), RETRY_MS);
+      if (!failed) {
+        voterFailures.current = 0;
+        return;
       }
+      const wait = Math.min(
+        RETRY_MS,
+        FIRST_RETRY_MS * 2 ** voterFailures.current
+      );
+      voterFailures.current += 1;
+      retryTimer = window.setTimeout(() => setVoterRetry((n) => n + 1), wait);
     });
     return () => {
       cancelled = true;
       window.clearTimeout(flushTimer);
       window.clearTimeout(retryTimer);
     };
-  }, [active, namesKey, retry, shouldFetch]);
+  }, [active, namesKey, retry, voterRetry, shouldFetch]);
 
   const hasRules = Boolean(rules);
   useEffect(() => {

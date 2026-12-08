@@ -156,6 +156,12 @@ export const revTrayAtom = atom((get) => {
 export interface RevViewerRequest {
   /** People to play through, in order, each with their Revs. */
   people: { name: string; revs: RevRow[] }[];
+  /**
+   * `people` is one person's days instead, oldest first. Each day plays from
+   * its first Rev and runs on into the next, as one more Rev, so a day picked
+   * on their calendar plays on through the days after it.
+   */
+  days?: boolean;
   /** Where to start. Defaults to the first unwatched Rev of the first person. */
   startName?: string;
   startIdentifier?: string;
@@ -173,6 +179,11 @@ export interface RevViewerRequest {
    * out of it and shrinks back into it on close.
    */
   origin?: { x: number; y: number };
+  /**
+   * Told of each Rev as it comes on, such as for a profile's calendar to
+   * follow the days played, and be on the day it stopped on at the end.
+   */
+  onShow?: (row: RevRow) => void;
 }
 
 /** The centre of an element on screen, for RevViewerRequest.origin. */
@@ -198,7 +209,24 @@ export function revClosingPoint(
   const bubble = Array.from(
     document.querySelectorAll('[data-rev-bubble]')
   ).find((element) => element.getAttribute('data-rev-bubble') === name);
-  const point = revOriginOf(bubble);
+  return onScreen(revOriginOf(bubble));
+}
+
+/**
+ * Where a closing viewer of someone's days shrinks to once it has played on
+ * past the day it grew from: the day it stopped on (a dayKey), if their
+ * calendar shows it. Nowhere (it slides away) otherwise.
+ */
+export function revDayClosingPoint(key: string): RevViewerRequest['origin'] {
+  const day = Array.from(document.querySelectorAll('[data-rev-day]')).find(
+    (element) => element.getAttribute('data-rev-day') === key
+  );
+  return onScreen(revOriginOf(day));
+}
+
+function onScreen(
+  point: RevViewerRequest['origin']
+): RevViewerRequest['origin'] {
   if (
     !point ||
     point.x < 0 ||

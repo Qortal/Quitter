@@ -10,6 +10,7 @@ import {
   revViewerAtom,
 } from '../state/global/revs';
 import { revPendingSummaryAtom } from '../state/global/revPending';
+import { revShareOfferAtom } from '../state/global/revShareOffer';
 import { revsHiddenAtom } from '../state/global/settings';
 import { isStaleChunkError } from '../utils/staleChunks';
 import {
@@ -20,6 +21,8 @@ import {
   preloadRevEditor,
   preloadRevViewer,
 } from './revs/revChunks';
+import { showError } from 'qapp-core';
+import { revDraftsSupported } from '../utils/revDrafts';
 
 /**
  * Hands lazy() a file that is already here at once. Even a settled promise
@@ -44,6 +47,11 @@ const RevViewer = lazy(() => {
     ? ready({ default: loaded.RevViewer })
     : loadRevViewer().then((module) => ({ default: module.RevViewer }));
 });
+const RevShareOffer = lazy(() =>
+  import('./revs/RevShareOffer').then((module) => ({
+    default: module.RevShareOffer,
+  }))
+);
 const RevPendingSummary = lazy(() =>
   import('./revs/RevPendingSummary').then((module) => ({
     default: module.RevPendingSummary,
@@ -107,6 +115,7 @@ export function RevLayers({ name }: { name?: string | null }) {
   const [editTarget, setEditTarget] = useAtom(revEditTargetAtom);
   const [viewerRequest, setViewerRequest] = useAtom(revViewerAtom);
   const [pendingSummary, setPendingSummary] = useAtom(revPendingSummaryAtom);
+  const [shareOffer, setShareOffer] = useAtom(revShareOfferAtom);
   const revsHidden = useAtomValue(revsHiddenAtom);
   // Revs need a name. Turned off, they load only when a Rev is opened.
   usePreloadWhenIdle(Boolean(name) && !revsHidden);
@@ -118,16 +127,26 @@ export function RevLayers({ name }: { name?: string | null }) {
     if (viewerRequest?.fromLink) navigate('/', { replace: true });
   };
   const closeSummary = () => setPendingSummary(null);
-  const closeUnlessStale = (close: () => void) => (error: Error) => {
-    if (!isStaleChunkError(error)) close();
-  };
+  const closeOffer = () => setShareOffer(null);
+  // Says what happened, except for the small parts.
+  const closeUnlessStale =
+    (close: () => void, message?: string) => (error: Error) => {
+      if (isStaleChunkError(error)) return;
+      if (message) showError(message);
+      close();
+    };
 
   return (
     <>
       {editorOpen && (
         <RenderBoundary
           quiet
-          onError={closeUnlessStale(closeEditor)}
+          onError={closeUnlessStale(
+            closeEditor,
+            revDraftsSupported()
+              ? 'Something went wrong. Your draft is kept.'
+              : 'Something went wrong. Try again.'
+          )}
           onDismiss={closeEditor}
         >
           <Suspense
@@ -149,7 +168,10 @@ export function RevLayers({ name }: { name?: string | null }) {
       {editTarget && !editorOpen && (
         <RenderBoundary
           quiet
-          onError={closeUnlessStale(closeEdit)}
+          onError={closeUnlessStale(
+            closeEdit,
+            'Something went wrong. Try again.'
+          )}
           onDismiss={closeEdit}
         >
           <Suspense
@@ -175,7 +197,10 @@ export function RevLayers({ name }: { name?: string | null }) {
       {viewerRequest && (
         <RenderBoundary
           quiet
-          onError={closeUnlessStale(closeViewer)}
+          onError={closeUnlessStale(
+            closeViewer,
+            'Something went wrong. Try opening the Rev again.'
+          )}
           onDismiss={closeViewer}
         >
           <Suspense
@@ -189,6 +214,19 @@ export function RevLayers({ name }: { name?: string | null }) {
             }
           >
             <RevViewer />
+          </Suspense>
+        </RenderBoundary>
+      )}
+
+      {/* Your Revs are posted: share them to the feed too? */}
+      {shareOffer && (
+        <RenderBoundary
+          quiet
+          onError={closeUnlessStale(closeOffer)}
+          onDismiss={closeOffer}
+        >
+          <Suspense fallback={null}>
+            <RevShareOffer />
           </Suspense>
         </RenderBoundary>
       )}

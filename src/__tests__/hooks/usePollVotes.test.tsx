@@ -85,7 +85,7 @@ describe('usePollVotes', () => {
   it('resolves votes from Core metadata and FETCHes missing option ids', async () => {
     const qortalRequest = vi.fn(async () => ({ optionId: 'opt_1' }));
     (
-      global as unknown as { qortalRequest: typeof qortalRequest }
+      globalThis as unknown as { qortalRequest: typeof qortalRequest }
     ).qortalRequest = qortalRequest;
 
     const resources = [
@@ -180,7 +180,7 @@ describe('usePollVotes', () => {
     });
     const qortalRequest = vi.fn(() => pending);
     (
-      global as unknown as { qortalRequest: typeof qortalRequest }
+      globalThis as unknown as { qortalRequest: typeof qortalRequest }
     ).qortalRequest = qortalRequest;
 
     const resources = [

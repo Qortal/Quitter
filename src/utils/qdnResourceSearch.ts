@@ -10,6 +10,12 @@ import {
   qdnSearchTtlMs,
   resetQdnMemoryCache,
 } from './qdnMemoryCache';
+import type {
+  EnumCollisionStrength,
+  QortalMetadata,
+  QortalSearchParams,
+} from 'qapp-core';
+import type { QdnSearchLists } from './qappTypes';
 
 export const QDN_SEARCH_PAGE = 20;
 export const QDN_SEARCH_TTL_MS = 180_000;
@@ -36,14 +42,19 @@ export type QdnSearchParams = {
   before?: number;
 };
 
-type Lists = {
-  fetchResourcesResultsOnly: (
-    params: Record<string, unknown>
-  ) => Promise<unknown[]>;
-};
-
-const inflight = new Map<string, Promise<unknown[]>>();
-const cache = new Map<string, { data: unknown[]; expires: number }>();
+const inflight = new Map<string, Promise<QortalMetadata[]>>();
+const cache = new Map<string, { data: QortalMetadata[]; expires: number }>();
+/**
+ * Rows a wider search primed, kept apart from the searches above: the feed's
+ * batch primes two searches for every post and reply it covers, and among
+ * the searches the first of those were the first to be dropped.
+ */
+const primed = new Map<string, { data: QortalMetadata[]; expires: number }>();
+const PRIMED_LIMIT = 6000;
+const httpSearches = new Map<
+  string,
+  { answer: Promise<unknown>; expires: number }
+>();
 const hashCache = new Map<string, Promise<string | null | undefined>>();
 const prefixCache = new Map<string, Promise<string | null | undefined>>();
 const resetListeners = new Set<() => void>();
@@ -59,7 +70,7 @@ export function onQdnCacheReset(listener: () => void): () => void {
 
 function rememberSearch(
   key: string,
-  entry: { data: unknown[]; expires: number }
+  entry: { data: QortalMetadata[]; expires: number }
 ) {
   cache.delete(key);
   cache.set(key, entry);
@@ -72,15 +83,32 @@ function rememberSearch(
 
 /**
  * Store rows a wider search already returned under the key this exact search
- * would use, so the caller gets them without a request. A fresher entry, or
- * the same search in flight, is left alone.
+ * would use, so the caller gets them without a request. The search's own
+ * answer, or the search in flight, is left alone; a newer prime replaces an
+ * older one.
  */
-export function primeQdnSearch(params: QdnSearchParams, rows: unknown[]) {
+export function primeQdnSearch(
+  params: QdnSearchParams,
+  rows: readonly unknown[]
+) {
   const key = qdnSearchKey(normalizeQdnSearchParams(params));
   if (inflight.has(key)) return;
+  const now = Date.now();
   const hit = cache.get(key);
-  if (hit && hit.expires > Date.now()) return;
-  rememberSearch(key, { data: rows, expires: Date.now() + qdnSearchTtlMs() });
+  if (hit && hit.expires > now) return;
+  const earlier = primed.get(key);
+  if (earlier && earlier.expires > now && earlier.data.length === rows.length) {
+    return;
+  }
+  primed.delete(key);
+  // Rows from the same Core search, run wider by the feed's batch.
+  const data = rows as QortalMetadata[];
+  primed.set(key, { data, expires: now + qdnSearchTtlMs() });
+  while (primed.size > PRIMED_LIMIT) {
+    const oldest = primed.keys().next().value;
+    if (oldest === undefined) break;
+    primed.delete(oldest);
+  }
 }
 
 export function qdnSearchKey(params: QdnSearchParams): string {
@@ -119,6 +147,8 @@ export function normalizeQdnSearchParams(
 export function resetQdnResourceCaches() {
   inflight.clear();
   cache.clear();
+  primed.clear();
+  httpSearches.clear();
   hashCache.clear();
   prefixCache.clear();
   activeSearches = 0;
@@ -204,6 +234,7 @@ export function invalidateQdnSearchesForIdentifier(identifier: string) {
     }
   };
   drop(cache);
+  drop(primed);
   drop(inflight);
 }
 
@@ -211,11 +242,11 @@ export function cachedHashString(
   identifierOperations: {
     hashString: (
       value: string,
-      strength: unknown
+      strength: EnumCollisionStrength
     ) => Promise<string | null | undefined>;
   },
   value: string,
-  strength: unknown
+  strength: EnumCollisionStrength
 ): Promise<string | null | undefined> {
   const key = `${String(strength)}:${value}`;
   const existing = hashCache.get(key);
@@ -243,11 +274,39 @@ export function cachedSearchPrefix(
   return next;
 }
 
+/**
+ * A search Torq sends to Core over HTTP, because SEARCH_QDN_RESOURCES can't
+ * ask for it (deleted rows, blocked names left out), kept as long as the
+ * searches above. `fresh` asks again. A failed search isn't kept.
+ */
+export function rememberedHttpSearch<T>(
+  key: string,
+  search: () => Promise<T>,
+  fresh = false
+): Promise<T> {
+  const hit = httpSearches.get(key);
+  if (!fresh && hit && hit.expires > Date.now()) {
+    return hit.answer as Promise<T>;
+  }
+  const answer = search();
+  const entry = { answer, expires: Date.now() + qdnSearchTtlMs() };
+  httpSearches.set(key, entry);
+  answer.catch(() => {
+    if (httpSearches.get(key) === entry) httpSearches.delete(key);
+  });
+  while (httpSearches.size > qdnMemoryLimit()) {
+    const oldest = httpSearches.keys().next().value;
+    if (oldest === undefined) break;
+    httpSearches.delete(oldest);
+  }
+  return answer;
+}
+
 export async function searchQdnResources(
-  lists: Lists,
+  lists: QdnSearchLists,
   params: QdnSearchParams,
   options?: { fresh?: boolean; priority?: boolean }
-): Promise<unknown[]> {
+): Promise<QortalMetadata[]> {
   const normalized = normalizeQdnSearchParams(params);
   const key = qdnSearchKey(normalized);
   if (!options?.fresh) {
@@ -256,18 +315,25 @@ export async function searchQdnResources(
       rememberSearch(key, hit);
       return hit.data;
     }
+    const prime = primed.get(key);
+    if (prime && prime.expires > Date.now()) return prime.data;
     const pending = inflight.get(key);
     if (pending) return pending;
   } else {
     cache.delete(key);
+    primed.delete(key);
   }
 
   const request = (async () => {
     const priority = Boolean(options?.priority);
     if (!takeSearchSlot(priority)) await waitForSearchSlot(priority);
     try {
-      const data = await lists.fetchResourcesResultsOnly(normalized);
-      const list = Array.isArray(data) ? data : [];
+      // Core takes any service name; qapp-core's type lists the usual ones.
+      const data = await lists.fetchResourcesResultsOnly(
+        normalized as QortalSearchParams
+      );
+      // Core's resource rows: name, service, identifier, size and times.
+      const list = (Array.isArray(data) ? data : []) as QortalMetadata[];
       rememberSearch(key, {
         data: list,
         expires: Date.now() + qdnSearchTtlMs(),

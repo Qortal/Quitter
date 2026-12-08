@@ -80,7 +80,7 @@ describe('hubAppRating', () => {
     resetHubAppRatingCache();
     const qortalRequest = vi.fn();
     (
-      global as unknown as { qortalRequest: typeof qortalRequest }
+      globalThis as unknown as { qortalRequest: typeof qortalRequest }
     ).qortalRequest = qortalRequest;
     vi.stubGlobal(
       'fetch',

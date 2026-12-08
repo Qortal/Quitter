@@ -75,14 +75,21 @@ type EditableCard = {
   data?: object;
 };
 
+/** The key an edit to this post waits under, if it has a name and identifier. */
+export function optimisticEditKeyFor(
+  post: EditableCard | null | undefined
+): string | null {
+  const name = post?.qortalMetadata?.name?.trim();
+  const identifier = post?.qortalMetadata?.identifier?.trim();
+  return name && identifier ? optimisticEditKey(name, identifier) : null;
+}
+
 export function applyOptimisticEdit<T extends EditableCard>(
   post: T,
   edits: Record<string, OptimisticEdit>
 ): T {
-  const name = post.qortalMetadata?.name?.trim();
-  const identifier = post.qortalMetadata?.identifier?.trim();
-  if (!name || !identifier) return post;
-  const edit = edits[optimisticEditKey(name, identifier)];
+  const key = optimisticEditKeyFor(post);
+  const edit = key ? edits[key] : undefined;
   if (!edit) return post;
   return {
     ...post,

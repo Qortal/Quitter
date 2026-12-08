@@ -84,7 +84,7 @@ export function AttachmentDetailsDialog({
   const [thumbnailFile, setThumbnailFile] = useState<File | undefined>();
   const [thumbnailPreview, setThumbnailPreview] = useState<string | undefined>();
   const [preparingThumb, setPreparingThumb] = useState(false);
-  const createdPreviewRef = useRef<string | undefined>();
+  const createdPreviewRef = useRef<string | undefined>(undefined);
 
   useEffect(() => {
     if (!open) return;

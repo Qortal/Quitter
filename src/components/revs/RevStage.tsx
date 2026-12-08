@@ -59,6 +59,10 @@ interface RevStageProps {
   placeholderSrc?: string | null;
   videoRef?: Ref<HTMLVideoElement>;
   videoProps?: VideoHTMLAttributes<HTMLVideoElement>;
+  /** The photo has come in and shows. */
+  onPhotoLoad?: () => void;
+  /** The photo didn't come in, such as one the node was still unpacking. */
+  onPhotoError?: () => void;
   /** Props for one layer's box, such as the editor's drag handlers. */
   layerProps?: (layer: RevLayer) => HTMLAttributes<HTMLDivElement> & {
     ref?: Ref<HTMLDivElement>;
@@ -298,6 +302,8 @@ export function RevStage({
   placeholderSrc,
   videoRef,
   videoProps,
+  onPhotoLoad,
+  onPhotoError,
   layerProps,
   layerExtra,
   photoSrc,
@@ -404,7 +410,13 @@ export function RevStage({
                   {...videoProps}
                 />
               ) : (
-                <img src={media.src} alt="" draggable={false} />
+                <img
+                  src={media.src}
+                  alt=""
+                  draggable={false}
+                  onLoad={onPhotoLoad}
+                  onError={onPhotoError}
+                />
               ))}
           </MediaBox>
           {drawingSrc && <Drawing src={drawingSrc} alt="" aria-hidden />}

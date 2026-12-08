@@ -127,6 +127,9 @@ export function useBottomSheetDrag(
     let maxLift = 0;
     let lift = 0;
     let settleTimer: number | null = null;
+    // The pointer is captured only once the sheet starts to move. Capturing
+    // on press would send a mouse click on a button in the sheet to the sheet.
+    let captureId: number | null = null;
     const timers = new Set<number>();
     const later = (task: () => void, ms: number) => {
       const timer = window.setTimeout(() => {
@@ -243,6 +246,7 @@ export function useBottomSheetDrag(
     };
 
     const endDrag = () => {
+      captureId = null;
       if (!dragging) return;
       dragging = false;
       fromOutside = false;
@@ -276,16 +280,20 @@ export function useBottomSheetDrag(
       if (event.pointerType === 'mouse' && event.button !== 0) return;
       if (!canStartFrom(event.target)) return;
       beginDrag(event.clientX, event.clientY, false, event.target);
-      try {
-        paper.setPointerCapture(event.pointerId);
-      } catch {
-        // Synthetic or already-released pointers can throw.
-      }
+      captureId = event.pointerId;
     };
 
     const onPointerMove = (event: PointerEvent) => {
       if (fromOutside) return;
       const moved = moveDrag(event.clientX, event.clientY);
+      if (dragging && claimed && captureId === event.pointerId) {
+        captureId = null;
+        try {
+          paper.setPointerCapture(event.pointerId);
+        } catch {
+          // Synthetic or already-released pointers can throw.
+        }
+      }
       if (moved > 6) {
         event.preventDefault();
       }

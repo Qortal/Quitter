@@ -746,7 +746,7 @@ describe('publishRevBatch with one Rev', () => {
         frame,
         layers: [],
       })
-    ).rejects.toThrow('could not be prepared');
+    ).rejects.toThrow("couldn't be prepared");
     expect(publishMultipleResources).not.toHaveBeenCalled();
   });
 });
@@ -963,7 +963,7 @@ describe('publishRevBatch', () => {
     await expect(attempt).rejects.toBeInstanceOf(RevBatchItemError);
     await expect(attempt).rejects.toMatchObject({
       revIndex: 1,
-      message: 'Rev 2 could not be prepared. Choose its photo or video again.',
+      message: "Rev 2 couldn't be prepared. Choose its photo or video again.",
     });
     expect(onReserved).not.toHaveBeenCalled();
     expect(publishMultipleResources).not.toHaveBeenCalled();
@@ -980,7 +980,7 @@ describe('publishRevBatch', () => {
     ).rejects.toMatchObject({
       revIndex: 0,
       message:
-        'This Rev could not be prepared. Choose the photo or video again.',
+        "This Rev couldn't be prepared. Choose the photo or video again.",
     });
   });
 

@@ -59,7 +59,7 @@ export function AppIcon({ name }: { name: string }) {
 /** Opens a `qortal://` link in a new Hub tab. */
 export function openQortalLink(url: string) {
   void openQortalAppOrWebsite(url).catch(() =>
-    showError('Could not open the app')
+    showError("Couldn't open the app. Try again.")
   );
 }
 

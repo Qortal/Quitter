@@ -1,6 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { loadLikeNotifications } from '../../utils/likeNotifications';
-import type { QdnSearchParams } from '../../utils/qdnResourceSearch';
+import {
+  primeQdnSearch,
+  resetQdnResourceCaches,
+  searchQdnResources,
+  type QdnSearchParams,
+} from '../../utils/qdnResourceSearch';
 
 describe('loadLikeNotifications', () => {
   it('combines everyone who liked one post and skips the author', async () => {
@@ -58,5 +63,44 @@ describe('loadLikeNotifications', () => {
         postName: 'me',
       },
     ]);
+  });
+
+  afterEach(() => {
+    resetQdnResourceCaches();
+  });
+
+  it('reads the likes a post card or the feed already has, without asking', async () => {
+    const fetchResourcesResultsOnly = vi.fn(
+      async (params: { identifier?: unknown }) =>
+        params.identifier === 'post-prefix'
+          ? [{ name: 'me', identifier: 'POST_1', created: 10 }]
+          : []
+    );
+    const lists = { fetchResourcesResultsOnly };
+    // As the feed's batch of counts leaves it for the post's card.
+    primeQdnSearch(
+      {
+        identifier: 'LIKEhash-POST_1',
+        service: 'DOCUMENT',
+        limit: 0,
+        mode: 'LATEST',
+      },
+      [{ name: 'alice', created: 40 }]
+    );
+
+    const notifications = await loadLikeNotifications({
+      userName: 'me',
+      postPrefix: 'post-prefix',
+      replyPrefix: '',
+      search: (params) =>
+        searchQdnResources(lists, params) as Promise<
+          Array<{ name?: string; identifier?: string; created?: number }>
+        >,
+      hash: async (value) => (value === 'like' ? 'LIKE' : `hash-${value}`),
+    });
+
+    expect(notifications.map((n) => n.actorNames)).toEqual([['alice']]);
+    // Only the search for my posts went out.
+    expect(fetchResourcesResultsOnly).toHaveBeenCalledTimes(1);
   });
 });

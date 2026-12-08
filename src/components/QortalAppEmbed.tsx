@@ -42,11 +42,14 @@ import { isPlainQortalLink } from '../utils/plainQortalLinks';
 import { EmbedDismissButton } from './EmbedDismissButton';
 import { RichQAppCard } from './QAppRichCards';
 import { RevShareCard } from './revs/RevShareCard';
+import { WidgetCard } from './WidgetEmbed';
+import { inlineAppLink } from '../utils/appMentions';
 import { parseRevShareLink } from '../utils/revShareLinks';
 import {
   parseRichQAppLink,
   type RichQAppLink,
 } from '../utils/qappRichLinks';
+import { showFailure } from '../utils/showFailure';
 
 const SITE_ACCENT = '#12b886';
 
@@ -82,7 +85,7 @@ function ChannelCard({
       await openQortalAppOrWebsite(link.url);
     } catch (error) {
       console.error('Failed to open Q-Tube channel:', error);
-      showError('Could not open this channel');
+      showError("Couldn't open this channel. Try again.");
     }
   };
 
@@ -243,7 +246,7 @@ function AppCard({
       await openQortalAppOrWebsite(link.url);
     } catch (error) {
       console.error('Failed to open Qortal app or website:', error);
-      showError('Could not open this link');
+      showError("Couldn't open this link. Try again.");
     }
   };
 
@@ -251,7 +254,7 @@ function AppCard({
     const nextValue = value || 0;
     if (!nextValue || isRating) return;
     if (!userName) {
-      showError('You must be logged in with a name to rate');
+      showError('Sign in with a Qortal name to rate.');
       return;
     }
     setIsRating(true);
@@ -286,8 +289,10 @@ function AppCard({
         setJustRated(false);
         setRating(previous);
         rememberOptimisticHubRating(link.service, link.name, previous);
-        showError(
-          error instanceof Error ? error.message : 'Could not publish your rating'
+        showFailure(
+          error,
+          "Couldn't publish your rating. Try again.",
+          'App rating'
         );
       }
     } finally {
@@ -554,6 +559,19 @@ export function QortalAppEmbeds({
               key={`rev:${link.url}`}
               link={rev}
               onDismiss={onDismiss ? () => onDismiss(link.url) : undefined}
+            />
+          );
+        }
+        // A Home widget: an APP under its own identifier, tagged go-widget.
+        const widget = link.service === 'APP' ? inlineAppLink(link.url) : null;
+        if (widget?.service === 'WIDGET' && widget.identifier) {
+          return (
+            <WidgetCard
+              key={`widget:${link.url}`}
+              url={widget.url}
+              name={widget.name}
+              identifier={widget.identifier}
+              onDismiss={onDismiss}
             />
           );
         }

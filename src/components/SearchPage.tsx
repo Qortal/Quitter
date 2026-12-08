@@ -1,6 +1,13 @@
 import { styled } from '@mui/system';
 import { headerFill } from '../styles/theme/theme';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactElement,
+} from 'react';
 import { createPortal } from 'react-dom';
 import { usePhoneLayout } from '../hooks/usePhoneLayout';
 import { useScrollChromeHidden } from '../utils/scrollChrome';
@@ -20,16 +27,13 @@ import {
 import SearchIcon from '@mui/icons-material/Search';
 import CloseIcon from '@mui/icons-material/Close';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
-import PersonIcon from '@mui/icons-material/Person';
 import TagIcon from '@mui/icons-material/Tag';
 import LeaderboardIcon from '@mui/icons-material/Leaderboard';
 import AutoAwesomeRoundedIcon from '@mui/icons-material/AutoAwesomeRounded';
-import { UserSearchResults } from './search/UserSearchResults';
 import { HashtagSearchResults } from './search/HashtagSearchResults';
 import { TopCreators } from './search/TopCreators';
 import { SuperLikedPosts } from './search/SuperLikedPosts';
 import { WhatsHappening } from './WhatsHappening';
-import { MentionAutocomplete } from './MentionAutocomplete';
 import { HashtagSuggestions } from './search/HashtagSuggestions';
 import { PostData } from './Post';
 import { useMentionSearch } from '../hooks/useMentionSearch';
@@ -221,7 +225,6 @@ const Content = styled('div')(({ theme }) => ({
 /** In the order they appear, which is also the order a swipe moves through. */
 const SEARCH_TABS: readonly { type: SearchType; label: string }[] = [
   { type: 'creators', label: 'Creators' },
-  { type: 'users', label: 'Users' },
   { type: 'hashtags', label: 'Hashtags' },
   { type: 'superliked', label: 'SuperLiked' },
 ];
@@ -242,7 +245,7 @@ interface SearchPageProps {
   onUnfollow?: (userName: string) => void;
 }
 
-type SearchType = 'creators' | 'users' | 'hashtags' | 'superliked';
+type SearchType = 'creators' | 'hashtags' | 'superliked';
 
 export function SearchPage({
   onBack,
@@ -263,13 +266,18 @@ export function SearchPage({
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
 
+  // Users joined Creators: one search finds both.
   const searchType: SearchType = location.pathname.endsWith('/hashtags')
     ? 'hashtags'
-    : location.pathname.endsWith('/users')
-      ? 'users'
-      : location.pathname.endsWith('/superliked')
-        ? 'superliked'
-        : 'creators';
+    : location.pathname.endsWith('/superliked')
+      ? 'superliked'
+      : 'creators';
+  const oldUsersAddress = location.pathname.endsWith('/search/users');
+  useEffect(() => {
+    if (oldUsersAddress) {
+      navigate(`/search/creators${location.search}`, { replace: true });
+    }
+  }, [location.search, navigate, oldUsersAddress]);
 
   // Local input state (not submitted to URL yet)
   const queryFromUrl = searchParams.get('q') || '';
@@ -332,6 +340,8 @@ export function SearchPage({
   }, [phone, searchType, compactHashtag]);
   const userFieldRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  // The query the other names on Creators were searched for.
+  const namesForRef = useRef('');
   const followedUsers = useAtomValue(followedUsersAtom);
   const followedNames = useMemo(
     () => followedUsers.map((user) => user.userName).filter(Boolean),
@@ -364,6 +374,7 @@ export function SearchPage({
   const closeNameMenu = () => {
     setNameMenuOpen(false);
     setSelectedNameIndex(0);
+    namesForRef.current = '';
     resetNameSuggestions();
   };
 
@@ -395,6 +406,20 @@ export function SearchPage({
     setInputValue(queryFromUrl);
     setNameMenuOpen(false);
   }, [searchType, queryFromUrl]);
+
+  // A creators search that comes back in the address, as Back from a
+  // profile does, searches the other names again.
+  useEffect(() => {
+    const query = queryFromUrl.trim();
+    if (searchType !== 'creators' || !query) return;
+    if (namesForRef.current === query) return;
+    namesForRef.current = query;
+    searchNameSuggestions(query);
+    // Unmounting calls that search off, so mounting again searches again.
+    return () => {
+      if (namesForRef.current === query) namesForRef.current = '';
+    };
+  }, [queryFromUrl, searchNameSuggestions, searchType]);
 
   const goToType = (newType: SearchType) => {
     if (newType === searchType) return;
@@ -436,22 +461,15 @@ export function SearchPage({
     if (from >= 0) playTabEnter(tabBodyRef.current, tabIndex - from);
   }, [searchType, settle, tabIndex]);
 
-  const openNameSuggestions = (query: string) => {
-    updateNameMenuPosition();
-    setNameMenuOpen(true);
-    searchNameSuggestions(query);
-  };
-
   const handleSearchChange = (event: React.ChangeEvent<HTMLInputElement>) => {
     const value = event.target.value;
     setInputValue(value);
     const query = value.trim();
-    if (searchType === 'users') {
-      if (!query) {
-        closeNameMenu();
-        return;
-      }
-      openNameSuggestions(query);
+    if (searchType === 'creators') {
+      // Creators filter as you type; other names come from a search.
+      namesForRef.current = query;
+      if (query) searchNameSuggestions(query);
+      else resetNameSuggestions();
       return;
     }
     if (searchType !== 'hashtags') return;
@@ -464,17 +482,6 @@ export function SearchPage({
     setNameMenuOpen(true);
   };
 
-  const selectSuggestedUser = (name: string) => {
-    setInputValue(name);
-    closeNameMenu();
-    dismissKeyboard();
-    if (onUserClick) {
-      onUserClick(name);
-      return;
-    }
-    navigate(`/user/${name}`);
-  };
-
   const openHashtag = (topic: string) => {
     const tag = topic.replace(/^#/, '').trim();
     if (!tag) return;
@@ -485,11 +492,33 @@ export function SearchPage({
   };
 
   const executeSearch = () => {
+    if (searchType === 'creators') {
+      // The results show as you type: Search keeps them, in the address.
+      const query = inputValue.trim();
+      if (query !== queryFromUrl) {
+        setSearchParams(query ? { q: query } : {}, { replace: true });
+      }
+      dismissKeyboard();
+      return;
+    }
     closeNameMenu();
     if (inputValue.trim()) {
       setSearchParams({ q: inputValue.trim() }, { replace: true });
       dismissKeyboard();
     }
+  };
+
+  // Keeps the search in the address, so Back from a profile finds it.
+  const openCreatorResult = (name: string) => {
+    const query = inputValue.trim();
+    if (query && query !== queryFromUrl) {
+      setSearchParams({ q: query }, { replace: true });
+    }
+    if (onUserClick) {
+      onUserClick(name);
+      return;
+    }
+    navigate(`/user/${encodeURIComponent(name)}`);
   };
 
   const clearSearch = () => {
@@ -503,13 +532,7 @@ export function SearchPage({
   const handleKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
     const hashtagMenu =
       searchType === 'hashtags' && nameMenuOpen && hashtagSuggestions.length > 0;
-    const userMenu =
-      searchType === 'users' && nameMenuOpen && suggestions.length > 0;
-    const menuLength = hashtagMenu
-      ? hashtagSuggestions.length
-      : userMenu
-        ? suggestions.length
-        : 0;
+    const menuLength = hashtagMenu ? hashtagSuggestions.length : 0;
     if (menuLength > 0) {
       if (event.key === 'ArrowDown') {
         event.preventDefault();
@@ -525,14 +548,10 @@ export function SearchPage({
       }
       if (event.key === 'Enter' || event.key === 'Tab') {
         event.preventDefault();
-        if (hashtagMenu) {
-          openHashtag(
-            hashtagSuggestions[selectedNameIndex]?.topic ||
-              hashtagSuggestions[0].topic
-          );
-          return;
-        }
-        selectSuggestedUser(suggestions[selectedNameIndex] || suggestions[0]);
+        openHashtag(
+          hashtagSuggestions[selectedNameIndex]?.topic ||
+            hashtagSuggestions[0].topic
+        );
         return;
       }
       if (event.key === 'Escape') {
@@ -558,8 +577,8 @@ export function SearchPage({
     <PageContainer>
       {phone ? <div aria-hidden style={{ height: headerHeight }} /> : null}
       {(phone
-        ? (node: JSX.Element) => createPortal(node, document.body)
-        : (node: JSX.Element) => node)(
+        ? (node: ReactElement) => createPortal(node, document.body)
+        : (node: ReactElement) => node)(
       <Header
         ref={headerRef}
         $compact={compactHashtag}
@@ -577,13 +596,15 @@ export function SearchPage({
 
         <HeaderDetails $open={!compactHashtag}>
         <div>
-        {searchType === 'users' || searchType === 'hashtags' ? (
+        {searchType === 'creators' || searchType === 'hashtags' ? (
         <SearchSection>
           <Box ref={userFieldRef} sx={{ flex: 1, minWidth: 0 }}>
           <TextField
             fullWidth
             placeholder={
-              searchType === 'users' ? 'Search users...' : 'Search hashtags...'
+              searchType === 'creators'
+                ? 'Search creators...'
+                : 'Search hashtags...'
             }
             variant="outlined"
             size="small"
@@ -595,10 +616,6 @@ export function SearchPage({
             onFocus={() => {
               const query = inputValue.trim();
               if (!query) return;
-              if (searchType === 'users') {
-                openNameSuggestions(query);
-                return;
-              }
               if (searchType === 'hashtags') {
                 updateNameMenuPosition();
                 setNameMenuOpen(true);
@@ -611,18 +628,12 @@ export function SearchPage({
               autoComplete: 'off',
               enterKeyHint: 'search',
               'aria-autocomplete':
-                searchType === 'users' || searchType === 'hashtags'
-                  ? 'list'
-                  : 'none',
-              'aria-expanded':
-                (searchType === 'users' || searchType === 'hashtags') &&
-                nameMenuOpen,
+                searchType === 'hashtags' ? 'list' : 'none',
+              'aria-expanded': searchType === 'hashtags' && nameMenuOpen,
               'aria-controls':
-                searchType === 'users' && nameMenuOpen
-                  ? 'discover-user-suggestions'
-                  : searchType === 'hashtags' && nameMenuOpen
-                    ? 'discover-hashtag-suggestions'
-                    : undefined,
+                searchType === 'hashtags' && nameMenuOpen
+                  ? 'discover-hashtag-suggestions'
+                  : undefined,
             }}
             InputProps={{
               startAdornment: (
@@ -688,10 +699,6 @@ export function SearchPage({
             <LeaderboardIcon fontSize="small" />
             Creators
           </ToggleButton>
-          <ToggleButton value="users">
-            <PersonIcon fontSize="small" />
-            Users
-          </ToggleButton>
           <ToggleButton value="hashtags">
             <TagIcon fontSize="small" />
             Hashtags
@@ -703,23 +710,6 @@ export function SearchPage({
         </StyledToggleButtonGroup>
         </div>
         </HeaderDetails>
-        {searchType === 'users' && nameMenuOpen ? (
-          <MentionAutocomplete
-            id="discover-user-suggestions"
-            query={inputValue.trim()}
-            suggestions={suggestions}
-            followedNames={followedNames}
-            selectedIndex={selectedNameIndex}
-            isSearching={isSearching}
-            top={nameMenuPosition.top}
-            left={nameMenuPosition.left}
-            width={nameMenuWidth}
-            title="Find a user"
-            listLabel="Username suggestions"
-            onSelect={selectSuggestedUser}
-            onHoverIndex={setSelectedNameIndex}
-          />
-        ) : null}
         {searchType === 'hashtags' && nameMenuOpen && !compactHashtag ? (
           <HashtagSuggestions
             id="discover-hashtag-suggestions"
@@ -740,9 +730,12 @@ export function SearchPage({
       <Content ref={setContent} data-testid="discover-tab-panel">
         <div ref={tabBodyRef}>
           {searchType === 'creators' ? (
-            <TopCreators onUserClick={onUserClick} />
-          ) : searchType === 'users' ? (
-            <UserSearchResults onUserClick={onUserClick} />
+            <TopCreators
+              query={inputValue}
+              names={suggestions}
+              namesLoading={isSearching}
+              onUserClick={openCreatorResult}
+            />
           ) : searchType === 'superliked' ? (
             <SuperLikedPosts
               onUserClick={onUserClick}

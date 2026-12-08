@@ -15,10 +15,14 @@ export const NAME_SWITCHER_ON_HOME_STORAGE_KEY = 'torq-name-switcher-on-home';
 export const SUBSCRIPTIONS_ENABLED_STORAGE_KEY = 'torq-subscriptions-enabled';
 export const EDIT_HISTORY_ENABLED_STORAGE_KEY = 'torq-edit-history-enabled';
 export const REVS_HIDDEN_STORAGE_KEY = 'torq-revs-hidden';
+export const REV_POST_OFFER_STORAGE_KEY = 'torq-rev-post-offer';
+export const REV_TOP_BAR_STORAGE_KEY = 'torq-rev-top-bar';
+export const HOME_TOP_BAR_STORAGE_KEY = 'torq-home-top-bar';
 export const FOLLOWED_POST_NOTIFICATIONS_HIDDEN_STORAGE_KEY =
   'torq-followed-post-notifications-hidden';
 export const HIDDEN_WORDS_STORAGE_KEY = 'torq-hidden-words';
 export const HIDDEN_USERS_STORAGE_KEY = 'torq-hidden-users';
+// index.html's boot script reads this key too, by its value.
 export const UI_THEME_STORAGE_KEY = 'torq-ui-theme-v2';
 export const COLOR_MODE_STORAGE_KEY = 'torq-color-mode';
 
@@ -37,9 +41,13 @@ export const trendingEnabledAtom = atomWithStorage<boolean>(
   { getOnInit: true }
 );
 
+// Read when first used, as the others are, so a stored choice shows from
+// the first paint instead of the default flashing first.
 export const rightPanelNotificationsEnabledAtom = atomWithStorage<boolean>(
   RIGHT_PANEL_NOTIFICATIONS_STORAGE_KEY,
-  true
+  true,
+  undefined,
+  { getOnInit: true }
 );
 
 export const expandNestedRepliesAtom = atomWithStorage<boolean>(
@@ -79,10 +87,48 @@ export const editHistoryEnabledAtom = atomWithStorage<boolean>(
   { getOnInit: true }
 );
 
-/** Takes Revs out of the top bar and brings back the Torq logo. */
+/**
+ * Turns Revs off: no Rev heads in the top bar (the Torq logo is back), no
+ * rings on avatars, no Revs on profiles. Rev posts in the feed still show.
+ */
 export const revsHiddenAtom = atomWithStorage<boolean>(
   REVS_HIDDEN_STORAGE_KEY,
   false,
+  undefined,
+  { getOnInit: true }
+);
+
+/**
+ * The Rev heads across the top of Home. Off brings back the Torq logo
+ * there and moves the + for a new Rev to your avatar by Home's composer,
+ * while Revs still play from rings on avatars and from profiles.
+ */
+export const revTopBarAtom = atomWithStorage<boolean>(
+  REV_TOP_BAR_STORAGE_KEY,
+  true,
+  undefined,
+  { getOnInit: true }
+);
+
+/**
+ * Home's top bar while it holds only the Torq logo (the Rev heads are off,
+ * or Revs are). Off, Home starts with the composer; new posts still pop up
+ * at the top. The Rev heads, when on, always have their bar.
+ */
+export const homeTopBarAtom = atomWithStorage<boolean>(
+  HOME_TOP_BAR_STORAGE_KEY,
+  true,
+  undefined,
+  { getOnInit: true }
+);
+
+/**
+ * After your Revs are posted, offers to share them to the feed as a Rev
+ * post. On until the viewer turns it off.
+ */
+export const revPostOfferAtom = atomWithStorage<boolean>(
+  REV_POST_OFFER_STORAGE_KEY,
+  true,
   undefined,
   { getOnInit: true }
 );
@@ -140,7 +186,9 @@ export function shouldHideRightPanel(
 
 export const hiddenWordsAtom = atomWithStorage<string[]>(
   HIDDEN_WORDS_STORAGE_KEY,
-  []
+  [],
+  undefined,
+  { getOnInit: true }
 );
 
 export const hiddenUsersAtom = atomWithStorage<string[]>(

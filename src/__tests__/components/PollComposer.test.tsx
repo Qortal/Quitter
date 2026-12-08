@@ -245,11 +245,11 @@ describe('PollComposer who can vote and results', () => {
     );
   });
 
-  it('limits voting to one of your public groups', async () => {
+  it('limits voting to one of your groups', async () => {
     answerGroups([
       group(9, 'Torq Fans', 1200),
       group(4, 'Qortal Devs', 30),
-      { ...group(5, 'Closed club'), isOpen: false },
+      { ...group(5, 'Closed club', 1), isOpen: false },
     ]);
     const onVoterRulesChange = vi.fn();
     renderComposer({ onVoterRulesChange });
@@ -259,7 +259,8 @@ describe('PollComposer who can vote and results', () => {
     expect(screen.getByRole('option', { name: /Torq Fans/ })).toHaveTextContent(
       '1,200 members'
     );
-    expect(screen.queryByRole('option', { name: /Closed club/ })).toBeNull();
+    // A public group says nothing more than its members.
+    expect(devs).not.toHaveTextContent('Private');
     // Five groups or fewer need no search.
     expect(screen.queryByPlaceholderText('Search your groups')).toBeNull();
 
@@ -267,6 +268,25 @@ describe('PollComposer who can vote and results', () => {
     expect(onVoterRulesChange).toHaveBeenCalledWith({
       groupId: 4,
       groupName: 'Qortal Devs',
+    });
+  });
+
+  it('offers your private groups too, marked as private', async () => {
+    answerGroups([
+      group(4, 'Qortal Devs', 30),
+      { ...group(5, 'Closed club', 1), isOpen: false },
+    ]);
+    const onVoterRulesChange = vi.fn();
+    renderComposer({ onVoterRulesChange });
+
+    fireEvent.click(screen.getByTestId('poll-group-picker'));
+    const closed = await screen.findByRole('option', { name: /Closed club/ });
+    expect(closed).toHaveTextContent('Private group · 1 member');
+
+    fireEvent.click(closed);
+    expect(onVoterRulesChange).toHaveBeenCalledWith({
+      groupId: 5,
+      groupName: 'Closed club',
     });
   });
 

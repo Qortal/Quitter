@@ -3,6 +3,7 @@ import { headerFill, pinnedHeaderFill } from '../styles/theme/theme';
 import { scrollAwayHeader } from '../styles/scrollAway';
 import { PostData } from './Post';
 import { PostWrapper } from './PostWrapper';
+import { FeedWindowSlot } from './FeedWindowSlot';
 import { NewPostInput, PostContent } from './NewPostInput';
 import { TrendingBar } from './TrendingBar';
 import {
@@ -12,6 +13,7 @@ import {
   ResourceListDisplay,
   useGlobal,
   LoaderListStatus,
+  type Resource,
 } from 'qapp-core';
 import {
   ENTITY_POST,
@@ -30,6 +32,7 @@ import {
   useState,
   useEffect,
   useRef,
+  useSyncExternalStore,
   type ReactNode,
 } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -40,7 +43,14 @@ import {
   ToggleButtonGroup,
   ToggleButton,
 } from '@mui/material';
-import { LoaderState, LoaderItem } from './LoaderState';
+import { LoaderState, renderFeedLoaderItem } from './LoaderState';
+import {
+  homeSnapshotReady,
+  rememberHomeFilter,
+  feedPageIn,
+  subscribeHomeSnapshot,
+} from '../utils/homeSnapshot';
+import { markStartupSettled } from '../utils/startupSettled';
 import PublicIcon from '@mui/icons-material/Public';
 import PeopleIcon from '@mui/icons-material/People';
 import { useFollowedNamesDB } from '../hooks/useFollowingListDB';
@@ -75,6 +85,7 @@ import {
   subscribeHomeFeedRefresh,
 } from '../utils/homeFeedRefresh';
 import { fetchReadyNewPosts } from '../utils/readyNewPosts';
+import { homeFeedNewestPostInView } from '../utils/newestPostInView';
 import { TorqBrandMark } from './TorqBrandMark';
 import { RevTray } from './revs/RevTray';
 import { NewRevNotice } from './revs/NewRevNotice';
@@ -94,20 +105,23 @@ import {
 } from '../state/global/profile';
 import {
   hiddenUsersAtom,
+  homeTopBarAtom,
   subscriptionsEnabledAtom,
   revsHiddenAtom,
+  revTopBarAtom,
   trendingEnabledAtom,
 } from '../state/global/settings';
 import { followedUsersAtom } from '../state/global/follows';
 import { isHiddenUser } from '../utils/contentFilters';
 import { newPostPreviewNames } from '../utils/hiddenFeed';
+import { RenderBoundary } from './RenderBoundary';
 
 /** Feed cards rendered right away; later ones render a few at a time. */
 const FIRST_SCREEN_POSTS = 4;
 
 const FEED_FILTER_DUPLICATES = { enabled: true };
 
-const FeedContainer = styled('div')(({ theme }) => ({
+const FeedContainer = styled('div')(() => ({
   width: '100%',
   maxWidth: 'var(--torq-center-max, 650px)',
   margin: '0 auto',
@@ -171,6 +185,22 @@ const FeedHeaderTitle = styled('div')(({ theme }) => ({
     '&[data-revs]': { height: '74px', paddingTop: theme.spacing(2.5) },
   },
 }));
+
+// No bar, just a place at the top of the column for the new-posts pill.
+const BareTopBar = styled('div')({
+  position: 'sticky',
+  top: 0,
+  zIndex: 10,
+  height: 0,
+});
+
+const BarePill = styled('div')({
+  position: 'absolute',
+  top: 12,
+  left: '50%',
+  transform: 'translateX(-50%)',
+  display: 'flex',
+});
 
 const BrandSlot = styled('div')({
   minWidth: 0,
@@ -284,6 +314,11 @@ interface FeedTopBarProps {
   revs: boolean;
   /** The "new posts" pill, once the feed has loaded. */
   newPosts?: { names: string[]; onClick: () => void };
+  /**
+   * No bar (Settings' Top bar on Home is off): the composer comes first,
+   * and only the pill shows, at the top.
+   */
+  bare?: boolean;
   children: ReactNode;
 }
 
@@ -301,10 +336,28 @@ const FeedTopBarView = memo(function FeedTopBarView({
   active,
   revs,
   newPosts,
+  bare = false,
   hidden,
   children,
 }: FeedTopBarProps & { hidden: boolean }) {
   const postNames = newPosts?.names ?? NO_NAMES;
+  if (bare) {
+    return (
+      <BareTopBar data-testid="feed-top-panel" data-bare="">
+        {newPosts ? (
+          <BarePill>
+            <NewPostsNotice
+              names={postNames}
+              active={active}
+              // A phone's pill sits at the top, where a bar would have gone.
+              headerHidden
+              onClick={newPosts.onClick}
+            />
+          </BarePill>
+        ) : null}
+      </BareTopBar>
+    );
+  }
   return (
     <>
       <FeedHeader data-testid="feed-top-panel" data-hidden={hidden}>
@@ -380,10 +433,19 @@ export function Feed({
   const { identifierOperations, auth, lists } = useGlobal();
   const trendingEnabled = useAtomValue(trendingEnabledAtom);
   const revsHidden = useAtomValue(revsHiddenAtom);
-  // Revs take the logo's and slogan's place unless hidden in Settings.
-  // They need a name.
+  const revTopBar = useAtomValue(revTopBarAtom);
+  // Revs take the logo's and slogan's place unless Revs, or just their heads
+  // up here, are off in Settings. They need a name.
   const brandLead =
-    !revsHidden && auth?.name ? <RevTray name={auth.name} /> : undefined;
+    !revsHidden && revTopBar && auth?.name ? (
+      <RenderBoundary quiet>
+        <RevTray name={auth.name} />
+      </RenderBoundary>
+    ) : undefined;
+  // With only the logo to show, the bar can go, so Home starts with the
+  // composer.
+  const homeTopBar = useAtomValue(homeTopBarAtom);
+  const bareTop = !brandLead && !homeTopBar;
   const subscriptionsEnabled = useAtomValue(subscriptionsEnabledAtom);
   const hiddenUsers = useAtomValue(hiddenUsersAtom);
   const [pageVisible, setPageVisible] = useState(
@@ -428,6 +490,17 @@ export function Feed({
       setFeedFilterState(savedFilter);
     }
   }, [savedFilter, isAuthenticated]);
+
+  // The next open shows the last Home page at once only after All.
+  useEffect(() => {
+    if (isAuthenticated) rememberHomeFilter(feedFilter);
+  }, [feedFilter, isAuthenticated]);
+  // Home's list waits a moment for the last page kept on this device.
+  const snapshotRead = useSyncExternalStore(
+    subscribeHomeSnapshot,
+    homeSnapshotReady,
+    () => true
+  );
 
   // Wrapper function to update both local state and persistent storage
   const setFeedFilter = useCallback(
@@ -601,8 +674,9 @@ export function Feed({
     };
   }, [active]);
 
-  // Likes, reposts and replies for all loaded posts in three searches.
-  // Started before the cards look for their own counts, which then wait for it.
+  // Likes, reposts, replies and SuperLikes for all loaded posts in four
+  // searches. Started before the cards look for their own counts, which then
+  // wait for it.
   const primeCountsRef = useRef<(items: FeedCountItem[]) => void>(() => {});
   primeCountsRef.current = (items) => {
     if (
@@ -617,6 +691,7 @@ export function Feed({
       postPrefix: searchPrefix,
       replyPrefix: replySearchPrefix,
       repostPrefix: repostSearchPrefix,
+      groupPrefixes: groupSearchPrefixes ?? [],
       hash: (value) =>
         cachedHashString(
           identifierOperations as unknown as Parameters<
@@ -637,6 +712,10 @@ export function Feed({
       };
       if (results.resourceItems?.length) {
         primeCountsRef.current(results.resourceItems as FeedCountItem[]);
+      }
+      // Work the open put off may start (startupSettled).
+      if (feedPageIn(results.resourceItems, results.isLoadingList)) {
+        markStartupSettled();
       }
       // A finished page or refresh can leave the screen short of posts.
       window.setTimeout(() => loadAheadRef.current?.check(), 0);
@@ -680,12 +759,6 @@ export function Feed({
   const [groupSearchPrefixes, setGroupSearchPrefixes] = useState<
     string[] | null
   >(null);
-  // Get up to 3 random followed users to display avatars
-  // const displayAvatars = useMemo(() => {
-  //   if (followedUsers.length === 0) return [];
-  //   const shuffled = [...followedUsers].sort(() => 0.5 - Math.random());
-  //   return shuffled.slice(0, 3);
-  // }, [followedUsers]);
 
   // Build the search prefix for the secondary data source
   useEffect(() => {
@@ -796,10 +869,6 @@ export function Feed({
     };
   }, [fetchFollowedNames, followedUsers]);
 
-  const loaderItem = useCallback((status?: string) => {
-    return <LoaderItem status={status} />;
-  }, []);
-
   // An empty Following tab with no follows says why, and offers a way on.
   const followsNobody =
     feedFilter === 'following' && followingNames?.length === 0;
@@ -872,13 +941,23 @@ export function Feed({
             preparedNewPostIds.current.add(post.qortalMetadata.identifier);
           }
         }
-        addNewResourcesRef.current(listName, ready);
+        // Rows from Core's search, which carry the size this type leaves optional.
+        addNewResourcesRef.current(listName, ready as Resource[]);
         const readyNames = newPostPreviewNames(
           ready.map((post) => post.qortalMetadata),
           userName,
           hiddenUsers
         );
         if (!readyNames.length) return;
+        // At the top of the feed the posts just went in on screen, so the
+        // pill would only point at what is already there.
+        if (
+          activeRef.current &&
+          !showingNewPosts.current &&
+          homeFeedNewestPostInView(postsRef.current)
+        ) {
+          return;
+        }
         if (!showingNewPosts.current) {
           showingNewPosts.current = true;
           // Bring the header back so the pill under it is seen. Not from a
@@ -891,6 +970,30 @@ export function Feed({
     },
     [feedFilter, hiddenUsers, userName]
   );
+  // Scrolling back up to the newest post shows the new ones, so the pill
+  // goes. Only on Home: a covered feed shows nothing.
+  useEffect(() => {
+    if (!active || !hasNewDataItem) return;
+    let frame = 0;
+    const check = () => {
+      frame = 0;
+      if (!homeFeedNewestPostInView(postsRef.current)) return;
+      showingNewPosts.current = false;
+      setHasNewDataItem(false);
+      setNamesOfNewData([]);
+    };
+    const onScroll = () => {
+      if (!frame) frame = window.requestAnimationFrame(check);
+    };
+    document.addEventListener('scroll', onScroll, {
+      capture: true,
+      passive: true,
+    });
+    return () => {
+      window.cancelAnimationFrame(frame);
+      document.removeEventListener('scroll', onScroll, { capture: true });
+    };
+  }, [active, hasNewDataItem]);
   const newPostNames = namesOfNewData.filter(
     (name) => !isHiddenUser(name, hiddenUsers)
   );
@@ -959,23 +1062,25 @@ export function Feed({
   const listItem = useCallback(
     (item: { qortalMetadata: QortalMetadata; data: any }, index: number) => {
       return (
-        <PostWrapper
-          post={item}
-          renderLater={index >= FIRST_SCREEN_POSTS}
-          onLike={onLike}
-          onRetweet={onRetweet}
-          onReply={onReply}
-          onShare={onShare}
-          onEdit={onEdit}
-          onDelete={onDelete}
-          onPin={onPin}
-          onClick={onPostClick}
-          onUserClick={onUserClick}
-          onHashtagClick={onHashtagClick}
-          onFollow={onFollow}
-          onUnfollow={onUnfollow}
-          isPinned={pinnedPostIds.has(item.qortalMetadata.identifier)}
-        />
+        <FeedWindowSlot>
+          <PostWrapper
+            post={item}
+            renderLater={index >= FIRST_SCREEN_POSTS}
+            onLike={onLike}
+            onRetweet={onRetweet}
+            onReply={onReply}
+            onShare={onShare}
+            onEdit={onEdit}
+            onDelete={onDelete}
+            onPin={onPin}
+            onClick={onPostClick}
+            onUserClick={onUserClick}
+            onHashtagClick={onHashtagClick}
+            onFollow={onFollow}
+            onUnfollow={onUnfollow}
+            isPinned={pinnedPostIds.has(item.qortalMetadata.identifier)}
+          />
+        </FeedWindowSlot>
       );
     },
     [
@@ -1007,7 +1112,7 @@ export function Feed({
   ) {
     return (
       <FeedContainer>
-        <FeedTopBar active={active} revs={Boolean(brandLead)}>
+        <FeedTopBar active={active} revs={Boolean(brandLead)} bare={bareTop}>
           <TorqBrandMark lead={brandLead} />
         </FeedTopBar>
         <Box
@@ -1033,6 +1138,7 @@ export function Feed({
           <FeedTopBar
             active={active}
             revs={Boolean(brandLead)}
+            bare={bareTop}
             newPosts={{
               names: hasNewDataItem ? newPostNames : NO_NAMES,
               onClick: () => {
@@ -1049,17 +1155,27 @@ export function Feed({
           </FeedTopBar>
         }
       >
-        {trendingEnabled ? <TrendingBar onTrendClick={onHashtagClick} /> : null}
+        {/* Each part of Home's top breaks on its own: the feed stays. */}
+        {trendingEnabled ? (
+          <RenderBoundary quiet>
+            <TrendingBar onTrendClick={onHashtagClick} />
+          </RenderBoundary>
+        ) : null}
         {auth?.name && (
-          <NewPostInput
-            onPost={onNewPost}
-            userAvatar={userAvatar}
-            userName={userName}
-            // The Rev row above already shows your avatar, with its +.
-            hideAvatar={Boolean(brandLead)}
-            isPublishing={isPublishing}
-            onFocusChange={onInputFocusChange}
-          />
+          <RenderBoundary label="The post box couldn’t be shown.">
+            <NewPostInput
+              onPost={onNewPost}
+              userAvatar={userAvatar}
+              userName={userName}
+              // The Rev row above already shows your avatar, with its +.
+              hideAvatar={Boolean(brandLead)}
+              // With the Rev heads off, the + for a new Rev moves to your
+              // avatar.
+              newRevPlus={!revsHidden && !revTopBar && Boolean(auth?.name)}
+              isPublishing={isPublishing}
+              onFocusChange={onInputFocusChange}
+            />
+          </RenderBoundary>
         )}
         <FilterContainer ref={filterRef} data-testid="feed-filter">
           <StyledToggleButtonGroup
@@ -1108,7 +1224,7 @@ export function Feed({
                     identifier: 'placeholder-quitter',
                   }}
                   listItem={listItem}
-                  loaderItem={loaderItem}
+                  loaderItem={renderFeedLoaderItem}
                   filterDuplicateIdentifiers={FEED_FILTER_DUPLICATES}
                   secondaryDataSources={secondaryDataSources}
                   searchNewData={
@@ -1124,6 +1240,8 @@ export function Feed({
                   ref={helperListMethodsRef}
                 />
               </>
+            ) : !snapshotRead ? (
+              loaderList('LOADING')
             ) : (
               <ResourceListDisplay
                 styles={{
@@ -1143,7 +1261,7 @@ export function Feed({
                 }}
                 search={search}
                 listItem={listItem}
-                loaderItem={loaderItem}
+                loaderItem={renderFeedLoaderItem}
                 filterDuplicateIdentifiers={FEED_FILTER_DUPLICATES}
                 secondaryDataSources={secondaryDataSources}
                 searchNewData={

@@ -1,4 +1,5 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
+import { recordError } from '../utils/errorLog';
 
 export interface UserSearchResult {
   name: string;
@@ -31,6 +32,7 @@ export function useSearchUsers() {
 
     if (!query.trim()) {
       setResults([]);
+      setError(null);
       setIsLoading(false);
       return;
     }
@@ -59,6 +61,7 @@ export function useSearchUsers() {
       setResults(users);
     } catch (err) {
       console.error('Error searching users:', err);
+      recordError(err, 'Name search');
       setError(
         err instanceof Error ? err : new Error('Failed to search users')
       );

@@ -8,9 +8,10 @@ import {
 } from '../state/global/pins';
 import { fetchPinnedPost } from '../utils/pinQdn';
 import { rememberAncestryNode } from '../utils/replyAncestry';
+import { afterStartup } from '../utils/startupSettled';
 import { useCachedFetchPublish } from './useCachedFetchPublish';
 
-export function usePinnedPostRef(userName?: string): {
+export function usePinnedPostRef(userName?: string | null): {
   pin: PinnedPostRef | null;
   isLoading: boolean;
 } {
@@ -36,10 +37,13 @@ export function usePinnedPostRef(userName?: string): {
       });
     };
 
-    load();
+    // Your own pin is looked up on every open; it waits until the open's
+    // first page of posts is in. A profile opened later asks at once.
+    const cancelLoad = afterStartup(() => void load());
 
     return () => {
       cancelled = true;
+      cancelLoad();
     };
   }, [userName, identifierOperations, entry?.fetched, setEntries]);
 

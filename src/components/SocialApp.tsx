@@ -1,6 +1,7 @@
 import { styled } from '@mui/system';
 import { appGlow, appSurface, headerFill } from '../styles/theme/theme';
 import {
+  Suspense,
   useState,
   useCallback,
   useEffect,
@@ -15,6 +16,7 @@ import { installHiddenPublisherListFilter } from '../utils/hiddenFeed';
 import { rememberFeedScroll, scrollPageToTop } from '../utils/pageScroll';
 import { revealScrollChrome, useScrolledPast } from '../utils/scrollChrome';
 import { isStaleChunkError } from '../utils/staleChunks';
+import { markStartupSettled } from '../utils/startupSettled';
 import { playBackSwipeArrival } from '../utils/pageSwipe';
 import { useGlideToTop } from '../hooks/useGlideToTop';
 import { ensureQortalRequestWrapped } from '../utils/qdnMemoryCache';
@@ -33,16 +35,21 @@ import { HOVER_MEDIA } from '../styles/pressable';
 import KeyboardArrowUpIcon from '@mui/icons-material/KeyboardArrowUp';
 import { Feed } from './Feed';
 import { RenderBoundary } from './RenderBoundary';
-import { BookmarksPage } from './BookmarksPage';
-import { useBookmarksList } from '../hooks/useBookmarks';
+import { useBookmarksLoader } from '../hooks/useBookmarks';
+import { useQdnBackupSync } from '../hooks/useQdnBackup';
 import { usePhoneLayout } from '../hooks/usePhoneLayout';
 import { PostPage } from './PostPage';
 import { UserFeed } from './UserFeed';
-import { SearchPage } from './SearchPage';
-import { NotificationsPage } from './NotificationsPage';
-import { BlockedUsersPage } from './BlockedUsersPage';
-import { SettingsPage } from './SettingsPage';
-import { GroupsPage } from './GroupsPage';
+import {
+  BlockedUsersPage,
+  BookmarksPage,
+  GroupsPage,
+  NotificationsPage,
+  SearchPage,
+  SettingsPage,
+  preloadPagePartsWhenIdle,
+} from './pageParts';
+import { PageWaiting } from './PageWaiting';
 import { Sidebar, RightSidebar } from './Sidebar';
 import { BackgroundVideoHost, BackgroundVideoStack } from './BackgroundVideos';
 import { MobileNavigation } from './MobileNavigation';
@@ -56,9 +63,12 @@ import {
   showLoading,
   dismissToast,
   usePublish,
+  type QortalMetadata,
 } from 'qapp-core';
 import { copyToClipboard } from '../utils/clipboard';
 import { NotificationSnackbar } from './NotificationSnackbar';
+import { BackupOfferBanner } from './BackupOfferBanner';
+import { DraftUndoToast } from './DraftUndoToast';
 import { NewPostModal } from './NewPostModal';
 import {
   fetchPost,
@@ -68,8 +78,6 @@ import {
   publishRepost,
   deletePost,
   updatePost,
-  likePost,
-  unlikePost,
   followUser,
   unfollowUser,
   type PostVideo,
@@ -84,6 +92,7 @@ import {
   createQdnImageAttachment,
   findQdnImageEmbeds,
 } from '../utils/qdnImageEmbeds';
+import { isRevPostPhoto, readRevPostItems } from '../utils/revPost';
 import {
   attachmentsFromPostSources,
   createLinkedAttachmentMedia,
@@ -91,6 +100,7 @@ import {
 } from '../utils/qdnAttachments';
 import type { PostPoll } from '../utils/polls';
 import {
+  buildTorqPostLink,
   findTorqPostLinks,
   findVideoSourceUrl,
   shouldPublishAsRepost,
@@ -98,6 +108,7 @@ import {
   stripQuitterCompatRichText,
 } from '../utils/quitterCompat';
 import { isPlainQortalLink } from '../utils/plainQortalLinks';
+import { composeSeedAtom } from '../state/global/composeSeed';
 import { buildSharedPostLink } from '../utils/hubLocation';
 import { isManageOwnedSubscriptionsSearch } from '../utils/manageOwnedSubscriptions';
 import { useFollowsList } from '../hooks/useFollowsList';
@@ -105,7 +116,7 @@ import { useNotifications } from '../hooks/useNotifications';
 import { useUnreadNotificationDot } from '../hooks/useUnreadNotificationDot';
 import { useBlockedNames } from '../hooks/useBlockedNames';
 import { useGroupOwnerNames } from '../hooks/useGroupOwnerNames';
-import { useAtom, useAtomValue, useSetAtom } from 'jotai';
+import { useAtom, useAtomValue, useSetAtom, useStore } from 'jotai';
 import { useComposeSeed } from '../hooks/useComposeSeed';
 import { followedUsersAtom } from '../state/global/follows';
 import { backgroundVideosAtom } from '../state/global/backgroundVideos';
@@ -117,13 +128,8 @@ import {
   trendingEnabledAtom,
 } from '../state/global/settings';
 import { pinnedPostsByUserAtom } from '../state/global/pins';
-import {
-  bumpLikeBurst,
-  commitLikeAfterAccept,
-  likeBurstAtom,
-  optimisticLikesAtom,
-  setOptimisticLike,
-} from '../state/global/likes';
+import { useToggleLike } from '../hooks/useToggleLike';
+import { useStableCallback } from '../hooks/useStableCallback';
 import {
   optimisticRepostsAtom,
   setOptimisticRepost,
@@ -133,7 +139,9 @@ import {
   rememberRemoved,
   removedResourcesAtom,
 } from '../state/global/removedContent';
-import { pinPost, unpinPost } from '../utils/pinQdn';
+import { buildPinIdentifier, pinPost, unpinPost } from '../utils/pinQdn';
+import { isHubDecline } from '../utils/hubDecline';
+import { recordError } from '../utils/errorLog';
 import { usePinnedPostRef } from '../hooks/usePinnedPost';
 import {
   addOptimisticReply,
@@ -163,6 +171,8 @@ import {
 } from '../utils/followingHelpers';
 
 import { updateFollowingPostsNotification } from '../hooks/useMentionNotificationRegistration';
+import { FriendlyError } from '../utils/friendlyError';
+import { showFailure } from '../utils/showFailure';
 
 // Declare qortalRequest as a global function (provided by Qortal runtime)
 
@@ -351,7 +361,7 @@ const PanelAnchor = styled('div', {
   [$edge]: 0,
 }));
 
-const CenterSection = styled('div')(({ theme }) => ({
+const CenterSection = styled('div')(() => ({
   flex: 1,
   minWidth: 0,
   maxWidth: 'var(--torq-center-max, 650px)',
@@ -524,6 +534,15 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
   } | null>(null);
   // A photo picked to post from a long press, or a Rev shared to the feed,
   // opens a fresh composer with it.
+  // An edited Rev post's Revs, which stay as they were published.
+  const editingRevs = useMemo(() => {
+    if (!editingPost || editingPost.post.data?.groupId) return undefined;
+    const items = readRevPostItems({
+      name: editingPost.post.qortalMetadata.name,
+      revs: editingPost.post.data?.revs,
+    });
+    return items.length ? items : undefined;
+  }, [editingPost]);
   const composeSeed = useComposeSeed(isPostModalOpen, () => {
     setEditingPost(null);
     setReplyingToPost(null);
@@ -534,6 +553,8 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
     title: string;
     message: string;
     confirmText?: string;
+    secondaryText?: string;
+    onSecondary?: () => void;
     onConfirm: () => void;
   }>({
     open: false,
@@ -551,7 +572,6 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
   // This hook stores the data in Jotai atoms for app-wide access
   const {
     followedUsers,
-    isLoading: isLoadingFollows,
     error: followsError,
     refetch: refetchFollows,
   } = useFollowsList();
@@ -559,7 +579,13 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
   // Fetch notifications when user's name becomes available
   // This hook stores the data in Jotai atoms and polls every 80 seconds
   useNotifications();
-  useBookmarksList();
+  // Bookmarks load once here; post cards read their own from the store.
+  useBookmarksLoader();
+  // Settings and bookmarks back up by themselves, and come back from it.
+  useQdnBackupSync();
+
+  // Pages Home doesn't show load once Torq has opened.
+  useEffect(() => preloadPagePartsWhenIdle(), []);
 
   // Fetch group owner primary names when address becomes available
   // This hook fetches groups the user is a member of and stores owner primary names in Jotai
@@ -593,7 +619,7 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
   const setFollowedUsers = useSetAtom(followedUsersAtom);
   const setOptimisticReplies = useSetAtom(optimisticRepliesAtom);
   const setOptimisticEdits = useSetAtom(optimisticEditsAtom);
-  const optimisticEdits = useAtomValue(optimisticEditsAtom);
+  const jotai = useStore();
   const [pinnedByUser, setPinnedByUser] = useAtom(pinnedPostsByUserAtom);
   usePinnedPostRef(auth?.name);
   const pinnedPostIds = useMemo(() => {
@@ -623,6 +649,8 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
     const from = currentPathRef.current;
     currentPathRef.current = location.pathname;
     if (from === location.pathname) return;
+    // The open moved on from its first page: nothing waits for that page.
+    markStartupSettled();
     // Profile tabs replace one another in history, so the page before the
     // profile stays the one Back returns to.
     const profile = profileBasePath(location.pathname);
@@ -896,16 +924,18 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
 
     try {
       if (!auth?.name) {
-        showError('A Qortal name is required to publish');
-        throw new Error('A Qortal name is required to publish');
+        throw new FriendlyError('Sign in with a Qortal name to post.');
       }
 
-      const quotedPost =
-        content.quotedPost ||
-        findTorqPostLinks(content.text).find(
-          (link) => !isPlainQortalLink(link.url, content.plainLinks)
-        ) ||
-        null;
+      // A Rev post is never a repost, whatever links its words hold.
+      const isRevPost = Boolean(content.revs?.length);
+      const quotedPost = isRevPost
+        ? null
+        : content.quotedPost ||
+          findTorqPostLinks(content.text).find(
+            (link) => !isPlainQortalLink(link.url, content.plainLinks)
+          ) ||
+          null;
 
       // Check if we're replying to a post
       if (replyingToPost) {
@@ -916,8 +946,7 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
           !content.poll &&
           !quotedPost
         ) {
-          showError('Reply must contain text, media, or a poll');
-          throw new Error('Reply must contain text, media, or a poll');
+          throw new FriendlyError('Reply must contain text, media, or a poll');
         }
 
         setIsPublishing(true);
@@ -967,7 +996,7 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
 
         setIsPostModalOpen(false);
         setReplyingToPost(null);
-        showSuccess('Reply published successfully!');
+        showSuccess('Reply published');
       } else if (editingPost) {
         // Handle edit
         if (
@@ -975,8 +1004,7 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
           content.media.length === 0 &&
           !content.poll
         ) {
-          showError('Post must contain text, media, or a poll');
-          throw new Error('Post must contain text, media, or a poll');
+          throw new FriendlyError('Post must contain text, media, or a poll');
         }
 
         setIsPublishing(true);
@@ -1043,10 +1071,11 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
 
         setIsPostModalOpen(false);
         setEditingPost(null);
-        showSuccess('Post updated successfully!');
+        showSuccess('Post updated');
       } else {
         // Handle new post
         if (
+          !isRevPost &&
           shouldPublishAsRepost({
             quotedPost,
             text: content.text,
@@ -1056,8 +1085,7 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
           })
         ) {
           if (!quotedPost) {
-            showError('Post must contain text, media, or a poll');
-            throw new Error('Post must contain text, media, or a poll');
+            throw new FriendlyError('Post must contain text, media, or a poll');
           }
 
           setIsPublishing(true);
@@ -1068,7 +1096,7 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
             quotedPost.identifier
           );
           if (!original) {
-            throw new Error('Could not find that post to repost');
+            throw new FriendlyError("Couldn't find that post to repost.");
           }
 
           await publishRepost({
@@ -1083,23 +1111,23 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
           });
 
           setIsPostModalOpen(false);
-          showSuccess('Reposted successfully!');
+          showSuccess('Reposted');
           return;
         }
 
         if (
           !content.text.trim() &&
           content.media.length === 0 &&
-          !content.poll
+          !content.poll &&
+          !isRevPost
         ) {
-          showError('Post must contain text, media, or a poll');
-          throw new Error('Post must contain text, media, or a poll');
+          throw new FriendlyError('Post must contain text, media, or a poll');
         }
 
         setIsPublishing(true);
         loadId = showLoading('Publishing your post...');
 
-        const identifier = await publishPost({
+        await publishPost({
           text: content.text,
           richText: content.richText,
           richTextAfter: content.richTextAfter,
@@ -1113,17 +1141,27 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
           poll: content.poll || undefined,
           plainLinks: content.plainLinks,
           layout: content.layout,
+          revs: content.revs,
         });
 
         setIsPostModalOpen(false);
-        showSuccess('Post published successfully!');
+        showSuccess(
+          isRevPost
+            ? content.revs!.length > 1
+              ? 'Your Revs are in the feed'
+              : 'Your Rev is in the feed'
+            : 'Post published'
+        );
       }
     } catch (error) {
-      console.error('Error with post:', error);
-      showError(
-        error instanceof Error
-          ? error.message
-          : 'Failed to process post. Please try again.'
+      showFailure(
+        error,
+        replyingToPost
+          ? "Couldn't send your reply. Try again."
+          : editingPost
+            ? "Couldn't update your post. Try again."
+            : "Couldn't publish your post. Try again.",
+        'Post'
       );
       // Re-throw the error so the form knows not to clear
       throw error;
@@ -1137,83 +1175,18 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
     }
   };
 
-  const setOptimisticLikes = useSetAtom(optimisticLikesAtom);
-  const setLikeBursts = useSetAtom(likeBurstAtom);
   const setOptimisticReposts = useSetAtom(optimisticRepostsAtom);
+  const setComposeSeed = useSetAtom(composeSeedAtom);
   const setRemovedResources = useSetAtom(removedResourcesAtom);
-  const likeGeneration = useRef(new Map<string, number>());
-  const likeQueue = useRef(new Map<string, Promise<void>>());
-  const handleLike = useCallback(
-    (postId: string, isLiked: boolean) => {
-      if (!auth?.name) {
-        showError('You must be logged in to like a post');
-        return;
-      }
-
-      const userName = auth.name;
-      const wantLiked = !isLiked;
-      const generation = (likeGeneration.current.get(postId) ?? 0) + 1;
-      likeGeneration.current.set(postId, generation);
-
-      const previous = likeQueue.current.get(postId) ?? Promise.resolve();
-      const run = previous
-        .catch(() => undefined)
-        .then(async () => {
-          try {
-            await commitLikeAfterAccept({
-              wantLiked,
-              publishLike: () =>
-                likePost(
-                  postId,
-                  identifierOperations,
-                  userName,
-                  lists.addNewResources
-                ),
-              publishUnlike: () =>
-                unlikePost(
-                  postId,
-                  identifierOperations,
-                  userName,
-                  lists.deleteResource
-                ),
-              commit: (liked) => {
-                if (likeGeneration.current.get(postId) !== generation) return;
-                setOptimisticLikes((current) =>
-                  setOptimisticLike(current, { postId, userName, liked })
-                );
-                if (liked) {
-                  setLikeBursts((current) => bumpLikeBurst(current, postId));
-                }
-              },
-            });
-          } catch (error) {
-            if (likeGeneration.current.get(postId) !== generation) return;
-            showError(
-              error instanceof Error
-                ? error.message
-                : 'Failed to like/unlike post. Please try again.'
-            );
-          }
-        });
-      const settled = run.then(
-        () => undefined,
-        () => undefined
-      );
-      likeQueue.current.set(postId, settled);
-      // Settles once Hub has answered, so the Rev viewer can wait for it.
-      return settled;
-    },
-    [
-      auth?.name,
-      identifierOperations,
-      lists.addNewResources,
-      lists.deleteResource,
-      setLikeBursts,
-      setOptimisticLikes,
-    ]
+  const toggleLike = useToggleLike();
+  // Settles once Hub has answered, so the Rev viewer can wait for it.
+  const handleLike = useStableCallback(
+    async (postId: string, isLiked: boolean) => {
+      await toggleLike(postId, isLiked);
+    }
   );
 
-  const handleRetweet = useCallback(
+  const handleRetweet = useStableCallback(
     async (postId: string, post?: PostData) => {
       if (!post) {
         console.error('Post data is required for reposting');
@@ -1222,25 +1195,40 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
 
       // Check if user is trying to repost their own content
       if (auth?.name === post.qortalMetadata.name) {
-        showError('You cannot repost your own content');
+        showError("You can't repost your own post.");
         return;
       }
 
-      // Confirm before reposting
+      // Repost as it is, or quote it with words of your own over it.
+      const quoteName =
+        post.data?.repostMetadata?.originalPostName || post.qortalMetadata.name;
+      const quoteIdentifier =
+        post.data?.repostMetadata?.originalPostIdentifier || postId;
       setConfirmDialog({
         open: true,
         title: 'Repost this post?',
-        message: `This will repost @${post.qortalMetadata.name}'s post to your followers.`,
+        message: `Repost @${quoteName}'s post to your followers, or quote it to add your own words above it.`,
         confirmText: 'Repost',
+        secondaryText: 'Quote',
+        onSecondary: () => {
+          setConfirmDialog((prev) => ({ ...prev, open: false }));
+          setComposeSeed({
+            quote: {
+              url: buildTorqPostLink(quoteName, quoteIdentifier),
+              name: quoteName,
+              identifier: quoteIdentifier,
+            },
+          });
+        },
         onConfirm: async () => {
           setConfirmDialog((prev) => ({ ...prev, open: false }));
 
           let loadId: string | undefined;
 
           try {
-            if (!auth?.name) {
-              showError('A Qortal name is required to repost');
-              throw new Error('A Qortal name is required to repost');
+            const userName = auth?.name;
+            if (!userName) {
+              throw new FriendlyError('Sign in with a Qortal name to repost.');
             }
 
             loadId = showLoading('Reposting...');
@@ -1248,7 +1236,7 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
             const publishedRepostId = await publishRepost({
               identifierOperations,
               addNewResources: lists.addNewResources,
-              userName: auth.name,
+              userName,
               originalPost: post,
             });
             const repostedId =
@@ -1256,20 +1244,15 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
             setOptimisticReposts((current) =>
               setOptimisticRepost(current, {
                 postId: repostedId,
-                userName: auth.name,
+                userName,
                 reposted: true,
-                resource: { name: auth.name, identifier: publishedRepostId },
+                resource: { name: userName, identifier: publishedRepostId },
               })
             );
 
-            showSuccess('Reposted successfully!');
+            showSuccess('Reposted');
           } catch (error) {
-            console.error('Error reposting:', error);
-            showError(
-              error instanceof Error
-                ? error.message
-                : 'Failed to repost. Please try again.'
-            );
+            showFailure(error, "Couldn't repost. Try again.", 'Repost');
           } finally {
             if (loadId) {
               dismissToast(loadId);
@@ -1277,13 +1260,7 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
           }
         },
       });
-    },
-    [
-      auth?.name,
-      identifierOperations,
-      lists.addNewResources,
-      setOptimisticReposts,
-    ]
+    }
   );
 
   const handleReply = useCallback(
@@ -1308,8 +1285,7 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
 
     try {
       if (!auth?.name) {
-        showError('A Qortal name is required to publish');
-        throw new Error('A Qortal name is required to publish');
+        throw new FriendlyError('Sign in with a Qortal name to reply.');
       }
 
       if (
@@ -1318,8 +1294,7 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
         !content.poll &&
         !content.quotedPost
       ) {
-        showError('Reply must contain text, media, or a poll');
-        throw new Error('Reply must contain text, media, or a poll');
+        throw new FriendlyError('Reply must contain text, media, or a poll');
       }
 
       setIsPublishing(true);
@@ -1366,14 +1341,9 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
         throw error;
       }
 
-      showSuccess('Reply published successfully!');
+      showSuccess('Reply published');
     } catch (error) {
-      console.error('Error publishing reply:', error);
-      showError(
-        error instanceof Error
-          ? error.message
-          : 'Failed to publish reply. Please try again.'
-      );
+      showFailure(error, "Couldn't send your reply. Try again.", 'Reply');
       // Re-throw the error so the form knows not to clear
       throw error;
     } finally {
@@ -1393,14 +1363,8 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
       parentName?: string
     ) => {
       try {
-        if (!postId) {
-          showError('Failed to copy link. Please try again. Missing post ID.');
-          return;
-        }
-        if (!postName) {
-          showError(
-            'Failed to copy link. Please try again. Missing post name.'
-          );
+        if (!postId || !postName) {
+          showError("Couldn't copy the link: this post has no address yet.");
           return;
         }
         const postUrl = buildSharedPostLink(postName, postId, {
@@ -1410,17 +1374,16 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
         await copyToClipboard(postUrl);
         showSuccess('Link copied to clipboard!');
       } catch (error) {
-        console.error('Error copying to clipboard:', error);
-        showError('Failed to copy link. Please try again.');
+        showFailure(error, "Couldn't copy the link. Try again.", 'Copy link');
       }
     },
     []
   );
 
-  const handleEdit = useCallback(
+  const handleEdit = useStableCallback(
     async (postId: string, post: PostData) => {
       const overlay =
-        optimisticEdits[
+        jotai.get(optimisticEditsAtom)[
           optimisticEditKey(post.qortalMetadata?.name || '', postId)
         ];
       const encryptedSource = overlay?.encryptedSource;
@@ -1463,9 +1426,10 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
             decryptedContent: parsedContent,
           });
         } catch (error) {
-          console.error('Failed to decrypt post content for editing:', error);
-          showError(
-            'Failed to decrypt post content. You may not have access to this group.'
+          showFailure(
+            error,
+            "Couldn't open this post to edit it. You may no longer be in its group.",
+            'Edit post'
           );
           return;
         }
@@ -1474,41 +1438,98 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
         setEditingPost({ id: postId, post });
       }
       setIsPostModalOpen(true);
-    },
-    [optimisticEdits, showError]
+    }
   );
 
-  const handleDelete = useCallback(
-    async (post: PostData) => {
-      // Uploaded videos and files are deleted with the post.
-      const hasUploads = Boolean(
-        post.data?.videos?.length ||
-          post.data?.attachments?.some(
-            (attachment: { source?: string }) => attachment.source === 'upload'
-          )
-      );
+  const handleDelete = useStableCallback(async (post: PostData) => {
+    // Uploaded videos and files are deleted with the post.
+    const hasUploads = Boolean(
+      post.data?.videos?.length ||
+        post.data?.attachments?.some(
+          (attachment: { source?: string }) => attachment.source === 'upload'
+        )
+    );
 
-      // Confirm before deleting
-      setConfirmDialog({
-        open: true,
-        title: 'Delete this post?',
-        message: hasUploads
-          ? 'Are you sure you want to delete this post? This action cannot be undone.\n\nVideos and files uploaded with it are deleted too.'
-          : 'Are you sure you want to delete this post? This action cannot be undone.',
-        confirmText: 'Delete',
-        onConfirm: async () => {
-          setConfirmDialog((prev) => ({ ...prev, open: false }));
+    // Confirm before deleting
+    setConfirmDialog({
+      open: true,
+      title: 'Delete this post?',
+      message: hasUploads
+        ? 'Are you sure you want to delete this post? This action cannot be undone.\n\nVideos and files uploaded with it are deleted too.'
+        : 'Are you sure you want to delete this post? This action cannot be undone.',
+      confirmText: 'Delete',
+      onConfirm: async () => {
+        setConfirmDialog((prev) => ({ ...prev, open: false }));
 
-          const removedName = post.qortalMetadata?.name;
-          const removedId = post.qortalMetadata?.identifier;
-          const originalRepostId =
-            post.data?.repostMetadata?.originalPostIdentifier;
+        const removedName = post.qortalMetadata?.name;
+        const removedId = post.qortalMetadata?.identifier;
+        const originalRepostId =
+          post.data?.repostMetadata?.originalPostIdentifier;
+        if (removedName && removedId) {
+          setRemovedResources((current) =>
+            rememberRemoved(current, {
+              name: removedName,
+              identifier: removedId,
+            })
+          );
+        }
+        if (originalRepostId && auth?.name) {
+          const userName = auth.name;
+          setOptimisticReposts((current) =>
+            setOptimisticRepost(current, {
+              postId: originalRepostId,
+              userName,
+              reposted: false,
+            })
+          );
+        }
+
+        let loadId: string | undefined;
+
+        try {
+          loadId = showLoading('Deleting post...');
+
+          const pinnedBy =
+            auth?.name &&
+            pinnedByUser[auth.name]?.pin?.postIdentifier ===
+              post.qortalMetadata.identifier
+              ? auth.name
+              : null;
+          // The pin goes in the same approval, so it can't outlive the post.
+          const pin: QortalMetadata[] = pinnedBy
+            ? [
+                {
+                  name: pinnedBy,
+                  service: 'DOCUMENT',
+                  identifier: await buildPinIdentifier(identifierOperations),
+                } as QortalMetadata,
+              ]
+            : [];
+
+          const { mediaKept } = await deletePost(
+            post.qortalMetadata,
+            post.data,
+            lists.deleteResource,
+            undefined,
+            pin
+          );
+
+          showSuccess(
+            mediaKept
+              ? "Post deleted. Its videos and files are still on QDN: Torq couldn't open the post to find them."
+              : 'Post deleted'
+          );
+
+          if (pinnedBy) {
+            setPinnedByUser((prev) => ({
+              ...prev,
+              [pinnedBy]: { pin: null, fetched: true },
+            }));
+          }
+        } catch (error) {
           if (removedName && removedId) {
             setRemovedResources((current) =>
-              rememberRemoved(current, {
-                name: removedName,
-                identifier: removedId,
-              })
+              forgetRemoved(current, removedName, removedId)
             );
           }
           if (originalRepostId && auth?.name) {
@@ -1517,88 +1538,27 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
               setOptimisticRepost(current, {
                 postId: originalRepostId,
                 userName,
-                reposted: false,
+                reposted: true,
               })
             );
           }
-
-          let loadId: string | undefined;
-
-          try {
-            loadId = showLoading('Deleting post...');
-
-            await deletePost(
-              post.qortalMetadata,
-              post.data,
-              lists.deleteResource
-            );
-
-            showSuccess('Post deleted successfully!');
-
-            if (
-              auth?.name &&
-              pinnedByUser[auth.name]?.pin?.postIdentifier ===
-                post.qortalMetadata.identifier
-            ) {
-              try {
-                await unpinPost(
-                  auth.name,
-                  identifierOperations,
-                  lists.deleteResource
-                );
-              } catch (unpinError) {
-                console.error('Error unpinning deleted post:', unpinError);
-              }
-              setPinnedByUser((prev) => ({
-                ...prev,
-                [auth.name]: { pin: null, fetched: true },
-              }));
-            }
-          } catch (error) {
-            if (removedName && removedId) {
-              setRemovedResources((current) =>
-                forgetRemoved(current, removedName, removedId)
-              );
-            }
-            if (originalRepostId && auth?.name) {
-              const userName = auth.name;
-              setOptimisticReposts((current) =>
-                setOptimisticRepost(current, {
-                  postId: originalRepostId,
-                  userName,
-                  reposted: true,
-                })
-              );
-            }
-            console.error('Error deleting post:', error);
-            showError(
-              error instanceof Error
-                ? error.message
-                : 'Failed to delete post. Please try again.'
-            );
-          } finally {
-            if (loadId) {
-              dismissToast(loadId);
-            }
+          if (!isHubDecline(error)) {
+            recordError(error, 'Delete post');
+            showError("Couldn't delete the post. Try again.");
           }
-        },
-      });
-    },
-    [
-      auth,
-      identifierOperations,
-      lists.deleteResource,
-      pinnedByUser,
-      setOptimisticReposts,
-      setPinnedByUser,
-      setRemovedResources,
-    ]
-  );
+        } finally {
+          if (loadId) {
+            dismissToast(loadId);
+          }
+        }
+      },
+    });
+  });
 
-  const handlePin = useCallback(
+  const handlePin = useStableCallback(
     async (postId: string, postName: string) => {
       if (!auth?.name) {
-        showError('You must be logged in to pin a post');
+        showError('Sign in with a Qortal name to pin a post.');
         return;
       }
 
@@ -1635,36 +1595,29 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
           ...prev,
           [currentName]: { pin: currentPin, fetched: true },
         }));
-        console.error('Error updating pinned post:', error);
-        showError(
-          error instanceof Error
-            ? error.message
-            : 'Failed to update pinned post. Please try again.'
+        showFailure(
+          error,
+          isUnpinning
+            ? "Couldn't unpin the post. Try again."
+            : "Couldn't pin the post. Try again.",
+          'Pin post'
         );
       } finally {
         if (loadId) {
           dismissToast(loadId);
         }
       }
-    },
-    [
-      auth,
-      identifierOperations,
-      lists.deleteResource,
-      pinnedByUser,
-      setPinnedByUser,
-    ]
+    }
   );
 
-  const handlePostClick = useCallback(
+  const handlePostClick = useStableCallback(
     (postId: string, postName: string, focusReplyId?: string) => {
       if (isFeedPage) rememberFeedScroll();
       const hash = focusReplyId
         ? `/reply/${encodeURIComponent(focusReplyId)}`
         : '';
       navigate(`/post/${postName}/${postId}${hash}`);
-    },
-    [isFeedPage, navigate]
+    }
   );
 
   const handleUserClick = useCallback(
@@ -1696,95 +1649,87 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
     [navigate]
   );
 
-  const handleFollow = useCallback(
-    async (targetUserName: string) => {
-      if (!auth?.name) {
-        showError('You must be logged in to follow a user');
-        return;
+  const handleFollow = useStableCallback(async (targetUserName: string) => {
+    if (!auth?.name) {
+      showError('Sign in with a Qortal name to follow people.');
+      return;
+    }
+
+    let loadId: string | undefined;
+
+    try {
+      loadId = showLoading('Following user...');
+      // 1. Publish to blockchain
+      await followUser(
+        targetUserName,
+        identifierOperations,
+        auth.name,
+        lists.addNewResources
+      );
+      // 2. Update IndexedDB immediately for instant UI feedback
+      await handleFollowUser(auth.name, targetUserName, identifierOperations);
+      showSuccess(`You are now following @${targetUserName}`);
+      // Refetch the follows list to update the UI
+      await refetchFollows();
+      updateFollowingPostsNotification(
+        auth.name,
+        identifierOperations,
+        targetUserName,
+        'follow'
+      );
+    } catch (error) {
+      showFailure(
+        error,
+        `Couldn't follow ${targetUserName}. Try again.`,
+        'Follow'
+      );
+    } finally {
+      if (loadId) {
+        dismissToast(loadId);
       }
+    }
+  });
 
-      let loadId: string | undefined;
+  const handleUnfollow = useStableCallback(async (targetUserName: string) => {
+    if (!auth?.name) {
+      showError('Sign in with a Qortal name to unfollow people.');
+      return;
+    }
 
-      try {
-        loadId = showLoading('Following user...');
-        // 1. Publish to blockchain
-        await followUser(
-          targetUserName,
-          identifierOperations,
-          auth.name,
-          lists.addNewResources
-        );
-        // 2. Update IndexedDB immediately for instant UI feedback
-        await handleFollowUser(auth.name, targetUserName, identifierOperations);
-        showSuccess(`You are now following @${targetUserName}`);
-        // Refetch the follows list to update the UI
-        await refetchFollows();
-        updateFollowingPostsNotification(
-          auth.name,
-          identifierOperations,
-          targetUserName,
-          'follow'
-        );
-      } catch (error) {
-        console.error('Error following user:', error);
-        showError(
-          error instanceof Error
-            ? error.message
-            : 'Failed to follow user. Please try again.'
-        );
-      } finally {
-        if (loadId) {
-          dismissToast(loadId);
-        }
+    let loadId: string | undefined;
+
+    try {
+      loadId = showLoading('Unfollowing user...');
+      // 1. Delete from blockchain
+      await unfollowUser(
+        targetUserName,
+        identifierOperations,
+        auth.name,
+        lists.deleteResource
+      );
+      // 2. Update IndexedDB immediately for instant UI feedback
+      await handleUnfollowUser(auth.name, targetUserName);
+      showSuccess(`You unfollowed @${targetUserName}`);
+      // Refetch the follows list to update the UI
+      await refetchFollows();
+      updateFollowingPostsNotification(
+        auth.name,
+        identifierOperations,
+        targetUserName,
+        'unfollow'
+      );
+    } catch (error) {
+      showFailure(
+        error,
+        `Couldn't unfollow ${targetUserName}. Try again.`,
+        'Unfollow'
+      );
+    } finally {
+      if (loadId) {
+        dismissToast(loadId);
       }
-    },
-    [auth, identifierOperations, lists.addNewResources, refetchFollows]
-  );
-
-  const handleUnfollow = useCallback(
-    async (targetUserName: string) => {
-      if (!auth?.name) {
-        showError('You must be logged in to unfollow a user');
-        return;
-      }
-
-      let loadId: string | undefined;
-
-      try {
-        loadId = showLoading('Unfollowing user...');
-        // 1. Delete from blockchain
-        await unfollowUser(
-          targetUserName,
-          identifierOperations,
-          auth.name,
-          lists.deleteResource
-        );
-        // 2. Update IndexedDB immediately for instant UI feedback
-        await handleUnfollowUser(auth.name, targetUserName);
-        showSuccess(`You unfollowed @${targetUserName}`);
-        // Refetch the follows list to update the UI
-        await refetchFollows();
-        updateFollowingPostsNotification(
-          auth.name,
-          identifierOperations,
-          targetUserName,
-          'unfollow'
-        );
-      } catch (error) {
-        console.error('Error unfollowing user:', error);
-        showError(
-          error instanceof Error
-            ? error.message
-            : 'Failed to unfollow user. Please try again.'
-        );
-      } finally {
-        if (loadId) {
-          dismissToast(loadId);
-        }
-      }
-    },
-    [auth, identifierOperations, lists.deleteResource, refetchFollows]
-  );
+    }
+  });
 
   const handleInputFocusChange = useCallback((isFocused: boolean) => {
     setIsInputFocused(isFocused);
@@ -1848,127 +1793,132 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
               />
             </RenderBoundary>
           </FeedSlot>
-          {isFeedPage ? null : (
-            // On a phone a swipe to the right, or in from the right edge,
-            // goes back, as the round Back button does.
-            <SwipeBackPage
-              key={pageKey}
-              enabled={phoneLayout}
-              onBack={handleBackToHome}
-            >
-              <RenderBoundary
-                resetKey={location.pathname}
-                label="This page couldn’t be shown."
+          {/* Always here, so a page still loading its file leaves the one
+              before it on screen until it can show (the router's changes
+              are transitions). */}
+          <Suspense fallback={<PageWaiting />}>
+            {isFeedPage ? null : (
+              // On a phone a swipe to the right, or in from the right edge,
+              // goes back, as the round Back button does.
+              <SwipeBackPage
+                key={pageKey}
+                enabled={phoneLayout}
+                onBack={handleBackToHome}
               >
-                {isPostPage && params.postId && params.name ? (
-                  <PostPage
-                    postId={params.postId}
-                    postName={params.name}
-                    focusReplyId={params.replyId}
-                    onBack={handleBackToHome}
-                    onNewReply={handleNewReply}
-                    onLike={handleLike}
-                    onRetweet={handleRetweet}
-                    onReply={handleReply}
-                    onShare={handleShare}
-                    onEdit={handleEdit}
-                    onDelete={handleDelete}
-                    onPin={handlePin}
-                    onPostClick={handlePostClick}
-                    onUserClick={handleUserClick}
-                    onHashtagClick={handleHashtagClick}
-                    onFollow={handleFollow}
-                    onUnfollow={handleUnfollow}
-                    userAvatar={userAvatar}
-                    userName={userName}
-                    isPublishing={isPublishing}
-                    isPinned={pinnedPostIds.has(params.postId)}
-                  />
-                ) : isSearchPage ? (
-                  <SearchPage
-                    onBack={handleBackToHome}
-                    onUserClick={handleUserClick}
-                    onPostClick={handlePostClick}
-                    onLike={handleLike}
-                    onRetweet={handleRetweet}
-                    onReply={handleReply}
-                    onShare={handleShare}
-                    onEdit={handleEdit}
-                    onDelete={handleDelete}
-                    onPin={handlePin}
-                    pinnedPostIds={pinnedPostIds}
-                    onFollow={handleFollow}
-                    onUnfollow={handleUnfollow}
-                  />
-                ) : isNotificationsPage ? (
-                  <NotificationsPage
-                    onBack={handleBackToHome}
-                    onUserClick={handleUserClick}
-                    onPostClick={handlePostClick}
-                  />
-                ) : isBookmarksPage ? (
-                  <BookmarksPage
-                    onBack={handleBackToHome}
-                    onLike={handleLike}
-                    onRetweet={handleRetweet}
-                    onReply={handleReply}
-                    onShare={handleShare}
-                    onEdit={handleEdit}
-                    onDelete={handleDelete}
-                    onPin={handlePin}
-                    onPostClick={handlePostClick}
-                    onUserClick={handleUserClick}
-                    onHashtagClick={handleHashtagClick}
-                    onFollow={handleFollow}
-                    onUnfollow={handleUnfollow}
-                  />
-                ) : isSettingsPage ? (
-                  <SettingsPage
-                    onBack={handleBackToHome}
-                    onBlockedUsers={() => navigate('/blocked')}
-                  />
-                ) : isBlockedUsersPage ? (
-                  <BlockedUsersPage
-                    onBack={() => navigate('/settings')}
-                    onUserClick={handleUserClick}
-                  />
-                ) : isGroupsPage ? (
-                  <GroupsPage
-                    onLike={handleLike}
-                    onRetweet={handleRetweet}
-                    onReply={handleReply}
-                    onShare={handleShare}
-                    onEdit={handleEdit}
-                    onDelete={handleDelete}
-                    onPin={handlePin}
-                    onPostClick={handlePostClick}
-                    onUserClick={handleUserClick}
-                    onHashtagClick={handleHashtagClick}
-                    onFollow={handleFollow}
-                    onUnfollow={handleUnfollow}
-                  />
-                ) : isUserPage && params.userName ? (
-                  <UserFeed
-                    userName={params.userName}
-                    onBack={handleBackToHome}
-                    onLike={handleLike}
-                    onRetweet={handleRetweet}
-                    onReply={handleReply}
-                    onShare={handleShare}
-                    onEdit={handleEdit}
-                    onDelete={handleDelete}
-                    onPin={handlePin}
-                    onPostClick={handlePostClick}
-                    onUserClick={handleUserClick}
-                    onHashtagClick={handleHashtagClick}
-                    pinnedPostIds={pinnedPostIds}
-                    onFollow={handleFollow}
-                    onUnfollow={handleUnfollow}
-                  />
-                ) : null}
-              </RenderBoundary>
-            </SwipeBackPage>
-          )}
+                <RenderBoundary
+                  resetKey={location.pathname}
+                  label="This page couldn’t be shown."
+                >
+                  {isPostPage && params.postId && params.name ? (
+                    <PostPage
+                      postId={params.postId}
+                      postName={params.name}
+                      focusReplyId={params.replyId}
+                      onBack={handleBackToHome}
+                      onNewReply={handleNewReply}
+                      onLike={handleLike}
+                      onRetweet={handleRetweet}
+                      onReply={handleReply}
+                      onShare={handleShare}
+                      onEdit={handleEdit}
+                      onDelete={handleDelete}
+                      onPin={handlePin}
+                      onPostClick={handlePostClick}
+                      onUserClick={handleUserClick}
+                      onHashtagClick={handleHashtagClick}
+                      onFollow={handleFollow}
+                      onUnfollow={handleUnfollow}
+                      userAvatar={userAvatar}
+                      userName={userName}
+                      isPublishing={isPublishing}
+                      isPinned={pinnedPostIds.has(params.postId)}
+                    />
+                  ) : isSearchPage ? (
+                    <SearchPage
+                      onBack={handleBackToHome}
+                      onUserClick={handleUserClick}
+                      onPostClick={handlePostClick}
+                      onLike={handleLike}
+                      onRetweet={handleRetweet}
+                      onReply={handleReply}
+                      onShare={handleShare}
+                      onEdit={handleEdit}
+                      onDelete={handleDelete}
+                      onPin={handlePin}
+                      pinnedPostIds={pinnedPostIds}
+                      onFollow={handleFollow}
+                      onUnfollow={handleUnfollow}
+                    />
+                  ) : isNotificationsPage ? (
+                    <NotificationsPage
+                      onBack={handleBackToHome}
+                      onUserClick={handleUserClick}
+                      onPostClick={handlePostClick}
+                    />
+                  ) : isBookmarksPage ? (
+                    <BookmarksPage
+                      onBack={handleBackToHome}
+                      onLike={handleLike}
+                      onRetweet={handleRetweet}
+                      onReply={handleReply}
+                      onShare={handleShare}
+                      onEdit={handleEdit}
+                      onDelete={handleDelete}
+                      onPin={handlePin}
+                      onPostClick={handlePostClick}
+                      onUserClick={handleUserClick}
+                      onHashtagClick={handleHashtagClick}
+                      onFollow={handleFollow}
+                      onUnfollow={handleUnfollow}
+                    />
+                  ) : isSettingsPage ? (
+                    <SettingsPage
+                      onBack={handleBackToHome}
+                      onBlockedUsers={() => navigate('/blocked')}
+                    />
+                  ) : isBlockedUsersPage ? (
+                    <BlockedUsersPage
+                      onBack={() => navigate('/settings')}
+                      onUserClick={handleUserClick}
+                    />
+                  ) : isGroupsPage ? (
+                    <GroupsPage
+                      onLike={handleLike}
+                      onRetweet={handleRetweet}
+                      onReply={handleReply}
+                      onShare={handleShare}
+                      onEdit={handleEdit}
+                      onDelete={handleDelete}
+                      onPin={handlePin}
+                      onPostClick={handlePostClick}
+                      onUserClick={handleUserClick}
+                      onHashtagClick={handleHashtagClick}
+                      onFollow={handleFollow}
+                      onUnfollow={handleUnfollow}
+                    />
+                  ) : isUserPage && params.userName ? (
+                    <UserFeed
+                      userName={params.userName}
+                      onBack={handleBackToHome}
+                      onLike={handleLike}
+                      onRetweet={handleRetweet}
+                      onReply={handleReply}
+                      onShare={handleShare}
+                      onEdit={handleEdit}
+                      onDelete={handleDelete}
+                      onPin={handlePin}
+                      onPostClick={handlePostClick}
+                      onUserClick={handleUserClick}
+                      onHashtagClick={handleHashtagClick}
+                      pinnedPostIds={pinnedPostIds}
+                      onFollow={handleFollow}
+                      onUnfollow={handleUnfollow}
+                    />
+                  ) : null}
+                </RenderBoundary>
+              </SwipeBackPage>
+            )}
+          </Suspense>
         </CenterSection>
 
         {hideRightPanel ? null : (
@@ -2015,7 +1965,14 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
         <RenderBoundary
           quiet
           onError={(error) => {
-            if (!isStaleChunkError(error)) closeComposer();
+            if (isStaleChunkError(error)) return;
+            // A post's or reply's draft waits for the next composer.
+            showError(
+              editingPost
+                ? 'Something went wrong. Try again.'
+                : 'Something went wrong. Your draft is kept.'
+            );
+            closeComposer();
           }}
           onDismiss={closeComposer}
         >
@@ -2023,6 +1980,18 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
             open={isPostModalOpen}
             hidden={isPostModalHidden}
             onClose={closeComposer}
+            onReopen={
+              editingPost
+                ? undefined
+                : replyingToPost
+                  ? () =>
+                      handleReply(
+                        replyingToPost.id,
+                        replyingToPost.name,
+                        replyingToPost.groupId
+                      )
+                  : handleTweet
+            }
             onPost={handleNewPost}
             userAvatar={userAvatar}
             userName={userName}
@@ -2082,6 +2051,8 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
               editingPost?.post.data.layout
             }
             initialCards={editingPost ? undefined : composeSeed?.cards}
+            initialQuotedPost={editingPost ? undefined : composeSeed?.quote}
+            initialRevs={editingRevs ?? composeSeed?.revs}
             initialPoll={
               editingPost?.decryptedContent?.poll || editingPost?.post.data.poll
             }
@@ -2104,17 +2075,20 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
                           editingPost.decryptedContent?.videos ||
                           editingPost.post.data.videos ||
                           []
-                        ).map((video) =>
-                          postVideoToMediaAttachment(
-                            video,
-                            findVideoSourceUrl(
-                              editingPost.decryptedContent?.text ||
-                                editingPost.post.data.text ||
-                                '',
-                              video
+                        )
+                          // A Rev post's videos stay with its Revs.
+                          .filter((video) => video?.source !== 'rev')
+                          .map((video) =>
+                            postVideoToMediaAttachment(
+                              video,
+                              findVideoSourceUrl(
+                                editingPost.decryptedContent?.text ||
+                                  editingPost.post.data.text ||
+                                  '',
+                                video
+                              )
                             )
                           )
-                        )
                       : []),
                     // GIFs and files linked only in the text count too. The
                     // editor strips those links, so without a tile they were
@@ -2140,7 +2114,7 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
                             embed.link,
                             editingPost.decryptedContent?.plainLinks ||
                               editingPost.post.data.plainLinks
-                          )
+                          ) && !isRevPostPhoto(editingRevs ?? [], embed)
                       )
                       .map((embed) => createQdnImageAttachment(embed)),
                     ...attachmentsFromPostSources({
@@ -2176,6 +2150,8 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
         title={confirmDialog.title}
         message={confirmDialog.message}
         confirmText={confirmDialog.confirmText}
+        secondaryText={confirmDialog.secondaryText}
+        onSecondary={confirmDialog.onSecondary}
         onConfirm={confirmDialog.onConfirm}
         onCancel={() => setConfirmDialog((prev) => ({ ...prev, open: false }))}
       />
@@ -2216,6 +2192,13 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
       </RenderBoundary>
 
       <BackgroundVideoHost />
+
+      <DraftUndoToast />
+
+      {/* Offers to save new settings and bookmarks to QDN. */}
+      <RenderBoundary quiet>
+        <BackupOfferBanner />
+      </RenderBoundary>
 
       {/* Notification Snackbar */}
       <RenderBoundary quiet>

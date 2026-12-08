@@ -161,6 +161,6 @@ describe('saveImageFromDataUrl', () => {
 
     await expect(
       saveImageFromDataUrl('/arbitrary/IMAGE/alice/missing', 'torq-photo-1.jpg')
-    ).rejects.toThrow('Could not read this image');
+    ).rejects.toThrow("Couldn't read this image.");
   });
 });

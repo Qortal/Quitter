@@ -42,7 +42,7 @@ describe('BioText', () => {
     qortalRequestMock.mockResolvedValue(undefined);
     fetchQortalAppMetadata.mockResolvedValue(null);
     (
-      global as unknown as { qortalRequest: typeof qortalRequestMock }
+      globalThis as unknown as { qortalRequest: typeof qortalRequestMock }
     ).qortalRequest = qortalRequestMock;
   });
 

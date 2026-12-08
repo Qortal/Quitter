@@ -6,6 +6,8 @@ import {
   invalidateQdnSearchesForIdentifier,
   searchQdnResources,
 } from './qdnResourceSearch';
+import { FriendlyError } from './friendlyError';
+import type { QdnSearchLists } from './qappTypes';
 
 export interface RepostResourceRef {
   name: string;
@@ -21,11 +23,7 @@ export async function findUserRepostResource(
       parentId: string
     ) => Promise<string | null | undefined>;
   },
-  lists: {
-    fetchResourcesResultsOnly: (
-      search: Record<string, unknown>
-    ) => Promise<unknown[]>;
-  },
+  lists: QdnSearchLists,
   userName: string
 ): Promise<RepostResourceRef | null> {
   if (!postIdentifier || !userName) return null;
@@ -70,11 +68,7 @@ export async function deleteUserRepost(params: {
       parentId: string
     ) => Promise<string | null | undefined>;
   };
-  lists: {
-    fetchResourcesResultsOnly: (
-      search: Record<string, unknown>
-    ) => Promise<unknown[]>;
-  };
+  lists: QdnSearchLists;
   deleteResourceFn: (resourcesToDelete: QortalMetadata[]) => Promise<boolean>;
   known?: RepostResourceRef | null;
   onFound?: (resource: RepostResourceRef) => void;
@@ -89,7 +83,7 @@ export async function deleteUserRepost(params: {
           params.userName
         );
   if (!resource?.identifier || !resource.name) {
-    throw new Error('Could not find your repost.');
+    throw new FriendlyError("Couldn't find your repost.");
   }
   params.onFound?.(resource);
   await params.deleteResourceFn([

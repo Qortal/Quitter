@@ -1,5 +1,4 @@
-import { EnumCollisionStrength, objectToBase64 } from 'qapp-core';
-import { invalidateQdnResource } from './qdnMemoryCache';
+import { EnumCollisionStrength } from 'qapp-core';
 import {
   addHiddenUsers,
   addHiddenWords,
@@ -27,6 +26,12 @@ export type TorqSettingsSnapshot = {
   subscriptionsEnabled: boolean;
   editHistoryEnabled: boolean;
   revsHidden: boolean;
+  /** Offer to share new Revs to the feed. On when left out. */
+  revPostOffer?: boolean;
+  /** Rev heads in the top bar on Home. On when left out. */
+  revTopBar?: boolean;
+  /** Home's top bar while it holds only the logo. On when left out. */
+  homeTopBar?: boolean;
   hiddenWords: string[];
   hiddenUsers: string[];
   updatedAt: number;
@@ -45,13 +50,17 @@ declare const qortalRequest: (params: {
   data64?: string;
   title?: string;
   filename?: string;
+  exactMatchNames?: boolean;
+  limit?: number;
+  mode?: 'ALL' | 'LATEST';
 }) => Promise<unknown>;
 
 type IdentifierOperations = {
-  hashString: (
+  // A method, so qapp-core's own, which takes its strength enum, fits.
+  hashString(
     value: string,
     strength: unknown
-  ) => Promise<string | null | undefined>;
+  ): Promise<string | null | undefined>;
 };
 
 export async function buildSettingsIdentifier(
@@ -99,7 +108,10 @@ function looksLikeSettings(record: Record<string, unknown>): boolean {
     typeof record.followedPostNotificationsHidden === 'boolean' ||
     typeof record.subscriptionsEnabled === 'boolean' ||
     typeof record.editHistoryEnabled === 'boolean' ||
-    typeof record.revsHidden === 'boolean'
+    typeof record.revsHidden === 'boolean' ||
+    typeof record.revPostOffer === 'boolean' ||
+    typeof record.revTopBar === 'boolean' ||
+    typeof record.homeTopBar === 'boolean'
   );
 }
 
@@ -145,6 +157,9 @@ export function defaultSettingsValues(): SettingsValues {
     subscriptionsEnabled: false,
     editHistoryEnabled: false,
     revsHidden: false,
+    revPostOffer: true,
+    revTopBar: true,
+    homeTopBar: true,
     hiddenWords: [],
     hiddenUsers: [],
   };
@@ -196,6 +211,9 @@ export function collectSettingsSnapshot(
       defaults.editHistoryEnabled
     ),
     revsHidden: readBoolean(values.revsHidden, defaults.revsHidden),
+    revPostOffer: readBoolean(values.revPostOffer, true),
+    revTopBar: readBoolean(values.revTopBar, true),
+    homeTopBar: readBoolean(values.homeTopBar, true),
     hiddenWords: addHiddenWords([], values.hiddenWords.join(', ')),
     hiddenUsers: addHiddenUsers([], values.hiddenUsers.join(', ')),
     updatedAt,
@@ -254,6 +272,9 @@ export function normalizeSettingsSnapshot(
       subscriptionsEnabled: readBoolean(payload.subscriptionsEnabled, false),
       editHistoryEnabled: readBoolean(payload.editHistoryEnabled, false),
       revsHidden: readBoolean(payload.revsHidden, false),
+      revPostOffer: readBoolean(payload.revPostOffer, true),
+      revTopBar: readBoolean(payload.revTopBar, true),
+      homeTopBar: readBoolean(payload.homeTopBar, true),
       hiddenWords,
       hiddenUsers,
     },
@@ -267,6 +288,10 @@ function readSettingsPayload(response: unknown): TorqSettingsSnapshot | null {
   return normalizeSettingsSnapshot(record);
 }
 
+/**
+ * The settings saved to this name. Null when what's there isn't settings;
+ * a failed fetch throws, so it isn't taken for "nothing saved".
+ */
 export async function fetchSettingsFromQdn(
   userName: string,
   identifierOperations: IdentifierOperations
@@ -274,65 +299,12 @@ export async function fetchSettingsFromQdn(
   if (!userName) return null;
 
   const identifier = await buildSettingsIdentifier(identifierOperations);
-
-  try {
-    const response = await qortalRequest({
-      action: 'FETCH_QDN_RESOURCE',
-      name: userName,
-      service: 'DOCUMENT',
-      identifier,
-    });
-
-    return readSettingsPayload(response);
-  } catch {
-    return null;
-  }
-}
-
-export async function publishSettingsToQdn(
-  userName: string,
-  values: SettingsValues,
-  identifierOperations: IdentifierOperations
-): Promise<string> {
-  if (!userName) {
-    throw new Error('A Qortal name is required to save settings');
-  }
-
-  const identifier = await buildSettingsIdentifier(identifierOperations);
-  const snapshot = collectSettingsSnapshot(values);
-  const data64 = await objectToBase64({
-    version: snapshot.version,
-    uiTheme: snapshot.uiTheme,
-    trendingEnabled: snapshot.trendingEnabled,
-    expandNestedReplies: snapshot.expandNestedReplies,
-    sidePanelsHideOnScroll: snapshot.sidePanelsHideOnScroll,
-    nameSwitcherOnHome: snapshot.nameSwitcherOnHome,
-    rightPanelNotificationsEnabled: snapshot.rightPanelNotificationsEnabled,
-    notificationAlerts: snapshot.notificationAlerts,
-    notificationSound: snapshot.notificationSound,
-    followedPostNotificationsHidden: snapshot.followedPostNotificationsHidden,
-    editHistoryEnabled: snapshot.editHistoryEnabled,
-    revsHidden: snapshot.revsHidden,
-    hiddenWords: snapshot.hiddenWords,
-    hiddenUsers: snapshot.hiddenUsers,
-    updatedAt: snapshot.updatedAt,
-  });
-
-  await qortalRequest({
-    action: 'PUBLISH_QDN_RESOURCE',
-    service: 'DOCUMENT',
-    name: userName,
-    identifier,
-    data64,
-    title: 'settings',
-    filename: 'settings.json',
-  });
-
-  invalidateQdnResource({
+  const response = await qortalRequest({
+    action: 'FETCH_QDN_RESOURCE',
     name: userName,
     service: 'DOCUMENT',
     identifier,
   });
 
-  return identifier;
+  return readSettingsPayload(response);
 }

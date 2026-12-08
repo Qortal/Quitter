@@ -1,9 +1,9 @@
 /**
- * Torq's public version and the notes shown at the bottom of Settings.
+ * The release notes shown at the bottom of Settings.
  * Add a new release at the top when the app changes in a way people will notice.
- * Keep `version` in package.json the same as TORQ_VERSION.
+ * Its version goes in version.ts (TORQ_VERSION) and in package.json too.
  */
-export const TORQ_VERSION = '1.7.6';
+export { TORQ_VERSION } from './version';
 
 export interface TorqReleaseSection {
   /** A short heading, such as "Video and files". */
@@ -28,6 +28,244 @@ export function releaseSections(release: TorqRelease): TorqReleaseSection[] {
 }
 
 export const TORQ_CHANGELOG: TorqRelease[] = [
+  {
+    version: '2.0.0',
+    date: '8 December 2026',
+    title: 'Rev posts, Revs on profiles, and a faster Torq',
+    summary:
+      'Share your Revs to the feed as gold Rev posts, ready to watch with a tap. Profiles open with a row of Revs, a calendar and a featured Rev, and a day you tap plays on into the next. Torq opens again in about half a second, stays light in long feeds and is half the size. Settings is simpler, settings and bookmarks can be backed up encrypted to your name, and Torq tells you when someone mentions you in a reply or a SuperLike, or mentions your Q-App or website.',
+    sections: [
+      {
+        title: 'Rev posts',
+        notes: [
+          'Share your own Revs to the feed as a Rev post. Once your Revs are posted, Torq offers to share them. A set goes out as one post, and you can untick any Rev you’d rather leave out.',
+          'Share to feed in the ⋯ menu now makes a Rev post from your own Revs too. Someone else’s Rev still goes as a card.',
+          'A Rev post shows the Revs themselves, in gold: one Rev large, or a set as a wall of tiles. Tap one to watch them in order from there.',
+          'A gold line on top says when it was shared, and the day the Rev was made if that was earlier.',
+          'Rev posts show and play even with Revs turned off. Quitter and other apps that read posts show the photos and play the videos, and nothing is uploaded twice.',
+          'Don’t offer again stops the offer. Settings → Home → Offer to share new Revs brings it back.',
+        ],
+      },
+      {
+        title: 'Revs on profiles',
+        notes: [
+          'There’s no Revs tab any more. Revs head the Posts tab: a row of the latest 10, however old, above a smaller calendar. On a computer, drag or flick the row with the mouse.',
+          'Feature one of your Revs beside the row, where visitors see it: tap Feature a Rev, or Feature on profile in a Rev’s ⋯ menu. Change featured Rev and Remove from featured swap it or take it down.',
+          'A profile with no featured Rev shows visitors a small calendar with Latest Revs beside it.',
+          'A profile with no Revs goes straight to its posts. On your own, a gold Add your first Rev today card starts one.',
+          'Scroll past the top of a profile and its header folds into the tabs bar.',
+          'Subscribe shows together with the profile. Before, it often came last, seconds later.',
+        ],
+      },
+      {
+        title: 'Watching Revs',
+        notes: [
+          'Tap a day in the calendar and it plays on through the later days, with the calendar following along.',
+          'While you watch, the next three Revs load ahead, with the next photo and video, so each one starts without a wait.',
+          'On other people’s profiles, days you’ve watched get a grey ring and Revs you haven’t seen a gold one. Torq remembers what you watched for 180 days.',
+          'A Rev posted moments ago opens sharp the first time. Torq waits for Qortal to unpack its photo or video, and tries once more if it fails, instead of showing a blank.',
+        ],
+      },
+      {
+        title: 'Faster and lighter',
+        notes: [
+          'Opening Torq again shows the last Home page at once, and the first posts in about half a second. Before, it took about 2 seconds.',
+          'Avatars are kept on your device, so they show at once instead of downloading on every open, and a changed avatar still updates. A repeat open now downloads about 0.2 MB, down from 1.7 MB.',
+          'Long feeds stay light. Posts far off screen are set aside and come back as you scroll near, and each post downloads as it comes close instead of twenty at once. At 140 posts Torq keeps about 1,000 page elements instead of 12,000 and uses about a third of the memory, with far fewer stalls while you scroll and like.',
+          'Torq itself is half the size, 3.3 MB instead of 6.8 MB, so it downloads faster the first time and after each update.',
+        ],
+      },
+      {
+        title: 'Home and the top bar',
+        notes: [
+          'New in Settings → Home: Rev heads in the top bar. Turn it off and the Torq logo comes back, and a + on your avatar by What’s happening starts a new Rev. It turns orange while a draft waits.',
+          'With no Rev heads, Top bar on Home can turn the bar off, so Home starts with What’s happening. New posts still pop up.',
+        ],
+      },
+      {
+        title: 'Simpler Settings',
+        notes: [
+          'Settings is in four groups, Look, Home, Notifications and Privacy & safety, with the rest folded under More. Each switch has one plain line saying what it does.',
+          'Hide posts from people you follow is now Posts from people you follow, the right way round: on means you’re notified each time they post. Your choice carries over.',
+          'The trending hashtags in the right panel are called Trending now, not What’s happening.',
+          'Your Subscriptions choice is backed up with your other settings now.',
+        ],
+      },
+      {
+        title: 'Backups to your Qortal name',
+        notes: [
+          'Settings and bookmarks can be backed up to your Qortal name, encrypted so only you can read them, and come back on your other devices.',
+          'Nothing saves by itself. After you change a setting or add a bookmark, an orange banner asks whether to save them to QDN. Save does it, and ✕ waits for your next change.',
+          'Settings → More → Back up settings and bookmarks shows when you last saved, with Back up now, and Restore, which asks first. Its switch turns backups off.',
+          'Torq reads the backup when it opens and keeps whichever copy is newer. Light or dark stays with each device.',
+          'Bookmarks are private now, so Quitter no longer sees the ones you add in Torq.',
+        ],
+      },
+      {
+        title: 'Mentions and alerts',
+        notes: [
+          'The @ list now works in a SuperLike’s message too, for people, Q-Apps and websites.',
+          'New notifications, in Torq and as Hub alerts: someone mentioned you in a reply, mentioned you in a SuperLike, or mentioned your Q-App or your website.',
+          'A reply to your post that also names you shows once, as a reply, not again as a mention.',
+          'Editing a reply no longer takes it out of the other person’s Replies.',
+          'The Mentions and Replies tabs now say what they show: everyone except people you’ve blocked. Before, the note said only people you follow.',
+        ],
+      },
+      {
+        title: 'Discover',
+        notes: [
+          'People are under Creators now, with a search bar to find anyone by name. The separate Users tab is gone.',
+        ],
+      },
+      {
+        title: 'Who can vote',
+        notes: [
+          'A poll’s Who can vote list now has your private groups as well as public ones, each with a lock and Private group.',
+        ],
+      },
+      {
+        title: 'When something goes wrong',
+        notes: [
+          'Notifications, the Follow button, search, Subscriptions and a profile’s Replies and Sub posts tabs now say when they couldn’t load, with Retry. Before, they could look empty, and Follow showed even when Torq couldn’t tell whether you follow.',
+          'Close the post box with ✕ and Draft discarded shows with Undo for a few seconds.',
+          'A SuperLike still waiting for Hub can be cancelled after 20 seconds. If the QORT went but the SuperLike wasn’t posted, Finish SuperLike posts it.',
+          'While Torq signs in it says Connecting to Qortal…, with Retry after 15 seconds.',
+          'A card or player that breaks hides only itself, and if Torq can’t be shown at all you get Try again instead of a blank screen. Error screens have Copy details, to send with a report.',
+          'Deleting a post removes its pin in the same Hub approval, and an encrypted post’s videos and files go with it.',
+          'Messages are shorter and say what to do next.',
+        ],
+      },
+      {
+        title: 'Fixes',
+        notes: [
+          'Buttons in sheets work with a mouse when the window is narrow.',
+          'Pasting a link with an unfinished @name after it keeps the name you pick from the @ list.',
+          'In a Rev’s text, the @ list closes once you’ve picked a name.',
+        ],
+      },
+    ],
+  },
+  {
+    version: '1.8.0',
+    date: '4 December 2026',
+    title: 'Likes that show at once',
+    summary:
+      'A heart fills in the moment you tap it and turns solid once Qortal has saved the like. The New posts button stays away while the newest posts are already on screen. Click beside a full screen photo to close it. A timed poll, once it ends, opens with who won on its own post too.',
+    sections: [
+      {
+        title: 'Liking',
+        notes: [
+          'Tap the heart on a post or a Rev and it fills in straight away, a little faded while Qortal saves the like. It turns solid once the like is saved. Before, the heart waited for Hub to finish, which could take a few seconds.',
+          'While a like is saving, tapping the same heart again does nothing, so it can’t flip back and forth.',
+          'If you decline Hub’s window, the heart quietly goes back. If the like could not be saved, the heart goes back and a short note says so.',
+        ],
+      },
+      {
+        title: 'New posts in the feed',
+        notes: [
+          'The New posts button no longer shows while you are at the top of the feed and can already see the new posts. It still shows when you have scrolled down.',
+          'Scrolling back up to the newest post takes the button away.',
+        ],
+      },
+      {
+        title: 'Full screen photos',
+        notes: [
+          'On a computer, click the dark space beside a full screen photo to close it. On a phone, a tap still shows and hides the buttons.',
+        ],
+      },
+      {
+        title: 'Finished polls',
+        notes: [
+          'A timed poll, once it ends, now opens with its result on its own post as well. Before, the result only showed where the poll was reposted or quoted.',
+        ],
+      },
+    ],
+  },
+  {
+    version: '1.7.9',
+    date: '28 November 2026',
+    title: 'Mention apps and widgets, and poll results',
+    summary:
+      'After @, choose whether a name means the person or their Q-App, website or widget. A mentioned person shows with their picture, and an app with its icon and title, already in the post box as they will be in the post. A finished poll that is reposted or quoted opens with who won. A link to a widget shows a card that opens its page in Hub, to add it to Home.',
+    sections: [
+      {
+        title: 'Mentioning people and apps',
+        notes: [
+          'Type @ and a name, then choose what it stands for: the person, or the Q-App, website or widget published under that name. A name that has published one shows Mention as: Person, Q-App, Website or Widget. Tap one, or pick with the arrow keys and Enter.',
+          'A mentioned person shows with their picture in place of the @. A Q-App, website or widget shows with its icon and title, as part of the sentence. Tap it to open it.',
+          'The post box shows mentions just as the post will. Backspace takes one out whole, selecting text selects them too, and copying keeps them.',
+          '@ now works in the text under and between cards too. Before, it only worked above them.',
+          'Other Qortal apps still get a working link where you mention an app, and reply previews show the app’s name instead of a gap.',
+        ],
+      },
+      {
+        title: 'Widgets in posts',
+        notes: [
+          'A link to a Home widget shows as a widget card, with Add to Home and Open. Before, it showed the card of the name’s main Q-App.',
+          'Add to Home, and tapping a mentioned widget, open the widget’s page in Hub, where you add it to Home. A Hub that can’t open widget pages from a link yet opens the widget itself.',
+        ],
+      },
+      {
+        title: 'Results of a finished poll',
+        notes: [
+          'A finished poll that is reposted or quoted now opens with its result: the winning choice and its share, how far ahead it finished, how many people voted, and the faces of those who chose it.',
+          'A tie, and a poll that closed with no votes, say so.',
+        ],
+      },
+    ],
+  },
+  {
+    version: '1.7.8',
+    date: '27 November 2026',
+    title: 'Quotes from Repost, and polls that finish counting',
+    summary:
+      'Repost can now quote a post, and a quoted post shows its poll and its music and podcast players. Polls counted by minter weight or limited to a level or group no longer get stuck on Checking voters. A Rev picture published moments ago loads once it is ready instead of staying blank. A video that is still downloading shows Torq’s own loading screen and no longer hides the list of who liked a post.',
+    sections: [
+      {
+        title: 'Quoting a post',
+        notes: [
+          'Tap Repost and choose Quote to write your own words above someone’s post. The post opens in a new post box, already attached. Send it without writing anything and it goes out as a plain repost.',
+          'A quoted post now shows its poll, and you can vote in it right there. Before, the quote only said “Poll”.',
+          'A quoted post now shows its Q-Music and Q-Podcasts players, SubWire articles, Q-Share links and app cards, as the post itself does. Before, the quote dropped them and showed only the text.',
+        ],
+      },
+      {
+        title: 'Polls',
+        notes: [
+          'Polls counted by minter weight, or open only to a level or a group, now count every vote. Before, a few voters could stay on Checking voters… until you reloaded.',
+          'A voter that could not be checked is tried again after two seconds, then a little longer each time, instead of waiting half a minute.',
+        ],
+      },
+      {
+        title: 'Rev pictures',
+        notes: [
+          'A Rev picture published moments ago keeps trying for a few minutes while its block confirms, then shows. Before, it could stay blank.',
+        ],
+      },
+      {
+        title: 'Videos while they download',
+        notes: [
+          'A video still downloading from Qortal shows a new Torq loading screen: its picture blurred behind the Torq logo in a progress ring, with how far along it is, the time left and how many peers are sending it.',
+          'If no peers can be reached, a Try again button starts the download again.',
+          'Who liked or reposted a post now shows in full over a video that is still downloading. Before, the video covered part of the list.',
+        ],
+      },
+    ],
+  },
+  {
+    version: '1.7.7',
+    date: '21 November 2026',
+    title: 'A clear picture in full screen',
+    summary:
+      'A full screen video hides its buttons as soon as it plays. Double-click a video to open or leave full screen. The time under a full screen video is larger.',
+    notes: [
+      'In full screen, the buttons, the timeline and the mouse pointer disappear as soon as the video plays. Move the mouse to bring them back. They go again after two seconds without moving.',
+      'They stay while the video is paused, and while the pointer is on the timeline.',
+      'On a phone, the buttons go the moment a full screen video starts playing. Tap the picture to pause and bring them back.',
+      'Double-click a video to open it in full screen, and double-click again to leave. The video carries on playing, or stays paused, as it was.',
+      'The time under a full screen video, such as 00:04 / 00:58, is larger and easier to read.',
+    ],
+  },
   {
     version: '1.7.6',
     date: '14 November 2026',

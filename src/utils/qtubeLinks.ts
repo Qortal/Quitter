@@ -243,7 +243,9 @@ export async function fetchQTubeMetadata(
   return null;
 }
 
-export function qTubeAttachmentKey(ref: QTubeVideoRef): string {
+export function qTubeAttachmentKey(
+  ref: Pick<QTubeVideoRef, 'name' | 'identifier'>
+): string {
   const identifier = ref.identifier.replace(/_metadata$/i, '');
   return `${ref.name}:${identifier}`.toLowerCase();
 }

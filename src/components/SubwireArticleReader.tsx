@@ -59,6 +59,7 @@ import {
   subwireLikeIdentifier,
 } from '../utils/subwireLikes';
 import { useQortalFullScreen } from '../hooks/useQortalFullScreen';
+import { showFailure } from '../utils/showFailure';
 
 function ArticleHtml({ html }: { html: string }) {
   const { auth } = useGlobal();
@@ -325,7 +326,7 @@ function ArticleLike({
 
   const toggle = async () => {
     if (!auth?.name) {
-      showError('You must be logged in to like an article');
+      showError('Sign in with a Qortal name to like an article.');
       return;
     }
     if (own) {
@@ -361,11 +362,7 @@ function ArticleLike({
     } catch (error) {
       setLiked(!next);
       setLikers(previous);
-      showError(
-        error instanceof Error
-          ? error.message
-          : 'Failed to like this article. Please try again.'
-      );
+      showFailure(error, "Couldn't save your like. Try again.", 'Article like');
     } finally {
       setBusy(false);
     }

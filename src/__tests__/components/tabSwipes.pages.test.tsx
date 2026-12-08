@@ -107,7 +107,7 @@ function Where() {
 }
 
 describe('Discover tabs', () => {
-  it('moves between Creators, Users, Hashtags and SuperLiked with sideways swipes', async () => {
+  it('moves between Creators, Hashtags and SuperLiked with sideways swipes', async () => {
     render(
       <MemoryRouter initialEntries={['/search/creators']}>
         <ThemeProvider theme={createTheme()}>
@@ -119,12 +119,8 @@ describe('Discover tabs', () => {
     const panel = screen.getByTestId('discover-tab-panel');
     swipe(panel, 700, 300);
     await slideOut();
-    expect(screen.getByTestId('where').textContent).toBe('/search/users');
-    expect(pressed('Users')).toBe('true');
-
-    swipe(panel, 700, 300);
-    await slideOut();
     expect(screen.getByTestId('where').textContent).toBe('/search/hashtags');
+    expect(pressed('Hashtags')).toBe('true');
 
     swipe(panel, 700, 300);
     await slideOut();

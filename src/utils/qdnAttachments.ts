@@ -1,3 +1,5 @@
+import { FriendlyError } from './friendlyError';
+
 declare const qortalRequest: (params: Record<string, unknown>) => Promise<unknown>;
 
 export const TORQ_FILE_PREFIX = 'torq_file_';
@@ -976,7 +978,7 @@ export function parseQshareMetadata(
       typeof value === 'string' && value.startsWith('data:image/')
   );
   return doc.files
-    .map((entry) => {
+    .map((entry): PostAttachment | null => {
       if (!entry || typeof entry !== 'object') return null;
       const file = entry as Record<string, unknown>;
       const name = String(file.name || publisher || '').trim();
@@ -1411,6 +1413,17 @@ export type QdnResourceProgress = {
   status: string;
 };
 
+/**
+ * The pause between checks while the node unpacks a file it has whole
+ * (DOWNLOADED, then BUILDING): that takes moments, not seconds.
+ */
+const UNPACK_POLL_MS = 150;
+
+/**
+ * Resolves true once the node can hand the file over: READY. A file only
+ * DOWNLOADED, or BUILDING at 100%, is still being unpacked, and asking for it
+ * then gets "not found", so a picture shown that early stays blank.
+ */
 export async function waitForQdnResource(
   name: string,
   service: string,
@@ -1453,6 +1466,7 @@ export async function waitForQdnResource(
 
   for (let check = 0; Date.now() - started < timeoutMs; check += 1) {
     if (signal?.aborted) return false;
+    let unpacking = false;
     try {
       const response = await fetch(statusUrl, { signal });
       if (response.ok) {
@@ -1466,10 +1480,7 @@ export async function waitForQdnResource(
           Number.isFinite(data.percentLoaded)
             ? Math.max(0, Math.min(100, data.percentLoaded))
             : 0;
-        const ready =
-          status === 'READY' ||
-          status === 'DOWNLOADED' ||
-          percent >= 100;
+        const ready = status === 'READY';
         emit({
           ready,
           percent: ready ? 100 : percent,
@@ -1477,13 +1488,18 @@ export async function waitForQdnResource(
         });
         if (ready) return true;
         if (givesUp(status)) return false;
+        unpacking = status === 'DOWNLOADED' || status === 'BUILDING';
       }
     } catch {
       // An abort cuts the check short: the caller stopped, nothing failed.
       // Anything else is retried.
       if (signal?.aborted) return false;
     }
-    await pauseUnlessAborted(options.pollDelayMs?.(check) ?? 800, signal);
+    const delay = options.pollDelayMs?.(check) ?? 800;
+    await pauseUnlessAborted(
+      unpacking ? Math.min(delay, UNPACK_POLL_MS) : delay,
+      signal
+    );
   }
   if (signal?.aborted) return false;
   emit({ ready: false, percent: 0, status: 'TIMEOUT' });
@@ -1617,7 +1633,7 @@ export async function fetchQdnBlob(
         qdnArbitraryUrl(name, service, identifier, { key: attachment?.key })
       );
   if (!fallback.ok) {
-    throw new Error('Could not load that file from QDN');
+    throw new FriendlyError("Couldn't load that file. Try again.");
   }
   return typedQdnBlob(await fallback.blob(), attachment?.mimeType);
 }

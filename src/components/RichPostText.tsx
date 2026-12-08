@@ -1,21 +1,13 @@
-import type { MouseEvent, ReactNode } from 'react';
+import { memo, useMemo, type MouseEvent, type ReactNode } from 'react';
 import { styled } from '@mui/system';
-import { QortalDisplayName } from './QortalDisplayName';
-import {
-  sanitizePostRichText,
-  stripHiddenUrlsFromRichText,
-} from '../utils/postRichText';
+import { InlineAppChip, InlineMention } from './InlineMentions';
+import { inlineAppLink } from '../utils/appMentions';
+import { stripHiddenUrlsFromRichText } from '../utils/postRichText';
 
 const INLINE_RE =
   /(^|[\s])(@\{[^}]+\}|@[a-zA-Z0-9_\u2800-]+|#\w+)|(https?:\/\/[^\s]+|qortal:\/\/[^\s]+)/g;
 
 const Hashtag = styled('span')(({ theme }) => ({
-  color: theme.palette.primary.main,
-  fontWeight: 700,
-  cursor: 'pointer',
-}));
-
-const Mention = styled('span')(({ theme }) => ({
   color: theme.palette.primary.main,
   fontWeight: 700,
   cursor: 'pointer',
@@ -28,7 +20,7 @@ const LinkText = styled('span')(({ theme }) => ({
   wordBreak: 'break-all',
 }));
 
-const Rich = styled('div')(({ theme }) => ({
+const Rich = styled('div')(() => ({
   whiteSpace: 'pre-wrap',
   wordBreak: 'break-word',
   '& b, & strong': { fontWeight: 700 },
@@ -111,16 +103,29 @@ function renderInline(
           ? tag.slice(2, -1)
           : tag.slice(1);
       nodes.push(
-        <Mention
+        <InlineMention
           key={`${keyPrefix}-m-${index}`}
-          data-post-control=""
+          name={name}
           onClick={(event) => props.onMentionClick(event, tag)}
-        >
-          <QortalDisplayName name={name} prefix="@" />
-        </Mention>
+        />
       );
     } else if (url && !props.shouldHideUrl(url)) {
-      if (url.startsWith('qortal://')) {
+      const app = inlineAppLink(url);
+      if (app) {
+        nodes.push(
+          <InlineAppChip
+            key={`${keyPrefix}-a-${index}`}
+            url={app.url}
+            name={app.name}
+            service={app.service}
+            identifier={app.identifier}
+            onOpen={(event) =>
+              props.onQortalLinkClick(event as MouseEvent, app.url)
+            }
+          />
+        );
+        if (app.trail) nodes.push(app.trail);
+      } else if (url.startsWith('qortal://')) {
         nodes.push(
           <LinkText
             key={`${keyPrefix}-q-${index}`}
@@ -192,17 +197,28 @@ function renderNode(
   return <span key={key}>{children}</span>;
 }
 
-export function RichPostText(props: RichPostTextProps) {
-  const clean = stripHiddenUrlsFromRichText(props.html, props.shouldHideUrl);
-  if (!clean) return null;
-  const parsed = new DOMParser().parseFromString(`<div>${clean}</div>`, 'text/html');
-  const root = parsed.body.firstElementChild;
-  if (!root) return null;
+/**
+ * Formatted post text. It's parsed once per text, not on every render of its
+ * card; give it a `shouldHideUrl` that keeps its identity.
+ */
+export const RichPostText = memo(function RichPostText(
+  props: RichPostTextProps
+) {
+  const { html, shouldHideUrl } = props;
+  const nodes = useMemo(() => {
+    const clean = stripHiddenUrlsFromRichText(html, shouldHideUrl);
+    if (!clean) return null;
+    const parsed = new DOMParser().parseFromString(
+      `<div>${clean}</div>`,
+      'text/html'
+    );
+    const root = parsed.body.firstElementChild;
+    return root ? Array.from(root.childNodes) : null;
+  }, [html, shouldHideUrl]);
+  if (!nodes) return null;
   return (
     <Rich>
-      {Array.from(root.childNodes).map((node, index) =>
-        renderNode(node, `r-${index}`, props)
-      )}
+      {nodes.map((node, index) => renderNode(node, `r-${index}`, props))}
     </Rich>
   );
-}
+});

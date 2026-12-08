@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 
 vi.mock('qapp-core', () => ({
   useGlobal: vi.fn(),
@@ -17,6 +17,25 @@ import { usePinnedPost, usePinnedPostRef } from '../../hooks/usePinnedPost';
 import { pinnedPostsByUserAtom } from '../../state/global/pins';
 import { makeGlobalMock } from '../../test/qappCoreMock';
 import { createTestStore, jotaiWrapper } from '../../test/jotaiTestHelpers';
+import {
+  markStartupSettled,
+  resetStartupSettled,
+} from '../../utils/startupSettled';
+
+// The hooks download posts through fetchPublishJson: hand those to the
+// fetchPublish each test sets up on usePublish.
+vi.mock('../../utils/fetchPublishJson', async () => {
+  // The test's stand-in for usePublish, called here as a plain function.
+  const { usePublish: publishStandIn } = await import('qapp-core');
+  return {
+    fetchPublishJson: (ref: unknown) =>
+      (
+        publishStandIn() as unknown as {
+          fetchPublish: (ref: unknown) => unknown;
+        }
+      ).fetchPublish(ref),
+  };
+});
 
 describe('usePinnedPostRef', () => {
   beforeEach(() => {
@@ -42,6 +61,25 @@ describe('usePinnedPostRef', () => {
       postName: 'alice',
     });
     expect(store.get(pinnedPostsByUserAtom).alice?.fetched).toBe(true);
+  });
+
+  it('looks up the pin once the first page of posts is in', async () => {
+    resetStartupSettled();
+    vi.mocked(fetchPinnedPost).mockResolvedValueOnce(null);
+    const store = createTestStore();
+    const { result } = renderHook(() => usePinnedPostRef('alice'), {
+      wrapper: jotaiWrapper(store),
+    });
+
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+    expect(fetchPinnedPost).not.toHaveBeenCalled();
+    expect(result.current.isLoading).toBe(true);
+
+    act(() => markStartupSettled());
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(fetchPinnedPost).toHaveBeenCalledTimes(1);
   });
 
   it('does not refetch when the pin was already fetched', async () => {

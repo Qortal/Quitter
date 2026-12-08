@@ -1,7 +1,15 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { StrictMode } from 'react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import { ThemeProvider, createTheme } from '@mui/material/styles';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 
 vi.mock('qapp-core', () => ({
   useGlobal: vi.fn(() => ({ auth: { name: 'alice' } })),
@@ -104,98 +112,102 @@ describe('Discover', () => {
     );
   });
 
-  it('shows a username suggestion menu while searching users', async () => {
+  it('finds creators and other people from one search field', async () => {
+    qortalRequestMock.mockResolvedValue([
+      { name: 'bob' },
+      { name: 'Bobby' },
+      { name: 'Qortal' },
+    ]);
     const onUserClick = vi.fn();
+    function Address() {
+      const { pathname, search } = useLocation();
+      return <output data-testid="address">{pathname + search}</output>;
+    }
     render(
-      <MemoryRouter initialEntries={['/search/users']}>
+      <MemoryRouter initialEntries={['/search/creators']}>
         <ThemeProvider theme={createTheme()}>
           <SearchPage onUserClick={onUserClick} />
+          <Address />
         </ThemeProvider>
       </MemoryRouter>
     );
 
-    fireEvent.change(screen.getByPlaceholderText('Search users...'), {
-      target: { value: 'Qor' },
+    fireEvent.change(screen.getByPlaceholderText('Search creators...'), {
+      target: { value: 'bo' },
     });
 
-    expect(
-      await screen.findByRole('listbox', { name: 'Username suggestions' })
-    ).toBeInTheDocument();
-    const match = await screen.findByRole('option', { selected: true });
-    expect(match).toHaveTextContent('Qortal');
-    expect(match).not.toHaveTextContent('Justin');
-    fireEvent.mouseDown(match);
-    expect(onUserClick).toHaveBeenCalledWith('Qortal');
-    expect(
-      screen.queryByRole('listbox', { name: 'Username suggestions' })
-    ).not.toBeInTheDocument();
+    // Creators match at once, with their place in the ranking.
+    const creators = screen.getByRole('region', { name: 'Creators' });
+    const bob = within(creators).getByRole('button', { name: /bob/ });
+    expect(within(bob).getByText('1')).toBeInTheDocument();
+    expect(creators).not.toHaveTextContent('alice');
+    // Other names come from the name search, without the creators.
+    const people = await screen.findByRole('region', { name: 'More people' });
+    expect(await within(people).findByText('Bobby')).toBeInTheDocument();
+    expect(within(people).queryByText('bob')).not.toBeInTheDocument();
+    expect(people).not.toHaveTextContent('Qortal');
+
+    fireEvent.click(within(people).getByText('Bobby'));
+    expect(onUserClick).toHaveBeenCalledWith('Bobby');
+    // Back from the profile finds the same search.
+    expect(screen.getByTestId('address')).toHaveTextContent(
+      '/search/creators?q=bo'
+    );
   });
 
-  it('opens the username menu under the search field', async () => {
-    const fieldRect = {
-      top: 80,
-      bottom: 120,
-      left: 420,
-      right: 760,
-      width: 340,
-      height: 40,
-      x: 420,
-      y: 80,
-      toJSON() {
-        return {};
-      },
-    } as DOMRect;
-    const headerRect = {
-      top: 20,
-      bottom: 200,
-      left: 280,
-      right: 880,
-      width: 600,
-      height: 180,
-      x: 280,
-      y: 20,
-      toJSON() {
-        return {};
-      },
-    } as DOMRect;
-    const emptyRect = {
-      top: 0,
-      bottom: 0,
-      left: 0,
-      right: 0,
-      width: 0,
-      height: 0,
-      x: 0,
-      y: 0,
-      toJSON() {
-        return {};
-      },
-    } as DOMRect;
-    const spy = vi
-      .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
-      .mockImplementation(function (this: HTMLElement) {
-        if (this.querySelector('input') && !this.querySelector('[aria-label="Discover"]')) {
-          return fieldRect;
-        }
-        if (this.querySelector('[aria-label="Discover"]')) return headerRect;
-        return emptyRect;
-      });
+  it('says so when no one has that name', async () => {
+    qortalRequestMock.mockResolvedValue([]);
+    renderDiscover();
 
+    fireEvent.change(screen.getByPlaceholderText('Search creators...'), {
+      target: { value: 'zzz' },
+    });
+
+    expect(await screen.findByText('No one found')).toBeInTheDocument();
+  });
+
+  it('opens the old Users address on Creators, with its search', async () => {
+    qortalRequestMock.mockResolvedValue([]);
     render(
-      <MemoryRouter initialEntries={['/search/users']}>
+      <MemoryRouter initialEntries={['/search/users?q=ali']}>
         <ThemeProvider theme={createTheme()}>
           <SearchPage />
         </ThemeProvider>
       </MemoryRouter>
     );
 
-    fireEvent.change(screen.getByPlaceholderText('Search users...'), {
-      target: { value: 'Qor' },
-    });
+    expect(screen.getByRole('button', { name: 'Creators' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    );
+    expect(screen.queryByRole('button', { name: 'Users' })).toBeNull();
+    expect(screen.getByPlaceholderText('Search creators...')).toHaveValue(
+      'ali'
+    );
+    expect(screen.getByRole('region', { name: 'Creators' })).toHaveTextContent(
+      'alice'
+    );
+  });
 
-    const menu = await screen.findByRole('listbox', { name: 'Username suggestions' });
-    expect(menu).toHaveStyle({ top: '124px', left: '420px', width: '340px' });
-    spy.mockRestore();
+  it('searches the other names for a search that comes in the address', async () => {
+    qortalRequestMock.mockResolvedValue([{ name: 'Alina' }]);
+    // Development mounts twice: the search must survive that too.
+    render(
+      <StrictMode>
+        <MemoryRouter initialEntries={['/search/creators?q=ali']}>
+          <ThemeProvider theme={createTheme()}>
+            <SearchPage />
+          </ThemeProvider>
+        </MemoryRouter>
+      </StrictMode>
+    );
+
+    expect(
+      await screen.findByRole('region', { name: 'More people' })
+    ).toHaveTextContent('Alina');
+    expect(qortalRequestMock).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'SEARCH_NAMES', query: 'ali' })
+    );
   });
 
   it('collapses a hashtag search to the tag while scrolling down', async () => {
@@ -230,7 +242,7 @@ describe('Discover', () => {
     expect(screen.getByRole('heading', { name: '#News' })).toBeInTheDocument();
   });
 
-  it('clears a hashtag query when switching to users', () => {
+  it('clears a hashtag query when switching to creators', () => {
     render(
       <MemoryRouter initialEntries={['/search/hashtags']}>
         <ThemeProvider theme={createTheme()}>
@@ -242,9 +254,9 @@ describe('Discover', () => {
     fireEvent.change(screen.getByPlaceholderText('Search hashtags...'), {
       target: { value: 'News' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Users' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Creators' }));
 
-    expect(screen.getByPlaceholderText('Search users...')).toHaveValue('');
+    expect(screen.getByPlaceholderText('Search creators...')).toHaveValue('');
   });
 
   it('suggests the closest hashtags while typing', async () => {

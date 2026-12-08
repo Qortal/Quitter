@@ -99,7 +99,7 @@ describe('SubwireArticleEmbeds', () => {
       coverImage: { name: 'cover.webp', src: 'UklGRmVtYmVkZGVkLXdlYnA=' },
     });
     (
-      global as unknown as { qortalRequest: typeof qortalRequestMock }
+      globalThis as unknown as { qortalRequest: typeof qortalRequestMock }
     ).qortalRequest = qortalRequestMock;
   });
 

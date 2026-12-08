@@ -154,7 +154,11 @@ function recognizedReplyEntries(
       preview.identifier,
       preview.userName,
       preview.timestamp,
-      seededReplyPost(preview, parentId, cachedBody(preview)) as PostData
+      seededReplyPost(
+        preview,
+        parentId,
+        cachedBody(preview)
+      ) as unknown as PostData
     );
   }
   for (const item of optimistic) {
@@ -605,7 +609,7 @@ export function useConversationThread(
           posts[preview.identifier] = seededReplyPost(
             preview,
             searchedParentId
-          ) as PostData;
+          ) as unknown as PostData;
         }
         const hoverMetas: ReplyResourceMeta[] = cachedPreviews
           .filter((preview) => preview.identifier && preview.userName)
@@ -1078,7 +1082,7 @@ export function useConversationThread(
                 updated: meta.updated,
               },
               data: previewReplyBody('', parentId),
-            } as PostData;
+            } as unknown as PostData;
           }
           if (keepOpen()) {
             updateBranch(parentId, {
@@ -1138,6 +1142,7 @@ export function useConversationThread(
       fetchBodies,
       foldFetchedReplies,
       cachedReplyBody,
+      groupId,
       loadMetas,
       paintReply,
       queueCountedChildThreads,
@@ -1472,7 +1477,7 @@ export function useConversationThread(
       const pins = pinnedPostsForParent(parentId);
       const pinPosts = new Map(
         pins
-          .map((pin) => pin.post as PostData)
+          .map((pin) => pin.post as unknown as PostData)
           .filter((post) => Boolean(post.qortalMetadata.identifier))
           .map((post) => [post.qortalMetadata.identifier, post])
       );

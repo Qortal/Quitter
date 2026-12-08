@@ -1,3 +1,5 @@
+import { withoutSnapshotRows } from './homeSnapshot';
+
 export type LoadedFeedPost = {
   service?: string;
   name?: string;
@@ -129,13 +131,30 @@ export function resetLoadedFeedQueries(): void {
   shownFeedQueryByList.clear();
 }
 
+/**
+ * Rows shown from the last Home page aren't kept under a fresh page: later
+ * pages follow on from the fresh one, and there could be a gap between the
+ * two. When the fresh page is empty they stay, as anything shown does.
+ */
+export function keepLoadedFeedPostsAfterSnapshot<T extends LoadedFeedPost>(
+  incoming: T[] | null | undefined,
+  previous: T[] | null | undefined,
+  listName: string,
+  queryKey: string,
+  keepNewer = true
+): T[] {
+  const loaded =
+    incoming?.length && previous ? withoutSnapshotRows(previous) : previous;
+  return keepLoadedFeedPosts(incoming, loaded, listName, queryKey, keepNewer);
+}
+
 export function installKeepLoadedFeedPosts(): void {
   const target = globalThis as {
     __torqKeepLoadedFeedPosts?: typeof keepLoadedFeedPosts;
     __torqRememberFeedQuery?: typeof rememberFeedQuery;
     __torqShouldSkipFeedRefetch?: typeof shouldSkipLoadedFeedRefetch;
   };
-  target.__torqKeepLoadedFeedPosts = keepLoadedFeedPosts;
+  target.__torqKeepLoadedFeedPosts = keepLoadedFeedPostsAfterSnapshot;
   target.__torqRememberFeedQuery = rememberFeedQuery;
   target.__torqShouldSkipFeedRefetch = shouldSkipLoadedFeedRefetch;
 }

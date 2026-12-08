@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useSearchRetry } from './useSearchRetry';
-import { useAtomValue } from 'jotai';
+import { useAtomEntry } from './useAtomEntry';
 import { useGlobal } from 'qapp-core';
 import { ENTITY_REPOST } from '../constants/qdn';
 import {
@@ -28,7 +28,7 @@ export function useReposts(
   const [users, setUsers] = useState<ReactionUser[]>([]);
   const [hasFetched, setHasFetched] = useState(false);
   const { identifierOperations, lists } = useGlobal();
-  const optimistic = useAtomValue(optimisticRepostsAtom)[postId];
+  const optimistic = useAtomEntry(optimisticRepostsAtom, postId);
 
   const { attempt, retryLater } = useSearchRetry(`${postId}:${originalAuthor}`);
 
@@ -51,6 +51,7 @@ export function useReposts(
           ENTITY_REPOST,
           postId
         );
+        if (!repostIdentifier) return;
 
         // The feed may be fetching every visible post's reposts in one search.
         await feedCountsReady();

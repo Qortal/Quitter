@@ -114,6 +114,7 @@ vi.mock('../../components/EmojiPickerModule', () => {
 import { showError, showSuccess, useGlobal, usePublish } from 'qapp-core';
 import { RevEditor } from '../../components/revs/RevEditor';
 import { revOwnPendingAtom, revSeenAtom } from '../../state/global/revs';
+import { revShareOfferAtom } from '../../state/global/revShareOffer';
 import { publishRevBatch } from '../../utils/revQdn';
 import { prepareRev } from '../../utils/revReadiness';
 import { renderRevPoster } from '../../utils/revMedia';
@@ -257,9 +258,21 @@ describe('RevEditor', () => {
       }),
     ]);
     await waitFor(() => expect(onClose).toHaveBeenCalled());
-    expect(showSuccess).toHaveBeenCalledWith('Rev posted');
-    // Your ring shows at once, bright until you watch the Rev yourself.
+    // Posted: the offer to share it to the feed says so, not a toast too.
     const store = getDefaultStore();
+    expect(showSuccess).not.toHaveBeenCalledWith('Rev posted');
+    expect(store.get(revShareOfferAtom)).toEqual({
+      items: [
+        expect.objectContaining({
+          name: 'alice',
+          identifier: 'rev-1',
+          type: 'image',
+        }),
+      ],
+      posters: [expect.any(String)],
+    });
+    store.set(revShareOfferAtom, null);
+    // Your ring shows at once, bright until you watch the Rev yourself.
     expect(store.get(revOwnPendingAtom)).toEqual([
       expect.objectContaining({ name: 'alice', identifier: 'rev-1' }),
     ]);
@@ -775,7 +788,7 @@ describe('RevEditor', () => {
     expect(sharedRev().likeEmoji).toBeNull();
   });
 
-  it('keeps the editor open and explains when sharing fails', async () => {
+  it('keeps the editor open and says so when sharing fails', async () => {
     vi.mocked(publishRevBatch).mockRejectedValueOnce(
       new Error('Node is offline')
     );
@@ -784,8 +797,11 @@ describe('RevEditor', () => {
     choose(photo());
     fireEvent.click(await screen.findByTestId('rev-share'));
 
+    // Hub's own words go to the error log, not the toast.
     await waitFor(() =>
-      expect(showError).toHaveBeenCalledWith('Node is offline')
+      expect(showError).toHaveBeenCalledWith(
+        "This Rev couldn't be posted. Try again."
+      )
     );
     expect(onClose).not.toHaveBeenCalled();
     expect(screen.getByTestId('rev-share')).not.toBeDisabled();
@@ -917,9 +933,10 @@ describe('RevEditor', () => {
     expect(pause).toHaveBeenCalled();
     expect(play).not.toHaveBeenCalled();
 
-    fail(new Error('Declined'));
-    await waitFor(() => expect(showError).toHaveBeenCalledWith('Declined'));
-    expect(play).toHaveBeenCalled();
+    fail(new Error('User declined request'));
+    await waitFor(() => expect(play).toHaveBeenCalled());
+    // Declining in Hub was a choice: no toast.
+    expect(showError).not.toHaveBeenCalled();
     await waitFor(() => expect(video.muted).toBe(false));
   });
 });

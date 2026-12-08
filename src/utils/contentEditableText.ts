@@ -175,6 +175,16 @@ export function parentElementAtPlainOffset(
   return locate.parent;
 }
 
+/** The locked piece (contenteditable=false) `node` sits in, inside `root`. */
+export function lockedPieceOf(node: Node, root: HTMLElement): Element | null {
+  const el =
+    node.nodeType === Node.ELEMENT_NODE
+      ? (node as Element)
+      : node.parentElement;
+  const locked = el?.closest('[contenteditable="false"]') || null;
+  return locked && root.contains(locked) && locked !== root ? locked : null;
+}
+
 export function setPlainTextCaret(root: HTMLElement, position: number): void {
   const selection = window.getSelection();
   if (!selection) return;
@@ -188,7 +198,13 @@ export function setPlainTextCaret(root: HTMLElement, position: number): void {
   walkToPlainText(root, true, [], undefined, locate);
 
   const range = document.createRange();
-  if (locate.textNode) {
+  const locked = locate.textNode ? lockedPieceOf(locate.textNode, root) : null;
+  if (locked && locate.textNode) {
+    // Never inside a locked @name or app piece: before it, or after it.
+    if (locate.textOffset === 0) range.setStartBefore(locked);
+    else range.setStartAfter(locked);
+    range.collapse(true);
+  } else if (locate.textNode) {
     range.setStart(
       locate.textNode,
       Math.min(locate.textOffset, locate.textNode.textContent?.length || 0)

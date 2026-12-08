@@ -4,7 +4,7 @@ Torq is a Quitter-compatible social Q-App for [Qortal](https://qortal.org). It r
 
 Quitter was missing daily essentials: a reliable mobile composer, real paragraph breaks, playable embeds, polls, GIFs, bookmarks, and a feed that felt at home in Hub 3.0. Torq keeps the same QDN identity as Quitter so existing posts and follows still appear, then adds those pieces on top.
 
-Open it as `qortal://APP/Torq` after you publish the zip from this repo. Source lives on Gitea: [gitea.qortal.link/simon/Torq](https://gitea.qortal.link/simon/Torq). The version in Settings is **1.7.0**.
+Open it as `qortal://APP/Torq` after you publish the zip from this repo. Source lives on Gitea: [gitea.qortal.link/simon/Torq](https://gitea.qortal.link/simon/Torq). The version in Settings is **2.0.0**.
 
 ---
 
@@ -116,7 +116,7 @@ Create a multi-option poll on a post. Votes are optimistic in the UI and stored 
 - Live percentages and voter avatars
 - Hover on desktop, long-press on mobile, for who voted
 - Picture choices sit in a grid, all in view
-- **Who can vote:** only members of one of your public groups, only accounts at a minting level or above, or both. Votes from anyone else aren't counted; the poll says who can vote and tells others why they can't
+- **Who can vote:** only members of one of your groups (public or private), only accounts at a minting level or above, or both. Votes from anyone else aren't counted; the poll says who can vote and tells others why they can't
 - **Results by:** one vote each (the default), or minter weight, where each vote counts by the blocks its voter has minted, as in Qortal's own polls
 - On Torq the poll is interactive
 - On Quitter the post shows a Torq link instead of a broken poll

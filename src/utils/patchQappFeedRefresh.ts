@@ -617,16 +617,40 @@ async function getVideoMimeTypeFromUrl(qortalVideoResource) {`,
   next = replaceExactly(
     next,
     'fetchDataFromResults(searchCache, returnType);',
-    'if (!skipBodies) fetchDataFromResults(searchCache, returnType);',
+    'if (!skipBodies) fetchDataFromResults(searchCache, returnType, listName);',
     2,
     'cached search bodies'
   );
   next = replaceExactly(
     next,
     'fetchDataFromResults(filteredResults, returnType);',
-    'if (!skipBodies) fetchDataFromResults(filteredResults, returnType);',
+    'if (!skipBodies) fetchDataFromResults(filteredResults, returnType, listName);',
     2,
     'search bodies'
+  );
+  // A list downloaded every body of a page at once, and a 4 MB picture post
+  // at the bottom came with the first screen. For Torq's feeds,
+  // `__torqFetchBodiesWhenNear` keeps the fetch and says no: each row's
+  // placeholder, which now gets its item, asks for its body once near.
+  next = replaceExactly(
+    next,
+    `  const fetchDataFromResults = useCallback6(
+    (responseData, returnType) => {
+      for (const item of responseData) {`,
+    `  const fetchDataFromResults = useCallback6(
+    (responseData, returnType, listName) => {
+      const whenNear = globalThis.__torqFetchBodiesWhenNear;
+      if (typeof whenNear === "function" && whenNear(listName, (item) => fetchIndividualPublishJson(item, returnType, false), responseData)) return;
+      for (const item of responseData) {`,
+    1,
+    'bodies when near'
+  );
+  next = replaceExactly(
+    next,
+    'return renderListItemLoader(validResource === null ? "LOADING" : "ERROR");',
+    'return renderListItemLoader(validResource === null ? "LOADING" : "ERROR", item);',
+    2,
+    'placeholder knows its item'
   );
   next = replaceExactly(
     next,
@@ -643,7 +667,7 @@ async function getVideoMimeTypeFromUrl(qortalVideoResource) {`,
   next = replaceExactly(
     next,
     '      return allResults;',
-    `      fetchDataFromResults(allResults, returnType);
+    `      fetchDataFromResults(allResults, returnType, listName);
       return allResults;`,
     1,
     'merged page bodies'
@@ -730,6 +754,17 @@ function useListReturn(listName) {
     if (!listName) return TORQ_NO_LIST_ITEMS;`,
     1,
     'stable empty list result'
+  );
+
+  // Torq puts the last Home page into these stores before Home's list
+  // mounts (homeSnapshot.ts); qapp-core doesn't export them.
+  next = replaceExactly(
+    next,
+    `var ResourceListDisplay = React17.memo(`,
+    `globalThis.__torqQappStores = { useCacheStore, useListStore };
+var ResourceListDisplay = React17.memo(`,
+    1,
+    'stores for the Home snapshot'
   );
 
   return `${MARKER}\n${next}`;

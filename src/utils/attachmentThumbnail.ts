@@ -4,7 +4,7 @@ export const ATTACHMENT_THUMB_MAX_BYTES = 450_000;
 
 const IMAGE_EXT = ['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'avif'];
 
-export function isAttachmentThumbnailFile(file?: File | null): boolean {
+export function isAttachmentThumbnailFile(file?: File | null): file is File {
   if (!file) return false;
   const type = String(file.type || '').toLowerCase();
   if (type.startsWith('image/')) return true;

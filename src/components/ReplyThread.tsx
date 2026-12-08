@@ -34,7 +34,11 @@ import { optimisticRepliesAtom } from '../state/global/optimisticReplies';
 import { settledRemovedIdentifierSet } from '../state/global/removedContent';
 import { useRemovedSnapshot } from '../hooks/useRemovedSnapshot';
 import { expandNestedRepliesAtom } from '../state/global/settings';
-import { discardComposerDraft, replyDraftKey } from '../utils/composerDrafts';
+import {
+  discardComposerDraft,
+  offerDraftUndo,
+  replyDraftKey,
+} from '../utils/composerDrafts';
 import { focusReplyOnPage, glideRevealIntoView } from '../utils/pageScroll';
 import {
   isPendingReplyBody,
@@ -513,7 +517,7 @@ function withCachedPreviews(
     ) {
       continue;
     }
-    const seeded = seededReplyPost(preview, parentId) as PostData;
+    const seeded = seededReplyPost(preview, parentId) as unknown as PostData;
     const existingIndex = visible.findIndex(
       (post) => post.qortalMetadata.identifier === preview.identifier
     );
@@ -584,7 +588,6 @@ function ReplyNode(props: ReplyNodeProps) {
     familyColor,
     groupId,
     thread,
-    focusId,
     composingId,
     setComposingId,
     renderedIds,
@@ -964,10 +967,18 @@ function ReplyNode(props: ReplyNodeProps) {
               aria-label="Close reply composer"
               data-close-x="plain"
               onClick={() => {
-                // The ✕ throws the reply away; the card's reply button
-                // closes it and keeps the draft.
-                discardComposerDraft(replyDraftKey(identifier));
+                // The ✕ throws the reply away, with a moment to undo it;
+                // the card's reply button closes it and keeps the draft.
+                const key = replyDraftKey(identifier);
+                const discarded = discardComposerDraft(key);
                 setComposingId(null);
+                if (discarded) {
+                  offerDraftUndo({
+                    key,
+                    draft: discarded,
+                    reopen: () => setComposingId(identifier),
+                  });
+                }
               }}
               data-testid={`close-composer-${identifier}`}
             >

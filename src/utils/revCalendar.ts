@@ -215,12 +215,17 @@ export function monthTitle(
   year: number,
   month: number,
   locale?: string
-): { month: string; year: string } {
+): { month: string; short: string; year: string } {
   const date = new Date(year, month, 1);
-  const name = new Intl.DateTimeFormat(locale, { month: 'long' }).format(date);
+  // Some languages write month names in lower case.
+  const name = (style: 'long' | 'short') => {
+    const text = new Intl.DateTimeFormat(locale, { month: style }).format(date);
+    return text.charAt(0).toLocaleUpperCase(locale) + text.slice(1);
+  };
   return {
-    // Some languages write month names in lower case.
-    month: name.charAt(0).toLocaleUpperCase(locale) + name.slice(1),
+    month: name('long'),
+    /** For a narrow calendar, such as "Nov". */
+    short: name('short'),
     year: new Intl.DateTimeFormat(locale, { year: 'numeric' }).format(date),
   };
 }

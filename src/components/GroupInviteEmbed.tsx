@@ -13,7 +13,7 @@ import ErrorOutlineRoundedIcon from '@mui/icons-material/ErrorOutlineRounded';
 import GroupsRoundedIcon from '@mui/icons-material/GroupsRounded';
 import LockRoundedIcon from '@mui/icons-material/LockRounded';
 import PublicRoundedIcon from '@mui/icons-material/PublicRounded';
-import { showError, showSuccess, useGlobal } from 'qapp-core';
+import { showSuccess, useGlobal } from 'qapp-core';
 import { useAtomValue } from 'jotai';
 import { memberGroupsAtom } from '../state/global/profile';
 import {
@@ -27,6 +27,7 @@ import { isPlainQortalLink } from '../utils/plainQortalLinks';
 import { EmbedDismissButton } from './EmbedDismissButton';
 import { useGroupAvatarSrc } from '../hooks/useGroupAvatarSrc';
 import { embedFill } from '../styles/theme/theme';
+import { showFailure } from '../utils/showFailure';
 
 declare const qortalRequest: (params: {
   action: string;
@@ -51,7 +52,7 @@ const JOINED_BUTTON = {
 
 function viewerOwnsGroup(
   group: GroupInfo,
-  auth: { name?: string; address?: string } | null | undefined
+  auth: { name?: string | null; address?: string | null } | null | undefined
 ): boolean {
   if (!auth) return false;
   if (auth.address && group.owner && auth.address === group.owner) return true;
@@ -182,8 +183,10 @@ function InviteCard({
           group.isOpen ? `Joined ${group.groupName}` : `Applied to ${group.groupName}`
         );
       } catch (error) {
-        showError(
-          error instanceof Error ? error.message : 'Could not join that group'
+        showFailure(
+          error,
+          "Couldn't join that group. Try again.",
+          'Join group'
         );
       } finally {
         setIsJoining(false);

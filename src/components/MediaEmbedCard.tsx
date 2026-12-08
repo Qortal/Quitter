@@ -157,13 +157,17 @@ function EmbedDescription({
   const [clipped, setClipped] = useState(false);
 
   // Only a description the clamp actually cuts gets the button; the card's
-  // width can change what fits, so look again on a resize.
+  // width can change what fits, so look again on a resize. The observer's
+  // first report comes after the browser lays the card out, so mounting a
+  // page of cards doesn't stop to lay the page out for each one.
   useEffect(() => {
     const text = textRef.current;
     if (!expandable || expanded || !text) return;
     const check = () => setClipped(text.scrollHeight - text.clientHeight > 1);
-    check();
-    if (typeof ResizeObserver === 'undefined') return;
+    if (typeof ResizeObserver === 'undefined') {
+      check();
+      return;
+    }
     const observer = new ResizeObserver(check);
     observer.observe(text);
     return () => observer.disconnect();

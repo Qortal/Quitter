@@ -187,6 +187,44 @@ describe('useBottomSheetDrag', () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
+  describe('pointer capture', () => {
+    const mouse = (clientY: number) => ({
+      clientY,
+      pointerId: 7,
+      pointerType: 'mouse',
+      button: 0,
+    });
+
+    it('leaves a mouse click to the button it lands on', () => {
+      const { getByTestId } = render(<Sheet onClose={() => {}} />);
+      const capture = vi.fn();
+      getByTestId('sheet').setPointerCapture = capture;
+      const handle = getByTestId('handle');
+
+      fireEvent.pointerDown(handle, mouse(80));
+      fireEvent.pointerMove(handle, mouse(82));
+      fireEvent.pointerUp(handle, mouse(82));
+
+      // A captured press sends the click to the sheet, not the button.
+      expect(capture).not.toHaveBeenCalled();
+    });
+
+    it('captures the pointer once the sheet starts to move', () => {
+      const { getByTestId } = render(<Sheet onClose={() => {}} />);
+      const capture = vi.fn();
+      getByTestId('sheet').setPointerCapture = capture;
+      const handle = getByTestId('handle');
+
+      fireEvent.pointerDown(handle, mouse(80));
+      fireEvent.pointerMove(handle, mouse(120));
+      fireEvent.pointerMove(handle, mouse(140));
+
+      expect(capture).toHaveBeenCalledTimes(1);
+      expect(capture).toHaveBeenCalledWith(7);
+      fireEvent.pointerUp(handle, mouse(140));
+    });
+  });
+
   describe('expanding', () => {
     afterEach(() => {
       vi.useRealTimers();

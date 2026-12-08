@@ -8,6 +8,8 @@ import {
   newRevLabel,
   orderTrayUsers,
   pruneSeen,
+  REV_SEEN_KEEP_MAX,
+  REV_SEEN_KEEP_MS,
   ringFor,
   withOwnPending,
   type RevTrayUser,
@@ -116,12 +118,24 @@ describe('watched state', () => {
     expect(hasUnseen(revs, { '1': 1, '2': 1, '3': 1 })).toBe(false);
   });
 
-  it('forgets watched Revs once they could no longer be shown', () => {
-    const recent = NOW - 1000;
-    const ancient = NOW - REV_ACTIVE_WINDOW_MS - 2 * 24 * 60 * 60 * 1000;
-    expect(pruneSeen({ keep: recent, drop: ancient }, NOW)).toEqual({
-      keep: recent,
+  it('remembers watched Revs for half a year, long after the top bar', () => {
+    const lastWeek = NOW - REV_ACTIVE_WINDOW_MS - 2 * 24 * 60 * 60 * 1000;
+    const ancient = NOW - REV_SEEN_KEEP_MS - 1;
+    expect(pruneSeen({ keep: lastWeek, drop: ancient }, NOW)).toEqual({
+      keep: lastWeek,
     });
+  });
+
+  it('keeps the Revs watched last when there are too many', () => {
+    const seen: Record<string, number> = {};
+    for (let index = 0; index <= REV_SEEN_KEEP_MAX; index += 1) {
+      seen[`r${index}`] = NOW - REV_SEEN_KEEP_MAX + index;
+    }
+    const kept = pruneSeen(seen, NOW);
+    expect(Object.keys(kept)).toHaveLength(REV_SEEN_KEEP_MAX);
+    // The first watched goes.
+    expect(kept.r0).toBeUndefined();
+    expect(kept[`r${REV_SEEN_KEEP_MAX}`]).toBe(NOW);
   });
 });
 

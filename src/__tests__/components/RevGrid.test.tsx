@@ -42,6 +42,9 @@ vi.mock('../../hooks/useRevReplies', () => ({
 vi.mock('../../hooks/useUserRevArchive', () => ({
   useArchivedRevDocument: () => counts.document,
 }));
+vi.mock('../../utils/revReadiness', () => ({
+  prepareRev: vi.fn(async () => null),
+}));
 vi.mock('../../utils/postQdn', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../utils/postQdn')>()),
   likePost: vi.fn(async () => 'like-id'),
@@ -51,6 +54,7 @@ vi.mock('../../utils/postQdn', async (importOriginal) => ({
 import { useGlobal } from 'qapp-core';
 import { RevGrid } from '../../components/revs/RevGrid';
 import { likePost } from '../../utils/postQdn';
+import { prepareRev } from '../../utils/revReadiness';
 import { likeBurstAtom } from '../../state/global/likes';
 import {
   revPendingAtom,
@@ -62,7 +66,7 @@ import { createTestStore, jotaiWrapper } from '../../test/jotaiTestHelpers';
 
 const row = { name: 'ann', identifier: 'rev-1', created: 1_700_000_000_000 };
 
-function renderGrid(own = false) {
+function renderGrid(own = false, warm = false) {
   vi.mocked(useGlobal).mockReturnValue(
     makeGlobalMock({ authName: 'viewer' }) as unknown as ReturnType<
       typeof useGlobal
@@ -83,6 +87,7 @@ function renderGrid(own = false) {
           onOpen={onOpen}
           own={own}
           onOpenSheet={onOpenSheet}
+          warm={warm}
         />
       </ThemeProvider>
     </Wrapper>
@@ -103,6 +108,25 @@ describe('RevGrid tile counts', () => {
     counts.waiting = [];
     counts.document = null;
     vi.mocked(likePost).mockClear();
+    vi.mocked(prepareRev).mockClear();
+  });
+
+  it('fetches the rest of a Rev behind the scenes once its text is in, on a row that asks', () => {
+    renderGrid(false, true);
+    expect(prepareRev).not.toHaveBeenCalled();
+    cleanup();
+
+    counts.document = { layers: [] };
+    renderGrid(false, true);
+    expect(prepareRev).toHaveBeenCalledWith(row, {
+      document: counts.document,
+    });
+  });
+
+  it('leaves the rest of a Rev until it is opened on other rows', () => {
+    counts.document = { layers: [] };
+    renderGrid();
+    expect(prepareRev).not.toHaveBeenCalled();
   });
 
   it('shows likes and replies, with who liked on hover', async () => {

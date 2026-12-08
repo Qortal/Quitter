@@ -7,7 +7,7 @@ import {
   type SeenNotificationMap,
 } from '../utils/notificationTimestamp';
 
-export function useSeenNotifications(userName: string | undefined) {
+export function useSeenNotifications(userName: string | null | undefined) {
   const [seen, setSeen] = useState<SeenNotificationMap>(() =>
     userName ? readSeenNotifications(userName) : {}
   );
@@ -28,7 +28,7 @@ export function notificationIsFresh(
 
 /** Remember notifications that were actually on screen, even if the app is closed. */
 export function useMarkNotificationsPreviewed(
-  userName: string | undefined,
+  userName: string | null | undefined,
   notifications: Array<Pick<Notification, 'id' | 'timestamp'>>
 ) {
   const previewedRef = useRef(new Map<string, number>());

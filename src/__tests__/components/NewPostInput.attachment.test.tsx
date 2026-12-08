@@ -262,6 +262,28 @@ describe('NewPostInput attachments', () => {
     });
   });
 
+  it('says so when a pasted file link cannot be attached, and keeps the link', async () => {
+    const { resolveAttachmentInput } = await import(
+      '../../utils/qdnAttachments'
+    );
+    const { showError } = await import('qapp-core');
+    vi.mocked(resolveAttachmentInput).mockRejectedValueOnce(
+      new Error('offline')
+    );
+    renderComposer();
+    const editor = screen.getByTestId('new-post-composer');
+    const link = 'qortal://FILE/PixelMage/qshare_file_book_7gJUg3';
+    editor.textContent = `Read this ${link}`;
+    fireEvent.input(editor);
+
+    await waitFor(() =>
+      expect(showError).toHaveBeenCalledWith(
+        "Couldn't attach the file from that link. The link stays in your post."
+      )
+    );
+    expect(editor.textContent).toContain(link);
+  });
+
   it('attaches a Web Builder folder link from the QDN dialog', async () => {
     renderComposer();
     fireEvent.click(screen.getByLabelText('Add attachment'));

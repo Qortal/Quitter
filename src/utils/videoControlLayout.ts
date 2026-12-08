@@ -120,6 +120,64 @@ function isControlOverlay(el: HTMLElement) {
   );
 }
 
+/** How long a still pointer keeps the controls up over a fullscreen picture. */
+export const VIDEO_FULLSCREEN_IDLE_MS = 2000;
+
+// Empty either side of the slash until the player knows the length.
+const VIDEO_TIME = /^\s*[\d:]*\s\/\s[\d:]*\s*$/;
+
+/** Marks the "00:04 / 00:58" readout so fullscreen can show it larger. */
+function tagVideoTime(root: HTMLElement) {
+  for (const node of root.querySelectorAll('p, span')) {
+    if (!(node instanceof HTMLElement)) continue;
+    if (node.dataset.torqVideoTime) continue;
+    if (node.childElementCount > 0) continue;
+    if (VIDEO_TIME.test(node.textContent || '')) node.dataset.torqVideoTime = '1';
+  }
+}
+
+// Production builds drop the icons' test ids, so the drawing identifies it.
+const FULLSCREEN_ICON = 'M7 14H5v5h5';
+
+/**
+ * The player's own fullscreen button. It is only in the page while the
+ * controls are up.
+ */
+export function findFullscreenButton(root: HTMLElement): HTMLElement | null {
+  const tagged = root.querySelector(
+    `[data-torq-control-cluster="${FULLSCREEN_CLUSTER}"] button`
+  );
+  if (tagged instanceof HTMLElement) return tagged;
+  for (const path of root.querySelectorAll('path')) {
+    if (!(path.getAttribute('d') || '').startsWith(FULLSCREEN_ICON)) continue;
+    const button = path.closest('button');
+    if (!(button instanceof HTMLElement)) continue;
+    if (button.closest('[data-testid="video-corner-actions"]')) continue;
+    const cluster = button.parentElement;
+    if (cluster && isFullscreenCluster(cluster)) {
+      cluster.dataset.torqControlCluster = FULLSCREEN_CLUSTER;
+    }
+    return button;
+  }
+  return null;
+}
+
+/** The play or pause button between rewind and forward on the small player. */
+export function isCenterPlayButton(button: Element) {
+  const cluster = button.parentElement;
+  if (!cluster || !isCenterCluster(cluster)) return false;
+  const buttons = [...cluster.querySelectorAll(':scope > button')];
+  const index = buttons.indexOf(button);
+  return index > 0 && index < buttons.length - 1;
+}
+
+/** The timeline is being read or dragged, so the controls should stay up. */
+export function pointerHoldsControls(target: EventTarget | null, buttons = 0) {
+  if (buttons !== 0) return true;
+  if (!(target instanceof Element)) return false;
+  return target.closest('.MuiSlider-root, [role="slider"], [role="menu"]') !== null;
+}
+
 const SUBTITLE_ICON = 'M20 4H4';
 const SPEED_ICON = 'M13.05 9.79';
 const UTILITY_PATCH = 'torqUtilityPatch';
@@ -349,6 +407,7 @@ export function layoutVideoControls(
       node.style.maxWidth = 'calc(100% - 16px)';
     }
   }
+  tagVideoTime(root);
   placeFullscreenUtilityButtons(root, reserveRight, utilityVisible);
   placeLandscapeButton(root, compact ? metrics : null);
   if (compact) fillMobileFullscreenVideo(root);

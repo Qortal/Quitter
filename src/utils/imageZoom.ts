@@ -124,3 +124,54 @@ export function pointerMidpoint(
 export function imageTransform({ scale, x, y }: ImageView) {
   return `translate3d(${x}px, ${y}px, 0) scale(${scale})`;
 }
+
+export interface ScreenRect {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * Where an `object-fit: contain` picture is drawn inside its element's box.
+ * Without its natural size the whole box counts as picture.
+ */
+export function containedImageRect(
+  box: ScreenRect,
+  natural: { width: number; height: number }
+): ScreenRect {
+  if (!natural.width || !natural.height || !box.width || !box.height) {
+    return box;
+  }
+  const scale = Math.min(
+    box.width / natural.width,
+    box.height / natural.height
+  );
+  const width = natural.width * scale;
+  const height = natural.height * scale;
+  return {
+    left: box.left + (box.width - width) / 2,
+    top: box.top + (box.height - height) / 2,
+    width,
+    height,
+  };
+}
+
+/**
+ * A tap on the black around the photo, not on the picture. A photo that is
+ * not laid out yet never counts, so a tap can't close it by mistake.
+ */
+export function tapBesidePicture(
+  box: ScreenRect,
+  natural: { width: number; height: number },
+  point: { x: number; y: number }
+): boolean {
+  if (!box.width || !box.height) return false;
+  const picture = containedImageRect(box, natural);
+  return (
+    point.x < picture.left ||
+    point.x > picture.left + picture.width ||
+    point.y < picture.top ||
+    point.y > picture.top + picture.height
+  );
+}

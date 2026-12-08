@@ -1,7 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { defineConfig, type Plugin } from 'vitest/config';
 import react from '@vitejs/plugin-react';
-import viteCompression from 'vite-plugin-compression';
 import { patchQappFeedRefresh } from './src/utils/patchQappFeedRefresh';
 
 function qappFeedRefreshPlugin(): Plugin {
@@ -23,20 +22,8 @@ export default defineConfig({
   plugins: [
     qappFeedRefreshPlugin(),
     react(),
-    // Gzip compression
-    viteCompression({
-      algorithm: 'gzip',
-      ext: '.gz',
-      threshold: 10240, // Only compress files larger than 10kb
-      deleteOriginFile: false,
-    }),
-    // Brotli compression (better compression ratio)
-    viteCompression({
-      algorithm: 'brotliCompress',
-      ext: '.br',
-      threshold: 10240,
-      deleteOriginFile: false,
-    }),
+    // No .gz/.br copies: Qortal Core serves the plain files whatever the
+    // browser accepts, so the copies only doubled the zip.
   ],
   base: '',
   
@@ -78,9 +65,10 @@ export default defineConfig({
     minify: 'terser',
     terserOptions: {
       compress: {
-        drop_console: true, // Remove console.logs in production
+        // Drop chatter, keep console.error and console.warn: in Hub they are
+        // the only trace a failure leaves (see utils/errorLog.ts too).
         drop_debugger: true,
-        pure_funcs: ['console.log', 'console.info'],
+        pure_funcs: ['console.log', 'console.info', 'console.debug'],
       },
     },
 

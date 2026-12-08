@@ -3,7 +3,7 @@ import { renderHook, act } from '@testing-library/react';
 import { useSearchUsers } from '../../hooks/useSearchUsers';
 
 const qortalRequestMock = vi.fn();
-(global as any).qortalRequest = qortalRequestMock;
+(globalThis as any).qortalRequest = qortalRequestMock;
 
 describe('useSearchUsers', () => {
   beforeEach(() => {

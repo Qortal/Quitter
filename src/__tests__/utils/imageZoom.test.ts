@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  containedImageRect,
+  tapBesidePicture,
   clampOffset,
   clampScale,
   imageTransform,
@@ -63,5 +65,40 @@ describe('imageZoom', () => {
     expect(imageTransform({ scale: 2, x: 3, y: 4 })).toBe(
       'translate3d(3px, 4px, 0) scale(2)'
     );
+  });
+});
+
+describe('containedImageRect', () => {
+  it('centres a wide picture in a tall box', () => {
+    expect(
+      containedImageRect(
+        { left: 0, top: 0, width: 400, height: 800 },
+        { width: 400, height: 200 }
+      )
+    ).toEqual({ left: 0, top: 300, width: 400, height: 200 });
+  });
+
+  it('uses the whole box without a natural size', () => {
+    const box = { left: 10, top: 20, width: 300, height: 200 };
+    expect(containedImageRect(box, { width: 0, height: 0 })).toBe(box);
+  });
+});
+
+describe('tapBesidePicture', () => {
+  const box = { left: 0, top: 0, width: 400, height: 800 };
+  const natural = { width: 400, height: 200 };
+
+  it('finds a tap on the bars around a contained picture', () => {
+    expect(tapBesidePicture(box, natural, { x: 200, y: 100 })).toBe(true);
+    expect(tapBesidePicture(box, natural, { x: 200, y: 400 })).toBe(false);
+  });
+
+  it('never counts a photo that is not laid out', () => {
+    expect(
+      tapBesidePicture({ left: 0, top: 0, width: 0, height: 0 }, natural, {
+        x: 200,
+        y: 100,
+      })
+    ).toBe(false);
   });
 });

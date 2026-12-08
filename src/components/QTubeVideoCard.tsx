@@ -18,7 +18,6 @@ import {
   formatVideoDuration,
   loadQTubeVideoStats,
   publishQTubeLike,
-  qortalRequestErrorMessage,
   sendQTubeSuperLike,
   type QTubeVideoStats,
 } from '../utils/qtubeStats';
@@ -35,6 +34,7 @@ import {
   QTubeLikersTooltip,
   QTubeSuperLikersTooltip,
 } from './QTubeReactionsTooltip';
+import { showFailure } from '../utils/showFailure';
 
 const QTUBE_RED = '#e23d3d';
 const SUPER_LIKE_GOLD = '#E4B83F';
@@ -197,7 +197,7 @@ export function QTubeVideoCard({
       showSuccess(liked ? 'Liked on Q-Tube' : 'Like removed');
     } catch (error) {
       setStats(before);
-      showError(qortalRequestErrorMessage(error, 'Could not save your like'));
+      showFailure(error, "Couldn't save your like. Try again.", 'Q-Tube like');
     } finally {
       setLiking(false);
     }
@@ -246,7 +246,11 @@ export function QTubeVideoCard({
       );
       window.setTimeout(() => void reload(true), 20_000);
     } catch (error) {
-      showError(qortalRequestErrorMessage(error, 'The SuperLike was not sent'));
+      showFailure(
+        error,
+        "The SuperLike wasn't sent. Try again.",
+        'Q-Tube SuperLike'
+      );
     }
   };
 
@@ -262,8 +266,8 @@ export function QTubeVideoCard({
   const openQTube = (event: React.MouseEvent) => {
     event.stopPropagation();
     if (preview) return;
-    void openQortalAppOrWebsite(appLink).catch(() => {
-      showError('Could not open Q-Tube');
+    void openQortalAppOrWebsite(appLink).catch((error: unknown) => {
+      showFailure(error, "Couldn't open Q-Tube. Try again.", 'Open app');
     });
   };
 

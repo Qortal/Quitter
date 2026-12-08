@@ -10,7 +10,6 @@ import {
   Typography,
   CircularProgress,
   IconButton,
-  Box,
 } from '@mui/material';
 import CloseIcon from '@mui/icons-material/Close';
 import { useAtom } from 'jotai';
@@ -29,6 +28,7 @@ import {
   profileNameAtom,
 } from '../state/global/profile';
 import { saveProfileToCache } from '../utils/profileCache';
+import { showFailure } from '../utils/showFailure';
 
 interface Profile {
   bio: string;
@@ -77,7 +77,7 @@ export function EditProfileModal({
 }: EditProfileModalProps) {
   const { auth, identifierOperations } = useGlobal();
   const { updatePublish, publishMultipleResources } = usePublish();
-  const { value: balance } = useQortBalance();
+  const { value: balance, getBalance } = useQortBalance();
   const [, setHasProfile] = useAtom(hasProfileAtom);
   const [profileData, setProfileData] = useAtom(profileDataAtom);
   const [, setProfileName] = useAtom(profileNameAtom);
@@ -92,6 +92,13 @@ export function EditProfileModal({
     setBio(existingBio);
     setBioError('');
   }, [open, existingBio]);
+
+  // The balance is read once at startup; a fresh one as the dialog opens,
+  // for the check before publishing.
+  useEffect(() => {
+    if (!open) return;
+    getBalance().catch(() => {});
+  }, [open, getBalance]);
 
   const handleBioChange = (value: string) => {
     // Enforce 200 character limit
@@ -156,15 +163,10 @@ export function EditProfileModal({
       setHasProfile(true);
       setProfileName(auth.name);
 
-      showSuccess('Profile updated successfully!');
+      showSuccess('Profile updated');
       onClose();
     } catch (error) {
-      console.error('Error saving profile:', error);
-      showError(
-        error instanceof Error
-          ? `Failed to save profile: ${error.message}`
-          : 'Failed to save profile. Please try again.'
-      );
+      showFailure(error, "Couldn't save your profile. Try again.", 'Profile');
     } finally {
       setIsLoading(false);
     }

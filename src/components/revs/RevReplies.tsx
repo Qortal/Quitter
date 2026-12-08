@@ -41,6 +41,7 @@ import {
   releaseTiming,
   stopMotion,
 } from '../../utils/revMotion';
+import { showFailure } from '../../utils/showFailure';
 
 export type RevSheetTab = 'replies' | 'likes';
 
@@ -545,10 +546,10 @@ export function RevRepliesSheet({
     } catch (error) {
       // Put the words back so nothing typed is lost.
       setText((current) => (current ? current : value));
-      showError(
-        error instanceof Error && error.message
-          ? error.message
-          : "Your reply couldn't be sent. Try again."
+      showFailure(
+        error,
+        "Your reply couldn't be sent. Try again.",
+        'Rev reply'
       );
     }
   };

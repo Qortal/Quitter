@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import {
   NAME_CANCEL_MARK,
+  afterPickedMention,
   extractMentionQuery,
   fetchMentionNameSuggestions,
   matchingFollowedNames,
@@ -13,7 +14,7 @@ import {
 } from '../../utils/mentionSearch';
 
 const qortalRequestMock = vi.fn();
-(global as any).qortalRequest = qortalRequestMock;
+(globalThis as any).qortalRequest = qortalRequestMock;
 
 describe('extractMentionQuery', () => {
   it('reads a simple @name at the start or after a space', () => {
@@ -42,6 +43,18 @@ describe('extractMentionQuery', () => {
 
   it('does not treat email-style text as a mention', () => {
     expect(extractMentionQuery('user@Qortal')).toBeNull();
+  });
+});
+
+describe('afterPickedMention', () => {
+  it('ends the search at the space after a picked name', () => {
+    const picked = new Set(['@Q-Tube', '@{Simon James}']);
+    expect(afterPickedMention('hi @Q-Tube ', picked)).toBe(true);
+    expect(afterPickedMention('hi @Q-Tube and more', picked)).toBe(true);
+    // Still being picked, or changed since.
+    expect(afterPickedMention('hi @Q-Tube', picked)).toBe(false);
+    expect(afterPickedMention('hi @Q-Tub', picked)).toBe(false);
+    expect(afterPickedMention('hi @Q-Tube ok @Q-T', picked)).toBe(false);
   });
 });
 

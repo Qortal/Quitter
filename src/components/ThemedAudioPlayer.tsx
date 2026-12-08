@@ -1,4 +1,10 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import {
+  useEffect,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+  type ReactNode,
+} from 'react';
 import {
   Box,
   Button,
@@ -37,6 +43,7 @@ import {
 import { AttachmentCover } from './AttachmentCover';
 import { ImageViewer } from './ImageViewer';
 import { ParkButton, useParkAttachment } from './ParkButton';
+import { withQuietBoundary } from './RenderBoundary';
 
 export const AUDIO_PLAYBACK_RATES = [0.5, 0.75, 1, 1.25, 1.5, 2];
 
@@ -315,7 +322,7 @@ function errorName(error: unknown): string {
     : '';
 }
 
-export function ThemedAudioPlayer({
+function ThemedAudioPlayerContent({
   attachment,
   compact = false,
   coverUrl,
@@ -844,11 +851,11 @@ export function ThemedAudioPlayer({
               },
               slotProps: {
                 paper: {
-                  onClick: (event) => {
+                  onClick: (event: ReactMouseEvent) => {
                     event.stopPropagation();
                     suppressPostNavigation();
                   },
-                  onMouseDown: (event) => {
+                  onMouseDown: (event: ReactMouseEvent) => {
                     event.stopPropagation();
                     suppressPostNavigation();
                   },
@@ -1049,3 +1056,9 @@ export function ThemedAudioPlayer({
     </Box>
   );
 }
+
+// One that breaks hides itself, not the post around it.
+export const ThemedAudioPlayer = withQuietBoundary(
+  ThemedAudioPlayerContent,
+  'ThemedAudioPlayer'
+);

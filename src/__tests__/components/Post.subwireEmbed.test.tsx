@@ -90,7 +90,7 @@ describe('Post SubWire article embed', () => {
       timestamp: 1_700_000_000_000,
     });
     (
-      global as unknown as { qortalRequest: typeof qortalRequestMock }
+      globalThis as unknown as { qortalRequest: typeof qortalRequestMock }
     ).qortalRequest = qortalRequestMock;
   });
 

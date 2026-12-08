@@ -37,6 +37,9 @@ import VolumeUpIcon from '@mui/icons-material/VolumeUp';
 import ZoomOutMapIcon from '@mui/icons-material/ZoomOutMap';
 import { showError, showSuccess, useGlobal, usePublish } from 'qapp-core';
 import { useAtomValue, useSetAtom } from 'jotai';
+import { revShareOfferAtom } from '../../state/global/revShareOffer';
+import { revPostOfferAtom, revsHiddenAtom } from '../../state/global/settings';
+import type { RevPostItem } from '../../utils/revPost';
 import type { EmojiClickData, EmojiStyle, Theme } from 'emoji-picker-react';
 import { ConfirmDialog } from '../ConfirmDialog';
 import { GifPicker } from '../GifPicker';
@@ -165,6 +168,9 @@ import {
   playMotion,
   stopMotion,
 } from '../../utils/revMotion';
+import { FriendlyError } from '../../utils/friendlyError';
+import { failureText } from '../../utils/showFailure';
+import { isHubDecline } from '../../utils/hubDecline';
 
 const PHOTO_ACCEPT = 'image/jpeg,image/png,image/webp';
 const REV_ACCEPT = [PHOTO_ACCEPT, HUB_VIDEO_ACCEPT].join(',');
@@ -838,8 +844,9 @@ function textDraftOf(layer: RevTextLayer): RevTextDraft {
   return { text, style, color, background, backgroundColor, align, size };
 }
 
+/** Torq's own words for what went wrong, else `fallback`; the rest is logged. */
 function errorText(error: unknown, fallback: string): string {
-  return error instanceof Error && error.message ? error.message : fallback;
+  return failureText(error, fallback, 'Rev editor');
 }
 
 function releaseMedia(media: PickedMedia | null) {
@@ -1035,14 +1042,14 @@ async function openPublishedRev(
     !target.document &&
     !(await fetchRevDocument(target.row.name, target.row.identifier))
   ) {
-    throw new Error(
+    throw new FriendlyError(
       "This Rev's files aren't on QDN any more, so it can't be edited. You can still delete it."
     );
   }
   const ready = await prepareRev(target.row, { urgent: true });
   const document = ready?.document ?? null;
   if (!document) {
-    throw new Error(
+    throw new FriendlyError(
       "This Rev's files couldn't be fetched, so it can't be edited right now. Try again later, or delete it."
     );
   }
@@ -1081,7 +1088,9 @@ async function openPublishedRev(
       : null;
   } catch {
     releaseMedia(picked);
-    throw new Error("This Rev's drawing couldn't be opened. Try again.");
+    throw new FriendlyError(
+      "This Rev's drawing couldn't be opened. Try again."
+    );
   }
   const photos = new Map<string, PickedPhoto>();
   for (const layer of document.layers) {
@@ -1138,6 +1147,10 @@ export function RevEditor({ open, onClose, editing = null }: RevEditorProps) {
   const { getMediaInfo } = useMediaInfo();
   const phone = usePhoneLayout();
   const addOwnPending = useSetAtom(addOwnPendingRevsAtom);
+  // After posting, an offer to share the new Revs to the feed too.
+  const offerToFeed = useAtomValue(revPostOfferAtom);
+  const revsHidden = useAtomValue(revsHiddenAtom);
+  const setShareOffer = useSetAtom(revShareOfferAtom);
   const authName = auth?.name ?? null;
 
   // The draft belongs to the name the editor opened with. A published Rev
@@ -1626,7 +1639,7 @@ export function RevEditor({ open, onClose, editing = null }: RevEditorProps) {
       };
     } catch (error) {
       URL.revokeObjectURL(url);
-      throw new Error(errorText(error, "This photo couldn't be read."));
+      throw new FriendlyError(errorText(error, "This photo couldn't be read."));
     }
   }, []);
 
@@ -1636,7 +1649,7 @@ export function RevEditor({ open, onClose, editing = null }: RevEditorProps) {
       const blocked = unsupportedHubVideoMessage(file.name, report);
       if (blocked) {
         // iPhones record HEVC unless the camera is set to Most Compatible.
-        throw new Error(
+        throw new FriendlyError(
           /HEVC/i.test(blocked)
             ? `${blocked} On an iPhone, choose Settings › Camera › Formats › Most Compatible.`
             : blocked
@@ -1653,9 +1666,9 @@ export function RevEditor({ open, onClose, editing = null }: RevEditorProps) {
           size: playable.size,
           durationMs: details.durationMs,
         });
-        if (problem) throw new Error(problem);
+        if (problem) throw new FriendlyError(problem);
         if (!details.width || !details.height) {
-          throw new Error("This video's picture couldn't be read.");
+          throw new FriendlyError("This video's picture couldn't be read.");
         }
         const still = await captureVideoFrame(url).catch(() => null);
         return {
@@ -1671,7 +1684,9 @@ export function RevEditor({ open, onClose, editing = null }: RevEditorProps) {
         };
       } catch (error) {
         URL.revokeObjectURL(url);
-        throw new Error(errorText(error, "This video couldn't be read."));
+        throw new FriendlyError(
+          errorText(error, "This video couldn't be read.")
+        );
       }
     },
     [getMediaInfo]
@@ -2996,7 +3011,7 @@ export function RevEditor({ open, onClose, editing = null }: RevEditorProps) {
       still = await videoStill(picked, onStage);
       // Shown on the stage now (Share picks it), where its picture can play.
       if (!still) {
-        throw new Error(
+        throw new FriendlyError(
           "This video's picture couldn't be read yet. Let it play for a moment, then share again."
         );
       }
@@ -3069,7 +3084,7 @@ export function RevEditor({ open, onClose, editing = null }: RevEditorProps) {
         ? await loadImage(shown.url)
         : await videoStill(shown, true);
     if (!still) {
-      throw new Error(
+      throw new FriendlyError(
         "This video's picture couldn't be read yet. Let it play for a moment, then save again."
       );
     }
@@ -3166,7 +3181,9 @@ export function RevEditor({ open, onClose, editing = null }: RevEditorProps) {
       leave();
     } catch (error) {
       holdVideo(false);
-      showError(errorText(error, "This Rev couldn't be saved. Try again."));
+      if (!isHubDecline(error)) {
+        showError(errorText(error, "This Rev couldn't be saved. Try again."));
+      }
     } finally {
       if (mountedRef.current && !closingRef.current) setPublishing(false);
     }
@@ -3219,7 +3236,7 @@ export function RevEditor({ open, onClose, editing = null }: RevEditorProps) {
           items.push(await prepareItem(rev, index === activeRef.current));
         } catch (error) {
           throw Object.assign(
-            new Error(
+            new FriendlyError(
               `${several ? `Rev ${index + 1}: ` : ''}${errorText(error, "This Rev couldn't be posted. Try again.")}`
             ),
             { revIndex: index }
@@ -3275,9 +3292,42 @@ export function RevEditor({ open, onClose, editing = null }: RevEditorProps) {
       // search can take minutes to list them, so the top bar's own check
       // can't yet.
       for (const row of rows) void prepareRev(row, { soon: true });
-      showSuccess(
-        rows.length === 1 ? 'Rev posted' : `${rows.length} Revs posted`
-      );
+      // Offered to the feed too, as one Rev post, once the editor has gone.
+      // The posters just published show in the offer straight away. It is
+      // posted either way: an offer that can't be made is only a toast.
+      let offered = false;
+      if (offerToFeed && !revsHidden && published.length === items.length) {
+        try {
+          const offer: RevPostItem[] = published.map((rev, index) => {
+            const { media: picked } = items[index];
+            return {
+              name,
+              identifier: rev.identifier,
+              createdAt: rev.document?.createdAt || now,
+              type: picked.type,
+              ...(picked.type === 'video' && picked.durationMs
+                ? { durationMs: Math.round(picked.durationMs) }
+                : {}),
+              ...(picked.mimeType ? { mimeType: picked.mimeType } : {}),
+              ...(rev.batchId && typeof rev.batchIndex === 'number'
+                ? { batchId: rev.batchId, batchIndex: rev.batchIndex }
+                : {}),
+            };
+          });
+          setShareOffer({
+            items: offer,
+            posters: items.map((item) => URL.createObjectURL(item.poster.file)),
+          });
+          offered = true;
+        } catch {
+          offered = false;
+        }
+      }
+      if (!offered) {
+        showSuccess(
+          rows.length === 1 ? 'Rev posted' : `${rows.length} Revs posted`
+        );
+      }
       refreshRevTray();
       leave();
     } catch (error) {
@@ -3288,14 +3338,16 @@ export function RevEditor({ open, onClose, editing = null }: RevEditorProps) {
         if (revsRef.current[index]) switchTo(index);
       }
       holdVideo(false);
-      showError(
-        errorText(
-          error,
-          several
-            ? "These Revs couldn't be posted. Try again."
-            : "This Rev couldn't be posted. Try again."
-        )
-      );
+      if (!isHubDecline(error)) {
+        showError(
+          errorText(
+            error,
+            several
+              ? "These Revs couldn't be posted. Try again."
+              : "This Rev couldn't be posted. Try again."
+          )
+        );
+      }
     } finally {
       setProgress(null);
       // While it slides away, the button keeps saying "Posting".

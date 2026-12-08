@@ -9,7 +9,13 @@ import { QortalAvatar } from './QortalAvatar';
 import { QortalDisplayName } from './QortalDisplayName';
 import { PostAttachments } from './PostAttachments';
 import { QuotedPostMedia } from './QuotedPostMedia';
+import { PostPoll } from './PostPoll';
+import { appLinksAsNames } from '../utils/appMentions';
+import { CardEmbed, cardEmbedUrls } from './CardEmbeds';
+import { removeUrlFromText } from '../utils/qtubeLinks';
+import { useGlobal } from 'qapp-core';
 import { isValidPoll } from '../utils/polls';
+import type { PostPoll as PostPollData } from '../utils/polls';
 import {
   extraTextWithoutPostLinks,
   findTorqPostLinks,
@@ -39,6 +45,14 @@ export interface QuotedPostPreview {
   hasImages?: boolean;
   hasVideos?: boolean;
   hasPoll?: boolean;
+  /**
+   * The quoted post's link cards (Q-Music and Q-Podcasts players, articles,
+   * apps), shown as the post shows them, not as links in its text.
+   */
+  cards?: string[];
+  plainLinks?: string[];
+  /** The quoted post's poll, shown and voted on in place. */
+  poll?: PostPollData;
   /** The quoted post's files (music, PDFs, …), played and opened in place. */
   attachments?: PostAttachment[];
   imageUrls?: string[];
@@ -68,8 +82,16 @@ export function previewFromQuotedPost(
   const imageUrls = Array.from(
     new Set(postImageDisplayUrls([...(post.images || []), ...embeddedImages]))
   );
-  // The links behind the files and pictures shown below are not text.
-  const text = visiblePostText(extraTextWithoutPostLinks(source), {
+  const cards = cardEmbedUrls(source, {
+    plainLinks: post.plainLinks,
+    withQshareShares: attachments.length === 0,
+  });
+  // The links behind the cards, files and pictures shown below are not text.
+  const withoutCards = cards.reduce(
+    (rest, url) => removeUrlFromText(rest, url),
+    extraTextWithoutPostLinks(source)
+  );
+  const text = visiblePostText(withoutCards, {
     hasEmbeddedAttachment: attachments.length > 0,
     hasEmbeddedGif: gifs.length > 0,
     hasEmbeddedImage: embeddedImages.length > 0,
@@ -80,6 +102,9 @@ export function previewFromQuotedPost(
     hasImages: imageUrls.length > 0,
     hasVideos: Boolean(post.videos?.length),
     hasPoll: isValidPoll(post.poll),
+    poll: isValidPoll(post.poll) ? post.poll : undefined,
+    cards,
+    plainLinks: post.plainLinks,
     attachments,
     imageUrls,
     gifs,
@@ -96,6 +121,29 @@ export function previewFromQuotedPost(
   };
 }
 
+/** The quoted post's poll, voted on in place like on the post itself. */
+function QuotedPoll({
+  link,
+  poll,
+  groupId,
+}: {
+  link: TorqPostLink;
+  poll: PostPollData;
+  groupId?: number;
+}) {
+  const { auth } = useGlobal();
+  return (
+    <Box data-testid="quoted-poll" sx={{ mt: 0.75 }}>
+      <PostPoll
+        postId={link.identifier}
+        poll={poll}
+        isAuthor={auth?.name === link.name}
+        groupId={groupId}
+      />
+    </Box>
+  );
+}
+
 export function QuotedPostCard({
   link,
   preview,
@@ -110,7 +158,9 @@ export function QuotedPostCard({
   onOpen?: (identifier: string, name: string, focusId?: string) => void;
 }) {
   const theme = useTheme();
-  const snippet = (preview?.text || '').replace(/\s+/g, ' ').trim();
+  const snippet = appLinksAsNames(preview?.text || '')
+    .replace(/\s+/g, ' ')
+    .trim();
   const clipped =
     snippet.length > SNIPPET_LENGTH
       ? `${snippet.slice(0, SNIPPET_LENGTH).trimEnd()}…`
@@ -121,6 +171,9 @@ export function QuotedPostCard({
     (attachment) => !isVideoAttachment(attachment)
   );
   const videoAttachments = attachments.filter(isVideoAttachment);
+  const shownPoll =
+    preview?.poll && isValidPoll(preview.poll) ? preview.poll : null;
+  const cards = preview?.cards || [];
   const hasShownMedia =
     attachments.length > 0 ||
     Boolean(preview?.imageUrls?.length) ||
@@ -224,7 +277,8 @@ export function QuotedPostCard({
             >
               {clipped}
             </Typography>
-          ) : preview?.hasPoll || !hasShownMedia ? (
+          ) : (preview?.hasPoll && !shownPoll) ||
+            (!hasShownMedia && !shownPoll && !cards.length) ? (
             <Typography sx={{ color: 'text.secondary', fontSize: 13, mt: 0.4 }}>
               {preview?.hasPoll
                 ? 'Poll'
@@ -235,6 +289,26 @@ export function QuotedPostCard({
                     : 'Open post'}
             </Typography>
           ) : null}
+          {!loading && cards.length > 0 && (
+            <Box
+              data-testid="quoted-cards"
+              data-post-attachments
+              onClick={(event) => event.stopPropagation()}
+              onPointerDown={(event) => event.stopPropagation()}
+              onMouseDown={(event) => event.stopPropagation()}
+              onTouchStart={(event) => event.stopPropagation()}
+              sx={{ mt: 0.75 }}
+            >
+              {cards.map((url) => (
+                <CardEmbed
+                  key={url}
+                  url={url}
+                  plainLinks={preview?.plainLinks}
+                  withQshareShares={attachments.length === 0}
+                />
+              ))}
+            </Box>
+          )}
           {!loading && fileAttachments.length > 0 && (
             <PostAttachments attachments={fileAttachments} compact />
           )}
@@ -248,9 +322,18 @@ export function QuotedPostCard({
               post={preview?.videoPost}
             />
           )}
+          {!loading && shownPoll && (
+            <QuotedPoll
+              link={link}
+              poll={shownPoll}
+              groupId={preview?.groupId}
+            />
+          )}
           {!loading &&
             !hasShownMedia &&
-            (preview?.hasImages || preview?.hasVideos || preview?.hasPoll) && (
+            (preview?.hasImages ||
+              preview?.hasVideos ||
+              (preview?.hasPoll && !shownPoll)) && (
               <Box
                 sx={{
                   color: 'text.secondary',
@@ -265,7 +348,9 @@ export function QuotedPostCard({
                 {preview.hasVideos && (
                   <VideocamOutlinedIcon sx={{ fontSize: 16 }} />
                 )}
-                {preview.hasPoll && <PollOutlinedIcon sx={{ fontSize: 16 }} />}
+                {preview.hasPoll && !shownPoll && (
+                  <PollOutlinedIcon sx={{ fontSize: 16 }} />
+                )}
               </Box>
             )}
         </Box>

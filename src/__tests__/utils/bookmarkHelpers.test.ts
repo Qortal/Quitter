@@ -8,10 +8,8 @@ import {
   deleteFolder,
   EMPTY_BOOKMARK_FINGERPRINT,
   emptyBookmarkStore,
-  hasUnsavedBookmarks,
   isBookmarked,
-  unsavedBookmarkCount,
-  unsavedBookmarksLabel,
+  mergeBookmarkStores,
   moveBookmark,
   removeBookmark,
   renameFolder,
@@ -65,29 +63,58 @@ describe('bookmarkHelpers', () => {
     expect(store.folders[0].name).toBe('Later');
   });
 
-  it('treats local edits as unsaved until they match the QDN snapshot', () => {
+  it('fingerprints bookmarks by what they hold, not when they changed', () => {
     const local = addBookmark(emptyBookmarkStore(), 'bob', 'POST_1', 10);
-    expect(hasUnsavedBookmarks(local, null)).toBe(true);
-    expect(hasUnsavedBookmarks(emptyBookmarkStore(), null)).toBe(false);
-    expect(hasUnsavedBookmarks(local, EMPTY_BOOKMARK_FINGERPRINT)).toBe(true);
-
-    const saved = addBookmark(emptyBookmarkStore(), 'bob', 'POST_1', 10);
-    expect(hasUnsavedBookmarks(local, bookmarkStoreFingerprint(saved))).toBe(
-      false
+    const saved = addBookmark(emptyBookmarkStore(), 'bob', 'POST_1', 99);
+    expect(bookmarkStoreFingerprint(local)).toBe(
+      bookmarkStoreFingerprint(saved)
     );
-    expect(unsavedBookmarkCount(local, null)).toBe(1);
-    expect(unsavedBookmarksLabel(local, null)).toBe('Unsaved (1)');
+    expect(bookmarkStoreFingerprint(local)).not.toBe(
+      EMPTY_BOOKMARK_FINGERPRINT
+    );
     expect(
-      unsavedBookmarksLabel(
-        addBookmark(local, 'carol', 'POST_2', 11),
-        emptyBookmarkStore()
+      bookmarkStoreFingerprint(
+        createFolder(emptyBookmarkStore(), 'Later', 1, 'folder_later')
       )
-    ).toBe('Unsaved (2)');
-    expect(
-      unsavedBookmarksLabel(
-        createFolder(emptyBookmarkStore(), 'Later', 1, 'folder_later'),
-        emptyBookmarkStore()
-      )
-    ).toBe('Unsaved');
+    ).not.toBe(EMPTY_BOOKMARK_FINGERPRINT);
+  });
+
+  it('lays bookmarks saved during loading over the loaded ones', () => {
+    const loaded = createFolder(
+      addBookmark(
+        addBookmark(emptyBookmarkStore(), 'bob', 'POST_1', 1),
+        'bob',
+        'POST_2',
+        2
+      ),
+      'Ideas',
+      3,
+      'folder_ideas'
+    );
+    const saved = moveBookmark(
+      createFolder(
+        addBookmark(emptyBookmarkStore(), 'bob', 'POST_2', 4),
+        'Later',
+        5,
+        'folder_later'
+      ),
+      bookmarkId('bob', 'POST_2'),
+      'folder_later'
+    );
+
+    const merged = mergeBookmarkStores(loaded, saved);
+
+    expect(merged.bookmarks.map((bookmark) => bookmark.id)).toEqual([
+      bookmarkId('bob', 'POST_2'),
+      bookmarkId('bob', 'POST_1'),
+    ]);
+    expect(merged.bookmarks[0].folderId).toBe('folder_later');
+    expect(merged.folders.map((folder) => folder.id)).toEqual([
+      'folder_ideas',
+      'folder_later',
+    ]);
+    expect(merged.updatedAt).toBe(Math.max(loaded.updatedAt, saved.updatedAt));
+    // Nothing saved meanwhile: the loaded store as it is.
+    expect(mergeBookmarkStores(loaded, emptyBookmarkStore())).toBe(loaded);
   });
 });

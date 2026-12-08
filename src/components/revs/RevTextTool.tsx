@@ -10,7 +10,10 @@ import { RevColorPicker } from './RevColorPicker';
 import { RevText } from './RevStage';
 import { useFollowedNamesDB } from '../../hooks/useFollowingListDB';
 import { useMentionSearch } from '../../hooks/useMentionSearch';
-import { extractMentionQuery } from '../../utils/mentionSearch';
+import {
+  afterPickedMention,
+  extractMentionQuery,
+} from '../../utils/mentionSearch';
 import { ButtonBase, IconButton, Slider } from '@mui/material';
 import { keyframes, styled } from '@mui/system';
 import FormatAlignCenterIcon from '@mui/icons-material/FormatAlignCenter';
@@ -369,6 +372,9 @@ export function RevTextTool({
   const [followed, setFollowed] = useState<string[]>([]);
   const { suggestions, search, reset } = useMentionSearch(followed);
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
+  // Names put in from the list. Followed by a space, one is finished, so
+  // the words typed after it aren't looked up as part of a name.
+  const pickedRef = useRef(new Set<string>());
 
   useEffect(() => {
     void fetchFollowed().then(setFollowed, () => setFollowed([]));
@@ -379,7 +385,10 @@ export function RevTextTool({
     const field = fieldRef.current;
     if (!field) return;
     const caret = field.selectionStart ?? field.value.length;
-    const query = extractMentionQuery(field.value.slice(0, caret));
+    const before = field.value.slice(0, caret);
+    const query = afterPickedMention(before, pickedRef.current)
+      ? null
+      : extractMentionQuery(before);
     setMentionQuery(query);
     if (query === null) reset();
     else search(query);
@@ -392,6 +401,7 @@ export function RevTextTool({
     const before = field.value.slice(0, caret);
     const at = before.lastIndexOf('@');
     if (at < 0) return;
+    pickedRef.current.add(mentionToken(name));
     const token = `${mentionToken(name)} `;
     const text = `${before.slice(0, at)}${token}${field.value.slice(caret)}`;
     setDraft((current) => ({ ...current, text }));

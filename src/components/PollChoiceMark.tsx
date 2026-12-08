@@ -1,6 +1,7 @@
 import { createContext, useContext, useMemo, type ReactNode } from 'react';
 import { alpha, Box, Tooltip } from '@mui/material';
 import { useAtomValue } from 'jotai';
+import { selectAtom } from 'jotai/utils';
 import { publishedPollChoicesAtom } from '../state/global/polls';
 import { pollChoiceFor } from '../utils/pollChoice';
 
@@ -30,14 +31,24 @@ export function PollChoicePost({
   );
 }
 
+/**
+ * The choice this reply's author voted for, if any. Each reply re-renders
+ * only when its own label changes, not whenever some poll's votes load.
+ */
 export function usePollChoiceLabel(userName?: string | null): string | null {
   const postIds = useContext(PollChoicePostContext);
-  const maps = useAtomValue(publishedPollChoicesAtom);
-  for (const postId of postIds) {
-    const choice = pollChoiceFor(maps[postId], userName);
-    if (choice) return choice;
-  }
-  return null;
+  const labelAtom = useMemo(
+    () =>
+      selectAtom(publishedPollChoicesAtom, (maps) => {
+        for (const postId of postIds) {
+          const choice = pollChoiceFor(maps[postId], userName);
+          if (choice) return choice;
+        }
+        return null;
+      }),
+    [postIds, userName]
+  );
+  return useAtomValue(labelAtom);
 }
 
 export function PollChoiceMark({ text }: { text: string }) {

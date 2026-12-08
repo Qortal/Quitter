@@ -41,52 +41,6 @@ export const EMPTY_BOOKMARK_FINGERPRINT = bookmarkStoreFingerprint(
   emptyBookmarkStore()
 );
 
-export function hasUnsavedBookmarks(
-  store: BookmarkStore,
-  qdnFingerprint: string | null
-): boolean {
-  const current = bookmarkStoreFingerprint(store);
-  if (qdnFingerprint === null) {
-    return current !== EMPTY_BOOKMARK_FINGERPRINT;
-  }
-  return current !== qdnFingerprint;
-}
-
-export function unsavedBookmarkCount(
-  store: BookmarkStore,
-  qdnStore: BookmarkStore | null
-): number {
-  const remote = qdnStore ?? emptyBookmarkStore();
-  const remoteById = new Map(
-    remote.bookmarks.map((bookmark) => [bookmark.id, bookmark])
-  );
-  const localIds = new Set(store.bookmarks.map((bookmark) => bookmark.id));
-  let count = 0;
-
-  for (const bookmark of store.bookmarks) {
-    const previous = remoteById.get(bookmark.id);
-    if (!previous || previous.folderId !== bookmark.folderId) {
-      count += 1;
-    }
-  }
-
-  for (const bookmark of remote.bookmarks) {
-    if (!localIds.has(bookmark.id)) {
-      count += 1;
-    }
-  }
-
-  return count;
-}
-
-export function unsavedBookmarksLabel(
-  store: BookmarkStore,
-  qdnStore: BookmarkStore | null
-): string {
-  const count = unsavedBookmarkCount(store, qdnStore);
-  return count > 0 ? `Unsaved (${count})` : 'Unsaved';
-}
-
 export function bookmarkId(postName: string, postIdentifier: string): string {
   return `${postName}::${postIdentifier}`;
 }
@@ -176,6 +130,37 @@ export function selectBookmarkStore(
   const localScore = local.bookmarks.length + local.folders.length;
   const remoteScore = remote.bookmarks.length + remote.folders.length;
   return remoteScore > localScore ? remote : local;
+}
+
+/**
+ * Bookmarks saved while the stored ones were still loading, laid over them:
+ * where both have a bookmark or folder the saved one wins, and nothing
+ * either had is lost.
+ */
+export function mergeBookmarkStores(
+  loaded: BookmarkStore,
+  saved: BookmarkStore
+): BookmarkStore {
+  if (saved.bookmarks.length === 0 && saved.folders.length === 0) {
+    return loaded;
+  }
+  const savedBookmarkIds = new Set(
+    saved.bookmarks.map((bookmark) => bookmark.id)
+  );
+  const savedFolderIds = new Set(saved.folders.map((folder) => folder.id));
+  return {
+    folders: [
+      ...loaded.folders.filter((folder) => !savedFolderIds.has(folder.id)),
+      ...saved.folders,
+    ],
+    bookmarks: [
+      ...saved.bookmarks,
+      ...loaded.bookmarks.filter(
+        (bookmark) => !savedBookmarkIds.has(bookmark.id)
+      ),
+    ],
+    updatedAt: Math.max(loaded.updatedAt, saved.updatedAt),
+  };
 }
 
 export function isBookmarked(

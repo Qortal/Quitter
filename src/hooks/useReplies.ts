@@ -20,6 +20,7 @@ import {
   replyEntityType,
 } from '../utils/listReplyChildren';
 import { feedCountsReady } from '../utils/feedCounts';
+import type { QdnSearchLists } from '../utils/qappTypes';
 const REPLY_COUNT_MAX_DEPTH = 8;
 const REPLY_COUNT_MAX_NODES = 200;
 
@@ -39,11 +40,7 @@ export async function listDirectReplyMetas(params: {
       parentId: string
     ) => Promise<string | null | undefined>;
   };
-  lists: {
-    fetchResourcesResultsOnly: (
-      search: Record<string, unknown>
-    ) => Promise<unknown[]>;
-  };
+  lists: QdnSearchLists;
   parentId: string;
   groupId?: number;
   onProgress?: (metas: ReplyResourceMeta[]) => void;
@@ -86,11 +83,7 @@ export async function listReplyDescendantMetas(params: {
       parentId: string
     ) => Promise<string | null | undefined>;
   };
-  lists: {
-    fetchResourcesResultsOnly: (
-      search: Record<string, unknown>
-    ) => Promise<unknown[]>;
-  };
+  lists: QdnSearchLists;
   parentId: string;
   groupId?: number;
   onProgress?: (

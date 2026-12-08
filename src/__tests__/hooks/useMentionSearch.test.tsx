@@ -3,7 +3,7 @@ import { renderHook, act } from '@testing-library/react';
 import { useMentionSearch } from '../../hooks/useMentionSearch';
 
 const qortalRequestMock = vi.fn();
-(global as any).qortalRequest = qortalRequestMock;
+(globalThis as any).qortalRequest = qortalRequestMock;
 
 describe('useMentionSearch', () => {
   beforeEach(() => {

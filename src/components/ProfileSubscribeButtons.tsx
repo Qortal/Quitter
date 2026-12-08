@@ -9,6 +9,11 @@ import {
   useGlobal,
 } from 'qapp-core';
 import { useProfileSubscriptions } from '../hooks/useProfileSubscriptions';
+import {
+  lastSubscriptionButtonState,
+  rememberSubscriptionButtonState,
+  type SubscriptionButtonState,
+} from '../utils/profileSubscriptions';
 import { MANAGE_OWNED_SUBSCRIPTIONS_PATH } from '../utils/manageOwnedSubscriptions';
 
 declare const qortalRequest: (params: {
@@ -92,7 +97,7 @@ type SubscriptionSnapshot = {
   refresh: () => void;
 };
 
-type ButtonState = 'subscribe' | 'subscribed' | 'payment' | 'owner';
+type ButtonState = SubscriptionButtonState;
 
 function hubQortalRequest() {
   try {
@@ -125,7 +130,7 @@ async function openSubscriptionsLink(
     });
   } catch (error) {
     console.error('Failed to open Subscriptions:', error);
-    showError('Could not open Subscriptions');
+    showError("Couldn't open Subscriptions. Try again.");
   }
 }
 
@@ -164,6 +169,11 @@ function buttonLabel(state: ButtonState): string {
   return 'Subscribe';
 }
 
+/** Who is looking, for the button labels kept on this device. */
+function viewerKey(name: string | null, address: string | null) {
+  return name && address ? `${address}:${name}` : null;
+}
+
 function SubscriptionWatcher({
   groupId,
   name,
@@ -183,16 +193,36 @@ function SubscriptionWatcher({
   });
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
+  const viewer = viewerKey(name, address);
+  // The hook answers once before its first check starts, and keeps the last
+  // viewer's answer for a moment after a switch. Neither is this viewer's.
+  const checked = useRef(false);
+  const lastViewer = useRef(viewer);
 
   useEffect(() => {
-    onChangeRef.current(groupId, {
+    const switched = lastViewer.current !== viewer;
+    lastViewer.current = viewer;
+    if (status.loading) checked.current = true;
+    const settled =
+      !switched &&
+      !status.loading &&
+      (checked.current || status.status !== 'no-subscription');
+    const snapshot = {
       status: status.status,
       isSubscribed: status.isSubscribed,
       needsPayment: status.needsPayment,
       isOwner: status.isOwner,
-      loading: status.loading,
+      loading: !settled,
       refresh: status.refresh,
-    });
+    };
+    if (settled) {
+      rememberSubscriptionButtonState(
+        viewer,
+        groupId,
+        subscriptionButtonState(snapshot)
+      );
+    }
+    onChangeRef.current(groupId, snapshot);
   }, [
     address,
     groupId,
@@ -203,6 +233,7 @@ function SubscriptionWatcher({
     status.needsPayment,
     status.refresh,
     status.status,
+    viewer,
   ]);
 
   return null;
@@ -265,12 +296,17 @@ export function ProfileSubscribeButtons({
     };
   }, []);
 
+  const viewer = viewerKey(auth?.name ?? null, auth?.address ?? null);
+  // While a check runs, the button keeps what it said last time.
+  const stateOf = (groupId: number): ButtonState => {
+    const snapshot = statuses[groupId];
+    if (snapshot && !snapshot.loading) return subscriptionButtonState(snapshot);
+    return lastSubscriptionButtonState(viewer, groupId) ?? 'subscribe';
+  };
   const active =
     subscriptions.find((subscription) => subscription.groupId === selectedId) ||
     subscriptions[0];
-  const activeState = subscriptionButtonState(
-    active ? statuses[active.groupId] : undefined
-  );
+  const activeState = active ? stateOf(active.groupId) : 'subscribe';
   const subscribed = activeState === 'subscribed';
   const hasMenu = subscriptions.length > 1;
 
@@ -283,7 +319,7 @@ export function ProfileSubscribeButtons({
   const choose = (groupId: number) => {
     setSelectedId(groupId);
     setMenuAnchor(null);
-    const state = subscriptionButtonState(statuses[groupId]);
+    const state = stateOf(groupId);
     if (state === 'owner') {
       openOwnedSubscriptions();
       return;
@@ -375,7 +411,7 @@ export function ProfileSubscribeButtons({
         onClose={() => setMenuAnchor(null)}
       >
         {subscriptions.map((subscription) => {
-          const state = subscriptionButtonState(statuses[subscription.groupId]);
+          const state = stateOf(subscription.groupId);
           const selected = subscription.groupId === active.groupId;
           return (
             <MenuItem

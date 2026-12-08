@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   checkVoter,
-  fetchJoinedPublicGroups,
+  fetchJoinedGroups,
   fetchVoterAccount,
   minterWeight,
   resetPollEligibilityCache,
@@ -155,7 +155,7 @@ describe('account lookups', () => {
     });
   });
 
-  it('lists only the public groups, by name, with their owners', async () => {
+  it('lists public and private groups, by name, with their owners', async () => {
     fetchMock.mockResolvedValue(
       json([
         { groupId: 3, groupName: 'zebra', isOpen: true, memberCount: 2 },
@@ -169,9 +169,28 @@ describe('account lookups', () => {
         },
       ])
     );
-    await expect(fetchJoinedPublicGroups('QA')).resolves.toEqual([
-      { groupId: 5, groupName: 'Apple', memberCount: 40, ownerName: 'Owner' },
-      { groupId: 3, groupName: 'zebra', memberCount: 2, ownerName: '' },
+    await expect(fetchJoinedGroups('QA')).resolves.toEqual([
+      {
+        groupId: 5,
+        groupName: 'Apple',
+        memberCount: 40,
+        isOpen: true,
+        ownerName: 'Owner',
+      },
+      {
+        groupId: 4,
+        groupName: 'Secret',
+        memberCount: 9,
+        isOpen: false,
+        ownerName: '',
+      },
+      {
+        groupId: 3,
+        groupName: 'zebra',
+        memberCount: 2,
+        isOpen: true,
+        ownerName: '',
+      },
     ]);
     expect(fetchMock).toHaveBeenCalledWith('/groups/member/QA');
   });

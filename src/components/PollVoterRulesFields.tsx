@@ -23,6 +23,7 @@ import {
 } from '@mui/material';
 import CheckRoundedIcon from '@mui/icons-material/CheckRounded';
 import ExpandMoreRoundedIcon from '@mui/icons-material/ExpandMoreRounded';
+import LockRoundedIcon from '@mui/icons-material/LockRounded';
 import MilitaryTechRoundedIcon from '@mui/icons-material/MilitaryTechRounded';
 import PublicRoundedIcon from '@mui/icons-material/PublicRounded';
 import SearchRoundedIcon from '@mui/icons-material/SearchRounded';
@@ -31,8 +32,8 @@ import { POLL_MAX_LEVEL } from '../constants/polls';
 import { useGroupOwnerName } from '../hooks/useGroupOwnerName';
 import {
   fetchAccountByAddress,
-  fetchJoinedPublicGroups,
-  type PublicGroup,
+  fetchJoinedGroups,
+  type JoinedGroup,
 } from '../utils/pollEligibility';
 import type { PollVoterRules } from '../utils/polls';
 import { GroupAvatarImage } from './GroupAvatar';
@@ -42,6 +43,11 @@ export const POLL_GROUP_SEARCH_FROM = 6;
 
 function membersLabel(count: number) {
   return `${count.toLocaleString()} member${count === 1 ? '' : 's'}`;
+}
+
+function groupSubtitle(group: JoinedGroup) {
+  const members = membersLabel(group.memberCount);
+  return group.isOpen ? members : `Private group · ${members}`;
 }
 
 /** A group's avatar, or its first letter until one loads. */
@@ -207,12 +213,15 @@ function GroupOption({
   avatar,
   title,
   subtitle,
+  locked,
   onSelect,
 }: {
   selected: boolean;
   avatar: ReactNode;
   title: string;
   subtitle: string;
+  /** A private group: a small lock before its subtitle. */
+  locked?: boolean;
   onSelect: () => void;
 }) {
   return (
@@ -246,8 +255,25 @@ function GroupOption({
         <Typography noWrap sx={{ fontSize: 14, fontWeight: 650 }}>
           {title}
         </Typography>
-        <Typography noWrap sx={{ color: 'text.secondary', fontSize: 12 }}>
-          {subtitle}
+        <Typography
+          noWrap
+          sx={{
+            alignItems: 'center',
+            color: 'text.secondary',
+            display: 'flex',
+            fontSize: 12,
+            gap: 0.375,
+          }}
+        >
+          {locked ? (
+            <LockRoundedIcon aria-hidden sx={{ flexShrink: 0, fontSize: 12 }} />
+          ) : null}
+          <Box
+            component="span"
+            sx={{ overflow: 'hidden', textOverflow: 'ellipsis' }}
+          >
+            {subtitle}
+          </Box>
         </Typography>
       </Box>
       {selected ? (
@@ -259,12 +285,13 @@ function GroupOption({
 
 type GroupsState =
   | { status: 'idle' | 'loading' }
-  | { status: 'ready'; groups: PublicGroup[] }
+  | { status: 'ready'; groups: JoinedGroup[] }
   | { status: 'error' };
 
 /**
- * Pick which public group's members may vote: a dropdown of the groups the
- * author belongs to, with their avatars, and a search field for a long list.
+ * Pick which group's members may vote: a dropdown of the groups the author
+ * belongs to, public and private, with their avatars, and a search field for
+ * a long list.
  */
 function PollGroupPicker({
   groupId,
@@ -275,7 +302,7 @@ function PollGroupPicker({
   groupId?: number;
   groupName?: string;
   disabled?: boolean;
-  onChange: (group: PublicGroup | null) => void;
+  onChange: (group: JoinedGroup | null) => void;
 }) {
   const { auth } = useGlobal();
   const address = auth?.address || '';
@@ -298,7 +325,7 @@ function PollGroupPicker({
     setState((current) =>
       current.status === 'ready' ? current : { status: 'loading' }
     );
-    fetchJoinedPublicGroups(address)
+    fetchJoinedGroups(address)
       .then((groups) => {
         if (!cancelled) setState({ status: 'ready', groups });
       })
@@ -328,7 +355,7 @@ function PollGroupPicker({
     setOpen(false);
     setQuery('');
   };
-  const choose = (group: PublicGroup | null) => {
+  const choose = (group: JoinedGroup | null) => {
     onChange(group);
     close();
   };
@@ -466,8 +493,8 @@ function PollGroupPicker({
             </Box>
           ) : groups.length === 0 ? (
             <Typography sx={{ color: 'text.secondary', fontSize: 13, p: 1.5 }}>
-              You're not in any public groups yet. Join one to limit a poll to
-              its members.
+              You're not in any groups yet. Join one to limit a poll to its
+              members.
             </Typography>
           ) : matches.length === 0 ? (
             <Typography sx={{ color: 'text.secondary', fontSize: 13, p: 1.5 }}>
@@ -501,7 +528,8 @@ function PollGroupPicker({
                     />
                   }
                   title={group.groupName}
-                  subtitle={membersLabel(group.memberCount)}
+                  subtitle={groupSubtitle(group)}
+                  locked={!group.isOpen}
                   onSelect={() => choose(group)}
                 />
               ))}
@@ -610,8 +638,8 @@ function PollLevelPicker({
 }
 
 /**
- * Who may vote on a poll: members of one of the author's public groups,
- * accounts from a minting level up, or both.
+ * Who may vote on a poll: members of one of the author's groups (public or
+ * private), accounts from a minting level up, or both.
  */
 export function PollVoterRulesFields({
   rules,

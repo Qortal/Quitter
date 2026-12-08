@@ -1,4 +1,5 @@
 import { inHubWebview, streamSaveToHub } from './hubWebview';
+import { FriendlyError } from './friendlyError';
 
 declare const qortalRequest: (params: Record<string, unknown>) => Promise<unknown>;
 
@@ -106,7 +107,7 @@ function decodeBase64(payload: string) {
 
 function blobFromDataUrl(dataUrl: string): Blob {
   const comma = dataUrl.indexOf(',');
-  if (comma < 0) throw new Error('Could not read this image');
+  if (comma < 0) throw new FriendlyError("Couldn't read this image.");
   const header = dataUrl.slice(0, comma);
   const payload = dataUrl.slice(comma + 1);
   const headerMime = header.match(/^data:([^;,]+)/i)?.[1]?.toLowerCase() || '';
@@ -116,13 +117,13 @@ function blobFromDataUrl(dataUrl: string): Blob {
       ? decodeBase64(payload)
       : decodeURIComponent(payload);
   } catch {
-    throw new Error('Could not read this image');
+    throw new FriendlyError("Couldn't read this image.");
   }
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i += 1) {
     bytes[i] = binary.charCodeAt(i);
   }
-  if (!bytes.length) throw new Error('Could not read this image');
+  if (!bytes.length) throw new FriendlyError("Couldn't read this image.");
   const sniffed = sniffImageMime(bytes);
   const mime = sniffed || (headerMime.startsWith('image/') ? headerMime : 'image/jpeg');
   return new Blob([bytes], { type: mime });
@@ -167,12 +168,14 @@ async function blobFromRemote(source: string) {
       lastError = error;
     }
   }
-  throw lastError instanceof Error ? lastError : new Error('Could not read this image');
+  throw lastError instanceof Error
+    ? lastError
+    : new FriendlyError("Couldn't read this image.");
 }
 
 async function bytesForImage(source: string) {
   const value = source.trim();
-  if (!value) throw new Error('Could not read this image');
+  if (!value) throw new FriendlyError("Couldn't read this image.");
   if (value.startsWith('data:')) return blobFromDataUrl(value);
   return blobFromRemote(value);
 }

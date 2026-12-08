@@ -1,11 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import {
-  act,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { ThemeProvider, createTheme } from '@mui/material/styles';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
@@ -22,6 +16,7 @@ import { NameSwitcher } from '../../components/NameSwitcher';
 import { userNamesAtom } from '../../state/global/userNames';
 import { recentNamesByAddressAtom } from '../../state/global/profile';
 import { resetQortalAvatarPrefetch } from '../../utils/prefetchQortalAvatars';
+import { resetMissingAvatars } from '../../utils/missingAvatars';
 import { createTestStore, jotaiWrapper } from '../../test/jotaiTestHelpers';
 
 function renderSwitcher(
@@ -72,11 +67,19 @@ async function offline(): Promise<unknown> {
   throw new Error('offline');
 }
 
+function avatarSearches(): string[] {
+  return vi
+    .mocked(fetch)
+    .mock.calls.map(([url]) => String(url))
+    .filter((url) => url.includes('/arbitrary/resources/search'));
+}
+
 describe('NameSwitcher', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.unstubAllGlobals();
     resetQortalAvatarPrefetch();
+    resetMissingAvatars();
   });
 
   it('loads the current account avatar from the thumbnail first', () => {
@@ -108,6 +111,23 @@ describe('NameSwitcher', () => {
           ?.includes('/arbitrary/THUMBNAIL/alice/qortal_avatar')
       )
     ).toBe(true);
+  });
+
+  it('fetches no avatars ahead until it is about to open, then the first rows only', async () => {
+    const names = Array.from({ length: 20 }, (_, i) => `name${i}`);
+    renderSwitcher(names);
+    await waitFor(() => expect(fetch).toHaveBeenCalled());
+    expect(avatarSearches()).toEqual([]);
+
+    const button = screen.getByRole('button', { name: /@name0/i });
+    fireEvent.pointerEnter(button);
+    fireEvent.focus(button);
+    fireEvent.pointerDown(button);
+
+    await waitFor(() => expect(avatarSearches()).toHaveLength(1));
+    const asked = new URL(avatarSearches()[0], 'http://node').searchParams;
+    expect(asked.getAll('name')).toHaveLength(12);
+    expect(asked.getAll('name')[0]).toBe('name0');
   });
 
   it('ellipsizes long chosen names and points the menu arrow up', () => {
@@ -179,7 +199,9 @@ describe('NameSwitcher', () => {
   it('says when the names it shows could not load', async () => {
     renderSwitcher(['alice'], 'panel', offline, []);
     await waitFor(() =>
-      expect(showError).toHaveBeenCalledWith('Failed to load names')
+      expect(showError).toHaveBeenCalledWith(
+        "Couldn't load your names. Try again."
+      )
     );
   });
 
@@ -254,15 +276,8 @@ describe('NameSwitcher beside another switcher', () => {
     await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
   });
 
-  it('keeps the names another switcher loaded when its own request fails', async () => {
-    let fail: (error: Error) => void = () => {};
-    signIn(
-      names('alice', 'bob'),
-      () =>
-        new Promise((_resolve, reject) => {
-          fail = reject;
-        })
-    );
+  it('shares one names request with the other switcher', async () => {
+    signIn(names('alice', 'bob'));
     const store = createTestStore([[userNamesAtom, []]]);
     const tree = inApp(store);
     // The panel and the always-built side bar both ask at startup.
@@ -277,11 +292,9 @@ describe('NameSwitcher beside another switcher', () => {
     await waitFor(() =>
       expect(store.get(userNamesAtom)).toEqual(['alice', 'bob'])
     );
-
-    await act(async () => fail(new Error('offline')));
-    expect(store.get(userNamesAtom)).toEqual(['alice', 'bob']);
     expect(screen.getAllByText('2 names')).toHaveLength(2);
-    expect(showError).not.toHaveBeenCalled();
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(fetch).toHaveBeenCalledWith('/names/address/addr');
   });
 });
 

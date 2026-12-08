@@ -1,7 +1,8 @@
 import { styled } from '@mui/system';
 import { useFollowersList } from '../hooks/useFollowersList';
-import { CircularProgress, Typography, Avatar } from '@mui/material';
+import { CircularProgress, Typography } from '@mui/material';
 import { WithRevRing } from './WithRevRing';
+import { QortalAvatar } from './QortalAvatar';
 import { pressable, pressOnKey } from '../styles/pressable';
 
 const Container = styled('div')(({ theme }) => ({
@@ -25,7 +26,7 @@ const UserItem = styled('div')(({ theme }) => ({
   }),
 }));
 
-const UserAvatar = styled(Avatar)(({ theme }) => ({
+const UserAvatar = styled(QortalAvatar)(({ theme }) => ({
   width: 48,
   height: 48,
   border: `2px solid ${theme.palette.primary.main}`,
@@ -106,7 +107,9 @@ export function FollowersList({ userName, onUserClick }: FollowersListProps) {
           >
             <WithRevRing name={follower.userName}>
               <UserAvatar
-                src={`/arbitrary/THUMBNAIL/${follower.userName}/qortal_avatar?async=true`}
+                name={follower.userName}
+                revRing={false}
+                lazy
                 alt={`${follower.userName} avatar`}
               >
                 {follower.userName[0]}

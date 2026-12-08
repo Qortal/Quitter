@@ -21,6 +21,7 @@ import { tallyPollVotes, type VoterAccount } from '../utils/pollEligibility';
 import { AnonPollVotes } from './AnonPollVotes';
 import { ImageViewer } from './ImageViewer';
 import { PollVoters } from './PollVoters';
+import { PollResultsSummary } from './PollResultsSummary';
 import { PollGroupAvatar } from './PollVoterRulesFields';
 import {
   isAnonymousPoll,
@@ -31,10 +32,13 @@ import {
   pollVoterRules,
   pollVoterRulesSentence,
   pollWeighting,
+  summarizePollResults,
   type PollOption,
   type PollVoterRules,
   type PostPoll as PostPollData,
 } from '../utils/polls';
+import { onMinuteTick } from '../utils/minuteTicker';
+import { withQuietBoundary } from './RenderBoundary';
 
 const WAVE_PERIOD = 32;
 
@@ -156,13 +160,14 @@ function usePollClock(endsAt: number | null) {
     const left = endsAt - Date.now();
     setNow(Date.now());
     if (left <= 0) return;
-    const tick = window.setInterval(() => setNow(Date.now()), 60_000);
+    // One timer for every poll on screen, paused while Torq is hidden.
+    const stopTicking = onMinuteTick(() => setNow(Date.now()));
     const close =
       left < MAX_TIMER_MS
         ? window.setTimeout(() => setNow(Date.now()), left + 50)
         : 0;
     return () => {
-      window.clearInterval(tick);
+      stopTicking();
       window.clearTimeout(close);
     };
   }, [endsAt]);
@@ -379,7 +384,7 @@ function VoterRulesNote({
   );
 }
 
-export function PostPoll({
+function PostPollContent({
   postId,
   poll,
   isAuthor = false,
@@ -473,6 +478,25 @@ export function PostPoll({
   const topShare = Math.max(0, ...poll.options.map((o) => shareOf(o.id)));
   const isWinner = (optionId: string) =>
     closed && topShare > 0 && shareOf(optionId) === topShare;
+  const countOf = (optionId: string) =>
+    (tally ? tally.counts[optionId] : counts[optionId]) || 0;
+  const votersFor = (optionId: string) =>
+    tally
+      ? tally.votersByOption[optionId] || []
+      : votersByOption?.[optionId] ||
+        votes.filter((entry) => entry.optionId === optionId);
+  // Once a timed poll has ended, it leads with who won: on the post, and
+  // wherever it is reposted or quoted.
+  const showSummary =
+    closed && endsAt !== null && !isLoading && !checkingVoters;
+  const summary = showSummary
+    ? summarizePollResults(poll.options, {
+        shareOf,
+        countOf,
+        totalShare,
+        voteCount,
+      })
+    : null;
   const pictures = useMemo(
     () =>
       poll.options
@@ -517,6 +541,21 @@ export function PostPoll({
         width: '100%',
       }}
     >
+      {showSummary ? (
+        <PollResultsSummary
+          summary={summary}
+          endsAt={endsAt}
+          anonymous={anonymous}
+          byMinterWeight={weighting === 'minting'}
+          excluded={tally?.excluded ?? 0}
+          winnerVoters={
+            summary
+              ? summary.winners.flatMap((option) => votersFor(option.id))
+              : []
+          }
+          onUserClick={onUserClick}
+        />
+      ) : null}
       {rules ? <VoterRulesNote rules={rules} note={rulesNote} /> : null}
       {imagePoll && !showResults ? (
         <ImageChoiceGrid
@@ -527,8 +566,7 @@ export function PostPoll({
         />
       ) : null}
       {(imagePoll && !showResults ? [] : poll.options).map((option) => {
-        const count =
-          (tally ? tally.counts[option.id] : counts[option.id]) || 0;
+        const count = countOf(option.id);
         const percent =
           totalShare > 0
             ? Math.round((shareOf(option.id) / totalShare) * 100)
@@ -537,10 +575,7 @@ export function PostPoll({
         const selected = !cannotVote && myOptionId === option.id;
         const winner = isWinner(option.id);
         const thumbnail = imagePoll ? pollOptionImageUrl(option) : '';
-        const voters = tally
-          ? tally.votersByOption[option.id] || []
-          : votersByOption?.[option.id] ||
-            votes.filter((vote) => vote.optionId === option.id);
+        const voters = votersFor(option.id);
         const row = (
           <Box
             key={option.id}
@@ -773,3 +808,6 @@ export function PostPoll({
     </Box>
   );
 }
+
+// One that breaks hides itself, not the post around it.
+export const PostPoll = withQuietBoundary(PostPollContent, 'PostPoll');

@@ -21,7 +21,6 @@ import LockIcon from '@mui/icons-material/Lock';
 import { useState, useMemo, useEffect, useRef } from 'react';
 import {
   useGlobal,
-  showError,
   showSuccess,
   showLoading,
   dismissToast,
@@ -39,6 +38,7 @@ import { saveProfileToCache } from '../utils/profileCache';
 import { objectToBase64, usePublish } from 'qapp-core';
 import { Profile } from '../utils/profileQdn';
 import { ScrollAwayHeader } from './ScrollAwayHeader';
+import { showFailure } from '../utils/showFailure';
 
 const PageContainer = styled('div', {
   shouldForwardProp: (prop) => prop !== 'embedded',
@@ -252,7 +252,7 @@ export function AddGroupPage({
       hasFetchedRef.current = true;
       refetch();
     }
-  }, [auth?.address]);
+  }, [auth?.address, groups.length, isLoading, refetch]);
 
   const handleAttachGroup = async (group: {
     groupId: number;
@@ -307,15 +307,14 @@ export function AddGroupPage({
 
       showSuccess(
         isAlreadyAttached
-          ? 'Group detached from profile'
-          : 'Group attached to profile successfully!'
+          ? 'Group removed from your profile'
+          : 'Group added to your profile'
       );
     } catch (err) {
-      console.error('Error attaching group:', err);
-      showError(
-        err instanceof Error
-          ? `Failed to attach group: ${err.message}`
-          : 'Failed to attach group. Please try again.'
+      showFailure(
+        err,
+        "Couldn't update your profile's groups. Try again.",
+        'Profile groups'
       );
     } finally {
       if (loadId) {

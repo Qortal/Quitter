@@ -14,6 +14,8 @@ import { createMemoryRouter, Outlet, RouterProvider } from 'react-router-dom';
 const app = vi.hoisted(() => ({
   lists: { deleteResource: () => {}, deleteList: () => {} },
   composerError: null as Error | null,
+  /** The props the feed got, render by render. */
+  feedProps: [] as Record<string, unknown>[],
 }));
 
 vi.mock('qapp-core', () => ({
@@ -51,7 +53,7 @@ vi.mock('../../hooks/useFollowsList', () => ({
 vi.mock('../../hooks/useNotifications', () => ({ useNotifications: () => {} }));
 vi.mock('../../hooks/useBookmarks', async (importOriginal) => ({
   ...(await importOriginal<object>()),
-  useBookmarksList: () => {},
+  useBookmarksLoader: () => {},
 }));
 vi.mock('../../hooks/useGroupOwnerNames', () => ({
   useGroupOwnerNames: () => {},
@@ -71,7 +73,8 @@ vi.mock('../../components/Feed', async () => {
     typeof import('../../utils/homeFeedRefresh')
   >('../../utils/homeFeedRefresh');
   return {
-    Feed: () => {
+    Feed: (props: Record<string, unknown>) => {
+      app.feedProps.push(props);
       useEffect(() => subscribeHomeFeedRefresh(() => app.lists.deleteList()));
       return <div data-testid="feed" />;
     },
@@ -200,6 +203,7 @@ describe('SocialApp floating chrome', () => {
     setScrollY(0);
     app.lists.deleteList = vi.fn();
     app.composerError = null;
+    app.feedProps = [];
   });
 
   afterEach(async () => {
@@ -218,7 +222,8 @@ describe('SocialApp floating chrome', () => {
       expect(router.state.location.pathname).toBe('/notifications')
     );
     expect(router.state.historyAction).toBe('REPLACE');
-    expect(screen.getByTestId('notifications-page')).toBeInTheDocument();
+    // The page is a lazy part, so it can still be on its way.
+    expect(await screen.findByTestId('notifications-page')).toBeInTheDocument();
     await settle();
   });
 
@@ -302,5 +307,51 @@ describe('SocialApp floating chrome', () => {
 
     await act(() => router.navigate('/notifications'));
     expect(screen.getByTestId('feed').parentElement).not.toBeVisible();
+  });
+
+  it('hands the feed the same handlers on every page, so its cards stay put', async () => {
+    const router = renderApp(['/']);
+    await act(() => router.navigate('/post/bob/p1'));
+    await act(() => router.navigate('/'));
+
+    const handlers = [
+      'onPostClick',
+      'onEdit',
+      'onDelete',
+      'onPin',
+      'onFollow',
+      'onUnfollow',
+      'onLike',
+      'onRetweet',
+      'onReply',
+      'onShare',
+      'onUserClick',
+      'onHashtagClick',
+    ];
+    const [first] = app.feedProps;
+    expect(app.feedProps.length).toBeGreaterThan(2);
+    for (const props of app.feedProps) {
+      for (const name of handlers) expect(props[name]).toBe(first[name]);
+    }
+  });
+
+  it('still keeps the feed spot only when a post is opened from Home', async () => {
+    const router = renderApp(['/']);
+    const openPost = app.feedProps[0].onPostClick as (
+      postId: string,
+      postName: string
+    ) => void;
+
+    setScrollY(1234);
+    await act(async () => openPost('p2', 'carol'));
+    expect(router.state.location.pathname).toBe('/post/carol/p2');
+
+    // Opened again from the post page: the feed spot stays where it was.
+    setScrollY(50);
+    await act(async () => openPost('p3', 'dave'));
+    expect(router.state.location.pathname).toBe('/post/dave/p3');
+
+    await act(() => router.navigate('/'));
+    expect(window.scrollY).toBe(1234);
   });
 });

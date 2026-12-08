@@ -1,4 +1,5 @@
 import type { Notification } from '../state/global/notifications';
+import { rememberedHttpSearch } from './qdnResourceSearch';
 import {
   formatSuperLikeQort,
   parseSuperLikeRow,
@@ -27,13 +28,16 @@ export function superLikeNotificationMessage(
  * SuperLikes on any of your posts, newest first: one search for the author
  * marker every SuperLike carries, then the payments checked on chain. Each
  * SuperLike is its own notification, since each one carries QORT and a
- * message.
+ * message. The search is kept as long as other searches are, and payments
+ * once found, so a refresh within that time asks the node nothing.
  */
 export async function loadSuperLikeNotifications(options: {
   userName: string;
   /** Replies' identifiers start with this, for "your reply". */
   replyPrefix?: string;
   hash: HashFn;
+  /** Search again even if the last answer is still kept. */
+  fresh?: boolean;
 }): Promise<Notification[]> {
   const userName = options.userName.trim();
   if (!userName) return [];
@@ -43,11 +47,16 @@ export async function loadSuperLikeNotifications(options: {
   ]);
   if (!prefix || !nameHash) return [];
 
-  const rows = await searchSuperLikeRows({
+  const params = {
     identifier: prefix,
     description: superLikeAuthorMarker(nameHash),
     limit: String(SUPER_LIKE_NOTIFICATION_SCAN),
-  });
+  };
+  const rows = await rememberedHttpSearch(
+    `superlikes:${new URLSearchParams(params).toString()}`,
+    () => searchSuperLikeRows(params),
+    options.fresh
+  );
   const key = userName.toLowerCase();
   const mine = rows
     .map(parseSuperLikeRow)

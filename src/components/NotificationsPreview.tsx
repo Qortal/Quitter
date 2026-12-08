@@ -1,5 +1,5 @@
 import { styled } from '@mui/system';
-import { CircularProgress, Typography } from '@mui/material';
+import { Button, CircularProgress, Typography } from '@mui/material';
 import PersonAddIcon from '@mui/icons-material/PersonAdd';
 import PersonRemoveIcon from '@mui/icons-material/PersonRemove';
 import ReplyIcon from '@mui/icons-material/Reply';
@@ -12,9 +12,11 @@ import { useAtomValue } from 'jotai';
 import { useGlobal } from 'qapp-core';
 import {
   isLoadingNotificationsAtom,
+  notificationsErrorAtom,
   visibleNotificationsAtom,
   type Notification,
 } from '../state/global/notifications';
+import { requestNotificationRefresh } from '../utils/homeFeedRefresh';
 import { accentWash } from '../styles/theme/theme';
 import { SUPER_GOLD } from './superlikes/superLikeStyle';
 import {
@@ -29,6 +31,7 @@ import {
 } from '../hooks/useSeenNotifications';
 import { NotificationMessageText } from './NotificationMessageText';
 import { RevPendingNotice } from './revs/RevPendingNotice';
+import { useWarmNotificationPosts } from '../hooks/useWarmNotificationPosts';
 
 const PreviewBody = styled('div')({
   display: 'flex',
@@ -173,7 +176,9 @@ export function NotificationsPreview({
   const { auth } = useGlobal();
   const notifications = useAtomValue(visibleNotificationsAtom);
   const isLoading = useAtomValue(isLoadingNotificationsAtom);
+  const loadError = useAtomValue(notificationsErrorAtom);
   const items = previewNotifications(notifications);
+  useWarmNotificationPosts(items);
   const seen = useSeenNotifications(auth?.name);
   useMarkNotificationsPreviewed(auth?.name, items);
   const openNotification = useOpenNotification(onUserClick, onPostClick);
@@ -185,6 +190,15 @@ export function NotificationsPreview({
         <PreviewState>
           <CircularProgress size={22} />
           <Typography variant="body2">Loading notifications...</Typography>
+        </PreviewState>
+      ) : items.length === 0 && loadError ? (
+        <PreviewState role="alert">
+          <Typography variant="body2">
+            Couldn&apos;t load notifications
+          </Typography>
+          <Button size="small" onClick={requestNotificationRefresh}>
+            Retry
+          </Button>
         </PreviewState>
       ) : items.length === 0 ? (
         <PreviewState>

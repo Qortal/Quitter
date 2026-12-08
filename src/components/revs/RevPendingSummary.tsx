@@ -150,7 +150,7 @@ const Actions = styled('div')({
   '& .spacer': { flex: 1 },
 });
 
-type State = 'idle' | 'saving' | 'saved' | 'declined';
+type State = 'idle' | 'saving' | 'saved' | 'declined' | 'failed';
 
 function Poster({
   name,
@@ -210,7 +210,7 @@ export function RevPendingSummary() {
     const result = await flush();
     if (!aliveRef.current) return;
     if (result === 'nothing') close();
-    else setState(result === 'saved' ? 'saved' : 'declined');
+    else setState(result);
   };
 
   useEffect(() => {
@@ -360,6 +360,9 @@ export function RevPendingSummary() {
           {state === 'declined' && (
             <>Not saved yet. They’ll wait in your notifications.</>
           )}
+          {state === 'failed' && (
+            <>Couldn’t save them. They’ll wait in your notifications.</>
+          )}
         </Status>
       )}
 
@@ -382,7 +385,9 @@ export function RevPendingSummary() {
             onClick={() => void save()}
             sx={{ borderRadius: 999, px: 2.5 }}
           >
-            {state === 'declined' ? 'Try again' : 'Approve'}
+            {state === 'declined' || state === 'failed'
+              ? 'Try again'
+              : 'Approve'}
           </Button>
         )}
       </Actions>

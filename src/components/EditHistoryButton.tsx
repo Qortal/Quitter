@@ -167,7 +167,11 @@ export function EditHistoryButton({
     };
   }, [open, edited, name, identifier, createdAt]);
 
-  const pictures = useMemo(() => postImageDisplayUrls(images), [images]);
+  // Only read when the history opens: every card has this button.
+  const pictures = useMemo(
+    () => (open && edited ? postImageDisplayUrls(images) : []),
+    [open, edited, images]
+  );
   const files = useMemo(() => fileLabels(videos, gifs, attachments), [
     videos,
     gifs,

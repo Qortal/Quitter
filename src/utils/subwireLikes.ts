@@ -1,3 +1,6 @@
+import type { EnumCollisionStrength } from 'qapp-core';
+import type { HashString, QappLists } from './qappTypes';
+
 declare const qortalRequest: (params: {
   action: string;
   name?: string;
@@ -11,17 +14,11 @@ export const SUBWIRE_PUBLIC_SALT = '0drEPfUciLNhQZF9NFBg6RLnwcff/g3Ic7mm3VrIJKw=
 
 export const SUBWIRE_LIKE_DATA = 'this article has been liked';
 
-type HashString = (
-  value: string,
-  strength: unknown,
-  salt?: string
-) => Promise<string | null | undefined>;
-
 /** hash('like') + hash(articleIdentifier), both with Subwire's salt. */
 export async function subwireLikeIdentifier(
   hashString: HashString,
   articleIdentifier: string,
-  strength: unknown
+  strength: EnumCollisionStrength
 ): Promise<string | null> {
   const likeHash = await hashString('like', strength, SUBWIRE_PUBLIC_SALT);
   const articleHash = await hashString(
@@ -37,7 +34,7 @@ export async function publishSubwireLike(
   articleIdentifier: string,
   userName: string,
   hashString: HashString,
-  strength: unknown
+  strength: EnumCollisionStrength
 ): Promise<string> {
   const identifier = await subwireLikeIdentifier(
     hashString,
@@ -59,12 +56,8 @@ export async function removeSubwireLike(
   articleIdentifier: string,
   userName: string,
   hashString: HashString,
-  strength: unknown,
-  deleteResource: (resources: Array<{
-    name: string;
-    service: string;
-    identifier: string;
-  }>) => Promise<unknown>
+  strength: EnumCollisionStrength,
+  deleteResource: QappLists['deleteResource']
 ): Promise<void> {
   const identifier = await subwireLikeIdentifier(
     hashString,

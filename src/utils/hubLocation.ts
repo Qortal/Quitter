@@ -36,7 +36,8 @@ export function currentQortalAppName(): string {
   const injected = qdnWindow()?._qdnName?.trim();
   if (injected) return injected;
   const base = resolveQdnBase();
-  const fromBase = base.split('/').filter(Boolean).at(-1);
+  const parts = base.split('/').filter(Boolean);
+  const fromBase = parts[parts.length - 1];
   if (fromBase) {
     try {
       return decodeURIComponent(fromBase);

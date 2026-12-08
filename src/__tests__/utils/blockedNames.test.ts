@@ -7,6 +7,7 @@ import {
 import {
   blockedResourceResponse,
   rememberBlockedNames,
+  restoreBlockedNames,
 } from '../../utils/blockedNames';
 
 describe('blocked resource guard', () => {
@@ -42,5 +43,38 @@ describe('blocked resource guard', () => {
     expect(
       blockedResourceResponse('/arbitrary/resources/search?name=alice')
     ).toBeNull();
+  });
+
+  it('keeps the list it was given for the next launch', () => {
+    rememberBlockedNames(['spammer', 'bot']);
+    expect(JSON.parse(localStorage.getItem('torq-blocked-names')!)).toEqual([
+      'spammer',
+      'bot',
+    ]);
+  });
+
+  it('starts the next launch from that list, still to be fetched', () => {
+    localStorage.setItem('torq-blocked-names', JSON.stringify(['spammer', 7]));
+    restoreBlockedNames();
+    const store = getDefaultStore();
+    expect(store.get(blockedNamesAtom)).toEqual(new Set(['spammer']));
+    expect(store.get(hasFetchedBlockedNamesAtom)).toBe(false);
+    // Guarded from the first render.
+    expect(
+      blockedResourceResponse('/arbitrary/DOCUMENT/spammer/post-1')
+    ).not.toBeNull();
+  });
+
+  it('leaves a list already fetched alone, and ignores a damaged entry', () => {
+    rememberBlockedNames(['fresh']);
+    localStorage.setItem('torq-blocked-names', JSON.stringify(['stale']));
+    restoreBlockedNames();
+    expect(getDefaultStore().get(blockedNamesAtom)).toEqual(new Set(['fresh']));
+
+    getDefaultStore().set(hasFetchedBlockedNamesAtom, false);
+    getDefaultStore().set(blockedNamesAtom, new Set());
+    localStorage.setItem('torq-blocked-names', '{not json');
+    restoreBlockedNames();
+    expect(getDefaultStore().get(blockedNamesAtom)).toEqual(new Set());
   });
 });

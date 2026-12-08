@@ -1,8 +1,9 @@
-import { EnumCollisionStrength, objectToBase64 } from 'qapp-core';
+import { EnumCollisionStrength } from 'qapp-core';
 import {
   normalizeBookmarkStore,
   type BookmarkStore,
 } from './bookmarkHelpers';
+import type { QappIdentifierOperations } from './qappTypes';
 
 export const BOOKMARK_ENTITY = 'bookmark';
 
@@ -16,12 +17,7 @@ declare const qortalRequest: (params: {
   filename?: string;
 }) => Promise<unknown>;
 
-type IdentifierOperations = {
-  hashString: (
-    value: string,
-    strength: unknown
-  ) => Promise<string | null | undefined>;
-};
+type IdentifierOperations = Pick<QappIdentifierOperations, 'hashString'>;
 
 export async function buildBookmarkIdentifier(
   identifierOperations: IdentifierOperations
@@ -81,6 +77,10 @@ function readBookmarkPayload(response: unknown): BookmarkStore | null {
   );
 }
 
+/**
+ * The bookmarks saved to this name. Null when what's there isn't bookmarks;
+ * a failed fetch throws, so it isn't taken for "nothing saved".
+ */
 export async function fetchBookmarksFromQdn(
   userName: string,
   identifierOperations: IdentifierOperations
@@ -88,47 +88,12 @@ export async function fetchBookmarksFromQdn(
   if (!userName) return null;
 
   const identifier = await buildBookmarkIdentifier(identifierOperations);
-
-  try {
-    const response = await qortalRequest({
-      action: 'FETCH_QDN_RESOURCE',
-      name: userName,
-      service: 'DOCUMENT',
-      identifier,
-    });
-
-    return readBookmarkPayload(response);
-  } catch {
-    return null;
-  }
-}
-
-export async function publishBookmarksToQdn(
-  userName: string,
-  store: BookmarkStore,
-  identifierOperations: IdentifierOperations
-): Promise<string> {
-  if (!userName) {
-    throw new Error('A Qortal name is required to save bookmarks');
-  }
-
-  const identifier = await buildBookmarkIdentifier(identifierOperations);
-  const payload = normalizeBookmarkStore(store) || store;
-  const data64 = await objectToBase64({
-    folders: payload.folders,
-    bookmarks: payload.bookmarks,
-    updatedAt: payload.updatedAt,
-  });
-
-  await qortalRequest({
-    action: 'PUBLISH_QDN_RESOURCE',
-    service: 'DOCUMENT',
+  const response = await qortalRequest({
+    action: 'FETCH_QDN_RESOURCE',
     name: userName,
+    service: 'DOCUMENT',
     identifier,
-    data64,
-    title: 'bookmarks',
-    filename: 'bookmarks.json',
   });
 
-  return identifier;
+  return readBookmarkPayload(response);
 }

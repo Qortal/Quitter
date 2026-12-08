@@ -6,6 +6,7 @@ import {
 } from './qdnResourceSearch';
 import { readQdnJson } from './qtubeLinks';
 import type { SubscreenTitleRef } from './subscreenLinks';
+import type { QdnSearchLists } from './qappTypes';
 
 declare const qortalRequest: (params: {
   action: string;
@@ -16,11 +17,7 @@ declare const qortalRequest: (params: {
 
 const RATING_BASE = 'subscreen_rating_';
 
-type Lists = {
-  fetchResourcesResultsOnly: (
-    params: Record<string, unknown>
-  ) => Promise<unknown[]>;
-};
+type Lists = QdnSearchLists;
 
 type PublishResource = {
   name: string;

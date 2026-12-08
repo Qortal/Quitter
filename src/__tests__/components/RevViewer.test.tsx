@@ -71,6 +71,7 @@ vi.mock('../../hooks/useHasLiked', async () => {
       const shown = useAtomValue(shownLikesAtom)[identifier];
       return {
         hasLiked: shown ? shown.liked : likeState.hasLiked,
+        likePending: Boolean(shown?.pending),
         isLoading: likeState.loading,
       };
     },
@@ -86,6 +87,11 @@ vi.mock('../../utils/postQdn', async (importOriginal) => ({
 vi.mock('../../utils/qdnResourceSearch', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../utils/qdnResourceSearch')>()),
   searchQdnResources: vi.fn(async () => []),
+}));
+
+vi.mock('../../utils/qdnAttachments', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../utils/qdnAttachments')>()),
+  waitForQdnResource: vi.fn(async () => true),
 }));
 
 vi.mock('../../utils/revReplies', async (importOriginal) => ({
@@ -122,6 +128,11 @@ import {
 } from '../../utils/revReplies';
 import { resetRevReplyCache } from '../../hooks/useRevReplies';
 import { searchQdnResources } from '../../utils/qdnResourceSearch';
+import {
+  qdnArbitraryUrl,
+  waitForQdnResource,
+} from '../../utils/qdnAttachments';
+import { dayKey } from '../../utils/revCalendar';
 import { likePost, unlikePost } from '../../utils/postQdn';
 import {
   QORTAL_FULL_SCREEN_RELEASE_MS,
@@ -241,6 +252,17 @@ function currentFill() {
   return document.querySelector(
     '[data-testid="rev-progress"] > div > div'
   ) as HTMLElement;
+}
+
+/** The Rev's photo, which jsdom never loads by itself. */
+function stagePhoto() {
+  return document.querySelector('[data-rev-media] img') as HTMLImageElement;
+}
+
+/** The Rev's photo has come in, so its time starts. */
+function photoShows() {
+  expect(stagePhoto()).not.toBeNull();
+  fireEvent.load(stagePhoto());
 }
 
 function videoRev(identifier: string): ReadyRev {
@@ -509,6 +531,7 @@ describe('RevViewer', () => {
 
   it('pauses with its button until played again', async () => {
     renderViewer();
+    photoShows();
     const stage = screen.getByTestId('rev-viewer-stage');
     stage.getBoundingClientRect = () =>
       ({ left: 0, top: 0, width: 300, height: 600 }) as DOMRect;
@@ -691,6 +714,7 @@ describe('RevViewer', () => {
       await screen.findByRole('button', { name: 'Open qortal://APP/Q-Share' })
     );
     fireEvent.keyDown(window, { key: 'ArrowRight' });
+    photoShows();
     await pause(300);
     const fills = document.querySelectorAll<HTMLElement>(
       '[data-testid="rev-progress"] > div > div'
@@ -701,6 +725,7 @@ describe('RevViewer', () => {
   it('plays on with Space after a link sticker', async () => {
     showLinkedRev();
     renderViewer();
+    photoShows();
     fireEvent.click(
       await screen.findByRole('button', { name: 'Open qortal://APP/Q-Share' })
     );
@@ -771,6 +796,8 @@ describe('RevViewer', () => {
       ],
     });
     act(() => store.set(hiddenUsersAtom, ['bob']));
+    // Fetched ahead before, but not once hidden.
+    vi.mocked(prepareRev).mockClear();
 
     fireEvent.click(screen.getByRole('button', { name: 'Next person' }));
     expect(
@@ -804,6 +831,204 @@ describe('RevViewer', () => {
     expect(store.get(revViewerAtom)).not.toBeNull();
   });
 
+  /** ann's Revs over two days: a1 and a2, then a3 and a4. */
+  function renderDays(startIdentifier?: string) {
+    const later = { a3: readyRev('ann', 'a3'), a4: readyRev('ann', 'a4') };
+    const all: Record<string, ReadyRev> = { ...revs, ...later };
+    vi.mocked(peekReadyRev).mockImplementation(
+      (identifier) => all[identifier] ?? null
+    );
+    vi.mocked(prepareRev).mockImplementation(
+      async (row) => all[row.identifier] ?? null
+    );
+    const store = renderViewer({
+      people: [
+        { name: 'ann', revs: [revs.a1.row, revs.a2.row] },
+        { name: 'ann', revs: [later.a3.row, later.a4.row] },
+      ],
+      days: true,
+      startIdentifier,
+    });
+    return { store, later };
+  }
+
+  it('plays a day on into the next from its first Rev, watched or not', async () => {
+    const { store } = renderDays('a2');
+    act(() => store.set(revSeenAtom, { a3: NOW }));
+    expect(
+      screen.getByRole('button', { name: 'Next day' })
+    ).toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: 'ArrowRight' });
+    await waitFor(() => expect(stagePhoto().src).toContain('a3_m'));
+    // The bar shows the day it is on.
+    expect(
+      document.querySelectorAll('[data-testid="rev-progress"] > div')
+    ).toHaveLength(2);
+
+    // Back from a day's first Rev: the last Rev of the day before.
+    fireEvent.keyDown(window, { key: 'ArrowLeft' });
+    await waitFor(() => expect(stagePhoto().src).toContain('a2_m'));
+
+    // On past the last day's last Rev, it closes.
+    fireEvent.keyDown(window, { key: 'ArrowRight' });
+    fireEvent.keyDown(window, { key: 'ArrowRight' });
+    await waitFor(() => expect(stagePhoto().src).toContain('a4_m'));
+    fireEvent.keyDown(window, { key: 'ArrowRight' });
+    await waitFor(() => expect(store.get(revViewerAtom)).toBeNull());
+  });
+
+  it('fetches the next day’s Revs ahead while the last of a day plays', () => {
+    vi.mocked(prepareRev).mockClear();
+    const { later } = renderDays('a2');
+    expect(prepareRev).toHaveBeenCalledWith(later.a3.row, { soon: true });
+    expect(prepareRev).toHaveBeenCalledWith(later.a4.row, { soon: true });
+  });
+
+  it('tells whoever opened it of each Rev as it comes on', async () => {
+    const onShow = vi.fn();
+    renderViewer({ ...request, onShow });
+    expect(onShow).toHaveBeenLastCalledWith(revs.a1.row);
+    fireEvent.keyDown(window, { key: 'ArrowRight' });
+    await waitFor(() => expect(onShow).toHaveBeenLastCalledWith(revs.a2.row));
+  });
+
+  it('shrinks back into the day it stopped on, once it played on to another', async () => {
+    const motion = recordMotion();
+    const dayCell = document.createElement('button');
+    try {
+      // a1 three days ago, then a2 today.
+      const earlier: ReadyRev = {
+        ...revs.a1,
+        row: { ...revs.a1.row, created: NOW - 3 * 24 * 60 * 60 * 1000 },
+      };
+      const all: Record<string, ReadyRev> = { a1: earlier, a2: revs.a2 };
+      vi.mocked(peekReadyRev).mockImplementation(
+        (identifier) => all[identifier] ?? null
+      );
+      const store = renderViewer({
+        people: [
+          { name: 'ann', revs: [earlier.row] },
+          { name: 'ann', revs: [revs.a2.row] },
+        ],
+        days: true,
+        origin: { x: 40, y: 60 },
+      });
+      // The calendar, which followed it on to today.
+      dayCell.setAttribute('data-rev-day', dayKey(revs.a2.row.created));
+      vi.spyOn(dayCell, 'getBoundingClientRect').mockReturnValue({
+        left: 180,
+        top: 280,
+        width: 40,
+        height: 40,
+      } as DOMRect);
+      document.body.append(dayCell);
+      const stage = screen.getByTestId('rev-viewer-stage');
+
+      fireEvent.keyDown(window, { key: 'ArrowRight' });
+      await waitFor(() => expect(stagePhoto().src).toContain('a2_m'));
+      fireEvent.keyDown(document.activeElement ?? document.body, {
+        key: 'Escape',
+      });
+      await waitFor(() => expect(store.get(revViewerAtom)).toBeNull());
+      const closing = motion.on(stage);
+      const [, end] = closing[closing.length - 1].frames;
+      expect(end.transform).toContain('translate3d(200px, 300px, 0)');
+    } finally {
+      dayCell.remove();
+      motion.restore();
+    }
+  });
+
+  it('loads the next video ahead in a player of its own, with its poster', async () => {
+    const v2 = videoRev('v2');
+    const all: Record<string, ReadyRev> = { a1: revs.a1, v2 };
+    vi.mocked(peekReadyRev).mockImplementation(
+      (identifier) => all[identifier] ?? null
+    );
+    vi.mocked(prepareRev).mockImplementation(
+      async (row) => all[row.identifier] ?? null
+    );
+    const play = vi
+      .spyOn(HTMLMediaElement.prototype, 'play')
+      .mockResolvedValue(undefined);
+    const create = vi.spyOn(document, 'createElement');
+    const setImageSrc = vi.spyOn(HTMLImageElement.prototype, 'src', 'set');
+    try {
+      renderViewer({ people: [{ name: 'ann', revs: [revs.a1.row, v2.row] }] });
+      photoShows();
+      const src = qdnArbitraryUrl('ann', 'VIDEO', 'v2_m');
+      const loadedAhead = () =>
+        create.mock.results
+          .map((result) => result.value as unknown)
+          .find(
+            (element): element is HTMLVideoElement =>
+              element instanceof HTMLVideoElement &&
+              element.getAttribute('src') === src
+          );
+      await waitFor(() => expect(loadedAhead()).toBeDefined());
+      const ahead = loadedAhead()!;
+      // Off the page, quiet, loading all it can.
+      expect(ahead.isConnected).toBe(false);
+      expect(ahead.muted).toBe(true);
+      expect(ahead.preload).toBe('auto');
+      expect(setImageSrc).toHaveBeenCalledWith(
+        qdnArbitraryUrl('ann', 'IMAGE', 'v2_p')
+      );
+
+      // jsdom never starts loading it. A browser does, and once its turn
+      // has come, it is let go of.
+      Object.defineProperty(ahead, 'networkState', {
+        value: HTMLMediaElement.NETWORK_IDLE,
+      });
+      const load = vi.fn();
+      Object.defineProperty(ahead, 'load', { value: load });
+      fireEvent.keyDown(window, { key: 'ArrowRight' });
+      await waitFor(() => expect(load).toHaveBeenCalled(), { timeout: 3000 });
+      expect(ahead.hasAttribute('src')).toBe(false);
+    } finally {
+      play.mockRestore();
+      create.mockRestore();
+      setImageSrc.mockRestore();
+    }
+  });
+
+  it('waits for the video on screen to be able to play through first', async () => {
+    const v1 = videoRev('v1');
+    const v2 = videoRev('v2');
+    const all: Record<string, ReadyRev> = { v1, v2 };
+    vi.mocked(peekReadyRev).mockImplementation(
+      (identifier) => all[identifier] ?? null
+    );
+    vi.mocked(prepareRev).mockImplementation(
+      async (row) => all[row.identifier] ?? null
+    );
+    const play = vi
+      .spyOn(HTMLMediaElement.prototype, 'play')
+      .mockResolvedValue(undefined);
+    const create = vi.spyOn(document, 'createElement');
+    try {
+      renderViewer({ people: [{ name: 'ann', revs: [v1.row, v2.row] }] });
+      const src = qdnArbitraryUrl('ann', 'VIDEO', 'v2_m');
+      const loadedAhead = () =>
+        create.mock.results.some(
+          ({ value }) =>
+            value instanceof HTMLVideoElement &&
+            value.getAttribute('src') === src
+        );
+      const video = document.querySelector('video')!;
+      fireEvent.loadedData(video);
+      await pause(50);
+      // Its first frame is in, but not enough to play to the end yet.
+      expect(loadedAhead()).toBe(false);
+      fireEvent.canPlayThrough(video);
+      await waitFor(() => expect(loadedAhead()).toBe(true));
+    } finally {
+      play.mockRestore();
+      create.mockRestore();
+    }
+  });
+
   it('closes with the ×', async () => {
     const store = renderViewer();
     await act(async () => {
@@ -814,11 +1039,47 @@ describe('RevViewer', () => {
 
   it('fills the bar for a Rev that was ready before the viewer opened', async () => {
     renderViewer({ people: [{ name: 'ann', revs: [revs.a1.row] }] });
+    photoShows();
     await pause(120);
     const fill = document.querySelector(
       '[data-testid="rev-progress"] > div > div'
     ) as HTMLElement;
     expect(fill.style.transform).toMatch(/^scaleX\(0\.0\d+\)$/);
+  });
+
+  it('starts a photo’s time once it shows, with a spinner until then', async () => {
+    renderViewer({ people: [{ name: 'ann', revs: [revs.a1.row] }] });
+    await pause(120);
+    expect(currentFill().style.transform).toBe('');
+    expect(screen.getByTestId('rev-media-loading')).toBeInTheDocument();
+
+    photoShows();
+    expect(screen.queryByTestId('rev-media-loading')).toBeNull();
+    await pause(120);
+    expect(currentFill().style.transform).toMatch(/^scaleX\(0\.0\d+\)$/);
+  });
+
+  it('loads a photo again once the node has it, rather than leaving it blurred', async () => {
+    vi.mocked(waitForQdnResource).mockClear();
+    renderViewer({ people: [{ name: 'ann', revs: [revs.a1.row] }] });
+    const first = stagePhoto().getAttribute('src');
+    fireEvent.error(stagePhoto());
+    await waitFor(() =>
+      expect(stagePhoto().getAttribute('src')).toBe(`${first}&retry=1`)
+    );
+    expect(waitForQdnResource).toHaveBeenCalledWith(
+      'ann',
+      'IMAGE',
+      'a1_m',
+      expect.anything()
+    );
+    expect(
+      screen.queryByText("This Rev isn't available right now.")
+    ).toBeNull();
+
+    photoShows();
+    await pause(120);
+    expect(currentFill().style.transform).toMatch(/^scaleX\(0\.0\d+\)$/);
   });
 
   it('fills a photo’s bar when moving on early', async () => {
@@ -1035,10 +1296,10 @@ describe('RevViewer', () => {
   it('lets you delete your own Rev that will not load, by what a search lists for it', async () => {
     vi.mocked(searchQdnResources).mockImplementation(async (_lists, params) =>
       params.service === 'IMAGE'
-        ? [
+        ? ([
             { name: 'ann', service: 'IMAGE', identifier: 'missing_m' },
             { name: 'ann', service: 'IMAGE', identifier: 'missing_p' },
-          ]
+          ] as Awaited<ReturnType<typeof searchQdnResources>>)
         : []
     );
     const store = renderViewer(
@@ -1081,7 +1342,7 @@ describe('RevViewer', () => {
     vi.mocked(searchQdnResources).mockResolvedValue([]);
   });
 
-  it('says so over a video that stops loading, then moves on', async () => {
+  it('says so over a video that stops loading again, then moves on', async () => {
     const clip = videoRev('a1');
     vi.mocked(peekReadyRev).mockImplementation((identifier) =>
       identifier === 'a1' ? clip : (revs[identifier] ?? null)
@@ -1089,7 +1350,15 @@ describe('RevViewer', () => {
     vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
     vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
     renderViewer();
-    fireEvent.error(document.querySelector('video')!);
+    const video = () => document.querySelector('video')!;
+    // It loads again once the node has it, in case it was still unpacking.
+    fireEvent.error(video());
+    await waitFor(() => expect(video().getAttribute('src')).toMatch(/retry=1/));
+    expect(
+      screen.queryByText("This Rev isn't available right now.")
+    ).toBeNull();
+
+    fireEvent.error(video());
     expect(
       await screen.findByText("This Rev isn't available right now.")
     ).toBeInTheDocument();
@@ -1451,17 +1720,53 @@ describe('RevViewer likes', () => {
     );
   });
 
-  it('puts the heart back when Qortal is declined', async () => {
+  it('puts the heart back quietly when Qortal is declined', async () => {
     likeState.hasLiked = true;
-    vi.mocked(unlikePost).mockRejectedValueOnce(
-      new Error('User declined request')
+    let decline: (error: unknown) => void = () => {};
+    vi.mocked(unlikePost).mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          decline = reject;
+        })
     );
     renderViewer();
     fireEvent.click(screen.getByRole('button', { name: 'Unlike' }));
+    // Taken back at once, and held until Hub answers.
+    const heart = await screen.findByRole('button', { name: 'Like' });
+    expect(heart).toBeDisabled();
+    decline(new Error('User declined request'));
     await waitFor(() =>
-      expect(showError).toHaveBeenCalledWith('User declined request')
+      expect(screen.getByRole('button', { name: 'Unlike' })).toBeEnabled()
     );
-    expect(screen.getByRole('button', { name: 'Unlike' })).toBeEnabled();
+    expect(showError).not.toHaveBeenCalled();
+  });
+
+  it('shows a Rev like at once, then solid when Qortal answers', async () => {
+    let save: () => void = () => {};
+    vi.mocked(likePost).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          save = () => resolve('saved');
+        })
+    );
+    renderViewer();
+    fireEvent.click(screen.getByRole('button', { name: 'Like' }));
+    const heart = await screen.findByRole('button', { name: 'Unlike' });
+    expect(heart).toBeDisabled();
+    expect(heart).toHaveAttribute('aria-busy', 'true');
+    save();
+    await waitFor(() => expect(heart).toBeEnabled());
+    expect(heart).not.toHaveAttribute('aria-busy');
+  });
+
+  it('notes a Rev like that failed and puts the heart back', async () => {
+    vi.mocked(likePost).mockRejectedValueOnce(new Error('Upload failed'));
+    renderViewer();
+    fireEvent.click(screen.getByRole('button', { name: 'Like' }));
+    await waitFor(() =>
+      expect(showError).toHaveBeenCalledWith("Couldn't like this Rev.")
+    );
+    expect(screen.getByRole('button', { name: 'Like' })).toBeEnabled();
   });
 
   it('takes back a double-tap like with the heart, without asking', async () => {
@@ -1661,7 +1966,7 @@ describe('RevViewer likes', () => {
     const store = renderViewer(request, '');
     fireEvent.click(screen.getByRole('button', { name: 'Like' }));
     expect(showError).toHaveBeenCalledWith(
-      'You must be logged in to like a Rev'
+      'Sign in with a Qortal name to like a Rev.'
     );
     doubleTap();
     expect(store.get(revPendingAtom).likes).toEqual({});
@@ -2049,6 +2354,7 @@ describe('RevViewer off screen', () => {
 
   it('holds a photo while Hub shows another tab, then plays on from where it was', () => {
     const store = renderShortPhoto();
+    photoShows();
     hubShowsTorq(true);
     wait(400);
     const held = currentFill().style.transform;

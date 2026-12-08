@@ -1,8 +1,11 @@
 import { Box, CircularProgress } from '@mui/material';
 import { keyframes, styled } from '@mui/system';
 import { LoaderListStatus } from 'qapp-core';
-import { memo, type ReactNode } from 'react';
+import { memo, useEffect, type ReactNode } from 'react';
 import { HiddenPostRow } from './HiddenPostRow';
+import { FeedWindowSlot } from './FeedWindowSlot';
+import { useNearInFeedWindow } from '../hooks/useFeedWindowNear';
+import { requestFeedBody, type FeedBodyItem } from '../utils/feedBodies';
 
 interface LoaderStateProps {
   status: LoaderListStatus;
@@ -143,12 +146,21 @@ const SkeletonCircle = styled('div')<{ size: number }>(({ theme, size }) => ({
 // Memoize to prevent unnecessary re-renders during scrolling
 export const LoaderItem = memo(function LoaderItem({
   status,
+  item,
 }: {
   status?: string;
+  /** The row's post, in a feed that fetches a body once its row is near. */
+  item?: FeedBodyItem;
 }) {
+  const waiting = status !== 'ERROR';
+  const near = useNearInFeedWindow();
+  useEffect(() => {
+    if (waiting && near) requestFeedBody(item);
+  }, [item, near, waiting]);
+
   // qapp-core passes ERROR when the body was refused (often a blocked name).
   // A loading skeleton there never resolves.
-  if (status === 'ERROR') return <HiddenPostRow />;
+  if (!waiting) return <HiddenPostRow />;
 
   return (
     <SkeletonPostContainer>
@@ -189,3 +201,16 @@ export const LoaderItem = memo(function LoaderItem({
     </SkeletonPostContainer>
   );
 });
+
+/**
+ * A feed row whose post is not in yet. In a feed window slot like the cards,
+ * it asks for its post's body once it comes near the screen (feedBodies).
+ * For a list in `fetchesBodiesWhenNear`, the rows' only way to get a body.
+ */
+export function renderFeedLoaderItem(status?: string, item?: FeedBodyItem) {
+  return (
+    <FeedWindowSlot>
+      <LoaderItem status={status} item={item} />
+    </FeedWindowSlot>
+  );
+}

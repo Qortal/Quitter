@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, onTestFinished } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ThemeProvider, createTheme } from '@mui/material/styles';
 
@@ -30,12 +30,12 @@ function typeMention(text: string) {
 describe('NewPostInput mention menu', () => {
   beforeEach(() => {
     qortalRequestMock.mockReset();
-    qortalRequestMock.mockResolvedValue([
-      { name: 'Qortal' },
-      { name: 'Qortal Justin' },
-      { name: 'QortalHub' },
-    ]);
-    (global as any).qortalRequest = qortalRequestMock;
+    qortalRequestMock.mockImplementation(async (request) =>
+      request?.action === 'SEARCH_QDN_RESOURCES'
+        ? []
+        : [{ name: 'Qortal' }, { name: 'Qortal Justin' }, { name: 'QortalHub' }]
+    );
+    (globalThis as any).qortalRequest = qortalRequestMock;
   });
 
   it('shows a comprehensive dropdown including spaced names like Qortal Justin', async () => {
@@ -159,5 +159,213 @@ describe('NewPostInput mention menu', () => {
       expect(editor.querySelector('.hashtag')?.textContent).toBe('#torq');
     });
     expect(editor.textContent).toBe('see #torq next');
+  });
+
+  it('lets the writer choose what a name stands for: person, Q-App, website or widget', async () => {
+    qortalRequestMock.mockImplementation(async (request) => {
+      if (request?.action === 'SEARCH_NAMES') return [{ name: 'Simon James' }];
+      if (request?.action !== 'SEARCH_QDN_RESOURCES') return [];
+      return request.service === 'APP'
+        ? [
+            { name: 'Simon James', metadata: { title: 'Simon’s App' } },
+            {
+              name: 'Simon James',
+              identifier: 'go-widget-news',
+              metadata: { title: 'News', tags: ['go-widget'] },
+            },
+          ]
+        : [{ name: 'Simon James', metadata: { title: 'Simon’s Site' } }];
+    });
+    const Wrapper = jotaiWrapper(createTestStore());
+
+    render(
+      <Wrapper>
+        <ThemeProvider theme={createTheme()}>
+          <NewPostInput userName="alice" />
+        </ThemeProvider>
+      </Wrapper>
+    );
+
+    window.getSelection()?.removeAllRanges();
+    typeMention('try @Simon J');
+    const choices = await screen.findByRole(
+      'group',
+      { name: 'Mention Simon James as' },
+      { timeout: 2000 }
+    );
+    // One row for the name, not a person row plus app rows.
+    expect(screen.getAllByRole('option')).toHaveLength(1);
+    expect(
+      Array.from(choices.querySelectorAll('[data-mention-choice]')).map(
+        (choice) => choice.textContent
+      )
+    ).toEqual(['Person', 'Q-App', 'Website', 'Widget']);
+
+    const editor = screen.getByTestId('new-post-composer');
+    const typed = editor.firstChild as Text;
+    const range = document.createRange();
+    range.setStart(typed, typed.textContent?.length || 0);
+    range.collapse(true);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+
+    // Right arrow twice moves to Website; Enter writes its link.
+    fireEvent.keyDown(editor, { key: 'ArrowRight' });
+    fireEvent.keyDown(editor, { key: 'ArrowRight' });
+    expect(
+      screen.getByRole('button', { name: /Simon James, Website/ })
+    ).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.keyDown(editor, { key: 'Enter' });
+
+    expect(editor.querySelector('.app-mention')?.textContent).toBe(
+      'qortal://WEBSITE/Simon%20James'
+    );
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    // Kept as a link in the sentence, not lifted out into a card.
+    expect(editor.textContent).toContain('try qortal://WEBSITE/Simon%20James');
+  });
+
+  it('writes a widget picked on a name row as Hub’s widget link', async () => {
+    qortalRequestMock.mockImplementation(async (request) => {
+      if (request?.action === 'SEARCH_NAMES') return [{ name: 'Simon James' }];
+      if (request?.action !== 'SEARCH_QDN_RESOURCES') return [];
+      return request.service === 'APP'
+        ? [
+            {
+              name: 'Simon James',
+              identifier: 'go-widget-news',
+              metadata: { title: 'News', tags: ['go-widget'] },
+            },
+          ]
+        : [];
+    });
+    const Wrapper = jotaiWrapper(createTestStore());
+    render(
+      <Wrapper>
+        <ThemeProvider theme={createTheme()}>
+          <NewPostInput userName="alice" />
+        </ThemeProvider>
+      </Wrapper>
+    );
+
+    window.getSelection()?.removeAllRanges();
+    typeMention('@Simon J');
+    const widget = await screen.findByRole(
+      'button',
+      { name: 'Simon James, Widget: News' },
+      { timeout: 2000 }
+    );
+    const editor = screen.getByTestId('new-post-composer');
+    const typed = editor.firstChild as Text;
+    const range = document.createRange();
+    range.setStart(typed, typed.textContent?.length || 0);
+    range.collapse(true);
+    window.getSelection()!.removeAllRanges();
+    window.getSelection()!.addRange(range);
+    fireEvent.mouseDown(widget);
+
+    expect(editor.querySelector('.app-mention')?.textContent).toBe(
+      'qortal://APP/Simon%20James?identifier=go-widget-news'
+    );
+  });
+
+  it('offers @ names in the text under a card too, and writes the pick there', async () => {
+    qortalRequestMock.mockImplementation(async (request) => {
+      if (request?.action === 'SEARCH_NAMES') return [{ name: 'Simon James' }];
+      return [];
+    });
+    const Wrapper = jotaiWrapper(createTestStore());
+    render(
+      <Wrapper>
+        <ThemeProvider theme={createTheme()}>
+          <NewPostInput userName="alice" />
+        </ThemeProvider>
+      </Wrapper>
+    );
+
+    window.getSelection()?.removeAllRanges();
+    const editor = screen.getByTestId('new-post-composer');
+    editor.textContent =
+      'Above the card\n\nqortal://APP/Q-Tube/channel/Publisher/videos\n\nUnder';
+    fireEvent.input(editor);
+    const below = await screen.findByTestId('composer-text-after-embed');
+
+    window.getSelection()?.removeAllRanges();
+    below.textContent = 'thanks @Sim';
+    fireEvent.input(below);
+
+    expect(
+      await screen.findByRole('option', { name: /Simon James/ })
+    ).toBeInTheDocument();
+    const typed = below.firstChild as Text;
+    const range = document.createRange();
+    range.setStart(typed, typed.textContent?.length || 0);
+    range.collapse(true);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    fireEvent.keyDown(below, { key: 'Enter' });
+
+    expect(below.querySelector('.mention')?.textContent).toBe(
+      '@{Simon James}'
+    );
+    expect(editor.querySelector('.mention')).toBeNull();
+    expect(
+      screen.queryByRole('listbox', { name: 'Mention suggestions' })
+    ).not.toBeInTheDocument();
+  });
+
+  it('writes the picked name when a link and an unfinished name are pasted together', async () => {
+    qortalRequestMock.mockImplementation(async (request) => {
+      if (request?.action === 'SEARCH_NAMES') return [{ name: 'Q-Tube' }];
+      return [];
+    });
+    // jsdom has no layout, and the list is placed by the caret's box.
+    Range.prototype.getBoundingClientRect = () =>
+      ({
+        top: 0,
+        bottom: 0,
+        left: 0,
+        right: 0,
+        width: 0,
+        height: 0,
+      }) as DOMRect;
+    onTestFinished(() => {
+      delete (Range.prototype as Partial<Range>).getBoundingClientRect;
+    });
+    const Wrapper = jotaiWrapper(createTestStore());
+    render(
+      <Wrapper>
+        <ThemeProvider theme={createTheme()}>
+          <NewPostInput userName="alice" />
+        </ThemeProvider>
+      </Wrapper>
+    );
+
+    const editor = screen.getByTestId('new-post-composer');
+    editor.textContent =
+      'see qortal://APP/Q-Tube/channel/Publisher/videos by @Q-Tu';
+    const typed = editor.firstChild as Text;
+    const range = document.createRange();
+    range.setStart(typed, typed.textContent?.length || 0);
+    range.collapse(true);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    fireEvent.input(editor);
+
+    fireEvent.mouseDown(await screen.findByRole('option', { name: /Q-Tube/ }));
+
+    // The link becomes its card once the name is picked, and the text after
+    // it moves under the card with the picked name, not the typed one.
+    const below = await screen.findByTestId('composer-text-after-embed');
+    await waitFor(() =>
+      expect(below.querySelector('.mention')?.getAttribute('data-name')).toBe(
+        'Q-Tube'
+      )
+    );
+    expect(document.querySelector('.mention[data-name="Q-Tu"]')).toBeNull();
+    expect(editor.textContent?.trim()).toBe('see');
   });
 });

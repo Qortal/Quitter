@@ -65,3 +65,7 @@ export const isLoadingGroupOwnerNamesAtom = atom<boolean>(false);
 // Atom to store groups the user is a member of (for looking up group names by ID)
 // Null means not yet loaded, Map means loaded (can be empty)
 export const memberGroupsAtom = atom<Map<number, string> | null>(null);
+/** The member groups couldn't be fetched: Subscriptions offers Retry. */
+export const memberGroupsFailedAtom = atom(false);
+/** Bumped by Retry to fetch the member groups again. */
+export const memberGroupsReloadAtom = atom(0);

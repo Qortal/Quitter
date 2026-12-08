@@ -35,6 +35,10 @@ import {
   prepareRev,
   type ReadyRev,
 } from '../../utils/revReadiness';
+import {
+  markStartupSettled,
+  resetStartupSettled,
+} from '../../utils/startupSettled';
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -80,6 +84,28 @@ describe('useRevTray', () => {
     });
     return { store, ...view };
   }
+
+  it('looks for Revs once the first page of posts is in', async () => {
+    resetStartupSettled();
+    vi.mocked(prepareRev).mockImplementation((row) =>
+      Promise.resolve({ row, document: {} } as ReadyRev)
+    );
+    const { store, unmount } = renderTray();
+
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+    expect(searchRevRows).not.toHaveBeenCalled();
+    expect(prepareRev).not.toHaveBeenCalled();
+
+    act(() => markStartupSettled());
+    await waitFor(() =>
+      expect(store.get(revTrayEntriesAtom).map((entry) => entry.name)).toEqual(
+        expect.arrayContaining(['friend', 'stranger'])
+      )
+    );
+    unmount();
+  });
 
   it('adds a person only once every one of their Revs is fetched', async () => {
     const lateRev = deferred<ReadyRev | null>();

@@ -115,6 +115,8 @@ import { act } from '@testing-library/react';
 import { showError, showSuccess, useGlobal, usePublish } from 'qapp-core';
 import { RevEditor } from '../../components/revs/RevEditor';
 import { revOwnPendingAtom } from '../../state/global/revs';
+import { revShareOfferAtom } from '../../state/global/revShareOffer';
+import { revPostOfferAtom } from '../../state/global/settings';
 import { publishRevBatch } from '../../utils/revQdn';
 import { prepareRev } from '../../utils/revReadiness';
 import {
@@ -126,6 +128,7 @@ import {
 import { makeRevThumb, stillFromVideo } from '../../utils/revEditorPictures';
 import { REV_MAX_BATCH, REV_MAX_LAYERS } from '../../constants/revs';
 import { makeGlobalMock } from '../../test/qappCoreMock';
+import { FriendlyError } from '../../utils/friendlyError';
 import { peekRevDraftMock, resetRevDraftsMock } from '../../test/revDraftsMock';
 import {
   choose,
@@ -480,6 +483,9 @@ describe('RevEditor sets', () => {
   });
 
   it('shares the whole set with one approval, and shows it as yours at once', async () => {
+    // With the feed offer turned off in Settings, a toast says it's posted.
+    store.set(revShareOfferAtom, null);
+    store.set(revPostOfferAtom, false);
     const onClose = vi.fn();
     renderEditor(<RevEditor open onClose={onClose} />);
     choose(photo('a.jpg'), clip('b.mp4'), photo('c.jpg'));
@@ -501,6 +507,8 @@ describe('RevEditor sets', () => {
       'image',
     ]);
     expect(showSuccess).toHaveBeenCalledWith('3 Revs posted');
+    expect(store.get(revShareOfferAtom)).toBeNull();
+    store.set(revPostOfferAtom, true);
 
     const rows = [0, 1, 2].map((index) =>
       expect.objectContaining({
@@ -607,10 +615,11 @@ describe('RevEditor sets', () => {
   });
 
   it('shows the Rev a publish turned down', async () => {
+    // As RevBatchItemError, a FriendlyError with the Rev's place.
     vi.mocked(publishRevBatch).mockRejectedValueOnce(
       Object.assign(
-        new Error(
-          'Rev 1 could not be prepared. Choose its photo or video again.'
+        new FriendlyError(
+          "Rev 1 couldn't be prepared. Choose its photo or video again."
         ),
         { revIndex: 0 }
       )
@@ -623,7 +632,7 @@ describe('RevEditor sets', () => {
     fireEvent.click(screen.getByTestId('rev-share'));
     await waitFor(() =>
       expect(showError).toHaveBeenCalledWith(
-        'Rev 1 could not be prepared. Choose its photo or video again.'
+        "Rev 1 couldn't be prepared. Choose its photo or video again."
       )
     );
     expect(thumbs()[0]).toHaveAttribute('aria-current', 'true');
@@ -669,8 +678,9 @@ describe('RevEditor sets', () => {
             });
         })
     );
+    // What publishRevBatch throws when Hub's retry window is closed.
     vi.mocked(publishRevBatch).mockRejectedValueOnce(
-      new Error('Canceled Publish')
+      new FriendlyError("These Revs didn't all finish posting.")
     );
     renderEditor(<RevEditor open onClose={vi.fn()} />);
     choose(photo('a.jpg'), photo('b.jpg'));
@@ -698,7 +708,9 @@ describe('RevEditor sets', () => {
 
     ready();
     await waitFor(() =>
-      expect(showError).toHaveBeenCalledWith('Canceled Publish')
+      expect(showError).toHaveBeenCalledWith(
+        "These Revs didn't all finish posting."
+      )
     );
     expect(peekRevDraftMock('alice')!.revs[0].edit.frame.media).toMatchObject({
       x: 540,

@@ -1,136 +1,125 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { useAtom, useAtomValue } from 'jotai';
+import { useCallback, useEffect, useMemo } from 'react';
+import { atom, useAtomValue, useSetAtom, useStore } from 'jotai';
+import { selectAtom } from 'jotai/utils';
 import { useGlobal } from 'qapp-core';
 import {
   bookmarksLoadedForAtom,
-  bookmarksQdnFingerprintAtom,
-  bookmarksQdnStoreAtom,
   bookmarksStoreAtom,
   isLoadingBookmarksAtom,
 } from '../state/global/bookmarks';
 import {
   addBookmark,
   bookmarkId,
-  bookmarkStoreFingerprint,
   createFolder,
   deleteFolder,
-  EMPTY_BOOKMARK_FINGERPRINT,
   emptyBookmarkStore,
-  hasUnsavedBookmarks,
   isBookmarked,
+  mergeBookmarkStores,
   moveBookmark,
   removeBookmark,
   renameFolder,
-  selectBookmarkStore,
-  unsavedBookmarkCount,
-  unsavedBookmarksLabel,
+  type Bookmark,
   type BookmarkStore,
 } from '../utils/bookmarkHelpers';
 import {
   loadBookmarkStore,
   saveBookmarkStore,
 } from '../utils/bookmarkStorageDB';
-import {
-  fetchBookmarksFromQdn,
-  publishBookmarksToQdn,
-} from '../utils/bookmarkQdn';
+import { afterStartup } from '../utils/startupSettled';
 
-export function useBookmarksList() {
-  const { auth, identifierOperations } = useGlobal();
-  const [store, setStore] = useAtom(bookmarksStoreAtom);
-  const [loadedFor, setLoadedFor] = useAtom(bookmarksLoadedForAtom);
-  const [isLoading, setIsLoading] = useAtom(isLoadingBookmarksAtom);
-  const [qdnFingerprint, setQdnFingerprint] = useAtom(
-    bookmarksQdnFingerprintAtom
-  );
-  const [qdnStore, setQdnStore] = useAtom(bookmarksQdnStoreAtom);
-  const [isSavingToQdn, setIsSavingToQdn] = useState(false);
-  const [isFetchingFromQdn, setIsFetchingFromQdn] = useState(false);
-  const loadedForRef = useRef(loadedFor);
-  loadedForRef.current = loadedFor;
+/**
+ * Loads the signed-in name's bookmarks from this device. Call it once, at
+ * app level. Every post card used to, and until the first load ended each
+ * card read the device's copy again. The backup brings in newer ones from
+ * QDN (see useQdnBackupSync).
+ */
+export function useBookmarksLoader() {
+  const { auth } = useGlobal();
+  const jotai = useStore();
+  const name = auth?.name;
 
   useEffect(() => {
     let cancelled = false;
+    const keepEmpty = (current: BookmarkStore) =>
+      current.bookmarks.length === 0 && current.folders.length === 0
+        ? current
+        : emptyBookmarkStore();
 
     const load = async () => {
-      if (!auth?.name) {
-        // Every post card runs this. A fresh empty object each time would
-        // re-render every card for each card that mounts.
-        setStore((current) =>
-          current.bookmarks.length === 0 && current.folders.length === 0
-            ? current
-            : emptyBookmarkStore()
-        );
-        setLoadedFor(null);
-        setQdnFingerprint(null);
-        setQdnStore(null);
-        setIsLoading(false);
+      if (!name) {
+        // The same empty object, so nothing showing bookmarks re-renders.
+        jotai.set(bookmarksStoreAtom, keepEmpty);
+        jotai.set(bookmarksLoadedForAtom, null);
+        jotai.set(isLoadingBookmarksAtom, false);
         return;
       }
 
-      if (loadedFor === auth.name) return;
-
-      setIsLoading(true);
-      const local = await loadBookmarkStore(auth.name);
-      if (cancelled) return;
-
-      let remote = null;
-      if (identifierOperations) {
-        try {
-          remote = await fetchBookmarksFromQdn(auth.name, identifierOperations);
-        } catch (error) {
-          console.error('Error fetching bookmarks from QDN:', error);
-        }
-      }
-      if (cancelled) return;
-      if (loadedForRef.current === auth.name) {
-        setIsLoading(false);
-        return;
+      const loadedFor = jotai.get(bookmarksLoadedForAtom);
+      if (loadedFor === name) return;
+      if (loadedFor !== null) {
+        // Another name's bookmarks: not shown, nor saved under this one.
+        jotai.set(bookmarksStoreAtom, keepEmpty);
+        jotai.set(bookmarksLoadedForAtom, null);
       }
 
-      const next = selectBookmarkStore(local, remote);
-      setStore(next);
-      setQdnStore(remote ?? emptyBookmarkStore());
-      setQdnFingerprint(
-        remote
-          ? bookmarkStoreFingerprint(remote)
-          : EMPTY_BOOKMARK_FINGERPRINT
-      );
-      setLoadedFor(auth.name);
-      loadedForRef.current = auth.name;
-      setIsLoading(false);
+      jotai.set(isLoadingBookmarksAtom, true);
+      const local = await loadBookmarkStore(name);
+      if (cancelled) return;
+
+      // A bookmark saved while these loaded is kept, on top of them.
+      const changedMeanwhile = jotai.get(bookmarksLoadedForAtom) === name;
+      const next = changedMeanwhile
+        ? mergeBookmarkStores(local, jotai.get(bookmarksStoreAtom))
+        : local;
+      jotai.set(bookmarksStoreAtom, next);
+      jotai.set(bookmarksLoadedForAtom, name);
+      jotai.set(isLoadingBookmarksAtom, false);
       if (next !== local) {
-        await saveBookmarkStore(auth.name, next);
+        await saveBookmarkStore(name, next);
       }
     };
 
-    load();
+    // A signed-in name's bookmarks are read once the open's first page of
+    // posts is in: a card only shows its bookmark in its menu.
+    let cancelLoad: () => void = () => undefined;
+    if (name) {
+      if (jotai.get(bookmarksLoadedForAtom) !== name) {
+        jotai.set(isLoadingBookmarksAtom, true);
+      }
+      cancelLoad = afterStartup(() => void load());
+    } else {
+      void load();
+    }
 
     return () => {
       cancelled = true;
+      cancelLoad();
     };
-  }, [
-    auth?.name,
-    identifierOperations,
-    loadedFor,
-    setLoadedFor,
-    setIsLoading,
-    setQdnFingerprint,
-    setQdnStore,
-    setStore,
-  ]);
+  }, [jotai, name]);
+}
 
-  const persist = useCallback(
+/** Shows a changed store at once, then keeps it on this device. */
+function usePersistBookmarks() {
+  const { auth } = useGlobal();
+  const setStore = useSetAtom(bookmarksStoreAtom);
+  const setLoadedFor = useSetAtom(bookmarksLoadedForAtom);
+  return useCallback(
     async (next: BookmarkStore) => {
       setStore(next);
       if (auth?.name) {
-        loadedForRef.current = auth.name;
         setLoadedFor(auth.name);
         await saveBookmarkStore(auth.name, next);
       }
     },
     [auth?.name, setLoadedFor, setStore]
   );
+}
+
+/** Every bookmark and folder, with the actions, for the Bookmarks page. */
+export function useBookmarksList() {
+  const store = useAtomValue(bookmarksStoreAtom);
+  const isLoading = useAtomValue(isLoadingBookmarksAtom);
+  const persist = usePersistBookmarks();
 
   const toggleBookmark = useCallback(
     async (postName: string, postIdentifier: string) => {
@@ -174,82 +163,82 @@ export function useBookmarksList() {
     [persist, store]
   );
 
-  const saveToQdn = useCallback(async () => {
-    if (!auth?.name || !identifierOperations) {
-      throw new Error('A Qortal name is required to save bookmarks');
-    }
-
-    setIsSavingToQdn(true);
-    try {
-      const stamped: BookmarkStore = {
-        ...store,
-        updatedAt: Date.now(),
-      };
-      await persist(stamped);
-      await publishBookmarksToQdn(auth.name, stamped, identifierOperations);
-      setQdnStore(stamped);
-      setQdnFingerprint(bookmarkStoreFingerprint(stamped));
-    } finally {
-      setIsSavingToQdn(false);
-    }
-  }, [
-    auth?.name,
-    identifierOperations,
-    persist,
-    setQdnFingerprint,
-    setQdnStore,
-    store,
-  ]);
-
-  const fetchFromQdn = useCallback(async () => {
-    if (!auth?.name || !identifierOperations) {
-      throw new Error('A Qortal name is required to fetch bookmarks');
-    }
-
-    setIsFetchingFromQdn(true);
-    try {
-      const remote = await fetchBookmarksFromQdn(
-        auth.name,
-        identifierOperations
-      );
-      if (!remote) return null;
-      await persist(remote);
-      setQdnStore(remote);
-      setQdnFingerprint(bookmarkStoreFingerprint(remote));
-      return remote;
-    } finally {
-      setIsFetchingFromQdn(false);
-    }
-  }, [
-    auth?.name,
-    identifierOperations,
-    persist,
-    setQdnFingerprint,
-    setQdnStore,
-  ]);
-
   return {
     store,
     isLoading,
-    isSavingToQdn,
-    isFetchingFromQdn,
-    hasUnsaved: hasUnsavedBookmarks(store, qdnFingerprint),
-    unsavedCount: unsavedBookmarkCount(store, qdnStore),
-    unsavedLabel: unsavedBookmarksLabel(store, qdnStore),
     toggleBookmark,
     addFolder,
     editFolder,
     removeFolder,
     moveToFolder,
-    saveToQdn,
-    fetchFromQdn,
   };
 }
 
-export function useIsBookmarked(postName?: string, postIdentifier?: string) {
-  const store = useAtomValue(bookmarksStoreAtom);
-  if (!postName || !postIdentifier) return false;
-  return isBookmarked(store, postName, postIdentifier);
+const bookmarksByIdAtom = atom(
+  (get) =>
+    new Map(
+      get(bookmarksStoreAtom).bookmarks.map((bookmark) => [
+        bookmark.id,
+        bookmark,
+      ])
+    )
+);
+const bookmarkFoldersAtom = selectAtom(
+  bookmarksStoreAtom,
+  (store) => store.folders
+);
+const sameBookmark = (a: Bookmark | null, b: Bookmark | null) =>
+  a === b || (!!a && !!b && a.id === b.id && a.folderId === b.folderId);
+
+/**
+ * One post's bookmark, for its card. The card re-renders only when this
+ * post's bookmark or the folder list changes, not for every bookmark.
+ */
+export function usePostBookmark(postName?: string, postIdentifier?: string) {
+  const id =
+    postName && postIdentifier ? bookmarkId(postName, postIdentifier) : '';
+  const bookmarkAtom = useMemo(
+    () =>
+      selectAtom(
+        bookmarksByIdAtom,
+        (byId) => (id ? (byId.get(id) ?? null) : null),
+        sameBookmark
+      ),
+    [id]
+  );
+  const bookmark = useAtomValue(bookmarkAtom);
+  const folders = useAtomValue(bookmarkFoldersAtom);
+  const jotai = useStore();
+  const persist = usePersistBookmarks();
+
+  // Read the store when clicked, so a card never acts on an old copy.
+  const toggle = useCallback(async () => {
+    if (!postName || !postIdentifier) return false;
+    const current = jotai.get(bookmarksStoreAtom);
+    const adding = !isBookmarked(current, postName, postIdentifier);
+    await persist(
+      adding
+        ? addBookmark(current, postName, postIdentifier)
+        : removeBookmark(current, postName, postIdentifier)
+    );
+    return adding;
+  }, [jotai, persist, postIdentifier, postName]);
+
+  const moveToFolder = useCallback(
+    async (folderId: string | null) => {
+      if (!id) return;
+      await persist(moveBookmark(jotai.get(bookmarksStoreAtom), id, folderId));
+    },
+    [id, jotai, persist]
+  );
+
+  return {
+    isBookmarked: bookmark !== null,
+    folderId: bookmark?.folderId ?? null,
+    folders,
+    toggle,
+    moveToFolder,
+  };
 }
 
 export function useBookmarkKey(postName?: string, postIdentifier?: string) {

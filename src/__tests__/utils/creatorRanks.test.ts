@@ -7,9 +7,12 @@ import {
   countFollowerResources,
   creatorStatLabel,
   followerCountsForNames,
+  otherPeople,
   parentSegment,
   rankCreators,
+  searchCreators,
   sortCreators,
+  type CreatorRank,
 } from '../../utils/creatorRanks';
 
 const LIKE = 'LIKEHASH123456';
@@ -220,5 +223,50 @@ describe('creatorRanks', () => {
     expect(buildFollowerSearchUrl(`${FOLLOW}NAMEALICE12345`)).toContain(
       'prefix=false'
     );
+  });
+});
+
+describe('searching creators', () => {
+  const creator = (name: string, follows: number, posts = 1): CreatorRank => ({
+    name,
+    posts,
+    likes: 0,
+    follows,
+    replies: 0,
+    reposts: 0,
+  });
+  const creators = [
+    creator('Simon James', 50),
+    creator('simon', 2),
+    creator('Simona', 9),
+    creator('Bob', 70),
+    creator('Simon Says', 0, 0),
+  ];
+
+  it('puts the exact name first, then the rest in ranking order', () => {
+    const matches = searchCreators(creators, 'follows', 'Simon');
+    expect(matches.map((match) => match.creator.name)).toEqual([
+      'simon',
+      'Simon James',
+      'Simona',
+      'Simon Says',
+    ]);
+    // Places in the whole ranking, which Bob heads.
+    expect(matches.map((match) => match.rank)).toEqual([4, 2, 3, null]);
+  });
+
+  it('finds nothing for an empty query', () => {
+    expect(searchCreators(creators, 'follows', '  ')).toEqual([]);
+    expect(otherPeople(['Simon'], creators, '')).toEqual([]);
+  });
+
+  it('keeps other names that have the query and are not creators', () => {
+    expect(
+      otherPeople(
+        ['simon james', 'Simonetta', 'Qortal', 'simonetta', ' Simon X '],
+        creators,
+        'simon'
+      )
+    ).toEqual(['Simonetta', 'Simon X']);
   });
 });

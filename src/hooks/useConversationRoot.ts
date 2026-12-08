@@ -75,7 +75,9 @@ function openedPostFrom(
     if (!ancestry) continue;
     for (let index = ancestry.chain.length - 1; index >= 0; index -= 1) {
       const node: AncestryNode | undefined = ancestry.chain[index];
-      if (node?.identifier === postId) return ancestryToPost(node) as PostData;
+      if (node?.identifier === postId) {
+        return ancestryToPost(node) as unknown as PostData;
+      }
     }
   }
   return null;
@@ -204,7 +206,9 @@ export function useConversationRoot(
     };
   }, [attempt, fetchPublish, postId, postName]);
 
-  const root = ancestry ? (ancestryToPost(ancestry.root) as PostData) : null;
+  const root = ancestry
+    ? (ancestryToPost(ancestry.root) as unknown as PostData)
+    : null;
 
   return {
     opened,

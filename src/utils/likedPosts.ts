@@ -26,25 +26,12 @@ type Catalog = {
   at: number;
 };
 
-type IdentifierOperations = {
-  hashString: (
-    value: string,
-    strength: unknown
-  ) => Promise<string | null | undefined>;
-  buildSearchPrefix: (
-    entityType: string,
-    parentId: string
-  ) => Promise<string | null | undefined>;
-};
+/** What the cached hash and prefix helpers need of qapp-core's operations. */
+type IdentifierOperations = Parameters<typeof cachedHashString>[0] &
+  Parameters<typeof cachedSearchPrefix>[0];
 
 let catalogCache: Catalog | null = null;
 let catalogInflight: Promise<Catalog> | null = null;
-
-const emptyCatalog = (): Catalog => ({
-  byHash: new Map(),
-  byIdentifier: new Map(),
-  at: 0,
-});
 
 export function resetLikedPostCatalog() {
   catalogCache = null;

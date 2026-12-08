@@ -3,6 +3,8 @@ import { useEffect, useRef, useState } from 'react';
 import { PostData } from '../components/Post';
 import { useCachedFetchPublish } from './useCachedFetchPublish';
 import { isNameBlocked } from '../utils/blockedNames';
+import { primeFeedCountsForPost } from '../utils/feedCounts';
+import type { Service } from 'qapp-core';
 
 const ORIGINAL_LOOKUP_MS = 8000;
 
@@ -52,13 +54,23 @@ export function useOriginalPostData(post: PostData): OriginalPostLookup {
 
         if (!isMounted) return;
         if (response?.hasResource && response?.resource?.data) {
+          // The feed's batch may hold its likes and replies already: stored
+          // before the card shows, its searches needn't run.
+          const created = response.resource.qortalMetadata?.created;
+          if (typeof created === 'number') {
+            await primeFeedCountsForPost(
+              repost.originalPostIdentifier,
+              created
+            );
+            if (!isMounted) return;
+          }
           setOriginalPostData({
             qortalMetadata: {
               name: repost.originalPostName,
               identifier: repost.originalPostIdentifier,
-              service: repost.originalPostService,
+              service: repost.originalPostService as Service,
               created: response.resource.qortalMetadata?.created || Date.now(),
-            },
+            } as PostData['qortalMetadata'],
             data: response.resource.data,
           });
         } else {

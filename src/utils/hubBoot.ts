@@ -8,12 +8,12 @@ import {
 } from '../styles/theme/theme';
 import {
   COLOR_MODE_STORAGE_KEY,
+  UI_THEME_STORAGE_KEY,
   normalizeColorMode,
   type ColorModeChoice,
 } from '../state/global/settings';
 import { resolveQdnBase } from './hubLocation';
 
-const UI_THEME_STORAGE_KEY = 'torq-ui-theme-v2';
 // Hub's theme and language for this tab, kept by the boot script in
 // index.html and by the listener for Hub's changes.
 const HUB_THEME_STORAGE_KEY = 'torq-hub-theme';

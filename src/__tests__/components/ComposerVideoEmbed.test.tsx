@@ -15,7 +15,7 @@ import {
 
 const qortalRequestMock = vi.fn();
 (
-  global as unknown as { qortalRequest: typeof qortalRequestMock }
+  globalThis as unknown as { qortalRequest: typeof qortalRequestMock }
 ).qortalRequest = qortalRequestMock;
 
 const LONG_DESCRIPTION =

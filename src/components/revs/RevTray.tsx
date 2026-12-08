@@ -20,8 +20,8 @@ import {
 } from '../../state/global/revs';
 import type { RevTrayUser } from '../../utils/revTray';
 import { prefetchQortalAvatars } from '../../utils/prefetchQortalAvatars';
-import { REV_SPRING, playMotion } from '../../utils/revMotion';
-import { revRingRules } from '../../styles/revRing';
+import { REV_SPRING, bounceMotion } from '../../utils/revMotion';
+import { REV_DRAFT_ORANGE, revRingRules } from '../../styles/revRing';
 import { preloadRevEditor, preloadRevViewer } from './revChunks';
 
 /** Bubbles pop in one after another, this far apart, up to the ninth. */
@@ -34,12 +34,6 @@ const popIn = keyframes({
   from: { opacity: 0, transform: 'scale(0.6)' },
   to: { opacity: 1, transform: 'none' },
 });
-
-/**
- * The same orange on every theme (their accents are all blues), with dark
- * words on it for contrast.
- */
-const REV_DRAFT_ORANGE = '#ff9500';
 
 const Tray = styled('div')({
   display: 'flex',
@@ -192,20 +186,6 @@ function ringOf(user: RevTrayUser | null): 'new' | 'seen' | undefined {
   return user.unseen ? 'new' : 'seen';
 }
 
-/** A quick squeeze and spring back. Scale, so the hover transform stays. */
-function bounce(element: HTMLElement) {
-  void playMotion(
-    element,
-    [
-      { scale: '1' },
-      { scale: '0.8', offset: 0.3 },
-      { scale: '1.15', offset: 0.65 },
-      { scale: '1' },
-    ],
-    { duration: 380, easing: 'ease-out' }
-  );
-}
-
 interface RevTrayProps {
   /** The signed-in name. Revs need one. */
   name: string;
@@ -308,7 +288,7 @@ export function RevTray({ name }: RevTrayProps) {
           className="rev-plus"
           onPointerDown={preloadRevEditor}
           onClick={(event) => {
-            bounce(event.currentTarget);
+            bounceMotion(event.currentTarget);
             openEditor(true);
           }}
           data-testid="rev-tray-new"
@@ -321,7 +301,7 @@ export function RevTray({ name }: RevTrayProps) {
             title={draftLabel}
             onPointerDown={preloadRevEditor}
             onClick={(event) => {
-              bounce(event.currentTarget);
+              bounceMotion(event.currentTarget);
               openEditor(true);
             }}
             data-testid="rev-tray-draft"

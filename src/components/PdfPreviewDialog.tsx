@@ -14,11 +14,12 @@ import {
 } from '../utils/qdnAttachments';
 import { prefetchPdfJsWorker } from '../utils/pdfJsHub';
 import { saveQdnFile } from '../utils/saveQdnFile';
-import { showError, showSuccess } from 'qapp-core';
+import { showSuccess } from 'qapp-core';
 import { useReadingMode } from '../hooks/useReadingMode';
 import { DocumentPreviewDialog } from './DocumentPreviewDialog';
 import { PdfJsCanvasViewer } from './PdfJsCanvasViewer';
 import { ParkButton, useParkAttachment } from './ParkButton';
+import { showFailure } from '../utils/showFailure';
 
 export function PdfPreviewDialog({
   open,
@@ -89,7 +90,12 @@ export function PdfPreviewDialog({
       await saveQdnFile(attachment);
       showSuccess('Saved');
     } catch (err) {
-      showError(err instanceof Error ? err.message : 'Could not save');
+      showFailure(
+        err,
+        "Couldn't save the file. Try again.",
+        'Save file',
+        /abort/i
+      );
     }
   };
 

@@ -5,6 +5,8 @@ import {
   groupOwnerPrimaryNamesAtom,
   isLoadingGroupOwnerNamesAtom,
   memberGroupsAtom,
+  memberGroupsFailedAtom,
+  memberGroupsReloadAtom,
 } from '../state/global/profile';
 import {
   getCachedPrimaryName,
@@ -12,6 +14,7 @@ import {
   cleanupExpiredPrimaryNames,
 } from '../utils/primaryNamesCache';
 import { subscriptionsEnabledAtom } from '../state/global/settings';
+import { recordError } from '../utils/errorLog';
 
 /**
  * Hook to fetch and store primary names of group owners
@@ -20,12 +23,12 @@ import { subscriptionsEnabledAtom } from '../state/global/settings';
  */
 export function useGroupOwnerNames() {
   const { auth } = useGlobal();
-  const [groupOwnerNames, setGroupOwnerNames] = useAtom(
-    groupOwnerPrimaryNamesAtom
-  );
-  const [isLoading, setIsLoading] = useAtom(isLoadingGroupOwnerNamesAtom);
+  const [, setGroupOwnerNames] = useAtom(groupOwnerPrimaryNamesAtom);
+  const [, setIsLoading] = useAtom(isLoadingGroupOwnerNamesAtom);
   const setMemberGroups = useSetAtom(memberGroupsAtom);
   const subscriptionsEnabled = useAtomValue(subscriptionsEnabledAtom);
+  const setMemberGroupsFailed = useSetAtom(memberGroupsFailedAtom);
+  const reload = useAtomValue(memberGroupsReloadAtom);
 
   useEffect(() => {
     const fetchGroupOwnerNames = async () => {
@@ -45,6 +48,7 @@ export function useGroupOwnerNames() {
       }
 
       setIsLoading(true);
+      setMemberGroupsFailed(false);
       try {
         // Clean up expired cache entries in the background
         cleanupExpiredPrimaryNames().catch(console.error);
@@ -127,6 +131,8 @@ export function useGroupOwnerNames() {
         setGroupOwnerNames(validNames);
       } catch (error) {
         console.error('Error fetching group owner names:', error);
+        recordError(error, 'Subscriptions');
+        setMemberGroupsFailed(true);
         setGroupOwnerNames([]);
       } finally {
         setIsLoading(false);
@@ -139,6 +145,8 @@ export function useGroupOwnerNames() {
     setGroupOwnerNames,
     setIsLoading,
     setMemberGroups,
+    setMemberGroupsFailed,
     subscriptionsEnabled,
+    reload,
   ]);
 }

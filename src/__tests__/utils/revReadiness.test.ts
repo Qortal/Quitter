@@ -207,6 +207,33 @@ describe('revReadiness', () => {
     }
   });
 
+  it('gives someone waiting to watch a fresh try after a failed one', async () => {
+    vi.mocked(fetchRevDocument).mockResolvedValueOnce(null);
+    vi.mocked(fetchRevDocument).mockResolvedValue(document as never);
+    vi.mocked(waitForQdnResource).mockResolvedValue(true);
+
+    await expect(prepareRev(row)).resolves.toBeNull();
+    // The background waits its turn to try again; a tap doesn't.
+    await expect(prepareRev(row)).resolves.toBeNull();
+    await expect(prepareRev(row, { urgent: true })).resolves.toEqual({
+      row,
+      document,
+    });
+    expect(fetchRevDocument).toHaveBeenCalledTimes(2);
+  });
+
+  it('uses a document the caller has, rather than fetching it again', async () => {
+    vi.mocked(waitForQdnResource).mockResolvedValue(true);
+
+    await expect(
+      prepareRev(row, { document: document as never })
+    ).resolves.toEqual({
+      row,
+      document,
+    });
+    expect(fetchRevDocument).not.toHaveBeenCalled();
+  });
+
   it('starts over after a Rev is forgotten', async () => {
     vi.mocked(fetchRevDocument).mockResolvedValue(document as never);
     vi.mocked(waitForQdnResource).mockResolvedValue(true);

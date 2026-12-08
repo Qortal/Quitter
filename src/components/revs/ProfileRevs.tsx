@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -15,18 +16,26 @@ import {
   Typography,
 } from '@mui/material';
 import { styled } from '@mui/system';
+import AddAPhotoRoundedIcon from '@mui/icons-material/AddAPhotoRounded';
 import AddRoundedIcon from '@mui/icons-material/AddRounded';
 import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded';
 import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
 import PostAddOutlinedIcon from '@mui/icons-material/PostAddOutlined';
-import { useSetAtom, useStore } from 'jotai';
+import StarOutlineRoundedIcon from '@mui/icons-material/StarOutlineRounded';
+import StarRoundedIcon from '@mui/icons-material/StarRounded';
+import SwapHorizRoundedIcon from '@mui/icons-material/SwapHorizRounded';
+import { useAtomValue, useSetAtom, useStore } from 'jotai';
 import { useGlobal } from 'qapp-core';
 import { ConfirmDialog } from '../ConfirmDialog';
-import { LoaderState } from '../LoaderState';
 import { RevCalendar } from './RevCalendar';
-import { RevGrid } from './RevGrid';
+import { FeaturedRevPicker, FeaturedRevSlot } from './RevFeatured';
 import { RevPendingNotice } from './RevPendingNotice';
+import { RevStrip } from './RevStrip';
 import { useDeleteRev } from '../../hooks/useDeleteRev';
+import { useFeaturedRev } from '../../hooks/useFeaturedRev';
+import { useRevRingState } from '../../hooks/useRevRing';
+import { REV_GOLD, REV_GOLD_LIGHT } from '../../styles/revRing';
+import { REV_GOLD_FRAME } from './RevPosterFace';
 import {
   peekArchivedRevDocument,
   useUserRevArchive,
@@ -35,6 +44,7 @@ import {
   revEditorOpenAtom,
   revEditTargetAtom,
   revOriginOf,
+  revSeenAtom,
   revViewerAtom,
   type RevViewerRequest,
 } from '../../state/global/revs';
@@ -46,40 +56,100 @@ import {
   groupRevsByDay,
   monthIndex,
   monthOf,
-  monthTitle,
   newestRevMonth,
   revsInMonth,
   sameMonth,
   type CalendarMonth,
 } from '../../utils/revCalendar';
 import { sortRevRows } from '../../utils/revOrder';
+import { REV_PROFILE_LATEST } from '../../constants/revs';
 import type { RevRow } from '../../utils/revQdn';
 import { buildRevShareLink } from '../../utils/revShareLinks';
+import { revPostItemFromRow } from '../../utils/revPost';
 import { composeSeedAtom } from '../../state/global/composeSeed';
 
-const Root = styled('div')(({ theme }) => ({
+// Heads the profile's Posts, set off from the posts under it.
+const Root = styled('section')(({ theme }) => ({
   display: 'flex',
   flexDirection: 'column',
   gap: theme.spacing(2),
+  paddingBottom: theme.spacing(2.5),
+  marginBottom: theme.spacing(2.5),
+  borderBottom: `1px solid ${theme.palette.divider}`,
 }));
 
-const Toolbar = styled('div')(({ theme }) => ({
+const Header = styled('div')(({ theme }) => ({
   display: 'flex',
-  justifyContent: 'flex-end',
+  alignItems: 'center',
+  justifyContent: 'space-between',
+  gap: theme.spacing(1),
+  minHeight: 36,
   padding: theme.spacing(0, 2),
   [theme.breakpoints.down('sm')]: {
     padding: theme.spacing(0, 1.5),
   },
 }));
 
-// Names the day whose Revs the grid shows.
+// Your own profile, before your first Rev: an invitation, not an empty
+// calendar.
+const FirstRev = styled('div')(({ theme }) => ({
+  display: 'flex',
+  flexWrap: 'wrap',
+  alignItems: 'center',
+  gap: theme.spacing(1.5, 2),
+  margin: theme.spacing(0, 2),
+  padding: theme.spacing(2, 2.25),
+  borderRadius: 18,
+  border: `1px solid ${REV_GOLD}59`,
+  background: `linear-gradient(135deg, ${REV_GOLD}24, ${REV_GOLD}0a 55%, transparent)`,
+  [theme.breakpoints.down('sm')]: {
+    margin: theme.spacing(0, 1.5),
+    padding: theme.spacing(1.75),
+  },
+}));
+
+const FirstRevBadge = styled('div')({
+  flexShrink: 0,
+  width: 52,
+  height: 52,
+  borderRadius: '50%',
+  display: 'grid',
+  placeItems: 'center',
+  color: '#2b1f06',
+  background: REV_GOLD_FRAME,
+  boxShadow: '0 6px 16px rgba(212, 172, 79, 0.35)',
+  '& svg': { fontSize: 26 },
+});
+
+const FirstRevCopy = styled('div')({
+  flex: '1 1 220px',
+  minWidth: 0,
+});
+
+const FirstRevButton = styled(Button)({
+  marginLeft: 'auto',
+  borderRadius: 999,
+  padding: '7px 18px',
+  color: '#2b1f06',
+  fontWeight: 800,
+  textTransform: 'none',
+  background: `linear-gradient(135deg, ${REV_GOLD_LIGHT}, ${REV_GOLD} 60%, #c39a48)`,
+  boxShadow: '0 4px 14px rgba(212, 172, 79, 0.35)',
+  '&:hover': {
+    background: `linear-gradient(135deg, ${REV_GOLD_LIGHT}, ${REV_GOLD} 60%, #c39a48)`,
+    filter: 'brightness(1.06)',
+  },
+});
+
+// Names the day whose Revs the row shows, or says they're the latest; on
+// your own profile, New Rev sits at its end.
 const DayHeading = styled('div')(({ theme }) => ({
   display: 'flex',
   alignItems: 'baseline',
   gap: theme.spacing(1),
-  margin: theme.spacing(0, 2, -0.5),
+  margin: theme.spacing(0, 2, -1),
   [theme.breakpoints.down('sm')]: {
-    margin: theme.spacing(0, 1.5, -0.5),
+    margin: theme.spacing(0, 1.5, -1),
   },
   '& > strong': { fontSize: 16, fontWeight: 800 },
   '& > span': {
@@ -87,7 +157,64 @@ const DayHeading = styled('div')(({ theme }) => ({
     fontWeight: 600,
     color: theme.palette.text.secondary,
   },
+  // Over the Revs beside the calendar, in a narrower column.
+  '&[data-beside="true"]': {
+    margin: 0,
+    flexWrap: 'wrap',
+    rowGap: 0,
+  },
 }));
+
+// The calendar, with the featured Rev to its right, centred in a wide
+// column. With none to show, the Revs themselves stand to its right and the
+// calendar is smaller.
+const CalendarRow = styled('div')(({ theme }) => ({
+  display: 'grid',
+  gridTemplateColumns: 'minmax(0, 480px) clamp(118px, 38%, 236px)',
+  justifyContent: 'center',
+  alignItems: 'stretch',
+  gap: theme.spacing(1.25),
+  margin: theme.spacing(0, 2),
+  [theme.breakpoints.down('sm')]: {
+    gap: theme.spacing(1),
+    margin: theme.spacing(0, 1.5),
+  },
+  '&[data-beside="true"]': {
+    gridTemplateColumns: 'clamp(196px, 52%, 320px) minmax(0, 1fr)',
+  },
+  '&[data-alone="true"]': {
+    gridTemplateColumns: 'minmax(0, 480px)',
+  },
+}));
+
+// The Revs beside the calendar: their heading, then the row, as tall as the
+// calendar.
+const Beside = styled('div')({
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 6,
+  minWidth: 0,
+});
+
+const BesideRow = styled('div')({
+  position: 'relative',
+  flex: '1 1 auto',
+  minHeight: 160,
+});
+
+/** The days whose every Rev has been watched on this device. */
+function watchedDayKeys(
+  revsByDay: Map<string, RevRow[]>,
+  seen: Record<string, number>
+): Set<string> {
+  const watched = new Set<string>();
+  revsByDay.forEach((revs, key) => {
+    if (revs.length && revs.every((row) => seen[row.identifier])) {
+      watched.add(key);
+    }
+  });
+  return watched;
+}
 
 let dayHeadingFormat: Intl.DateTimeFormat | null = null;
 
@@ -112,37 +239,30 @@ const Status = styled('div')(({ theme }) => ({
   textAlign: 'center',
 }));
 
-function emptyMonthMessage(
-  userName: string,
-  own: boolean,
-  month: CalendarMonth,
-  title: { month: string; year: string }
-): string {
-  if (sameMonth(month, monthOf(Date.now()))) {
-    return own
-      ? 'Revs you post this month show up here.'
-      : `${userName} hasn't posted a Rev this month.`;
-  }
-  const when = `${title.month} ${title.year}`;
-  return own
-    ? `You didn't post any Revs in ${when}.`
-    : `${userName} didn't post any Revs in ${when}.`;
-}
-
 /**
- * A profile's Revs tab: every Rev the person has posted, on a month
- * calendar, with one day's Revs in a grid underneath: the newest day, or
- * the day tapped. Only that day's tiles load, however many Revs there are.
+ * A profile's Revs, at the top of its Posts: a row of Revs that scrolls
+ * sideways, over a month calendar of every Rev the person has posted, and
+ * the Rev they feature next to it. The row starts on their latest 10 Revs,
+ * however old (the ring and top bar keep to the last 7 days'). A day tapped
+ * shows that day instead, and Today goes back; other months show their
+ * newest day, or the latest when they have none. Only the row's tiles load,
+ * however many Revs there are. Someone who has never posted a Rev gets no
+ * Revs here at all, except on their own profile: an invitation to post
+ * their first.
  */
 export function ProfileRevs({ userName }: { userName: string }) {
   const { auth } = useGlobal();
   const own = Boolean(auth?.name) && auth?.name === userName;
   const { rows, loading, error, refresh } = useUserRevArchive(userName);
+  // Their ring: Revs from the last 7 days, known before the archive is.
+  const ring = useRevRingState(userName);
   const openEditor = useSetAtom(revEditorOpenAtom);
   const setEditTarget = useSetAtom(revEditTargetAtom);
   const setViewer = useSetAtom(revViewerAtom);
   const setComposeSeed = useSetAtom(composeSeedAtom);
   const store = useStore();
+  const titleId = useId();
+  const stripLabelId = useId();
 
   // The month picked with the chevrons. Until then, the newest Rev's month.
   const [picked, setPicked] = useState<{
@@ -161,6 +281,13 @@ export function ProfileRevs({ userName }: { userName: string }) {
   );
 
   const revsByDay = useMemo(() => groupRevsByDay(rows), [rows]);
+  // Someone else's days go grey once watched, and the Revs in the row not
+  // watched yet are ringed in gold. Your own stay as they are.
+  const seen = useAtomValue(revSeenAtom);
+  const watchedDays = useMemo(
+    () => (own ? undefined : watchedDayKeys(revsByDay, seen)),
+    [own, revsByDay, seen]
+  );
   const monthRows = useMemo(
     () => revsInMonth(rows, year, monthNumber),
     [rows, year, monthNumber]
@@ -171,18 +298,26 @@ export function ProfileRevs({ userName }: { userName: string }) {
     name: string;
     key: string;
   } | null>(null);
-  const shownDay = useMemo(() => {
-    if (
-      pickedDay?.name === userName &&
-      monthRows.some((row) => dayKey(row.created) === pickedDay.key)
-    ) {
-      return pickedDay.key;
-    }
-    return monthRows[0] ? dayKey(monthRows[0].created) : null;
-  }, [pickedDay, userName, monthRows]);
+  // Their latest Revs, newest first, however long ago they were posted.
+  const latestRows = useMemo(() => rows.slice(0, REV_PROFILE_LATEST), [rows]);
+  const pickedKey =
+    pickedDay?.name === userName &&
+    monthRows.some((row) => dayKey(row.created) === pickedDay.key)
+      ? pickedDay.key
+      : null;
+  // Until a day is tapped, the newest Rev's month shows the latest Revs, and
+  // so does a month without any.
+  const showLatest =
+    !pickedKey &&
+    latestRows.length > 0 &&
+    (sameMonth(monthOf(latestRows[0].created), month) || !monthRows.length);
+  const shownDay =
+    pickedKey ??
+    (showLatest || !monthRows[0] ? null : dayKey(monthRows[0].created));
   const dayRows = useMemo(
-    () => (shownDay ? (revsByDay.get(shownDay) ?? []) : []),
-    [shownDay, revsByDay]
+    () =>
+      showLatest ? latestRows : shownDay ? (revsByDay.get(shownDay) ?? []) : [],
+    [showLatest, latestRows, shownDay, revsByDay]
   );
   const dayRowsRef = useRef(dayRows);
   dayRowsRef.current = dayRows;
@@ -200,12 +335,21 @@ export function ProfileRevs({ userName }: { userName: string }) {
     [userName, year, monthNumber, bounds]
   );
 
-  const goToToday = useCallback(
-    () => setPicked({ name: userName, month: monthOf(Date.now()) }),
-    [userName]
-  );
+  // Back to this month, and to the latest Revs.
+  const goToToday = useCallback(() => {
+    setPicked({ name: userName, month: monthOf(Date.now()) });
+    setPickedDay(null);
+  }, [userName]);
 
   const openedRef = useRef<RevViewerRequest | null>(null);
+  const openViewer = useCallback(
+    (request: RevViewerRequest) => {
+      openedRef.current = request;
+      setViewer(request);
+    },
+    [setViewer]
+  );
+
   // The viewer grows out of the day or tile that was tapped.
   const play = useCallback(
     (
@@ -215,46 +359,110 @@ export function ProfileRevs({ userName }: { userName: string }) {
       openSheet?: RevViewerRequest['openSheet']
     ) => {
       if (!revs.length) return;
-      const request: RevViewerRequest = {
+      openViewer({
         people: [{ name: userName, revs }],
         startIdentifier,
         origin: revOriginOf(from),
         openSheet,
-      };
-      openedRef.current = request;
-      setViewer(request);
+      });
     },
-    [userName, setViewer]
+    [userName, openViewer]
   );
 
-  // A day plays from its first Rev to its last, and its Revs show below.
+  // The calendar and row follow the days played, so the viewer closes on
+  // the day it stopped on, and shrinks back into it.
+  const followDay = useCallback(
+    (row: RevRow) => {
+      const key = dayKey(row.created);
+      const shown = monthOf(row.created);
+      setPickedDay((current) =>
+        current?.name === userName && current.key === key
+          ? current
+          : { name: userName, key }
+      );
+      setPicked((current) =>
+        current?.name === userName && sameMonth(current.month, shown)
+          ? current
+          : { name: userName, month: shown }
+      );
+    },
+    [userName]
+  );
+
+  // A day plays from its first Rev to its last, then on through every day
+  // after it, up to their latest Rev, without closing in between.
+  const playFromDay = useCallback(
+    (
+      key: string,
+      startIdentifier: string,
+      from: Element,
+      openSheet?: RevViewerRequest['openSheet']
+    ) => {
+      const days = [...revsByDay.keys()]
+        .filter((day) => day >= key)
+        .sort()
+        .map((day) => ({
+          name: userName,
+          revs: sortRevRows(revsByDay.get(day) ?? [], 'oldest'),
+        }));
+      if (!days.length) return;
+      openViewer({
+        people: days,
+        days: true,
+        startIdentifier,
+        origin: revOriginOf(from),
+        openSheet,
+        onShow: followDay,
+      });
+    },
+    [userName, revsByDay, openViewer, followDay]
+  );
+
+  // A day tapped plays on from its first Rev, and its Revs show in the row.
   const openDay = useCallback(
     (dayRevs: RevRow[], from: HTMLElement) => {
-      const ordered = sortRevRows(dayRevs, 'oldest');
-      if (ordered[0]) {
-        setPickedDay({ name: userName, key: dayKey(ordered[0].created) });
-      }
-      play(ordered, ordered[0]?.identifier, from);
+      const first = sortRevRows(dayRevs, 'oldest')[0];
+      if (!first) return;
+      const key = dayKey(first.created);
+      setPickedDay({ name: userName, key });
+      playFromDay(key, first.identifier, from);
     },
-    [play, userName]
+    [playFromDay, userName]
   );
 
-  // A tile plays from that Rev on, through the rest of its day.
+  // A tile plays from that Rev on: through the latest Revs, or through its
+  // day and on through the days after it.
+  const rowShowsDayRef = useRef(false);
+  rowShowsDayRef.current = !showLatest;
+  const playFromTile = useCallback(
+    (
+      row: RevRow,
+      from: HTMLElement,
+      openSheet?: RevViewerRequest['openSheet']
+    ) => {
+      if (rowShowsDayRef.current) {
+        playFromDay(dayKey(row.created), row.identifier, from, openSheet);
+      } else {
+        const latest = sortRevRows(dayRowsRef.current, 'oldest');
+        play(latest, row.identifier, from, openSheet);
+      }
+    },
+    [play, playFromDay]
+  );
   const openRev = useCallback(
-    (row: RevRow, from: HTMLElement) =>
-      play(sortRevRows(dayRowsRef.current, 'oldest'), row.identifier, from),
-    [play]
+    (row: RevRow, from: HTMLElement) => playFromTile(row, from),
+    [playFromTile]
   );
 
   // A tile's counts open that Rev with its replies (ready to add one to
   // someone else's) or its likes showing.
   const openSheet = useCallback(
     (row: RevRow, from: HTMLElement, sheet: 'replies' | 'likes') =>
-      play(sortRevRows(dayRowsRef.current, 'oldest'), row.identifier, from, {
+      playFromTile(row, from, {
         tab: sheet,
         focus: sheet === 'replies' && !own,
       }),
-    [play, own]
+    [playFromTile, own]
   );
 
   // Your own Revs can be deleted from the viewer, so look again once it
@@ -269,17 +477,62 @@ export function ProfileRevs({ userName }: { userName: string }) {
     });
   }, [own, store, refresh]);
 
+  // The Rev they feature by the calendar, if it's still among their Revs.
+  const featured = useFeaturedRev(userName, rows.length > 0 || Boolean(ring));
+  const featuredRow = useMemo(
+    () =>
+      featured.identifier
+        ? (rows.find((row) => row.identifier === featured.identifier) ?? null)
+        : null,
+    [rows, featured.identifier]
+  );
+  const [picking, setPicking] = useState(false);
+
+  // The featured Rev plays on its own.
+  const openFeatured = useCallback(
+    (row: RevRow, from: HTMLElement) => play([row], row.identifier, from),
+    [play]
+  );
+  const openFeaturedSheet = useCallback(
+    (row: RevRow, from: HTMLElement, sheet: 'replies' | 'likes') =>
+      play([row], row.identifier, from, {
+        tab: sheet,
+        focus: sheet === 'replies' && !own,
+      }),
+    [play, own]
+  );
+
   const removeRev = useDeleteRev();
   const [confirming, setConfirming] = useState<RevRow | null>(null);
   // Your own Rev's options, from its ⋯ button or a long press on it.
   const [menu, setMenu] = useState<{
     row: RevRow;
     anchor: HTMLElement;
+    /** Opened on the featured Rev, which can be swapped for another. */
+    featured?: boolean;
   } | null>(null);
   const openMenu = useCallback(
     (row: RevRow, anchor: HTMLElement) => setMenu({ row, anchor }),
     []
   );
+  const openFeaturedMenu = useCallback(
+    (row: RevRow, anchor: HTMLElement) =>
+      setMenu({ row, anchor, featured: true }),
+    []
+  );
+  const menuFeatured = Boolean(
+    menu && menu.row.identifier === featured.identifier
+  );
+
+  // Features the Rev, or stops featuring the one featured.
+  const toggleFeatured = () => {
+    const row = menu?.row;
+    setMenu(null);
+    if (!row || !own) return;
+    void featured.feature(
+      row.identifier === featured.identifier ? null : row.identifier
+    );
+  };
 
   const editRev = () => {
     const row = menu?.row;
@@ -291,12 +544,21 @@ export function ProfileRevs({ userName }: { userName: string }) {
     });
   };
 
-  // A new post with the Rev's card, for the feed.
+  // Your own Rev becomes a Rev post, its photo or video attached; one not
+  // yet loaded enough to tell which goes as its card.
   const shareToFeed = () => {
     const row = menu?.row;
     setMenu(null);
     if (!row) return;
-    setComposeSeed({ cards: [buildRevShareLink(row.name, row.identifier)] });
+    const item =
+      own && row.name === auth?.name
+        ? revPostItemFromRow(row, peekArchivedRevDocument(row))
+        : null;
+    setComposeSeed(
+      item
+        ? { revs: [item] }
+        : { cards: [buildRevShareLink(row.name, row.identifier)] }
+    );
   };
 
   // Gone from the grid and calendar at once; back if it doesn't go through.
@@ -307,11 +569,78 @@ export function ProfileRevs({ userName }: { userName: string }) {
     void removeRev(row, peekArchivedRevDocument(row));
   };
 
+  // Your own profile, once it's sure you have no Revs yet.
+  const firstRev = own && !rows.length && !loading && !error;
+  // Someone else who has never posted a Rev gets no Revs here: the posts
+  // start at the top. While Revs are found, or can't be, only someone whose
+  // ring says they have some keeps the place.
+  if (!rows.length && !firstRev && (!ring || (!loading && !error))) {
+    return null;
+  }
+
+  if (firstRev) {
+    return (
+      <Root data-testid="profile-revs" aria-labelledby={titleId}>
+        <FirstRev data-testid="profile-revs-first">
+          <FirstRevBadge aria-hidden>
+            <AddAPhotoRoundedIcon />
+          </FirstRevBadge>
+          <FirstRevCopy>
+            <Typography
+              id={titleId}
+              component="h2"
+              sx={{ fontSize: 16, fontWeight: 800, lineHeight: 1.25 }}
+            >
+              Add your first Rev today
+            </Typography>
+            <Typography
+              variant="body2"
+              color="text.secondary"
+              sx={{ mt: 0.25, lineHeight: 1.4 }}
+            >
+              A photo or a short video, with words and stickers. It rings your
+              avatar in gold for 7 days, and stays here on your calendar.
+            </Typography>
+          </FirstRevCopy>
+          <FirstRevButton
+            variant="contained"
+            disableElevation
+            startIcon={<AddRoundedIcon />}
+            onClick={() => openEditor(true)}
+            data-testid="profile-revs-new"
+          >
+            New Rev
+          </FirstRevButton>
+        </FirstRev>
+      </Root>
+    );
+  }
+
+  const newRevButton = own ? (
+    <Button
+      variant="contained"
+      disableElevation
+      startIcon={<AddRoundedIcon />}
+      onClick={() => openEditor(true)}
+      data-testid="profile-revs-new"
+      sx={{
+        alignSelf: 'center',
+        ml: 'auto',
+        borderRadius: 999,
+        fontWeight: 700,
+        px: 2.25,
+        py: 0.75,
+      }}
+    >
+      New Rev
+    </Button>
+  ) : null;
+
   let content: ReactNode;
   if (!rows.length && loading) {
     content = (
-      <Status data-testid="profile-revs-loading">
-        <CircularProgress size={28} />
+      <Status data-testid="profile-revs-loading" style={{ padding: 24 }}>
+        <CircularProgress size={24} />
       </Status>
     );
   } else if (!rows.length && error) {
@@ -323,82 +652,89 @@ export function ProfileRevs({ userName }: { userName: string }) {
         <Button onClick={() => void refresh()}>Try again</Button>
       </Status>
     );
-  } else if (!rows.length) {
-    content = (
-      <div data-testid="profile-revs-empty">
-        <LoaderState
-          status="NO_RESULTS"
-          emptyIcon="📸"
-          emptyTitle="No Revs yet"
-          emptyMessage={
-            own
-              ? 'Every Rev you post stays here, on your calendar.'
-              : `${userName} hasn't posted any Revs yet.`
-          }
-        />
-      </div>
-    );
   } else {
-    const title = monthTitle(year, monthNumber);
+    // Your own profile keeps room for a featured Rev, to pick one. With no
+    // featured Rev to show, the Revs stand beside the calendar instead.
+    const slot = Boolean(featuredRow) || own;
+    const beside = !slot && dayRows.length > 0;
+    const heading = dayRows.length ? (
+      <DayHeading
+        id={stripLabelId}
+        data-beside={beside ? 'true' : undefined}
+        data-testid={showLatest ? 'profile-revs-latest' : 'profile-revs-day'}
+      >
+        <strong>
+          {showLatest ? 'Latest Revs' : dayHeading(dayRows[0].created)}
+        </strong>
+        <span>
+          {dayRows.length} {dayRows.length === 1 ? 'Rev' : 'Revs'}
+        </span>
+        {newRevButton}
+      </DayHeading>
+    ) : null;
+    const strip = dayRows.length ? (
+      <RevStrip
+        rows={dayRows}
+        labelledBy={stripLabelId}
+        onOpen={openRev}
+        onLongPress={own ? openMenu : undefined}
+        onMore={own ? openMenu : undefined}
+        own={own}
+        onOpenSheet={openSheet}
+        fill={beside}
+        watched={own ? undefined : seen}
+      />
+    ) : null;
     content = (
       <>
-        <RevCalendar
-          month={month}
-          revsByDay={revsByDay}
-          canGoBack={monthIndex(month) > monthIndex(bounds.first)}
-          canGoForward={monthIndex(month) < monthIndex(bounds.last)}
-          onChangeMonth={changeMonth}
-          onToday={goToToday}
-          onOpenDay={openDay}
-          selectedDay={shownDay}
-        />
-        {dayRows.length ? (
+        {beside ? null : (
           <>
-            <DayHeading data-testid="profile-revs-day">
-              <strong>{dayHeading(dayRows[0].created)}</strong>
-              <span>
-                {dayRows.length} {dayRows.length === 1 ? 'Rev' : 'Revs'}
-              </span>
-            </DayHeading>
-            <RevGrid
-              rows={dayRows}
-              onOpen={openRev}
-              onLongPress={own ? openMenu : undefined}
-              onMore={own ? openMenu : undefined}
-              own={own}
-              onOpenSheet={openSheet}
-            />
+            {heading}
+            {strip}
           </>
-        ) : (
-          <div data-testid="profile-revs-month-empty">
-            <LoaderState
-              status="NO_RESULTS"
-              emptyIcon="🗓️"
-              emptyTitle={`No Revs in ${title.month}`}
-              emptyMessage={emptyMonthMessage(userName, own, month, title)}
-            />
-          </div>
         )}
+        <CalendarRow
+          data-beside={beside ? 'true' : undefined}
+          data-alone={slot || beside ? undefined : 'true'}
+          data-testid="profile-revs-calendar-row"
+        >
+          <RevCalendar
+            month={month}
+            revsByDay={revsByDay}
+            canGoBack={monthIndex(month) > monthIndex(bounds.first)}
+            canGoForward={monthIndex(month) < monthIndex(bounds.last)}
+            onChangeMonth={changeMonth}
+            onToday={goToToday}
+            onOpenDay={openDay}
+            selectedDay={shownDay}
+            watchedDays={watchedDays}
+          />
+          {slot ? (
+            <FeaturedRevSlot
+              row={featuredRow}
+              own={own}
+              known={featured.known}
+              onOpen={openFeatured}
+              onOpenSheet={openFeaturedSheet}
+              onMore={openFeaturedMenu}
+              onPick={() => setPicking(true)}
+            />
+          ) : null}
+          {beside ? (
+            <Beside data-testid="profile-revs-beside">
+              {heading}
+              <BesideRow>{strip}</BesideRow>
+            </Beside>
+          ) : null}
+        </CalendarRow>
       </>
     );
   }
 
   return (
-    <Root data-testid="profile-revs">
-      {own ? (
-        <Toolbar>
-          <Button
-            variant="contained"
-            disableElevation
-            startIcon={<AddRoundedIcon />}
-            onClick={() => openEditor(true)}
-            data-testid="profile-revs-new"
-            sx={{ borderRadius: 999, fontWeight: 700, px: 2.25, py: 0.75 }}
-          >
-            New Rev
-          </Button>
-        </Toolbar>
-      ) : null}
+    <Root data-testid="profile-revs" aria-label="Revs">
+      {/* New Rev sits on the row's heading, once there is a row. */}
+      {newRevButton && !dayRows.length ? <Header>{newRevButton}</Header> : null}
       {/* Likes from watching Revs wait here for one approval; a tile's heart
           asks Hub straight away. */}
       <RevPendingNotice />
@@ -420,6 +756,29 @@ export function ProfileRevs({ userName }: { userName: string }) {
           </ListItemIcon>
           Share to feed
         </MenuItem>
+        <MenuItem onClick={toggleFeatured}>
+          <ListItemIcon>
+            {menuFeatured ? (
+              <StarOutlineRoundedIcon fontSize="small" />
+            ) : (
+              <StarRoundedIcon fontSize="small" />
+            )}
+          </ListItemIcon>
+          {menuFeatured ? 'Remove from featured' : 'Feature on profile'}
+        </MenuItem>
+        {menu?.featured ? (
+          <MenuItem
+            onClick={() => {
+              setMenu(null);
+              setPicking(true);
+            }}
+          >
+            <ListItemIcon>
+              <SwapHorizRoundedIcon fontSize="small" />
+            </ListItemIcon>
+            Change featured Rev
+          </MenuItem>
+        ) : null}
         <MenuItem
           onClick={() => {
             const row = menu?.row;
@@ -434,6 +793,18 @@ export function ProfileRevs({ userName }: { userName: string }) {
           Delete Rev
         </MenuItem>
       </Menu>
+      <FeaturedRevPicker
+        open={picking}
+        rows={rows}
+        featuredIdentifier={featuredRow?.identifier ?? null}
+        onPick={(row) => {
+          setPicking(false);
+          if (row.identifier !== featured.identifier) {
+            void featured.feature(row.identifier);
+          }
+        }}
+        onClose={() => setPicking(false)}
+      />
       <ConfirmDialog
         open={Boolean(confirming)}
         title="Delete this Rev?"

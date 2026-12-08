@@ -4,6 +4,8 @@
 export const REV_MAX_ACTIVE = 10;
 /** A Rev leaves the top bar and the avatar ring after this long. */
 export const REV_ACTIVE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+/** How many of a person's newest Revs their profile shows first, however old. */
+export const REV_PROFILE_LATEST = 10;
 
 /** Longest video Rev. A clip a few frames over a minute still counts. */
 export const REV_MAX_VIDEO_MS = 60_000;

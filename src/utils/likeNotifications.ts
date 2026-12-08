@@ -102,10 +102,13 @@ async function likeNotificationForPost(
   const postHash = await options.hash(postId);
   if (!postHash) return null;
 
+  // The very search a post's card makes (useLikes), so a post already on
+  // screen, or in the feed's batch of counts (feedCounts), costs no request.
   const likes = await options.search({
-    service: 'DOCUMENT',
     identifier: likeHash + postHash,
+    service: 'DOCUMENT',
     limit: 0,
+    mode: 'LATEST',
   });
   const likers = collectReactionUsers(likes).filter(
     (liker) => liker.userName.trim().toLowerCase() !== userName.toLowerCase()

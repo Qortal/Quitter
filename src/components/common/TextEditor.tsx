@@ -1,4 +1,3 @@
-import React from 'react';
 import ReactQuill, { Quill } from 'react-quill-new';
 import './TextEditor.css';
 

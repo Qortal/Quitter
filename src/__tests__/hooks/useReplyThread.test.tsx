@@ -71,6 +71,21 @@ async function advance(ms = 0) {
   });
 }
 
+// The hooks download posts through fetchPublishJson: hand those to the
+// fetchPublish each test sets up on usePublish.
+vi.mock('../../utils/fetchPublishJson', async () => {
+  // The test's stand-in for usePublish, called here as a plain function.
+  const { usePublish: publishStandIn } = await import('qapp-core');
+  return {
+    fetchPublishJson: (ref: unknown) =>
+      (
+        publishStandIn() as unknown as {
+          fetchPublish: (ref: unknown) => unknown;
+        }
+      ).fetchPublish(ref),
+  };
+});
+
 describe('useReplyThread', () => {
   const fetchPublish = vi.fn();
 

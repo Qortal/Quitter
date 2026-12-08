@@ -16,9 +16,16 @@ vi.mock('qapp-core', () => ({
   showError: vi.fn(),
 }));
 
-vi.mock('../../utils/settingsQdn', () => ({
-  publishSettingsToQdn: vi.fn(),
-  fetchSettingsFromQdn: vi.fn(),
+// The backup's own work is tested in backupSync.test.ts; here, what
+// Settings asks of it.
+const backupSync = vi.hoisted(() => ({
+  saveNow: vi.fn(),
+  dismissOffer: vi.fn(),
+  restore: vi.fn(),
+  stop: vi.fn(),
+}));
+vi.mock('../../utils/backupSync', () => ({
+  createBackupSync: vi.fn(() => backupSync),
 }));
 
 vi.mock('../../components/NameSwitcher', () => ({
@@ -33,6 +40,13 @@ import { showError, showSuccess, useGlobal } from 'qapp-core';
 import { makeGlobalMock } from '../../test/qappCoreMock';
 import { createTestStore, jotaiWrapper } from '../../test/jotaiTestHelpers';
 import { SettingsPage } from '../../components/SettingsPage';
+import { useQdnBackupSync } from '../../hooks/useQdnBackup';
+import {
+  backupStatusAtom,
+  qdnBackupEnabledAtom,
+  QDN_BACKUP_STORAGE_KEY,
+} from '../../state/global/backup';
+import { createBackupSync } from '../../utils/backupSync';
 import {
   colorModeAtom,
   COLOR_MODE_STORAGE_KEY,
@@ -47,6 +61,8 @@ import {
   subscriptionsEnabledAtom,
   editHistoryEnabledAtom,
   revsHiddenAtom,
+  revTopBarAtom,
+  homeTopBarAtom,
   trendingEnabledAtom,
   uiThemeAtom,
   UI_THEME_HUB,
@@ -60,13 +76,15 @@ import {
   notificationSoundEnabledAtom,
 } from '../../state/global/notifications';
 import { followedUsersAtom } from '../../state/global/follows';
-import {
-  fetchSettingsFromQdn,
-  publishSettingsToQdn,
-} from '../../utils/settingsQdn';
 import { testNotificationSound } from '../../utils/notificationSound';
 
 const qortalRequestMock = vi.fn();
+
+/** The app keeps the backup going; Settings acts on it. */
+function BackupHost() {
+  useQdnBackupSync();
+  return null;
+}
 
 function renderSettings(
   onBlockedUsers = vi.fn(),
@@ -94,16 +112,24 @@ function renderSettings(
   ]);
   const Wrapper = jotaiWrapper(store);
 
-  render(
+  const { unmount } = render(
     <Wrapper>
       <ThemeProvider theme={createTheme()}>
         <SettingsPage onBlockedUsers={onBlockedUsers} />
+        <BackupHost />
       </ThemeProvider>
     </Wrapper>
   );
 
-  return { store, onBlockedUsers };
+  return { store, onBlockedUsers, unmount };
 }
+
+/** Unfolds More, where the less used settings and the backup are. */
+function openMore() {
+  fireEvent.click(screen.getByRole('button', { name: /^More/ }));
+}
+
+const SAVED_AT = Date.UTC(2026, 11, 4, 21, 5);
 
 function phoneMedia(phone: boolean) {
   const original = window.matchMedia;
@@ -132,7 +158,7 @@ describe('SettingsPage', () => {
       { name: 'Qortal' },
       { name: 'Qortal Justin' },
     ]);
-    (global as any).qortalRequest = qortalRequestMock;
+    (globalThis as any).qortalRequest = qortalRequestMock;
   });
 
   afterEach(() => {
@@ -142,30 +168,42 @@ describe('SettingsPage', () => {
     localStorage.removeItem('torq-name-switcher-on-home');
     localStorage.removeItem(COLOR_MODE_STORAGE_KEY);
     localStorage.removeItem(FOLLOWED_POST_NOTIFICATIONS_HIDDEN_STORAGE_KEY);
+    localStorage.removeItem(QDN_BACKUP_STORAGE_KEY);
   });
 
-  it('opens the changelog from the version button', () => {
+  it('opens the changelog from the version button', async () => {
     renderSettings();
 
     expect(screen.queryByText('First Torq')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Torq 1.7.6' }));
-    const dialog = screen.getByRole('dialog', { name: /What's new in Torq/ });
-    expect(dialog).toHaveTextContent('You are on Torq 1.7.6');
-    expect(screen.getAllByTestId('changelog-release')).toHaveLength(18);
+    fireEvent.click(screen.getByRole('button', { name: 'Torq 2.0.0' }));
+    // Loaded on first open, not with Settings.
+    const dialog = await screen.findByRole('dialog', {
+      name: /What's new in Torq/,
+    });
+    expect(dialog).toHaveTextContent('You are on Torq 2.0.0');
+    expect(screen.getAllByTestId('changelog-release')).toHaveLength(23);
     // The logo is part of the code, with nothing to download or fail.
     screen.getAllByTestId('changelog-release').forEach((release) => {
       expect(release.querySelector('img')?.getAttribute('src')).toMatch(
         /^data:image\/webp;base64,/
       );
     });
-    expect(screen.getByText('Revs')).toBeInTheDocument();
+    // Settings has a Revs switch too.
+    expect(within(dialog).getByText('Revs')).toBeInTheDocument();
     expect(
       screen.getByText('Cards, side panel, and replies')
     ).toBeInTheDocument();
-    expect(screen.getByText('Latest · 1.7.6')).toBeInTheDocument();
+    expect(screen.getByText('Latest · 2.0.0')).toBeInTheDocument();
     // The newest release is open.
     expect(
-      screen.getByText(/Everything under your text can now change places/)
+      screen.getByText(/it plays on through the later days/)
+    ).toBeInTheDocument();
+    expect(screen.getByText('Likes that show at once')).toBeInTheDocument();
+    expect(
+      screen.getByText('Mention apps and widgets, and poll results')
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText('Quotes from Repost, and polls that finish counting')
     ).toBeInTheDocument();
     expect(
       screen.getByText('Cards and text in your order, and an Unfollowed tab')
@@ -196,15 +234,15 @@ describe('SettingsPage', () => {
     expect(screen.getByText(/20 September 2026/)).toBeInTheDocument();
   });
 
-  it('keeps older releases short until you open them', () => {
+  it('keeps older releases short until you open them', async () => {
     renderSettings();
-    fireEvent.click(screen.getByRole('button', { name: 'Torq 1.7.6' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Torq 2.0.0' }));
 
     const note = /Photos that showed in Quitter now load in Torq/;
+    const release = (
+      await screen.findByText('Edits, photos, and replies')
+    ).closest('[data-testid="changelog-release"]') as HTMLElement;
     expect(screen.queryByText(note)).not.toBeInTheDocument();
-    const release = screen
-      .getByText('Edits, photos, and replies')
-      .closest('[data-testid="changelog-release"]') as HTMLElement;
     fireEvent.click(
       within(release).getByRole('button', { name: 'Show all 3 changes' })
     );
@@ -213,40 +251,74 @@ describe('SettingsPage', () => {
     expect(screen.queryByText(note)).not.toBeInTheDocument();
   });
 
-  it('can turn notification alerts and sound off', () => {
-    const { store } = renderSettings();
+  it('groups settings into Look, Home, Notifications, Privacy & safety and a folded More', () => {
+    renderSettings();
 
-    fireEvent.click(screen.getByLabelText('Toggle notification alerts'));
-    fireEvent.click(screen.getByLabelText('Toggle notification sound'));
+    expect(
+      screen
+        .getAllByText(/^(Look|Home|Notifications|Privacy & safety)$/)
+        .map((title) => title.textContent)
+    ).toEqual(['Look', 'Home', 'Notifications', 'Privacy & safety']);
 
-    expect(store.get(notificationSnackbarEnabledAtom)).toBe(false);
-    expect(store.get(notificationSoundEnabledAtom)).toBe(false);
+    const more = screen.getByRole('button', { name: /^More/ });
+    expect(more).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByLabelText('Edited posts')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Back up now' })).toBeNull();
+
+    fireEvent.click(more);
+
+    expect(more).toHaveAttribute('aria-expanded', 'true');
+    for (const label of [
+      'Edited posts',
+      'Subscriptions',
+      'Hide side panels on scroll',
+      'Name switcher on Home',
+    ]) {
+      expect(screen.getByLabelText(label)).toBeInTheDocument();
+    }
+    expect(
+      screen.getByRole('button', { name: 'Back up now' })
+    ).toBeInTheDocument();
   });
 
-  it('hides notifications for posts from people you follow until the viewer shows them', () => {
+  it('can turn alerts off, and their sound goes with them', () => {
     const { store } = renderSettings();
-    const toggle = screen.getByLabelText(
-      'Toggle hide posts from people you follow'
-    );
+
+    fireEvent.click(screen.getByLabelText('Sound'));
+    expect(store.get(notificationSoundEnabledAtom)).toBe(false);
+
+    fireEvent.click(screen.getByLabelText('Alerts'));
+    expect(store.get(notificationSnackbarEnabledAtom)).toBe(false);
+    // The sound plays only with an alert.
+    expect(screen.queryByLabelText('Sound')).toBeNull();
+  });
+
+  it('leaves out notifications for posts from people you follow until the viewer asks for them', () => {
+    const { store } = renderSettings();
+    const toggle = screen.getByLabelText('Posts from people you follow');
 
     expect(
-      screen.getByText('Hide posts from people you follow')
+      screen.getByText(/Replies and mentions always do/)
     ).toBeInTheDocument();
-    expect(
-      screen.getByText(/Replies to your posts and mentions still notify you/)
-    ).toBeInTheDocument();
-    expect(toggle).toBeChecked();
+    expect(toggle).not.toBeChecked();
     expect(store.get(followedPostNotificationsHiddenAtom)).toBe(true);
 
     fireEvent.click(toggle);
 
     expect(store.get(followedPostNotificationsHiddenAtom)).toBe(false);
-    expect(toggle).not.toBeChecked();
+    expect(toggle).toBeChecked();
+
+    // It isn't about alerts only: the Notifications page and Hub use it too.
+    fireEvent.click(screen.getByLabelText('Alerts'));
+    expect(
+      screen.getByLabelText('Posts from people you follow')
+    ).toBeInTheDocument();
   });
 
   it('keeps edit history off until the viewer turns it on', () => {
     const { store } = renderSettings();
-    const toggle = screen.getByLabelText('Toggle edit history');
+    openMore();
+    const toggle = screen.getByLabelText('Edited posts');
 
     expect(toggle).not.toBeChecked();
     expect(store.get(editHistoryEnabledAtom)).toBe(false);
@@ -257,23 +329,53 @@ describe('SettingsPage', () => {
     expect(toggle).toBeChecked();
   });
 
-  it('keeps Revs in the top bar until the viewer hides them', () => {
+  it('shows Revs until the viewer turns them off', () => {
     const { store } = renderSettings();
-    const toggle = screen.getByLabelText('Toggle hide Revs');
+    const toggle = screen.getByLabelText('Revs');
 
-    expect(screen.getByText('Hide Revs')).toBeInTheDocument();
-    expect(toggle).not.toBeChecked();
+    expect(toggle).toBeChecked();
     expect(store.get(revsHiddenAtom)).toBe(false);
 
     fireEvent.click(toggle);
 
     expect(store.get(revsHiddenAtom)).toBe(true);
+    expect(toggle).not.toBeChecked();
+  });
+
+  it('can take just the Rev heads out of the top bar, while Revs are on', () => {
+    const { store } = renderSettings();
+    const toggle = screen.getByLabelText('Rev heads in the top bar');
     expect(toggle).toBeChecked();
+    fireEvent.click(toggle);
+    expect(store.get(revTopBarAtom)).toBe(false);
+    expect(store.get(revsHiddenAtom)).toBe(false);
+
+    // With Revs off altogether, the heads have nothing to say.
+    fireEvent.click(screen.getByLabelText('Revs'));
+    expect(screen.queryByLabelText('Rev heads in the top bar')).toBeNull();
+    expect(screen.queryByLabelText('Offer to share new Revs')).toBeNull();
+  });
+
+  it('can take the top bar off Home once only the logo would be in it', () => {
+    const { store } = renderSettings();
+    // The Rev heads keep their bar.
+    expect(screen.queryByLabelText('Top bar on Home')).toBeNull();
+
+    fireEvent.click(screen.getByLabelText('Rev heads in the top bar'));
+    const toggle = screen.getByLabelText('Top bar on Home');
+    expect(toggle).toBeChecked();
+    fireEvent.click(toggle);
+    expect(store.get(homeTopBarAtom)).toBe(false);
+
+    // With Revs off altogether, the bar holds only the logo too.
+    fireEvent.click(screen.getByLabelText('Revs'));
+    expect(screen.getByLabelText('Top bar on Home')).not.toBeChecked();
   });
 
   it('keeps subscriptions off until the viewer turns them on', () => {
     const { store } = renderSettings();
-    const toggle = screen.getByLabelText('Toggle subscriptions');
+    openMore();
+    const toggle = screen.getByLabelText('Subscriptions');
 
     expect(toggle).not.toBeChecked();
     expect(store.get(subscriptionsEnabledAtom)).toBe(false);
@@ -284,16 +386,16 @@ describe('SettingsPage', () => {
     expect(toggle).toBeChecked();
   });
 
-  it('can switch to the Hub 3.0 Theme', () => {
+  it('can switch to the Hub 3.0 theme', () => {
     const { store } = renderSettings();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Hub 3.0 Theme' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Hub 3.0 theme' }));
     expect(store.get(uiThemeAtom)).toBe(UI_THEME_HUB);
-    fireEvent.click(screen.getByRole('button', { name: 'Quitter Theme' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Quitter theme' }));
     expect(store.get(uiThemeAtom)).toBe(UI_THEME_QUITTER);
-    fireEvent.click(screen.getByRole('button', { name: 'X Theme' }));
+    fireEvent.click(screen.getByRole('button', { name: 'X theme' }));
     expect(store.get(uiThemeAtom)).toBe(UI_THEME_X);
-    fireEvent.click(screen.getByRole('button', { name: 'White Theme' }));
+    fireEvent.click(screen.getByRole('button', { name: 'White theme' }));
     expect(store.get(uiThemeAtom)).toBe(UI_THEME_WHITE);
   });
 
@@ -317,60 +419,19 @@ describe('SettingsPage', () => {
     expect(store.get(colorModeAtom)).toBe('hub');
   });
 
-  it('locks light or dark while the White Theme is on, and says why', () => {
+  it('locks light or dark while the White theme is on, and says why', () => {
     renderSettings(undefined, [[uiThemeAtom, UI_THEME_WHITE]]);
-    const note = 'The White Theme is always light.';
+    const note = 'The White theme is always light.';
 
     for (const name of ['Match Hub', 'Dark', 'Light']) {
       expect(screen.getByRole('radio', { name })).toBeDisabled();
     }
     expect(screen.getByText(note)).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Quitter Theme' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Quitter theme' }));
 
     expect(screen.getByRole('radio', { name: 'Dark' })).toBeEnabled();
     expect(screen.queryByText(note)).not.toBeInTheDocument();
-  });
-
-  it('keeps light or dark on this device when settings go to or come from QDN', async () => {
-    vi.mocked(publishSettingsToQdn).mockResolvedValueOnce('SETTINGS_HASH');
-    vi.mocked(fetchSettingsFromQdn).mockResolvedValueOnce({
-      version: 1,
-      uiTheme: UI_THEME_HUB,
-      trendingEnabled: false,
-      expandNestedReplies: true,
-      sidePanelsHideOnScroll: true,
-      nameSwitcherOnHome: false,
-      rightPanelNotificationsEnabled: true,
-      notificationAlerts: true,
-      notificationSound: true,
-      followedPostNotificationsHidden: true,
-      subscriptionsEnabled: false,
-      editHistoryEnabled: false,
-      revsHidden: false,
-      hiddenWords: [],
-      hiddenUsers: [],
-      updatedAt: 99,
-    });
-    const { store } = renderSettings(undefined, [[colorModeAtom, 'light']]);
-
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Save Settings to QDN' })
-    );
-    await waitFor(() => {
-      expect(showSuccess).toHaveBeenCalledWith('Settings saved to QDN');
-    });
-    expect(vi.mocked(publishSettingsToQdn).mock.calls[0][1]).not.toHaveProperty(
-      'colorMode'
-    );
-
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Fetch Settings from QDN' })
-    );
-    await waitFor(() => {
-      expect(showSuccess).toHaveBeenCalledWith('Settings restored from QDN');
-    });
-    expect(store.get(colorModeAtom)).toBe('light');
   });
 
   it('flips a switch from anywhere on its row', () => {
@@ -379,16 +440,16 @@ describe('SettingsPage', () => {
     fireEvent.click(screen.getByText('Trending'));
     expect(store.get(trendingEnabledAtom)).toBe(true);
 
-    fireEvent.click(screen.getByText(/Show trending hashtags/));
+    fireEvent.click(screen.getByText(/Trending hashtags on Home/));
     expect(store.get(trendingEnabledAtom)).toBe(false);
 
-    fireEvent.click(screen.getByText('Notification Alerts'));
+    fireEvent.click(screen.getByText('Alerts'));
     expect(store.get(notificationSnackbarEnabledAtom)).toBe(false);
   });
 
   it('plays the test sound without flipping the sound switch', () => {
     const { store } = renderSettings();
-    const testSound = screen.getByRole('button', { name: '(test sound)' });
+    const testSound = screen.getByRole('button', { name: 'Test sound' });
     const click = createEvent.click(testSound);
 
     fireEvent(testSound, click);
@@ -404,16 +465,24 @@ describe('SettingsPage', () => {
 
   it('keeps rows with fields and buttons from acting as a switch', () => {
     renderSettings();
+    openMore();
 
     expect(screen.getByText('Trending').closest('label')).not.toBeNull();
     expect(screen.getByText('Hidden words').closest('label')).toBeNull();
     expect(screen.getByText('Hidden users').closest('label')).toBeNull();
     expect(screen.getByText('Light or dark').closest('label')).toBeNull();
+    // The backup's switch row is one; its buttons sit outside it.
+    expect(
+      screen.getByText('Back up settings and bookmarks').closest('label')
+    ).not.toBeNull();
+    for (const name of ['Back up now', 'Restore']) {
+      expect(screen.getByRole('button', { name }).closest('label')).toBeNull();
+    }
   });
 
   it('leaves trending off until it is turned on', () => {
     const { store } = renderSettings();
-    const toggle = screen.getByLabelText('Toggle trending');
+    const toggle = screen.getByLabelText('Trending');
 
     expect(toggle).not.toBeChecked();
     expect(store.get(trendingEnabledAtom)).toBe(false);
@@ -423,23 +492,25 @@ describe('SettingsPage', () => {
 
   it('hides desktop panel settings from the phone layout', () => {
     renderSettings();
-    expect(screen.getByText('Layout').closest('section')).toHaveAttribute(
-      'data-desktop-only',
-      'true'
-    );
+    openMore();
+    for (const title of [
+      'Right panel',
+      'Hide side panels on scroll',
+      'Name switcher on Home',
+    ]) {
+      expect(
+        screen.getByText(title).closest('[data-desktop-only]')
+      ).toHaveAttribute('data-desktop-only', 'true');
+    }
     expect(
-      screen
-        .getByText('Right panel notifications')
-        .closest('[data-desktop-only]')
-    ).toHaveAttribute('data-desktop-only', 'true');
-    expect(
-      screen.getByText('Name switcher on Home').closest('[data-desktop-only]')
-    ).toHaveAttribute('data-desktop-only', 'true');
+      screen.getByText('Edited posts').closest('[data-desktop-only]')
+    ).toBeNull();
   });
 
   it('keeps the name switcher in Settings until it is moved to Home', () => {
     const { store } = renderSettings();
-    const toggle = screen.getByLabelText('Toggle name switcher on Home');
+    openMore();
+    const toggle = screen.getByLabelText('Name switcher on Home');
 
     expect(toggle).not.toBeChecked();
     expect(screen.getByTestId('name-switcher')).toBeInTheDocument();
@@ -469,25 +540,24 @@ describe('SettingsPage', () => {
 
   it('can keep the side panels on screen while scrolling', () => {
     const { store } = renderSettings();
+    openMore();
 
-    expect(
-      screen.getByLabelText('Toggle hide side panels on scroll')
-    ).toBeChecked();
-    fireEvent.click(screen.getByLabelText('Toggle hide side panels on scroll'));
+    expect(screen.getByLabelText('Hide side panels on scroll')).toBeChecked();
+    fireEvent.click(screen.getByLabelText('Hide side panels on scroll'));
     expect(store.get(sidePanelsHideOnScrollAtom)).toBe(false);
   });
 
   it('can hide notifications from the right panel', () => {
     const { store } = renderSettings();
 
-    fireEvent.click(screen.getByLabelText('Toggle right panel notifications'));
+    fireEvent.click(screen.getByLabelText('Right panel'));
     expect(store.get(rightPanelNotificationsEnabledAtom)).toBe(false);
   });
 
   it('can keep nested replies collapsed on a post', () => {
     const { store } = renderSettings();
 
-    fireEvent.click(screen.getByLabelText('Toggle expand reply threads'));
+    fireEvent.click(screen.getByLabelText('Expand reply threads'));
     expect(store.get(expandNestedRepliesAtom)).toBe(false);
   });
 
@@ -549,122 +619,212 @@ describe('SettingsPage', () => {
     expect(store.get(hiddenUsersAtom)).toEqual(['Qortal Justin', 'bob']);
   });
 
-  it('opens Blocked Users from settings', () => {
+  it('opens Blocked users from settings', () => {
     const onBlockedUsers = vi.fn();
     renderSettings(onBlockedUsers);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Blocked Users' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Blocked users' }));
     expect(onBlockedUsers).toHaveBeenCalled();
   });
 
-  it('saves the current settings to QDN for this account', async () => {
-    vi.mocked(publishSettingsToQdn).mockResolvedValueOnce('SETTINGS_HASH');
+  it('offers to back up settings and bookmarks, unless turned off', () => {
     const { store } = renderSettings(undefined, [
-      [hiddenWordsAtom, ['spam']],
-      [hiddenUsersAtom, ['bob']],
-      [trendingEnabledAtom, false],
+      [backupStatusAtom, { state: 'saved', at: SAVED_AT }],
     ]);
+    openMore();
 
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Save Settings to QDN' })
+    expect(screen.getByTestId('settings-last-save')).toHaveTextContent(
+      /^Backed up /
+    );
+    const auto = screen.getByLabelText('Back up settings and bookmarks');
+    expect(auto).toBeChecked();
+    expect(createBackupSync).toHaveBeenLastCalledWith(
+      expect.objectContaining({ name: 'alice', auto: true })
     );
 
-    await waitFor(() => {
-      expect(publishSettingsToQdn).toHaveBeenCalledWith(
-        'alice',
-        expect.objectContaining({
-          uiTheme: UI_THEME_QUITTER,
-          trendingEnabled: false,
-          hiddenWords: ['spam'],
-          hiddenUsers: ['bob'],
-          nameSwitcherOnHome: false,
-          notificationAlerts: true,
-          notificationSound: true,
-          followedPostNotificationsHidden: true,
-        }),
-        expect.objectContaining({ hashString: expect.any(Function) })
-      );
-      expect(showSuccess).toHaveBeenCalledWith('Settings saved to QDN');
-    });
-    expect(store.get(hiddenWordsAtom)).toEqual(['spam']);
+    fireEvent.click(auto);
+
+    expect(store.get(qdnBackupEnabledAtom)).toBe(false);
+    expect(backupSync.stop).toHaveBeenCalledTimes(1);
+    expect(createBackupSync).toHaveBeenLastCalledWith(
+      expect.objectContaining({ name: 'alice', auto: false })
+    );
   });
 
-  it('fetches saved settings from QDN and applies them', async () => {
-    vi.mocked(fetchSettingsFromQdn).mockResolvedValueOnce({
-      version: 1,
-      uiTheme: UI_THEME_HUB,
-      trendingEnabled: false,
-      expandNestedReplies: false,
-      sidePanelsHideOnScroll: false,
-      nameSwitcherOnHome: true,
-      rightPanelNotificationsEnabled: false,
-      notificationAlerts: false,
-      notificationSound: false,
-      followedPostNotificationsHidden: false,
-      subscriptionsEnabled: true,
-      editHistoryEnabled: false,
-      revsHidden: true,
-      hiddenWords: ['scam'],
-      hiddenUsers: ['carol'],
-      updatedAt: 99,
-    });
-    const { store } = renderSettings();
+  it("says when the latest changes aren't backed up yet", () => {
+    renderSettings(undefined, [
+      [backupStatusAtom, { state: 'pending', at: SAVED_AT }],
+    ]);
+    openMore();
 
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Fetch Settings from QDN' })
+    expect(screen.getByTestId('settings-last-save')).toHaveTextContent(
+      "Your latest changes aren't backed up yet"
     );
-
-    await waitFor(() => {
-      expect(fetchSettingsFromQdn).toHaveBeenCalledWith(
-        'alice',
-        expect.objectContaining({ hashString: expect.any(Function) })
-      );
-      expect(showSuccess).toHaveBeenCalledWith('Settings restored from QDN');
-    });
-
-    expect(store.get(uiThemeAtom)).toBe(UI_THEME_HUB);
-    expect(store.get(trendingEnabledAtom)).toBe(false);
-    expect(store.get(expandNestedRepliesAtom)).toBe(false);
-    expect(store.get(subscriptionsEnabledAtom)).toBe(true);
-    expect(store.get(revsHiddenAtom)).toBe(true);
-    expect(store.get(sidePanelsHideOnScrollAtom)).toBe(false);
-    expect(store.get(nameSwitcherOnHomeAtom)).toBe(true);
-    expect(store.get(rightPanelNotificationsEnabledAtom)).toBe(false);
-    expect(store.get(notificationSnackbarEnabledAtom)).toBe(false);
-    expect(store.get(notificationSoundEnabledAtom)).toBe(false);
-    expect(store.get(followedPostNotificationsHiddenAtom)).toBe(false);
-    expect(store.get(hiddenWordsAtom)).toEqual(['scam']);
-    expect(store.get(hiddenUsersAtom)).toEqual(['carol']);
-    expect(screen.getByText('scam')).toBeInTheDocument();
-    expect(screen.getByText('carol')).toBeInTheDocument();
   });
 
-  it('tells the user when this account has no saved settings yet', async () => {
-    vi.mocked(fetchSettingsFromQdn).mockResolvedValueOnce(null);
-    renderSettings();
+  it('backs up now, and says so', async () => {
+    backupSync.saveNow.mockResolvedValueOnce(true);
+    renderSettings(undefined, [
+      [backupStatusAtom, { state: 'pending', at: null }],
+    ]);
+    openMore();
 
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Fetch Settings from QDN' })
+    fireEvent.click(screen.getByRole('button', { name: 'Back up now' }));
+
+    await waitFor(() => {
+      expect(showSuccess).toHaveBeenCalledWith(
+        'Settings and bookmarks backed up'
+      );
+    });
+    expect(backupSync.saveNow).toHaveBeenCalledTimes(1);
+  });
+
+  it('stays quiet when a backup is declined in Hub', async () => {
+    const { store } = renderSettings(undefined, [
+      [backupStatusAtom, { state: 'pending', at: null }],
+    ]);
+    openMore();
+    backupSync.saveNow.mockImplementationOnce(async () => {
+      store.set(backupStatusAtom, { state: 'declined', at: null });
+      return false;
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back up now' }));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('settings-last-save')).toHaveTextContent(
+        'The last backup was declined'
+      );
+    });
+    expect(showError).not.toHaveBeenCalled();
+    expect(showSuccess).not.toHaveBeenCalled();
+  });
+
+  it('says so when a backup fails', async () => {
+    const { store } = renderSettings(undefined, [
+      [backupStatusAtom, { state: 'pending', at: null }],
+    ]);
+    openMore();
+    backupSync.saveNow.mockImplementationOnce(async () => {
+      store.set(backupStatusAtom, { state: 'failed', at: null });
+      return false;
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back up now' }));
+
+    await waitFor(() => {
+      expect(showError).toHaveBeenCalledWith("Couldn't back up. Try again.");
+    });
+  });
+
+  it('asks before restoring the backup, then puts it in place', async () => {
+    backupSync.restore.mockResolvedValueOnce('restored');
+    renderSettings(undefined, [
+      [backupStatusAtom, { state: 'saved', at: SAVED_AT }],
+    ]);
+    openMore();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Restore' }));
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Restore your backup?',
+    });
+    expect(dialog).toHaveTextContent(
+      /replaces the settings and bookmarks here\. Light or dark stays as it is\./
     );
+    expect(backupSync.restore).not.toHaveBeenCalled();
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Restore' }));
+
+    await waitFor(() => {
+      expect(showSuccess).toHaveBeenCalledWith(
+        'Settings and bookmarks restored'
+      );
+    });
+    expect(backupSync.restore).toHaveBeenCalledTimes(1);
+  });
+
+  it('changes nothing when Restore is cancelled', async () => {
+    renderSettings(undefined, [
+      [backupStatusAtom, { state: 'saved', at: SAVED_AT }],
+    ]);
+    openMore();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Restore' }));
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Restore your backup?',
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+    expect(backupSync.restore).not.toHaveBeenCalled();
+  });
+
+  it('says when the name has nothing backed up to restore', async () => {
+    backupSync.restore.mockResolvedValueOnce('none');
+    renderSettings(undefined, [[backupStatusAtom, { state: 'off', at: null }]]);
+    openMore();
+
+    expect(screen.getByTestId('settings-last-save')).toHaveTextContent(
+      'Off on this device'
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Restore' }));
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Restore your backup?',
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Restore' }));
 
     await waitFor(() => {
       expect(showError).toHaveBeenCalledWith(
-        'No settings saved on QDN for this account yet'
+        'Nothing is backed up to alice yet'
+      );
+    });
+    expect(showSuccess).not.toHaveBeenCalled();
+  });
+
+  it('says so when restoring fails', async () => {
+    backupSync.restore.mockRejectedValueOnce(new Error('fetch failed'));
+    renderSettings(undefined, [
+      [backupStatusAtom, { state: 'saved', at: SAVED_AT }],
+    ]);
+    openMore();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Restore' }));
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Restore your backup?',
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Restore' }));
+
+    await waitFor(() => {
+      expect(showError).toHaveBeenCalledWith(
+        "Couldn't restore your backup. Try again."
       );
     });
   });
 
-  it('disables QDN sync until a Qortal name is signed in', () => {
-    renderSettings(undefined, [], '');
+  it('keeps Restore off while nothing is backed up', () => {
+    renderSettings(undefined, [[backupStatusAtom, { state: 'none' }]]);
+    openMore();
 
+    expect(screen.getByTestId('settings-last-save')).toHaveTextContent(
+      'Nothing to back up yet'
+    );
+    expect(screen.getByRole('button', { name: 'Restore' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Back up now' })).toBeEnabled();
+  });
+
+  it('has nothing to back up to until a Qortal name is signed in', () => {
+    renderSettings(undefined, [], '');
+    openMore();
+
+    expect(screen.queryByRole('button', { name: 'Back up now' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Restore' })).toBeNull();
     expect(
-      screen.getByRole('button', { name: 'Save Settings to QDN' })
-    ).toBeDisabled();
-    expect(
-      screen.getByRole('button', { name: 'Fetch Settings from QDN' })
-    ).toBeDisabled();
-    expect(
-      screen.getByText('Sign in with a Qortal name to sync settings.')
+      screen.getByText(
+        'Sign in with a Qortal name to back up your settings and bookmarks.'
+      )
     ).toBeInTheDocument();
+    expect(createBackupSync).not.toHaveBeenCalled();
   });
 });

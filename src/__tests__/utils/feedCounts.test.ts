@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   feedCountsReady,
   primeFeedCounts,
+  primeFeedCountsForPost,
   resetFeedCounts,
   takeTurn,
   type FeedCountRow,
@@ -16,6 +17,7 @@ import {
   resetQdnResourceCaches,
   searchQdnResources,
 } from '../../utils/qdnResourceSearch';
+import { dropHomeFeedList } from '../../utils/homeFeedRefresh';
 
 /** A stand-in for the identifier hash: 14 characters, no dashes. */
 async function hash(value: string): Promise<string> {
@@ -420,5 +422,107 @@ describe('primeFeedCounts', () => {
     expect(done).toBe(8);
     await vi.advanceTimersToNextTimerAsync();
     expect(done).toBe(10);
+  });
+
+  const likesOf = async (like: string, post: string) =>
+    (await searchQdnResources(lists, {
+      identifier: `${like}${await hash(post)}`,
+      service: 'DOCUMENT',
+      limit: 0,
+      mode: 'LATEST',
+    })) as FeedCountRow[];
+
+  it('answers a private group post’s likes, leaving its replies to its card', async () => {
+    const { like, search, deps } = await world();
+    const groupPost = 'APP-GROUP-7-g1-v1';
+    const base = search.getMockImplementation()!;
+    search.mockImplementation(async (params: Record<string, string>) =>
+      params.identifier === like
+        ? [
+            {
+              name: 'frank',
+              identifier: `${like}${await hash(groupPost)}`,
+              created: 3100,
+            },
+          ]
+        : base(params)
+    );
+
+    await primeFeedCounts(
+      [{ name: 'gina', identifier: groupPost, created: 3000 }],
+      {
+        ...deps,
+        groupPrefixes: [null, 'APP-GROUP-7-'],
+      }
+    );
+
+    expect((await likesOf(like, groupPost)).map((row) => row.name)).toEqual([
+      'frank',
+    ]);
+    expect(lists.fetchResourcesResultsOnly).not.toHaveBeenCalled();
+    // Its replies are private ones, which the batch doesn't search.
+    expect(readCachedReplyChildren('REPLY', groupPost)).toBeUndefined();
+  });
+
+  it('answers the original of a repost the batch covered, once its card reads it', async () => {
+    const { like, p1, deps } = await world();
+    // Only p2 is on the feed; p1 is newer than the oldest searched time.
+    await primeFeedCounts(
+      [{ name: 'bob', identifier: `${POST}p0-v1`, created: 900 }],
+      deps
+    );
+
+    await primeFeedCountsForPost(p1, 1000);
+
+    expect((await likesOf(like, p1)).map((row) => row.name)).toEqual(['alice']);
+    expect(readCachedReplyChildren('REPLY', p1)).toHaveLength(1);
+    expect(lists.fetchResourcesResultsOnly).not.toHaveBeenCalled();
+  });
+
+  it('leaves an original older than the searched time to its card', async () => {
+    const { like, p1, deps, items } = await world();
+    await primeFeedCounts([items[1]], deps);
+
+    await primeFeedCountsForPost(p1, 1000);
+
+    await likesOf(like, p1);
+    expect(lists.fetchResourcesResultsOnly).toHaveBeenCalledTimes(1);
+    expect(readCachedReplyChildren('REPLY', p1)).toBeUndefined();
+  });
+
+  it('stores nothing from a batch that was running when the feed was dropped', async () => {
+    const { like, p1, search, deps, items } = await world();
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const base = search.getMockImplementation()!;
+    search.mockImplementation(async (params: Record<string, string>) => {
+      await held;
+      return base(params);
+    });
+    const running = primeFeedCounts(items, deps);
+    await vi.waitFor(() => expect(search).toHaveBeenCalled());
+
+    const deleteList = vi.fn();
+    dropHomeFeedList({ deleteList });
+    expect(deleteList).toHaveBeenCalledWith('LIST_POSTS_FEED');
+    release();
+    await running;
+
+    expect(readCachedReplyChildren('REPLY', p1)).toBeUndefined();
+    await primeFeedCountsForPost(p1, 1000);
+    await likesOf(like, p1);
+    expect(lists.fetchResourcesResultsOnly).toHaveBeenCalledTimes(1);
+
+    // The next batch searches its posts afresh.
+    search.mockImplementation(base);
+    search.mockClear();
+    await primeFeedCounts(items, deps);
+    expect(search).toHaveBeenCalledTimes(4);
+    for (const [params] of search.mock.calls) {
+      expect(params.after).toBe('999');
+      expect(params.before).toBeUndefined();
+    }
   });
 });

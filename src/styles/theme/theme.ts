@@ -1,5 +1,8 @@
 import { alpha, createTheme, type Theme, type ThemeOptions } from '@mui/material/styles';
+import type { Theme as SystemTheme } from '@mui/system';
 import type { TorqThemeTokens, TorqUiThemeId } from './theme.d';
+
+export type { TorqUiThemeId };
 
 export const UI_THEME_QUITTER = 'quitter' as const;
 export const UI_THEME_HUB = 'hub30' as const;
@@ -644,16 +647,29 @@ export function isUiThemeId(value: unknown): value is TorqUiThemeId {
   );
 }
 
+/**
+ * The theme the helpers below are handed: Material's, or the same object
+ * from @mui/system's styled(), whose type knows nothing of Torq's colours.
+ */
+export type ThemeLike = Theme | SystemTheme;
+
+/** Torq's own colours. Its themes all carry them. */
+export function torqTokens(theme: ThemeLike) {
+  return (theme as { torq?: TorqThemeTokens }).torq;
+}
+
 type HeaderFillStrength = keyof Pick<
   TorqThemeTokens,
   'chrome' | 'chromeStrong' | 'chromeSoft' | 'chromeMuted' | 'chromeFaint'
 >;
 
 export function headerFill(
-  theme: Theme,
+  theme: ThemeLike,
   strength: HeaderFillStrength = 'chrome'
 ) {
-  return theme.torq?.[strength] || quitterTokens(theme.palette.mode)[strength];
+  return (
+    torqTokens(theme)?.[strength] || quitterTokens(theme.palette.mode)[strength]
+  );
 }
 
 /**
@@ -662,7 +678,7 @@ export function headerFill(
  * show through as they pass under it.
  */
 export function pinnedHeaderFill(
-  theme: Theme,
+  theme: ThemeLike,
   strength: HeaderFillStrength = 'chrome'
 ) {
   const fill = headerFill(theme, strength);
@@ -674,35 +690,42 @@ export function pinnedHeaderFill(
   };
 }
 
-export function appSurface(theme: Theme) {
-  return theme.torq?.appGradient || quitterTokens(theme.palette.mode).appGradient;
+export function appSurface(theme: ThemeLike) {
+  return (
+    torqTokens(theme)?.appGradient ||
+    quitterTokens(theme.palette.mode).appGradient
+  );
 }
 
-export function appGlow(theme: Theme) {
-  return theme.torq?.appGlow || quitterTokens(theme.palette.mode).appGlow;
+export function appGlow(theme: ThemeLike) {
+  return (
+    torqTokens(theme)?.appGlow || quitterTokens(theme.palette.mode).appGlow
+  );
 }
 
-export function fadeEdge(theme: Theme) {
-  return theme.torq?.fadeEdge || quitterTokens(theme.palette.mode).fadeEdge;
+export function fadeEdge(theme: ThemeLike) {
+  return (
+    torqTokens(theme)?.fadeEdge || quitterTokens(theme.palette.mode).fadeEdge
+  );
 }
 
-export function embedFill(theme: Theme) {
+export function embedFill(theme: ThemeLike) {
   const fill =
-    theme.torq?.embedFill || quitterTokens(theme.palette.mode).embedFill;
+    torqTokens(theme)?.embedFill || quitterTokens(theme.palette.mode).embedFill;
   // Embeds paint this as background-image, where a plain colour is dropped.
   return /gradient\(|^none$|^url\(/.test(fill)
     ? fill
     : `linear-gradient(${fill}, ${fill})`;
 }
 
-export function primarySoft(theme: Theme) {
+export function primarySoft(theme: ThemeLike) {
   return (
-    theme.torq?.primarySoft ||
+    torqTokens(theme)?.primarySoft ||
     alpha(theme.palette.primary.main, theme.palette.mode === 'dark' ? 0.15 : 0.1)
   );
 }
 
-export function accentWash(theme: Theme, amount = 0.12) {
+export function accentWash(theme: ThemeLike, amount = 0.12) {
   return alpha(theme.palette.primary.main, amount);
 }
 
@@ -715,7 +738,7 @@ export function accentWash(theme: Theme, amount = 0.12) {
  * - `icon`: a × beside a word, such as Cancel, where only the × turns
  * The × turns, not the button, so buttons placed with a transform stay put.
  */
-export function closeButtonStyles(theme: Theme) {
+export function closeButtonStyles(theme: ThemeLike) {
   return {
     '[data-close-x]': {
       transition:

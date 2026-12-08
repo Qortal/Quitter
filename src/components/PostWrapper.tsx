@@ -11,8 +11,10 @@ import { useAtomValue } from 'jotai';
 import { memo, useCallback, useMemo, useState } from 'react';
 import {
   applyOptimisticEdit,
+  optimisticEditKeyFor,
   optimisticEditsAtom,
 } from '../utils/optimisticEdit';
+import { useAtomEntries } from '../hooks/useAtomEntry';
 import { hiddenUsersAtom, hiddenWordsAtom } from '../state/global/settings';
 import { Vanishing } from './Vanish';
 import { useRemovalPhase } from '../hooks/useRemovedSnapshot';
@@ -109,10 +111,13 @@ function PostCard(props: PostWrapperProps) {
   const ownNames = useOwnNames();
   const [showHiddenReply, setShowHiddenReply] = useState(false);
   const revealHiddenReply = useCallback(() => setShowHiddenReply(true), []);
-  const optimisticEdits = useAtomValue(optimisticEditsAtom);
+  // Only this card's edits, so an edit elsewhere doesn't re-render it.
+  const ownEdits = useAtomEntries(optimisticEditsAtom, [
+    optimisticEditKeyFor(post),
+  ]);
   const editedPost = useMemo(
-    () => applyOptimisticEdit(post, optimisticEdits),
-    [optimisticEdits, post]
+    () => applyOptimisticEdit(post, ownEdits),
+    [ownEdits, post]
   );
 
   // Determine if this is a repost
@@ -122,6 +127,10 @@ function PostCard(props: PostWrapperProps) {
   // Otherwise just use the post as-is
   const originalLookup = useOriginalPostData(editedPost);
   const originalPostData = originalLookup.post;
+  const shownEdits = useAtomEntries(optimisticEditsAtom, [
+    optimisticEditKeyFor(post),
+    optimisticEditKeyFor(originalPostData),
+  ]);
   const blockedAuthor = [
     post.qortalMetadata?.name,
     post.data?.repostMetadata?.originalPostName,
@@ -189,7 +198,7 @@ function PostCard(props: PostWrapperProps) {
           },
         }
       : originalPostData || editedPost;
-  const displayPost = applyOptimisticEdit(mergedPost, optimisticEdits);
+  const displayPost = applyOptimisticEdit(mergedPost, shownEdits);
 
   const hiddenAfter = ignoreContentFilter
     ? null

@@ -6,18 +6,12 @@ vi.mock('qapp-core', () => ({
 }));
 
 const qortalRequestMock = vi.fn();
-(global as any).qortalRequest = qortalRequestMock;
+(globalThis as any).qortalRequest = qortalRequestMock;
 
 import {
   buildBookmarkIdentifier,
   fetchBookmarksFromQdn,
-  publishBookmarksToQdn,
 } from '../../utils/bookmarkQdn';
-import {
-  addBookmark,
-  createFolder,
-  emptyBookmarkStore,
-} from '../../utils/bookmarkHelpers';
 
 const makeOps = (bookmarkHash = 'BOOKMARK_HASH') => ({
   hashString: vi.fn(async (input: string) =>
@@ -34,25 +28,6 @@ describe('bookmarkQdn', () => {
     const ops = makeOps();
     await expect(buildBookmarkIdentifier(ops)).resolves.toBe('BOOKMARK_HASH');
     expect(ops.hashString).toHaveBeenCalledWith('bookmark', 14);
-  });
-
-  it('publishes folders and bookmarks for the current account', async () => {
-    const ops = makeOps();
-    qortalRequestMock.mockResolvedValueOnce(true);
-    let store = addBookmark(emptyBookmarkStore(), 'bob', 'POST_1', 1);
-    store = createFolder(store, 'Ideas', 2, 'folder_ideas');
-
-    await publishBookmarksToQdn('alice', store, ops);
-
-    expect(qortalRequestMock).toHaveBeenCalledWith({
-      action: 'PUBLISH_QDN_RESOURCE',
-      service: 'DOCUMENT',
-      name: 'alice',
-      identifier: 'BOOKMARK_HASH',
-      data64: expect.stringContaining('"folders"'),
-      title: 'bookmarks',
-      filename: 'bookmarks.json',
-    });
   });
 
   it('reads the most recently saved bookmark store from QDN', async () => {
@@ -85,8 +60,15 @@ describe('bookmarkQdn', () => {
     });
   });
 
-  it('returns null when the bookmark resource is missing', async () => {
-    qortalRequestMock.mockRejectedValueOnce(new Error('not found'));
+  it('passes on a failed fetch, so it is not taken for nothing saved', async () => {
+    qortalRequestMock.mockRejectedValueOnce(new Error('timeout'));
+    await expect(fetchBookmarksFromQdn('alice', makeOps())).rejects.toThrow(
+      'timeout'
+    );
+  });
+
+  it('reads no bookmarks from a document that holds something else', async () => {
+    qortalRequestMock.mockResolvedValueOnce({ text: 'hello' });
     await expect(fetchBookmarksFromQdn('alice', makeOps())).resolves.toBeNull();
   });
 

@@ -1,3 +1,4 @@
+import { createComposerChip } from './composerChips';
 import { extractMentionQuery } from './mentionSearch';
 import {
   elementToPlainText,
@@ -111,9 +112,29 @@ function normalizeTag(tag: string): string {
   return tag;
 }
 
+// Each card asks for its post's HTML again on every render, and through
+// several helpers, so the answers are kept: one parse per text, not about
+// seven per render.
+const SANITIZED_KEEP = 300;
+const sanitized = new Map<string, string>();
+
 export function sanitizePostRichText(html: string): string {
+  const source = String(html || '');
+  if (!source) return '';
+  const known = sanitized.get(source);
+  if (known !== undefined) return known;
+  const clean = sanitizeUncached(source);
+  if (sanitized.size >= SANITIZED_KEEP) {
+    const oldest = sanitized.keys().next().value;
+    if (oldest !== undefined) sanitized.delete(oldest);
+  }
+  sanitized.set(source, clean);
+  return clean;
+}
+
+function sanitizeUncached(source: string): string {
   const holder = document.createElement('div');
-  holder.innerHTML = String(html || '');
+  holder.innerHTML = source;
 
   const walk = (node: Node) => {
     if (node.nodeType !== Node.ELEMENT_NODE) return;
@@ -258,7 +279,9 @@ function listItemFromNode(node: Node | null, root?: HTMLElement | null): HTMLLIE
 }
 
 export function selectionIsInListItem(root?: HTMLElement | null): boolean {
-  return Boolean(listItemFromNode(window.getSelection()?.anchorNode, root));
+  return Boolean(
+    listItemFromNode(window.getSelection()?.anchorNode ?? null, root)
+  );
 }
 
 export function isEmptyListItem(li: Element): boolean {
@@ -611,9 +634,16 @@ function closestBlock(node: Node | null): Element | null {
   return el?.closest('li, p, div, ul, ol, h1, h2, h3, h4, h5, h6') || null;
 }
 
+/**
+ * Swap the "@query" before the caret for the chosen name. `asText` writes
+ * something else in its place instead, such as the link of a picked Q-App.
+ */
 export function replaceMentionQueryAtCursor(
   root: HTMLElement,
-  mentionName: string
+  mentionName: string,
+  asText?: string,
+  /** The picked app's title, shown on its piece. */
+  title?: string
 ): boolean {
   const selection = window.getSelection();
   if (!selection?.rangeCount) return false;
@@ -635,7 +665,7 @@ export function replaceMentionQueryAtCursor(
       offset = node?.textContent?.length || 0;
     }
   }
-  if (node.nodeType !== Node.TEXT_NODE) {
+  if (node && node.nodeType !== Node.TEXT_NODE) {
     node = previousTextNode(root, node);
     offset = node?.textContent?.length || 0;
   }
@@ -670,16 +700,17 @@ export function replaceMentionQueryAtCursor(
 
   if (!atNode || atOffset < 0) return false;
 
-  const formattedMention = mentionName.includes(' ')
-    ? `@{${mentionName}}`
-    : `@${mentionName}`;
+  const formattedMention =
+    asText ??
+    (mentionName.includes(' ') ? `@{${mentionName}}` : `@${mentionName}`);
   const replaceRange = document.createRange();
   replaceRange.setStart(atNode, atOffset);
   replaceRange.setEnd(node, Math.min(offset, node.textContent?.length || 0));
   replaceRange.deleteContents();
-  const mention = document.createElement('span');
-  mention.className = 'mention';
-  mention.textContent = formattedMention;
+  const mention = createComposerChip(formattedMention, {
+    app: asText !== undefined,
+    title,
+  });
   const space = document.createTextNode(' ');
   replaceRange.insertNode(space);
   replaceRange.insertNode(mention);

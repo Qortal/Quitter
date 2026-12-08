@@ -72,6 +72,13 @@ export const notificationSnackbarEnabledAtom = atom<boolean>(true);
 // Stored in IndexedDB via hook
 export const notificationSoundEnabledAtom = atom<boolean>(true);
 
+// The name whose alert and sound choices have been read from the device,
+// null before. Until then a change to them is the read, not the viewer's.
+export const notificationPrefsLoadedForAtom = atom<string | null>(null);
+
+// A new notification's card is up in the lower corner, for a few seconds.
+export const arrivalShownAtom = atom(false);
+
 // Atom to track which notification IDs have already been shown in a snackbar
 // Stored in IndexedDB via hook, automatically cleaned up after 48 hours
 export const shownNotificationIdsAtom = atom<string[]>([]);

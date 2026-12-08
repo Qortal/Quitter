@@ -1,5 +1,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import { base64ToObject, usePublish } from 'qapp-core';
+import { fetchPublishJson } from '../utils/fetchPublishJson';
+import { cachedFetchPublish } from '../utils/qdnMemoryCache';
 
 declare const qortalRequest: (params: any) => Promise<any>;
 
@@ -62,7 +64,6 @@ export function useVideoMetadata(
   >([]);
   const [isLoading, setIsLoading] = useState(false);
   const { fetchPublish: fetchPublishBase64 } = usePublish(3, 'BASE64');
-  const { fetchPublish } = usePublish();
   // Create stable identifiers string for dependency array (similar to useOriginalPostData pattern)
   const videoIdentifiers = useMemo(
     () =>
@@ -102,9 +103,12 @@ export function useVideoMetadata(
                 identifier: video.identifier,
               });
             } else {
-              response = await fetchPublish({
+              // Plain JSON, kept a while: a Q-Tube metadata document can
+              // hold a multi-MB thumbnail, and each card used to fetch it
+              // again, as base64.
+              response = await cachedFetchPublish(fetchPublishJson, {
                 name: video.name,
-                service: video.service as any, // Should be 'DOCUMENT'
+                service: video.service, // Should be 'DOCUMENT'
                 identifier: video.identifier,
               });
             }
@@ -187,7 +191,7 @@ export function useVideoMetadata(
     return () => {
       isMounted = false;
     };
-  }, [videoIdentifiers, groupId, fetchPublish]);
+  }, [videoIdentifiers, groupId, fetchPublishBase64]);
 
   return { videosWithMetadata, isLoading };
 }

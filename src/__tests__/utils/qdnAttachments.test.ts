@@ -25,7 +25,7 @@ import {
 } from '../../utils/qdnAttachments';
 
 const qortalRequestMock = vi.fn();
-(global as any).qortalRequest = qortalRequestMock;
+(globalThis as any).qortalRequest = qortalRequestMock;
 
 describe('qdnAttachments', () => {
   beforeEach(() => {
@@ -379,6 +379,47 @@ describe('waitForQdnResource', () => {
       ready: true,
       status: 'READY',
     });
+  });
+
+  it('waits out DOWNLOADED and BUILDING, which the node cannot serve yet', async () => {
+    vi.useFakeTimers();
+    const statuses = [
+      { status: 'DOWNLOADED', percentLoaded: 100 },
+      { status: 'BUILDING', percentLoaded: 100 },
+      { status: 'READY', percentLoaded: 100 },
+    ];
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+      if (String(input).includes('/resource/status/')) {
+        const next = statuses.shift() ?? { status: 'READY' };
+        return { ok: true, json: async () => next };
+      }
+      return { ok: false };
+    });
+    const seen: string[] = [];
+    let done = false;
+    const wait = waitForQdnResource('alice', 'IMAGE', 'photo', {
+      onProgress: ({ status, ready }) => seen.push(`${status} ${ready}`),
+    }).then((ready) => {
+      done = true;
+      return ready;
+    });
+
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(done).toBe(false);
+      // Unpacking takes moments: it looks again long before the usual 800ms.
+      await vi.advanceTimersByTimeAsync(400);
+      expect(done).toBe(true);
+      await expect(wait).resolves.toBe(true);
+      expect(seen).toEqual([
+        ' false',
+        'DOWNLOADED false',
+        'BUILDING false',
+        'READY true',
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('nudges the node with HEAD so a ready file is not downloaded', async () => {

@@ -16,19 +16,16 @@ import {
   MenuItem,
   ListItemIcon,
   ListItemText,
-  Tooltip,
   useTheme,
 } from '@mui/material';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import AddRoundedIcon from '@mui/icons-material/AddRounded';
-import CloudUploadIcon from '@mui/icons-material/CloudUpload';
-import CloudDownloadIcon from '@mui/icons-material/CloudDownload';
 import MoreHorizIcon from '@mui/icons-material/MoreHoriz';
 import DeleteIcon from '@mui/icons-material/Delete';
 import EditIcon from '@mui/icons-material/Edit';
-import { showError, showSuccess } from 'qapp-core';
 import { PostData } from './Post';
 import { PostWrapper } from './PostWrapper';
+import { BookmarksBackup } from './BookmarksBackup';
 import { LoaderItem } from './LoaderState';
 import { ConfirmDialog } from './ConfirmDialog';
 import { BookmarkFolderMark } from './BookmarkFolderMark';
@@ -49,7 +46,7 @@ import {
   type BookmarkFolder,
 } from '../utils/bookmarkHelpers';
 
-const PageContainer = styled('div')(({ theme }) => ({
+const PageContainer = styled('div')(() => ({
   width: '100%',
   maxWidth: 'var(--torq-center-max, 650px)',
   margin: '0 auto',
@@ -102,13 +99,6 @@ const HeaderActions = styled('div')(({ theme }) => ({
     },
   },
 }));
-
-const SaveAction = styled('div')({
-  display: 'flex',
-  flexDirection: 'column',
-  alignItems: 'center',
-  minWidth: 0,
-});
 
 /** Folders scroll sideways; a long list never pushes the posts down. */
 const FolderGrid = styled('div')(({ theme }) => ({
@@ -307,17 +297,11 @@ export function BookmarksPage({
   const {
     store,
     isLoading,
-    isSavingToQdn,
-    isFetchingFromQdn,
-    hasUnsaved,
-    unsavedLabel,
     addFolder,
     editFolder,
     removeFolder,
     moveToFolder,
     toggleBookmark,
-    saveToQdn,
-    fetchFromQdn,
   } = useBookmarksList();
   const [folderFilter, setFolderFilter] = useState<FolderFilter>('all');
   const [posts, setPosts] = useState<
@@ -466,30 +450,6 @@ export function BookmarksPage({
     setFolderDialog(null);
   };
 
-  const handleSaveToQdn = async () => {
-    try {
-      await saveToQdn();
-      showSuccess('Bookmarks saved to QDN');
-    } catch (error) {
-      console.error('Error saving bookmarks to QDN:', error);
-      showError('Could not save bookmarks to QDN');
-    }
-  };
-
-  const handleFetchFromQdn = async () => {
-    try {
-      const remote = await fetchFromQdn();
-      if (!remote) {
-        showError('No bookmarks saved on QDN for this account yet');
-        return;
-      }
-      showSuccess('Bookmarks restored from QDN');
-    } catch (error) {
-      console.error('Error fetching bookmarks from QDN:', error);
-      showError('Could not fetch bookmarks from QDN');
-    }
-  };
-
   const folderAccent = (id: FolderFilter) =>
     id === 'all'
       ? theme.palette.primary.main
@@ -596,49 +556,7 @@ export function BookmarksPage({
             </Typography>
           </div>
           <HeaderActions>
-            <SaveAction>
-              <Tooltip title="Publish folders and bookmarks to QDN">
-                <span>
-                  <Button
-                    size="small"
-                    variant={hasUnsaved ? 'contained' : 'outlined'}
-                    startIcon={<CloudUploadIcon />}
-                    onClick={() => void handleSaveToQdn()}
-                    disabled={isSavingToQdn || isFetchingFromQdn}
-                  >
-                    {isSavingToQdn ? 'Saving…' : 'Save to QDN'}
-                  </Button>
-                </span>
-              </Tooltip>
-              {hasUnsaved ? (
-                <Typography
-                  variant="caption"
-                  color="text.secondary"
-                  sx={{
-                    mt: 0.25,
-                    fontSize: 11,
-                    letterSpacing: 0.2,
-                    opacity: 0.72,
-                    lineHeight: 1.2,
-                  }}
-                >
-                  {unsavedLabel}
-                </Typography>
-              ) : null}
-            </SaveAction>
-            <Tooltip title="Load the latest bookmarks saved to QDN for this account">
-              <span>
-                <Button
-                  size="small"
-                  variant="outlined"
-                  startIcon={<CloudDownloadIcon />}
-                  onClick={() => void handleFetchFromQdn()}
-                  disabled={isSavingToQdn || isFetchingFromQdn}
-                >
-                  {isFetchingFromQdn ? 'Fetching…' : 'Fetch from QDN'}
-                </Button>
-              </span>
-            </Tooltip>
+            <BookmarksBackup />
           </HeaderActions>
         </HeaderTop>
         <FolderGrid ref={gridRef}>

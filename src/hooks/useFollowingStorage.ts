@@ -1,13 +1,15 @@
 import { useEffect, useRef, useCallback } from 'react';
-import { useGlobal, EnumCollisionStrength } from 'qapp-core';
+import { useGlobal } from 'qapp-core';
 import {
   loadFollowingList,
   saveFollowingList,
   addFollowedUser,
 } from '../utils/followingStorageDB';
+import { fetchOwnFollowResources } from '../utils/followResources';
 
-// Configuration
-const FETCH_INTERVAL_MS = 3 * 60 * 1000; // 3 minutes
+// Configuration. Follows made in Torq update the list as they happen
+// (followingHelpers), so there is no re-sync every few minutes: a follow
+// made elsewhere shows on the next open, or at the next check.
 const VALIDATION_INTERVAL_MS = 30 * 60 * 1000; // 30 minutes
 
 /**
@@ -20,7 +22,8 @@ const VALIDATION_INTERVAL_MS = 30 * 60 * 1000; // 30 minutes
  *
  * Features:
  * - Fetches all followed user names in a single batched POST request
- * - Validates identifiers still exist every 30 minutes
+ * - Validates identifiers still exist every 30 minutes, and retries any
+ *   names a failed batch left
  * - Persists data in IndexedDB keyed by authenticated user's name
  * - Automatically initializes on mount
  */
@@ -28,8 +31,9 @@ export function useFollowingStorage(): void {
   const { auth, identifierOperations, lists } = useGlobal();
 
   // Refs for managing intervals and tracking state (no reactive state)
-  const fetchIntervalRef = useRef<NodeJS.Timeout | null>(null);
-  const validationIntervalRef = useRef<NodeJS.Timeout | null>(null);
+  const validationIntervalRef = useRef<ReturnType<typeof setInterval> | null>(
+    null
+  );
   const pendingIdentifiersRef = useRef<Set<string>>(new Set());
   const isMountedRef = useRef(true);
   const isInitializedRef = useRef(false);
@@ -37,29 +41,21 @@ export function useFollowingStorage(): void {
   const isFetchingRef = useRef(false);
 
   /**
-   * Fetches the follow resources list (metadata only)
+   * Fetches the follow resources list (metadata only): the same search as
+   * the follow list in memory, so at startup one request answers both.
+   * `fresh` skips the shared cache, for the 30-minute check.
    */
   const fetchFollowResources = useCallback(
-    async (userName: string) => {
+    async (userName: string, fresh = false) => {
       if (!identifierOperations || !lists) return [];
 
       try {
-        const followHash = await identifierOperations.hashString(
-          'follow',
-          EnumCollisionStrength.HIGH
+        return await fetchOwnFollowResources(
+          lists,
+          identifierOperations,
+          userName,
+          { fresh }
         );
-
-        if (!followHash) return [];
-
-        const resources = await lists.fetchResourcesResultsOnly({
-          identifier: followHash,
-          service: 'DOCUMENT',
-          name: userName,
-          exactMatchNames: true,
-          limit: 0,
-        });
-
-        return resources || [];
       } catch (error) {
         console.error('Error fetching follow resources:', error);
         return [];
@@ -153,7 +149,7 @@ export function useFollowingStorage(): void {
       if (!isMountedRef.current) return;
 
       try {
-        const resources = await fetchFollowResources(userName);
+        const resources = await fetchFollowResources(userName, true);
         const currentIdentifiers = new Set(
           resources.map((r: any) => r.identifier)
         );
@@ -253,28 +249,6 @@ export function useFollowingStorage(): void {
     initializeSync(userName);
   }, [auth?.name, initializeSync]);
 
-  // Set up fetch interval (every 3 minutes)
-  useEffect(() => {
-    const userName = auth?.name;
-    if (!userName) return;
-
-    fetchIntervalRef.current = setInterval(() => {
-      if (typeof document !== 'undefined' && document.hidden) return;
-      if (pendingIdentifiersRef.current.size > 0) {
-        fetchBatch(userName);
-      } else {
-        // If no pending, check for new resources
-        initializeSync(userName);
-      }
-    }, FETCH_INTERVAL_MS);
-
-    return () => {
-      if (fetchIntervalRef.current) {
-        clearInterval(fetchIntervalRef.current);
-      }
-    };
-  }, [auth?.name, fetchBatch, initializeSync]);
-
   // Set up validation interval (every 30 minutes)
   useEffect(() => {
     const userName = auth?.name;
@@ -282,6 +256,8 @@ export function useFollowingStorage(): void {
 
     validationIntervalRef.current = setInterval(() => {
       if (typeof document !== 'undefined' && document.hidden) return;
+      // Names a failed batch left are asked for again here.
+      if (pendingIdentifiersRef.current.size > 0) fetchBatch(userName);
       validateIdentifiers(userName);
     }, VALIDATION_INTERVAL_MS);
 
@@ -290,7 +266,7 @@ export function useFollowingStorage(): void {
         clearInterval(validationIntervalRef.current);
       }
     };
-  }, [auth?.name, validateIdentifiers]);
+  }, [auth?.name, fetchBatch, validateIdentifiers]);
 
   // Cleanup on unmount
   useEffect(() => {
@@ -298,9 +274,6 @@ export function useFollowingStorage(): void {
 
     return () => {
       isMountedRef.current = false;
-      if (fetchIntervalRef.current) {
-        clearInterval(fetchIntervalRef.current);
-      }
       if (validationIntervalRef.current) {
         clearInterval(validationIntervalRef.current);
       }

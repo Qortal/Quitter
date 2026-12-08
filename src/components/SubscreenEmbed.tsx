@@ -25,6 +25,7 @@ import type {
   BackgroundVideoEncryption,
   BackgroundVideoPost,
 } from '../utils/backgroundVideos';
+import { showFailure } from '../utils/showFailure';
 
 const ACCENT = '#C048FF';
 const GOLD = '#E4B83F';
@@ -303,8 +304,10 @@ export function SubscreenEmbed({
       );
     } catch (error) {
       setRating(previous);
-      showError(
-        error instanceof Error ? error.message : 'Could not save your rating'
+      showFailure(
+        error,
+        "Couldn't save your rating. Try again.",
+        'Subscreen rating'
       );
     } finally {
       setSaving(false);
@@ -313,8 +316,8 @@ export function SubscreenEmbed({
 
   const openSubscreen = (event: React.MouseEvent) => {
     event.stopPropagation();
-    void openQortalAppOrWebsite(url).catch(() => {
-      showError('Could not open Subscreen');
+    void openQortalAppOrWebsite(url).catch((error: unknown) => {
+      showFailure(error, "Couldn't open Subscreen. Try again.", 'Open app');
     });
   };
 

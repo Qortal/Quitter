@@ -3,9 +3,10 @@ import { useGlobal, EnumCollisionStrength } from 'qapp-core';
 import {
   cachedHashString,
   cachedSearchPrefix,
+  rememberedHttpSearch,
   searchQdnResources,
 } from '../utils/qdnResourceSearch';
-import { useAtom, useAtomValue } from 'jotai';
+import { useAtom, useAtomValue, useStore } from 'jotai';
 import {
   followedPostNotificationsHiddenAtom,
   revsHiddenAtom,
@@ -15,6 +16,7 @@ import {
   notificationsUserNameAtom,
   isLoadingNotificationsAtom,
   notificationsErrorAtom,
+  shownNotificationIdsAtom,
   Notification,
 } from '../state/global/notifications';
 import { useFollowedNamesDB } from './useFollowingListDB';
@@ -27,13 +29,18 @@ import {
   withPreservedReadState,
 } from '../utils/notifications';
 import {
+  accountMentionNotificationSearch,
   followedPostNotificationSearch,
   mentionNotificationSearch,
   isOwnReply,
+  isReplyToYou,
+  replyMentionNotificationSearch,
   replyNotificationSearch,
   revMentionNotificationSearch,
   revReplyNotificationSearch,
+  superLikeMentionNotificationSearch,
 } from '../utils/notificationQueries';
+import { accountMentionKinds, torqSearchPrefix } from '../utils/mentionMarkers';
 import { revSearchPrefix } from '../utils/revQdn';
 import {
   revIdentifierFromDescription,
@@ -42,6 +49,8 @@ import {
 import { unfollowsFromFollowRows } from '../utils/followerNotifications';
 import { searchResourcesOverHttp } from '../utils/feedCounts';
 import { subscribeNotificationRefresh } from '../utils/homeFeedRefresh';
+import { afterStartup } from '../utils/startupSettled';
+import { recordError } from '../utils/errorLog';
 import { useCachedFetchPublish } from './useCachedFetchPublish';
 
 type NotificationResource = {
@@ -57,7 +66,9 @@ const NOTIFICATION_POLL_MS = 80_000;
 /** Home and the logo force a full refresh; taps closer together than this reuse the cache. */
 const FORCED_REFRESH_GAP_MS = 30_000;
 /** Only the newest notifications get their posts warmed up ahead of a click. */
-const NOTIFICATION_PREFETCH_LIMIT = 20;
+export const NOTIFICATION_PREFETCH_LIMIT = 20;
+/** The notification card pops up only for notifications this recent. */
+const POP_UP_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 function whenIdle(task: () => void) {
   const idle = (
@@ -88,6 +99,7 @@ export function useNotifications(): {
 } {
   const { identifierOperations, auth, lists } = useGlobal();
   const fetchPublish = useCachedFetchPublish();
+  const jotai = useStore();
   const [notifications, setNotifications] = useAtom(notificationsAtom);
   const [, setNotificationsUserName] = useAtom(notificationsUserNameAtom);
   const [isLoading, setIsLoading] = useAtom(isLoadingNotificationsAtom);
@@ -145,8 +157,35 @@ export function useNotifications(): {
       });
 
       const allNotifications: Notification[] = [];
+      // A search that fails keeps what it found last time. Only when every
+      // one fails is the refresh a failure, shown with a Retry.
+      let tried = 0;
+      let failed = 0;
+      const keepPrevious = (
+        err: unknown,
+        ...types: Notification['type'][]
+      ) => {
+        failed += 1;
+        recordError(err, 'Notifications');
+        allNotifications.push(
+          ...currentNotifications.filter((notification) =>
+            types.includes(notification.type)
+          )
+        );
+      };
+      // The same, for searches that share a type: by the start of the id.
+      const keepPreviousIds = (err: unknown, ...starts: string[]) => {
+        failed += 1;
+        recordError(err, 'Notifications');
+        allNotifications.push(
+          ...currentNotifications.filter((notification) =>
+            starts.some((start) => notification.id.startsWith(start))
+          )
+        );
+      };
 
       // 1. Fetch new followers
+      tried += 1;
       try {
         const followHash = await cachedHashString(
           identifierOperations,
@@ -189,7 +228,7 @@ export function useNotifications(): {
                 type: 'follower',
                 userName: resource.name,
                 message: 'started following you',
-                timestamp: resource.updated || resource.created,
+                timestamp: resource.updated || resource.created || 0,
                 unread: existingNotification
                   ? existingNotification.unread
                   : true, // New notifications are unread
@@ -198,17 +237,23 @@ export function useNotifications(): {
           }
           // The search above leaves deleted follows out, which is what an
           // unfollow is. A failed search keeps the ones already on the list.
+          // Kept like the searches above, so a tick doesn't repeat it.
           try {
             const unfollows = unfollowsFromFollowRows(
-              await searchResourcesOverHttp({
-                service: 'DOCUMENT',
-                identifier: followIdentifier,
-                prefix: 'false',
-                limit: '0',
-                reverse: 'true',
-                mode: 'ALL',
-                excludeblocked: 'true',
-              })
+              await rememberedHttpSearch(
+                `unfollows:${followIdentifier}`,
+                () =>
+                  searchResourcesOverHttp({
+                    service: 'DOCUMENT',
+                    identifier: followIdentifier,
+                    prefix: 'false',
+                    limit: '0',
+                    reverse: 'true',
+                    mode: 'ALL',
+                    excludeblocked: 'true',
+                  }),
+                force
+              )
             );
             for (const unfollow of unfollows) {
               const notificationId = `unfollow-${unfollow.name}-${unfollow.at}`;
@@ -236,6 +281,7 @@ export function useNotifications(): {
         }
       } catch (err) {
         console.error('Error fetching followers:', err);
+        keepPrevious(err, 'follower', 'unfollow');
       }
       const prefix = await cachedSearchPrefix(
         identifierOperations,
@@ -258,6 +304,7 @@ export function useNotifications(): {
 
       // Mentions from anyone. Hub's Quitter alert uses this same marker.
       if (prefix && hashedName) {
+        tried += 1;
         try {
           const mentions = (await search(
             mentionNotificationSearch(prefix, hashedName)
@@ -276,7 +323,7 @@ export function useNotifications(): {
                 type: 'mention',
                 userName: mention.name,
                 message: 'mentioned you in a post',
-                timestamp: mention.updated || mention.created,
+                timestamp: mention.updated || mention.created || 0,
                 unread: existingNotification
                   ? existingNotification.unread
                   : true, // New notifications are unread
@@ -287,12 +334,130 @@ export function useNotifications(): {
           }
         } catch (err) {
           console.error('Error fetching mentions:', err);
+          keepPreviousIds(err, 'mention-');
+        }
+      }
+
+      // A SuperLike's message that mentions you. Its own mark, as the post's
+      // author already hears of the SuperLike and isn't marked in it.
+      if (replyPrefix && hashedName) {
+        tried += 1;
+        try {
+          const mentions = (await search(
+            superLikeMentionNotificationSearch(replyPrefix, hashedName)
+          )) as NotificationResource[];
+          for (const mention of mentions) {
+            if (!mention?.name || !mention.identifier) continue;
+            const notificationId = `superlike-mention-${mention.identifier}`;
+            const existingNotification =
+              existingNotificationsMap.get(notificationId);
+            allNotifications.push({
+              id: notificationId,
+              type: 'mention',
+              userName: mention.name,
+              message: 'mentioned you in a SuperLike',
+              timestamp: mention.updated || mention.created || 0,
+              unread: existingNotification ? existingNotification.unread : true,
+              postId: mention.identifier,
+              postName: mention.name,
+            });
+          }
+        } catch (err) {
+          console.error('Error fetching SuperLike mentions:', err);
+          keepPreviousIds(err, 'superlike-mention-');
+        }
+      }
+
+      // Replies that mention you. One to your own post is told as a reply.
+      if (replyPrefix && hashedName) {
+        tried += 1;
+        try {
+          const mentions = (await search(
+            replyMentionNotificationSearch(replyPrefix, hashedName)
+          )) as NotificationResource[];
+          for (const mention of mentions) {
+            if (!mention?.name || !mention.identifier) continue;
+            if (isOwnReply(mention.name, auth.name)) continue;
+            if (isReplyToYou(mention.metadata?.description, hashedName)) {
+              continue;
+            }
+            const notificationId = `reply-mention-${mention.identifier}`;
+            const existingNotification =
+              existingNotificationsMap.get(notificationId);
+            allNotifications.push({
+              id: notificationId,
+              type: 'mention',
+              userName: mention.name,
+              message: 'mentioned you in a reply',
+              timestamp: mention.updated || mention.created || 0,
+              unread: existingNotification ? existingNotification.unread : true,
+              postId: mention.identifier,
+              postName: mention.name,
+            });
+          }
+        } catch (err) {
+          console.error('Error fetching reply mentions:', err);
+          keepPreviousIds(err, 'reply-mention-');
+        }
+      }
+
+      // Posts and replies that open a Q-App or website your account
+      // publishes, under whichever of your names.
+      const hashedAddress = auth.address
+        ? await cachedHashString(
+            identifierOperations,
+            auth.address,
+            EnumCollisionStrength.HIGH
+          )
+        : null;
+      if (prefix && hashedAddress) {
+        tried += 1;
+        try {
+          const found = (await search(
+            accountMentionNotificationSearch(
+              torqSearchPrefix(prefix),
+              hashedAddress
+            )
+          )) as NotificationResource[];
+          for (const post of found) {
+            if (!post?.name || !post.identifier) continue;
+            // Yours: marked only when the node couldn't say whose name it was.
+            if (post.name === auth.name) continue;
+            const kinds = accountMentionKinds(
+              post.metadata?.description,
+              hashedAddress
+            );
+            for (const kind of kinds) {
+              const notificationId = `${kind}-mention-${post.identifier}`;
+              const existingNotification =
+                existingNotificationsMap.get(notificationId);
+              allNotifications.push({
+                id: notificationId,
+                type: 'mention',
+                userName: post.name,
+                message:
+                  kind === 'app'
+                    ? 'mentioned your Q-App'
+                    : 'mentioned your website',
+                timestamp: post.updated || post.created || 0,
+                unread: existingNotification
+                  ? existingNotification.unread
+                  : true,
+                postId: post.identifier,
+                postName: post.name,
+              });
+            }
+          }
+        } catch (err) {
+          console.error('Error fetching Q-App and website mentions:', err);
+          keepPreviousIds(err, 'app-mention-', 'website-mention-');
         }
       }
 
       // Revs that mention you, from anyone. Hub's Rev alert uses this marker.
       // Nothing about Revs is looked for while they are off.
       if (hashedName && !revsHiddenRef.current) {
+        tried += 1;
         try {
           const revPrefix = await revSearchPrefix(identifierOperations);
           const revMentions = (await search(
@@ -316,11 +481,13 @@ export function useNotifications(): {
           }
         } catch (err) {
           console.error('Error fetching Rev mentions:', err);
+          keepPrevious(err, 'rev-mention');
         }
       }
 
       // Replies to your Revs. Each one's description names its Rev.
       if (hashedName && !revsHiddenRef.current) {
+        tried += 1;
         try {
           const revReplyPrefix =
             await revReplyNotificationPrefix(identifierOperations);
@@ -350,11 +517,13 @@ export function useNotifications(): {
           }
         } catch (err) {
           console.error('Error fetching Rev replies:', err);
+          keepPrevious(err, 'rev-reply');
         }
       }
 
       // Replies from anyone, not only people you follow.
       if (replyPrefix && hashedName) {
+        tried += 1;
         try {
           const replies = (await search(
             replyNotificationSearch(replyPrefix, hashedName)
@@ -373,7 +542,7 @@ export function useNotifications(): {
                 type: 'reply',
                 userName: reply.name,
                 message: 'replied to your post',
-                timestamp: reply.updated || reply.created,
+                timestamp: reply.updated || reply.created || 0,
                 unread: existingNotification
                   ? existingNotification.unread
                   : true, // New notifications are unread
@@ -384,10 +553,12 @@ export function useNotifications(): {
           }
         } catch (err) {
           console.error('Error fetching replies:', err);
+          keepPrevious(err, 'reply');
         }
       }
 
       if (prefix && followedUsers.length > 0) {
+        tried += 1;
         try {
           const posts = (await search(
             followedPostNotificationSearch(prefix, followedUsers)
@@ -410,9 +581,11 @@ export function useNotifications(): {
           }
         } catch (err) {
           console.error('Error fetching posts from people you follow:', err);
+          keepPrevious(err, 'post');
         }
       }
 
+      tried += 1;
       try {
         const likeNotifications = await loadLikeNotifications({
           userName: auth.name,
@@ -437,12 +610,15 @@ export function useNotifications(): {
         allNotifications.push(...likeNotifications);
       } catch (err) {
         console.error('Error fetching likes:', err);
+        keepPrevious(err, 'like');
       }
 
+      tried += 1;
       try {
         const superLikeNotifications = await loadSuperLikeNotifications({
           userName: auth.name,
           replyPrefix: replyPrefix || '',
+          fresh: force,
           hash: (value) =>
             cachedHashString(
               identifierOperations,
@@ -459,6 +635,12 @@ export function useNotifications(): {
         }
       } catch (err) {
         console.error('Error fetching SuperLikes:', err);
+        keepPrevious(err, 'superlike');
+      }
+
+      // Nothing came back: keep the list as it was, and say so.
+      if (failed > 0 && failed === tried) {
+        throw new Error('Every notification search failed');
       }
 
       // Create a map of all fetched notifications by ID to handle duplicates
@@ -486,18 +668,31 @@ export function useNotifications(): {
       // An unchanged list must not re-render the app shell and every post.
       if (!sameNotifications(notificationsRef.current, finalNotifications)) {
         setNotifications(finalNotifications);
-        const warm = finalNotifications.slice(0, NOTIFICATION_PREFETCH_LIMIT);
-        whenIdle(() => {
-          void prefetchNotificationPosts(warm, fetchPublish);
-        });
+        // Posts a notification card may pop up for are fetched ahead of a
+        // click. The rest wait until a list of notifications is open
+        // (useWarmNotificationPosts).
+        const shown = new Set(jotai.get(shownNotificationIdsAtom));
+        const since = Date.now() - POP_UP_WINDOW_MS;
+        const warm = finalNotifications
+          .filter(
+            (notification) =>
+              notification.unread &&
+              notification.timestamp > since &&
+              !shown.has(notification.id)
+          )
+          .slice(0, NOTIFICATION_PREFETCH_LIMIT);
+        if (warm.length > 0) {
+          whenIdle(() => {
+            void prefetchNotificationPosts(warm, fetchPublish);
+          });
+        }
       }
       setNotificationsUserName(auth.name);
       lastLoadedRef.current = Date.now();
     } catch (err) {
       console.error('Error fetching notifications:', err);
-      setError(
-        err instanceof Error ? err.message : 'Failed to fetch notifications'
-      );
+      recordError(err, 'Notifications');
+      setError("Couldn't load notifications");
     } finally {
       inFlightRef.current = false;
       setIsLoading(false);
@@ -508,6 +703,7 @@ export function useNotifications(): {
     }
   }, [
     auth?.name,
+    auth?.address,
     identifierOperations,
     lists,
     setNotifications,
@@ -516,6 +712,7 @@ export function useNotifications(): {
     setError,
     fetchFollowedNames,
     fetchPublish,
+    jotai,
   ]);
   // The rerun above uses the newest callback, such as after an account switch.
   const fetchNotificationsRef = useRef(fetchNotifications);
@@ -552,8 +749,8 @@ export function useNotifications(): {
   // Fetch notifications when user's name becomes available
   useEffect(() => {
     if (auth?.name && identifierOperations) {
-      // Initial fetch
-      fetchNotifications();
+      // The first fetch waits until the open's first page is in.
+      const cancelFirst = afterStartup(() => void fetchNotifications());
 
       // Poll while the app is on screen. Coming back after a while
       // refreshes at once instead of waiting for the next tick.
@@ -570,6 +767,7 @@ export function useNotifications(): {
       document.addEventListener('visibilitychange', onVisibility);
 
       return () => {
+        cancelFirst();
         document.removeEventListener('visibilitychange', onVisibility);
         if (intervalRef.current) {
           clearInterval(intervalRef.current);

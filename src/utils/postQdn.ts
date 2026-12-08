@@ -32,6 +32,7 @@ import {
   resolveCompatPublishedRichText,
 } from './quitterCompat';
 import { packHashtagKeywords } from './hashtagSearch';
+import { mentionMarkers } from './mentionMarkers';
 import { playableVideoMimeType, videoPublishFile } from './videoPlayback';
 import {
   invalidateLikeSnapshot,
@@ -52,8 +53,18 @@ import {
 import { prepareAttachmentThumbnail } from './attachmentThumbnail';
 import { publishedPlainLinks } from './plainQortalLinks';
 import { stripRemovedPostEmbeds } from './editedPostEmbeds';
+import {
+  buildRevVideoMetadata,
+  isRevPostVideoIdentifier,
+  readRevPostItems,
+  revPostLinks,
+  revPostVideoIdentifier,
+  type RevPostItem,
+} from './revPost';
+import { revPosterIdentifier } from './revQdn';
 import Compressor from 'compressorjs';
 import ShortUniqueId from 'short-unique-id';
+import { FriendlyError } from './friendlyError';
 
 // Initialize ShortUniqueId instances
 const uid = new ShortUniqueId({ length: 8 }); // For video IDs
@@ -188,8 +199,12 @@ export interface PostVideo {
   key?: string; // Base64 encoded encryption key (for private group posts)
   iv?: string; // Base64 encoded initialization vector (for private group posts)
   mimeType?: string; // MIME type of the video (e.g., 'video/mp4')
-  /** Uploaded with this post, so deleting the post deletes the video. */
-  source?: 'upload';
+  /**
+   * 'upload': uploaded with this post, so deleting the post deletes the
+   * video. 'rev': a Rev's own video, which the post only points at; deleting
+   * the post deletes only its small metadata document.
+   */
+  source?: 'upload' | 'rev';
   /**
    * A Q-Tube video (linked, or uploaded with a public post) the author chose
    * to show as a card: title, channel, description, likes and SuperLikes.
@@ -234,6 +249,12 @@ export interface Post {
    * their own order.
    */
   layout?: string[];
+  /**
+   * A Rev post: the author's own Revs, shared to the feed. Their photos and
+   * videos are in `text` and `videos` for every app; Torq shows the Revs.
+   * Additive: see utils/revPost.
+   */
+  revs?: RevPostItem[];
 }
 
 export interface PostMetadata {
@@ -256,6 +277,8 @@ export interface PublishPostParams {
   richTextAfter?: string;
   plainLinks?: string[];
   layout?: string[];
+  /** Your own Revs, making this a Rev post. Public posts only. */
+  revs?: RevPostItem[];
 }
 
 export interface PublishReplyParams {
@@ -435,7 +458,7 @@ export async function compressPostImages(
     }
   }
   if (total() > budget) {
-    throw new Error(
+    throw new FriendlyError(
       'These photos are too large to post together. Remove a photo and try again.'
     );
   }
@@ -446,7 +469,7 @@ export async function compressPostImages(
 function assertQuitterPostSize(postBase64: string) {
   const bytes = Math.ceil((postBase64.length * 3) / 4);
   if (bytes >= QUITTER_MAX_POST_BYTES) {
-    throw new Error(
+    throw new FriendlyError(
       'This post is over 5 MB, so Quitter would not show it. Shorten it or remove a photo.'
     );
   }
@@ -701,6 +724,60 @@ function attachmentResourceTypes(attachments: PostAttachment[]): string[] {
  * @param params - Publishing parameters including text, media, and user info
  * @returns The identifier of the published post
  */
+/** A small copy of a Rev's poster for its video stub, or nothing. */
+async function revVideoPoster(item: RevPostItem): Promise<string | undefined> {
+  try {
+    // Loaded when needed: the post card loader reads posts itself.
+    const { makePostThumbnail } = await import('./revPostCard');
+    const { qdnArbitraryUrl } = await import('./qdnAttachments');
+    return await makePostThumbnail(
+      qdnArbitraryUrl(item.name, 'IMAGE', revPosterIdentifier(item.identifier))
+    );
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Each video Rev's metadata document, pointing at the Rev's own video, and
+ * the post's reference to it. Q-Tube never lists these: no prefix, no tag.
+ */
+async function prepareRevPostVideos(items: RevPostItem[], userName: string) {
+  const videos = items.filter((item) => item.type === 'video');
+  return Promise.all(
+    videos.map(async (item) => {
+      const identifier = revPostVideoIdentifier(uid.rnd());
+      const metadata = buildRevVideoMetadata(item, await revVideoPoster(item));
+      return {
+        resource: {
+          identifier,
+          service: 'DOCUMENT',
+          base64: await objectToBase64(metadata),
+          name: userName,
+          title: 'Rev',
+          filename: 'video_metadata.json',
+        },
+        temp: {
+          qortalMetadata: {
+            name: userName,
+            service: 'DOCUMENT',
+            identifier,
+            created: Date.now(),
+          },
+          data: metadata,
+        },
+        video: {
+          identifier,
+          service: 'DOCUMENT',
+          name: userName,
+          mimeType: metadata.videoType,
+          source: 'rev',
+        } satisfies PostVideo,
+      };
+    })
+  );
+}
+
 export async function publishPost({
   text,
   media,
@@ -715,10 +792,17 @@ export async function publishPost({
   richTextAfter,
   plainLinks,
   layout,
+  revs,
 }: PublishPostParams): Promise<string> {
   try {
     if (!userName) {
       throw new Error('A Qortal name is required to publish');
+    }
+    const revItems = readRevPostItems({ name: userName, revs });
+    if (revItems.length && groupId) {
+      throw new FriendlyError(
+        'Revs are shared to the public feed, not to a group.'
+      );
     }
 
     // Generate unique identifier for the post
@@ -757,16 +841,18 @@ export async function publishPost({
     );
 
     if (imageMedia.length > MAX_POST_IMAGES) {
-      throw new Error(`Maximum ${MAX_POST_IMAGES} images allowed per post`);
+      throw new FriendlyError(
+        `Maximum ${MAX_POST_IMAGES} images allowed per post`
+      );
     }
 
     // Enforce max 1 video
     if (videoMedia.length > MAX_POST_VIDEOS) {
-      throw new Error('Maximum 1 video allowed per post');
+      throw new FriendlyError('Maximum 1 video allowed per post');
     }
 
     if (gifs.length > MAX_POST_GIFS) {
-      throw new Error(`Maximum ${MAX_POST_GIFS} GIFs allowed per post`);
+      throw new FriendlyError(`Maximum ${MAX_POST_GIFS} GIFs allowed per post`);
     }
 
     const referencedVideos = videoMedia
@@ -903,8 +989,8 @@ export async function publishPost({
         } catch (error: any) {
           console.log('error', error);
           if (error?.message?.includes('No group key found')) {
-            throw new Error(
-              'This group does not have encryption keys configured. Please create the group encrypted keys in Qortal Chat.'
+            throw new FriendlyError(
+              'This group has no encryption keys yet. Create them in Qortal Chat, then try again.'
             );
           }
           // Check if error is due to missing encryption keys
@@ -912,8 +998,8 @@ export async function publishPost({
             error?.message?.includes('encrypt') ||
             error?.error?.includes('encrypt')
           ) {
-            throw new Error(
-              'This group does not have encryption keys configured. Please create the group encrypted keys in Qortal Chat.'
+            throw new FriendlyError(
+              'This group has no encryption keys yet. Create them in Qortal Chat, then try again.'
             );
           }
           throw error;
@@ -1000,6 +1086,14 @@ export async function publishPost({
       }
     }
 
+    // A Rev post points at each Rev's own video; nothing is uploaded again.
+    const revVideos = await prepareRevPostVideos(revItems, userName);
+    for (const video of revVideos) {
+      resources.push(video.resource);
+      videoTempResources.push(video.temp);
+      videos.push(video.video);
+    }
+
     const publishedText = applyQuitterCompatText({
       text,
       name: userName,
@@ -1008,7 +1102,10 @@ export async function publishPost({
       imageCount: images.length,
       gifCount: gifs.length,
       attachmentCount: attachments.length,
-      sourceUrls: publishedEmbedSourceUrls(media, attachments),
+      sourceUrls: [
+        ...publishedEmbedSourceUrls(media, attachments),
+        ...revPostLinks(revItems),
+      ],
     });
     const publishedRichText = resolveCompatPublishedRichText(richText, {
       postName: userName,
@@ -1087,16 +1184,16 @@ export async function publishPost({
       } catch (error: any) {
         // Check if error is due to missing encryption keys
         if (error?.message?.includes('No group key found')) {
-          throw new Error(
-            'This group does not have encryption keys configured. Please create the group encrypted keys in Qortal Chat.'
+          throw new FriendlyError(
+            'This group has no encryption keys yet. Create them in Qortal Chat, then try again.'
           );
         }
         if (
           error?.message?.includes('encrypt') ||
           error?.error?.includes('encrypt')
         ) {
-          throw new Error(
-            'This group does not have encryption keys configured. Please use a group with encryption enabled.'
+          throw new FriendlyError(
+            "Couldn't encrypt this for the group. Check the group's keys in Qortal Chat, then try again."
           );
         }
         throw error;
@@ -1118,41 +1215,22 @@ export async function publishPost({
         }),
         ...(keptPlainLinks && { plainLinks: keptPlainLinks }),
         ...(layout?.length ? { layout } : {}),
+        ...(revItems.length > 0 && { revs: revItems }),
       };
     }
 
-    // Extract hashtags from post text. Packed after the mention so both fit.
+    // Extract hashtags from post text. Packed after the marks so they fit.
     const hashtagMatches = text.match(/#\w+/g) ?? [];
 
-    // Extract @ mentions from post text (only take the first one)
-    // Match two formats:
-    // 1. @{username with spaces} - wrapped format for names with special chars
-    // 2. @username - simple format for names without spaces
-    const mentionMatch = text.match(
-      /@\{([^}]+)\}|(?:^|\s)@([a-zA-Z0-9_-]+)(?=\s|$)/
-    );
-    let mentionString = '';
+    // Who it concerns: the first person it mentions (only that one, so
+    // hashtags still fit), and whoever owns the Q-App and website it opens.
+    const markers = await mentionMarkers(text, {
+      author: userName,
+      hash: (value) =>
+        identifierOperations.hashString(value, EnumCollisionStrength.HIGH),
+    });
 
-    if (mentionMatch) {
-      // Get the mentioned name (without the @ symbol and {})
-      // mentionMatch[1] contains @{name with spaces} format
-      // mentionMatch[2] contains simple @username format
-      const mentionedName = mentionMatch[1] || mentionMatch[2];
-
-      if (mentionedName) {
-        // Hash the mentioned name using identifierOperations
-        const hashedName = await identifierOperations.hashString(
-          mentionedName,
-          EnumCollisionStrength.HIGH
-        );
-
-        if (hashedName) {
-          mentionString = `~@${hashedName}~`;
-        }
-      }
-    }
-
-    const keywordString = packHashtagKeywords(hashtagMatches, [mentionString]);
+    const keywordString = packHashtagKeywords(hashtagMatches, markers);
 
     // Convert post metadata to base64
     const postBase64 = await objectToBase64(post);
@@ -1171,9 +1249,7 @@ export async function publishPost({
     if (keywordString) {
       descriptionParts.push(keywordString);
     }
-    if (mentionString) {
-      descriptionParts.push(mentionString);
-    }
+    descriptionParts.push(...markers);
 
     // Only add description if we have keywords or mention
     if (descriptionParts.length > 0) {
@@ -1283,16 +1359,20 @@ export async function publishReply({
     );
 
     if (imageMedia.length > MAX_POST_IMAGES) {
-      throw new Error(`Maximum ${MAX_POST_IMAGES} images allowed per reply`);
+      throw new FriendlyError(
+        `Maximum ${MAX_POST_IMAGES} images allowed per reply`
+      );
     }
 
     // Enforce max 1 video
     if (videoMedia.length > 1) {
-      throw new Error('Maximum 1 video allowed per reply');
+      throw new FriendlyError('Maximum 1 video allowed per reply');
     }
 
     if (gifs.length > MAX_POST_GIFS) {
-      throw new Error(`Maximum ${MAX_POST_GIFS} GIFs allowed per reply`);
+      throw new FriendlyError(
+        `Maximum ${MAX_POST_GIFS} GIFs allowed per reply`
+      );
     }
 
     const referencedVideos = videoMedia
@@ -1580,8 +1660,8 @@ export async function publishReply({
           error?.message?.includes('encrypt') ||
           error?.message?.includes('key')
         ) {
-          throw new Error(
-            `Cannot encrypt reply. Make sure you're a member of group ${groupId} with proper encryption keys.`
+          throw new FriendlyError(
+            `Couldn't encrypt your reply. Check that you're still in group ${groupId}.`
           );
         }
         throw error;
@@ -1613,36 +1693,23 @@ export async function publishReply({
       };
     }
 
-    // Extract hashtags from reply text. Packed after mention and reply markers.
+    // Extract hashtags from reply text. Packed after the marks so they fit.
     const hashtagMatches = text.match(/#\w+/g) ?? [];
 
-    // Extract @ mentions from reply text (only take the first one)
-    // Match two formats:
-    // 1. @{username with spaces} - wrapped format for names with special chars
-    // 2. @username - simple format for names without spaces
-    const mentionMatch = text.match(
-      /@\{([^}]+)\}|(?:^|\s)@([a-zA-Z0-9_-]+)(?=\s|$)/
-    );
-    let mentionString = '';
-
-    if (mentionMatch) {
-      // Get the mentioned name (without the @ symbol and {})
-      // mentionMatch[1] contains @{name with spaces} format
-      // mentionMatch[2] contains simple @username format
-      const mentionedName = mentionMatch[1] || mentionMatch[2];
-
-      if (mentionedName) {
-        // Hash the mentioned name using identifierOperations
-        const hashedName = await identifierOperations.hashString(
-          mentionedName,
-          EnumCollisionStrength.HIGH
-        );
-
-        if (hashedName) {
-          mentionString = `~@${hashedName}~`;
-        }
-      }
-    }
+    // Who it concerns: the first person it mentions (only that one, so
+    // hashtags still fit), and whoever owns the Q-App and website it opens.
+    const markers = await mentionMarkers(text, {
+      author: userName,
+      hash: (value) =>
+        identifierOperations.hashString(value, EnumCollisionStrength.HIGH),
+      // A SuperLike's message: the SuperLike tells the post's author.
+      // Otherwise the reply mark below does.
+      ...(extraData?.superLike
+        ? { superLikeOn: replyToPostName }
+        : notifyParent
+          ? { replyTo: replyToPostName }
+          : {}),
+    });
 
     // Add reply indicator with hashed name of the person being replied to
     let replyString = '';
@@ -1658,7 +1725,7 @@ export async function publishReply({
     }
 
     const keywordString = packHashtagKeywords(hashtagMatches, [
-      mentionString,
+      ...markers,
       replyString,
     ]);
 
@@ -1679,9 +1746,7 @@ export async function publishReply({
     if (keywordString) {
       descriptionParts.push(keywordString);
     }
-    if (mentionString) {
-      descriptionParts.push(mentionString);
-    }
+    descriptionParts.push(...markers);
     if (replyString) {
       descriptionParts.push(replyString);
     }
@@ -1756,7 +1821,7 @@ export async function publishRepost({
 
     // Check if user is trying to repost their own content (check true original author)
     if (trueOriginalReference.originalPostName === userName) {
-      throw new Error('You cannot repost your own content');
+      throw new FriendlyError("You can't repost your own post.");
     }
 
     // Build the repost identifier using the original post identifier
@@ -1890,32 +1955,6 @@ export async function fetchPost(
   }
 }
 
-/**
- * List all posts by a user
- */
-export async function listUserPosts(userName: string): Promise<PostMetadata[]> {
-  try {
-    const response = await qortalRequest({
-      action: 'LIST_QDN_RESOURCES',
-      service: 'DOCUMENT',
-      name: userName,
-      includeMetadata: true,
-    });
-
-    if (!response || !Array.isArray(response)) {
-      return [];
-    }
-
-    // Filter for post identifiers (those starting with 'post')
-    return response.filter(
-      (item: any) => item.identifier && item.identifier.startsWith('post')
-    );
-  } catch (error) {
-    console.error('Error listing user posts:', error);
-    return [];
-  }
-}
-
 type OwnedResource = { name: string; service: string; identifier: string };
 
 /**
@@ -1986,6 +2025,13 @@ export async function postAuxiliaryResources(
 
   for (const video of content.videos || []) {
     if (!video?.identifier || video.name !== author) continue;
+    // A Rev post's video is the Rev's: only the post's stub goes.
+    if (video.source === 'rev') {
+      if (isRevPostVideoIdentifier(video.identifier)) {
+        add('DOCUMENT', video.identifier);
+      }
+      continue;
+    }
     const fileId = videoFileIdentifier(video);
     let uploaded = video.source === 'upload';
     if (!uploaded) {
@@ -2040,16 +2086,20 @@ export async function postAuxiliaryResources(
  * @param postMetadata - The QortalMetadata of the post to delete
  * @param post - The post data containing media identifiers
  * @param deleteResourceFn - The deleteResource function from useResources hook
- * @returns Promise that resolves when deletion is complete
+ * @param alsoDelete - Deleted in the same publish, such as the post's pin
+ * @returns Whether videos or files were left on QDN: an encrypted post that
+ * can't be opened any more hides which ones it published
  */
 export async function deletePost(
   postMetadata: QortalMetadata,
   post: Post,
   deleteResourceFn: (resourcesToDelete: QortalMetadata[]) => Promise<boolean>,
-  lookup?: (ref: OwnedResource) => Promise<{ created?: number } | null>
-): Promise<void> {
+  lookup?: (ref: OwnedResource) => Promise<{ created?: number } | null>,
+  alsoDelete: QortalMetadata[] = []
+): Promise<{ mediaKept: boolean }> {
   try {
     const author = postMetadata.name;
+    let mediaKept = false;
     const postTimes = [postMetadata.created || 0, postMetadata.updated || 0];
     const contents: Array<{
       videos?: PostVideo[];
@@ -2069,6 +2119,11 @@ export async function deletePost(
       } catch (error) {
         // No access to the group any more: delete the post alone.
         console.error('Failed to decrypt post for media deletion:', error);
+        // Images live inside the post and GIFs aren't the poster's, so any
+        // other kind it lists was published with it and stays.
+        mediaKept = (post.resourcesTypes || []).some(
+          (type) => type !== 'image' && type !== 'gif'
+        );
       }
     }
 
@@ -2094,11 +2149,18 @@ export async function deletePost(
         } as unknown as QortalMetadata);
       }
     }
+    for (const extra of alsoDelete) {
+      const key = `${extra.service}\n${extra.identifier}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      resourcesToDelete.push(extra);
+    }
 
     await deleteResourceFn(resourcesToDelete);
     for (const resource of resourcesToDelete.slice(1)) {
       invalidateQdnResource(resource);
     }
+    return { mediaKept };
   } catch (error) {
     console.error('Error deleting post:', error);
     throw error;
@@ -2217,12 +2279,14 @@ export async function updatePost(
       const videoMedia = newMedia.filter((m) => m.type === 'video');
 
       if (imageMedia.length > MAX_POST_IMAGES) {
-        throw new Error(`Maximum ${MAX_POST_IMAGES} images allowed per post`);
+        throw new FriendlyError(
+          `Maximum ${MAX_POST_IMAGES} images allowed per post`
+        );
       }
 
       // Enforce max 1 video total (existing + new)
       if (videoMedia.length > 1) {
-        throw new Error('Maximum 1 video allowed per post');
+        throw new FriendlyError('Maximum 1 video allowed per post');
       }
 
       // Compress and convert images to base64
@@ -2371,8 +2435,8 @@ export async function updatePost(
               error?.message?.includes('encrypt') ||
               error?.error?.includes('encrypt')
             ) {
-              throw new Error(
-                'This group does not have encryption keys configured. Please use a group with encryption enabled.'
+              throw new FriendlyError(
+                "Couldn't encrypt this for the group. Check the group's keys in Qortal Chat, then try again."
               );
             }
             throw error;
@@ -2482,7 +2546,7 @@ export async function updatePost(
       ? collectLibraryGifsFromMedia(newMedia)
       : decryptedContent?.gifs || post.data.gifs || [];
     if (newMedia && resolvedGifs.length > MAX_POST_GIFS) {
-      throw new Error(`Maximum ${MAX_POST_GIFS} GIFs allowed per post`);
+      throw new FriendlyError(`Maximum ${MAX_POST_GIFS} GIFs allowed per post`);
     }
     const resolvedAttachments = newMedia
       ? await preparePublishedAttachments(
@@ -2496,6 +2560,16 @@ export async function updatePost(
           }
         )
       : decryptedContent?.attachments || post.data.attachments || [];
+    // A Rev post keeps its Revs: their videos and links never reach the
+    // composer, so they go back in here.
+    const editedRevs = post.data.groupId ? [] : readRevPostItems(post.data);
+    if (editedRevs.length) {
+      const kept = new Set((videos || []).map((video) => video.identifier));
+      const revVideos = (post.data.videos || []).filter(
+        (video) => video.source === 'rev' && !kept.has(video.identifier)
+      );
+      videos = [...(videos || []), ...revVideos];
+    }
     const removedEmbeds = {
       originalAttachments:
         decryptedContent?.attachments || post.data.attachments,
@@ -2513,7 +2587,10 @@ export async function updatePost(
       imageCount: images?.length ?? 0,
       gifCount: resolvedGifs.length,
       attachmentCount: resolvedAttachments.length,
-      sourceUrls: publishedEmbedSourceUrls(newMedia, resolvedAttachments),
+      sourceUrls: [
+        ...publishedEmbedSourceUrls(newMedia, resolvedAttachments),
+        ...revPostLinks(editedRevs),
+      ],
     });
     const publishedRichText = resolveCompatPublishedRichText(
       richText ? stripRemovedPostEmbeds(richText, removedEmbeds) : richText,
@@ -2634,8 +2711,8 @@ export async function updatePost(
           error?.message?.includes('encrypt') ||
           error?.message?.includes('key')
         ) {
-          throw new Error(
-            `Cannot encrypt updated post. Make sure you're a member of group ${post.data.groupId} with proper encryption keys.`
+          throw new FriendlyError(
+            `Couldn't encrypt your post. Check that you're still in group ${post.data.groupId}.`
           );
         }
         throw error;
@@ -2709,50 +2786,51 @@ export async function updatePost(
       }
     }
 
-    // Extract hashtags from new text. Packed after the mention so both fit.
+    // Extract hashtags from new text. Packed after the marks so they fit.
     const hashtagMatches = newText.match(/#\w+/g) ?? [];
 
-    // Extract @ mentions from new text (only take the first one)
-    // Match two formats:
-    // 1. @{username with spaces} - wrapped format for names with special chars
-    // 2. @username - simple format for names without spaces
-    const mentionMatch = newText.match(
-      /@\{([^}]+)\}|(?:^|\s)@([a-zA-Z0-9_-]+)(?=\s|$)/
-    );
-    let mentionString = '';
-
-    if (mentionMatch) {
-      // Get the mentioned name (without the @ symbol and {})
-      // mentionMatch[1] contains @{name with spaces} format
-      // mentionMatch[2] contains simple @username format
-      const mentionedName = mentionMatch[1] || mentionMatch[2];
-
-      if (mentionedName) {
-        // Hash the mentioned name using identifierOperations
-        const hashedName = await _identifierOperations.hashString(
-          mentionedName,
+    // An edited SuperLike message stays one, and an edited reply keeps the
+    // mark that tells the post's author about it.
+    const answered = post.data.location?.name;
+    const superLikeOn = (post.data as { superLike?: unknown }).superLike
+      ? answered
+      : undefined;
+    const replyTo = superLikeOn === undefined ? answered : undefined;
+    // Who it concerns: the first person it mentions (only that one, so
+    // hashtags still fit), and whoever owns the Q-App and website it opens.
+    const markers = await mentionMarkers(newText, {
+      author: userName,
+      hash: (value) =>
+        _identifierOperations.hashString(value, EnumCollisionStrength.HIGH),
+      // A SuperLike's message: the SuperLike tells the post's author.
+      ...(superLikeOn !== undefined ? { superLikeOn } : {}),
+      ...(replyTo ? { replyTo } : {}),
+    });
+    const hashedReplyTo = replyTo
+      ? await _identifierOperations.hashString(
+          replyTo,
           EnumCollisionStrength.HIGH
-        );
+        )
+      : null;
+    const replyString = hashedReplyTo ? `~rply${hashedReplyTo}~` : '';
 
-        if (hashedName) {
-          mentionString = `~@${hashedName}~`;
-        }
-      }
-    }
-
-    const keywordString = packHashtagKeywords(hashtagMatches, [mentionString]);
+    const keywordString = packHashtagKeywords(hashtagMatches, [
+      ...markers,
+      replyString,
+    ]);
 
     // Convert updated post to base64
     const postBase64 = await objectToBase64(updatedPost);
     assertQuitterPostSize(postBase64);
 
-    // Build description with hashtags and @ mention
+    // Build description with hashtags, @ mention, and reply indicator
     const descriptionParts: string[] = [];
     if (keywordString) {
       descriptionParts.push(keywordString);
     }
-    if (mentionString) {
-      descriptionParts.push(mentionString);
+    descriptionParts.push(...markers);
+    if (replyString) {
+      descriptionParts.push(replyString);
     }
 
     // Add the updated post to the resources array
@@ -2992,7 +3070,7 @@ export async function followUser(
     }
 
     if (targetUserName === currentUserName) {
-      throw new Error('You cannot follow yourself');
+      throw new FriendlyError("You can't follow yourself.");
     }
 
     // Create a unique identifier for the follow by hashing separately and concatenating

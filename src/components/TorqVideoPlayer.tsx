@@ -1,24 +1,37 @@
-import { useEffect, useRef, useState, type CSSProperties, type RefObject } from 'react';
+import {
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type RefObject,
+} from 'react';
 import { createPortal } from 'react-dom';
 import DownloadIcon from '@mui/icons-material/Download';
 import PictureInPictureAltOutlinedIcon from '@mui/icons-material/PictureInPictureAltOutlined';
 import StayCurrentLandscapeIcon from '@mui/icons-material/StayCurrentLandscape';
-import { showError, showSuccess, VideoPlayer, type Service } from 'qapp-core';
+import { showSuccess, VideoPlayer, type Service } from 'qapp-core';
 import type { BackgroundVideoEncryption } from '../utils/backgroundVideos';
 import { saveQdnFile } from '../utils/saveQdnFile';
 import { lockScreenOrientation } from '../utils/screenOrientation';
 import {
   fillMobileFullscreenVideo,
+  findFullscreenButton,
   hidePlayingControls,
+  isCenterPlayButton,
   compactOptionMetrics,
   layoutVideoControls,
+  pointerHoldsControls,
   revealPlayingControls,
+  VIDEO_FULLSCREEN_IDLE_MS,
   VIDEO_CORNER_GAP,
   VIDEO_CORNER_INSET,
   VIDEO_CORNER_SIZE,
   videoCornerReserve,
 } from '../utils/videoControlLayout';
 import { useQortalFullScreen } from '../hooks/useQortalFullScreen';
+import { TorqVideoLoading } from './TorqVideoLoading';
+import { showFailure } from '../utils/showFailure';
+import { withQuietBoundary } from './RenderBoundary';
 
 /**
  * The player fullscreens its own frame. A save control outside that frame
@@ -34,7 +47,9 @@ export function fullscreenSaveHost(
 }
 
 function currentFullscreenElement(): Element | null {
-  const doc = document as Document & { webkitFullscreenElement?: Element | null };
+  const doc = document as Document & {
+    webkitFullscreenElement?: Element | null;
+  };
   return document.fullscreenElement || doc.webkitFullscreenElement || null;
 }
 
@@ -51,7 +66,8 @@ const cornerButtonStyle: CSSProperties = {
   background: 'rgba(0, 0, 0, 0.3)',
   color: '#fff',
   cursor: 'pointer',
-  transition: 'background-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease',
+  transition:
+    'background-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease',
 };
 
 const cornerButtonHoverStyle: CSSProperties = {
@@ -157,7 +173,7 @@ const EMBED_FETCH_CSS = `
 }
 `;
 
-export function TorqVideoPlayer({
+function TorqVideoPlayerContent({
   resource,
   poster,
   filename,
@@ -194,10 +210,18 @@ export function TorqVideoPlayer({
   const [portraitStage, setPortraitStage] = useState(false);
   const allowNativeFullscreen = useRef(false);
   const portraitStageRef = useRef(false);
-  const [hoveredCorner, setHoveredCorner] = useState<'save' | 'minimize' | null>(null);
+  const [hoveredCorner, setHoveredCorner] = useState<
+    'save' | 'minimize' | null
+  >(null);
   const pointerOnVideo = useRef(false);
+  const pointerAt = useRef<{ x: number; y: number } | null>(null);
+  const pointerType = useRef('');
+  const firstPaused = useRef(true);
   const touchPlayback = tapPlayback();
   portraitStageRef.current = portraitStage;
+  // The picture fills the screen, either natively or as the upright stage.
+  const fullscreenView = Boolean(saveHost) || portraitStage;
+  const hasMinimize = Boolean(onMinimize);
   // The upright video stage fills a phone's screen in Qortal GO, and
   // Android Back steps out of it.
   useQortalFullScreen(portraitStage, () => setPortraitStage(false));
@@ -291,7 +315,9 @@ export function TorqVideoPlayer({
     const video = videoRef.current;
     if (!video) return;
     const update = () => {
-      setWideVideo(video.videoWidth > 0 && video.videoWidth > video.videoHeight);
+      setWideVideo(
+        video.videoWidth > 0 && video.videoWidth > video.videoHeight
+      );
     };
     update();
     video.addEventListener('loadedmetadata', update);
@@ -316,10 +342,9 @@ export function TorqVideoPlayer({
     const onClick = (event: Event) => {
       const target = event.target;
       if (!(target instanceof Element)) return;
-      const button = target.closest(
-        '[data-torq-control-cluster="fullscreen"] button'
-      );
-      if (!button || !playerNode.contains(button)) return;
+      // The wide player keeps its fullscreen button in the bottom bar.
+      const button = target.closest('button');
+      if (!button || button !== findFullscreenButton(playerNode)) return;
       if (portraitStageRef.current) {
         event.preventDefault();
         event.stopPropagation();
@@ -422,12 +447,25 @@ export function TorqVideoPlayer({
       resize?.disconnect();
       if (frame) cancelAnimationFrame(frame);
     };
-  }, [playerNode, playerKey, mediaPlaying, controlsVisible, touchControlsOpen, onMinimize, saveHost, touchPlayback, wideVideo]);
+  }, [
+    playerNode,
+    playerKey,
+    mediaPlaying,
+    controlsVisible,
+    touchControlsOpen,
+    onMinimize,
+    saveHost,
+    touchPlayback,
+    wideVideo,
+  ]);
 
   useEffect(() => {
     if (!playerNode || touchPlayback) return;
     let timer = 0;
-    let last = 0;
+    let idle = 0;
+    // Far enough back that the first reveal is never throttled.
+    let last = -Infinity;
+    let held = false;
     const poke = () => {
       if (!pointerOnVideo.current || !mediaPlaying) return;
       const now = performance.now();
@@ -436,28 +474,73 @@ export function TorqVideoPlayer({
       revealPlayingControls(playerNode);
       layoutVideoControls(
         playerNode,
-        videoCornerReserve(true, Boolean(onMinimize)),
+        videoCornerReserve(true, hasMinimize),
         playerNode.clientWidth,
         true,
         false
       );
     };
+    const hide = () => {
+      last = -Infinity;
+      setControlsVisible(false);
+      setHoveredCorner(null);
+      hidePlayingControls(playerNode);
+    };
     const holdOpen = () => {
       window.clearInterval(timer);
       timer = window.setInterval(() => {
-        last = 0;
+        last = -Infinity;
         poke();
       }, 1000);
     };
-    const onEnter = () => {
+    // A fullscreen picture is always under the pointer, so the controls
+    // follow its movement instead of its presence.
+    const hideWhenStill = () => {
+      window.clearTimeout(idle);
+      idle = window.setTimeout(() => {
+        if (held) {
+          last = -Infinity;
+          poke();
+          hideWhenStill();
+          return;
+        }
+        hide();
+      }, VIDEO_FULLSCREEN_IDLE_MS);
+    };
+    // The browser repeats a move when the layout changes under a still pointer.
+    const moved = (event: PointerEvent) => {
+      const at = pointerAt.current;
+      const next = { x: event.clientX, y: event.clientY };
+      pointerAt.current = next;
+      return !at || at.x !== next.x || at.y !== next.y;
+    };
+    const onFullscreenMove = (event: PointerEvent) => {
+      pointerOnVideo.current = true;
+      if (!moved(event) || !mediaPlaying) return;
+      held = pointerHoldsControls(event.target, event.buttons);
+      setControlsVisible(true);
+      poke();
+      hideWhenStill();
+    };
+    const onEnter = (event: PointerEvent) => {
+      if (fullscreenView) {
+        onFullscreenMove(event);
+        return;
+      }
+      moved(event);
       pointerOnVideo.current = true;
       if (!mediaPlaying) return;
       setControlsVisible(true);
-      last = 0;
+      last = -Infinity;
       poke();
       holdOpen();
     };
-    const onMove = () => {
+    const onMove = (event: PointerEvent) => {
+      if (fullscreenView) {
+        onFullscreenMove(event);
+        return;
+      }
+      moved(event);
       if (!pointerOnVideo.current) {
         pointerOnVideo.current = true;
         if (mediaPlaying) {
@@ -469,16 +552,19 @@ export function TorqVideoPlayer({
     };
     const onLeave = () => {
       pointerOnVideo.current = false;
+      pointerAt.current = null;
       window.clearInterval(timer);
+      window.clearTimeout(idle);
       if (!mediaPlaying) return;
-      setControlsVisible(false);
-      setHoveredCorner(null);
-      hidePlayingControls(playerNode);
+      hide();
     };
     playerNode.addEventListener('pointerenter', onEnter);
     playerNode.addEventListener('pointerleave', onLeave);
     playerNode.addEventListener('pointermove', onMove);
-    if (mediaPlaying && pointerOnVideo.current) {
+    if (fullscreenView) {
+      // Playback just started, or a playing video just filled the screen.
+      if (mediaPlaying) hide();
+    } else if (mediaPlaying && pointerOnVideo.current) {
       setControlsVisible(true);
       revealPlayingControls(playerNode);
     }
@@ -488,8 +574,53 @@ export function TorqVideoPlayer({
       playerNode.removeEventListener('pointerleave', onLeave);
       playerNode.removeEventListener('pointermove', onMove);
       window.clearInterval(timer);
+      window.clearTimeout(idle);
     };
-  }, [playerNode, playerKey, mediaPlaying, onMinimize, touchPlayback]);
+  }, [
+    playerNode,
+    playerKey,
+    mediaPlaying,
+    hasMinimize,
+    touchPlayback,
+    fullscreenView,
+  ]);
+
+  // A phone's controls stay up for a few seconds after the tap that starts
+  // playback. Over a fullscreen picture they go at once.
+  useEffect(() => {
+    if (!playerNode || !touchPlayback) return;
+    if (mediaPlaying && fullscreenView) hidePlayingControls(playerNode);
+  }, [playerNode, touchPlayback, mediaPlaying, fullscreenView]);
+
+  const toggleFullscreenView = () => {
+    if (!playerNode) return;
+    if (portraitStageRef.current) {
+      setPortraitStage(false);
+      return;
+    }
+    const fullscreen = currentFullscreenElement();
+    if (fullscreen) {
+      if (!playerNode.contains(fullscreen) && !fullscreen.contains(playerNode))
+        return;
+      const doc = document as Document & { webkitExitFullscreen?: () => void };
+      if (document.exitFullscreen)
+        void document.exitFullscreen().catch(() => undefined);
+      else doc.webkitExitFullscreen?.();
+      return;
+    }
+    // The button leaves the page with the controls, so bring them back first.
+    const press = (tries: number) => {
+      const button = findFullscreenButton(playerNode);
+      if (button) {
+        button.click();
+        return;
+      }
+      if (tries <= 0) return;
+      revealPlayingControls(playerNode);
+      window.setTimeout(() => press(tries - 1), 50);
+    };
+    press(10);
+  };
 
   const saveVideo = async () => {
     if (isSaving) return;
@@ -505,7 +636,12 @@ export function TorqVideoPlayer({
       });
       showSuccess('Saved');
     } catch (error) {
-      showError(error instanceof Error ? error.message : 'Could not save video');
+      showFailure(
+        error,
+        "Couldn't save the video. Try again.",
+        'Save video',
+        /abort/i
+      );
     } finally {
       setIsSaving(false);
     }
@@ -552,9 +688,7 @@ export function TorqVideoPlayer({
         }}
         style={{
           ...cornerButtonStyle,
-          ...(compact
-            ? { width: compact.size, height: compact.size }
-            : {}),
+          ...(compact ? { width: compact.size, height: compact.size } : {}),
           ...(hoveredCorner === 'save' ? cornerButtonHoverStyle : {}),
           cursor: isSaving ? 'default' : 'pointer',
         }}
@@ -570,9 +704,7 @@ export function TorqVideoPlayer({
           onClick={onMinimize}
           style={{
             ...cornerButtonStyle,
-            ...(compact
-              ? { width: compact.size, height: compact.size }
-              : {}),
+            ...(compact ? { width: compact.size, height: compact.size } : {}),
             ...(hoveredCorner === 'minimize' ? cornerButtonHoverStyle : {}),
           }}
         >
@@ -602,11 +734,50 @@ export function TorqVideoPlayer({
               zIndex: 1600,
               background: '#000',
             }
-          : { position: 'relative', width: '100%', height: '100%' }
+          : {
+              position: 'relative',
+              width: '100%',
+              height: '100%',
+              // The library's fetch overlay sits at z-index 500. Keep it inside
+              // the player so it can't cover the post's like/repost lists.
+              isolation: 'isolate',
+            }
+      }
+      data-controls-idle={
+        !touchPlayback && fullscreenView && mediaPlaying && !controlsVisible
+          ? 'true'
+          : 'false'
       }
       onPointerDown={(event) => {
         gestureAt.current = performance.now();
+        pointerType.current = event.pointerType;
         event.stopPropagation();
+      }}
+      onMouseDown={(event) => {
+        // The first press of a double click, before either click acts.
+        if (event.detail > 1) return;
+        firstPaused.current =
+          playerNode?.querySelector('video')?.paused ?? true;
+      }}
+      onDoubleClick={(event) => {
+        event.stopPropagation();
+        // A double tap on a phone is two taps on the picture.
+        if (pointerType.current === 'touch') return;
+        const target = event.target;
+        if (!(target instanceof Element)) return;
+        const control = target.closest(
+          'button, a, input, .MuiSlider-root, [role="slider"], [role="menu"], [data-testid="video-corner-actions"]'
+        );
+        // The small player puts play/pause over the middle of the picture,
+        // where a double click usually lands. Its two presses cancel out.
+        if (control && !isCenterPlayButton(control)) return;
+        // The second click can land on a control the first one brought up.
+        const video = playerNode?.querySelector('video');
+        if (video && video.paused !== firstPaused.current) {
+          if (firstPaused.current) video.pause();
+          else void video.play().catch(() => undefined);
+        }
+        toggleFullscreenView();
       }}
       onClick={(event) => {
         event.stopPropagation();
@@ -673,6 +844,13 @@ export function TorqVideoPlayer({
           {...(encryption ? { encryption } : {})}
         />
       )}
+      {retrying ? null : (
+        <TorqVideoLoading
+          resource={resource}
+          filename={filename}
+          poster={poster}
+        />
+      )}
       {showCornerActions
         ? saveHost
           ? createPortal(cornerActions, saveHost)
@@ -702,3 +880,9 @@ export function TorqVideoPlayer({
 
   return player;
 }
+
+// One that breaks hides itself, not the post around it.
+export const TorqVideoPlayer = withQuietBoundary(
+  TorqVideoPlayerContent,
+  'TorqVideoPlayer'
+);

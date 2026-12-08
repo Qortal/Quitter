@@ -10,6 +10,8 @@ import {
   qdnImageResource,
   waitForQdnImage,
 } from '../utils/qdnImageWait';
+import { postImageSourceOf } from '../utils/postImageObjectUrls';
+import { useNearInFeedWindow } from '../hooks/useFeedWindowNear';
 
 // Cache for image aspect ratios
 interface AspectRatioCacheEntry {
@@ -18,7 +20,9 @@ interface AspectRatioCacheEntry {
 }
 
 const aspectRatioCache = new Map<string, AspectRatioCacheEntry>();
-const CACHE_DURATION = 10 * 60 * 1000; // 10 minutes in milliseconds
+// An hour: a feed card far off screen is let go, and the shape is what keeps
+// its picture's place the same size when it comes back.
+const CACHE_DURATION = 60 * 60 * 1000;
 
 /**
  * Generate a cache key from base64 string
@@ -58,22 +62,29 @@ function getCachedAspectRatio(base64: string): string | null {
   return cached.aspectRatio;
 }
 
+const CLEANUP_EVERY_MS = 5 * 60 * 1000;
+let lastCleanup = Date.now();
+
 /**
  * Cache aspect ratio for an image
  */
 function cacheAspectRatio(base64: string, aspectRatio: string): void {
   const key = getCacheKey(base64);
+  const now = Date.now();
   aspectRatioCache.set(key, {
     aspectRatio,
-    timestamp: Date.now(),
+    timestamp: now,
   });
+  // Expired entries go as new ones arrive, at most every 5 minutes, rather
+  // than on a timer that ran for as long as Torq was open.
+  if (now - lastCleanup > CLEANUP_EVERY_MS) {
+    lastCleanup = now;
+    cleanupExpiredCache(now);
+  }
 }
 
-/**
- * Clean up expired cache entries (run periodically)
- */
-function cleanupExpiredCache(): void {
-  const now = Date.now();
+/** Drops the cache entries older than CACHE_DURATION. */
+function cleanupExpiredCache(now: number): void {
   for (const [key, entry] of aspectRatioCache.entries()) {
     if (now - entry.timestamp > CACHE_DURATION) {
       aspectRatioCache.delete(key);
@@ -81,17 +92,20 @@ function cleanupExpiredCache(): void {
   }
 }
 
-// Clean up cache every 5 minutes
-if (typeof window !== 'undefined') {
-  setInterval(cleanupExpiredCache, 5 * 60 * 1000);
-}
-
 /** The shape held for a picture not seen before, until it loads. */
 const DEFAULT_ASPECT_RATIO = '16/9';
 
+/**
+ * What a picture's shape is remembered by: its base64, also behind a blob:
+ * URL, which is new each time a picture is shown again after it was let go.
+ */
+function shapeKey(src: string): string {
+  return extractBase64(postImageSourceOf(src));
+}
+
 /** The shape to hold for a picture while it loads: its own if seen lately. */
 function reservedAspectRatio(src: string): string {
-  return getCachedAspectRatio(extractBase64(src)) || DEFAULT_ASPECT_RATIO;
+  return getCachedAspectRatio(shapeKey(src)) || DEFAULT_ASPECT_RATIO;
 }
 
 // In a box of its own height (a grid of pictures, a quote) the picture fills
@@ -264,8 +278,13 @@ export function LazyImage({
   showCropHint = false,
 }: LazyImageProps) {
   const [isLoaded, setIsLoaded] = useState(false);
-  const [isInView, setIsInView] = useState(false);
-  const [isNear, setIsNear] = useState(false);
+  const [seenInView, setIsInView] = useState(false);
+  const [seenNear, setIsNear] = useState(false);
+  // In a feed, the picture loads once the window brings its card near,
+  // about a screen and a half ahead, so it is there when the card shows.
+  const nearInFeed = useNearInFeedWindow();
+  const isInView = seenInView || nearInFeed;
+  const isNear = seenNear || nearInFeed;
   const [aspectRatio, setAspectRatio] = useState(() =>
     reservedAspectRatio(src)
   );
@@ -286,13 +305,18 @@ export function LazyImage({
   }
 
   // The box's height can change with the window, so look again on a resize.
+  // The observer's first report comes after the browser lays the card out:
+  // measuring here at once made it lay out the page in the middle of
+  // mounting a page of cards.
   useEffect(() => {
     const wrapper = wrapperRef.current;
     const image = imageRef.current;
     if (!showCropHint || !isLoaded || !wrapper || !image) return;
     const check = () => setIsCropped(isCutShort(image));
-    check();
-    if (typeof ResizeObserver === 'undefined') return;
+    if (typeof ResizeObserver === 'undefined') {
+      check();
+      return;
+    }
     const observer = new ResizeObserver(check);
     observer.observe(wrapper);
     return () => observer.disconnect();
@@ -356,7 +380,7 @@ export function LazyImage({
 
   const handleLoad = (event: SyntheticEvent<HTMLImageElement>) => {
     const img = event.currentTarget;
-    const base64 = extractBase64(src);
+    const base64 = shapeKey(src);
     setIsLoaded(true);
 
     // Cache aspect ratio when image loads
@@ -424,7 +448,10 @@ export function LazyImage({
               : undefined
           }
           isLoaded={isLoaded}
-          loading="lazy"
+          // Chrome looks ahead for a lazy picture, but not in Hub's frame,
+          // where it loaded only on screen and grew there. The feed window
+          // has already chosen to load this one.
+          loading={nearInFeed ? 'eager' : 'lazy'}
           decoding="async"
         />
       )}

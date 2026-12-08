@@ -1,3 +1,4 @@
+import { appLinksAsNames } from '../utils/appMentions';
 import {
   commentMediaLabelFor,
   commentPreviewMedia,
@@ -156,7 +157,7 @@ export function summarizeReplyBody(data: unknown): {
   }
 
   const raw = typeof body.text === 'string' ? body.text : '';
-  const text = raw
+  const text = appLinksAsNames(raw)
     .replace(/@\{([^}]+)\}/g, '@$1')
     .replace(/\s+/g, ' ')
     .trim();
@@ -1205,7 +1206,7 @@ export function overlayRecognizedReplies<T extends OverlayPost>(
     place(
       preview.identifier,
       preview.text.trim() || preview.mediaLabel || 'reply',
-      seededReplyPost(preview, parentId) as T
+      seededReplyPost(preview, parentId) as unknown as T
     );
   }
   // The reply just sent carries its images, formatting, and poll. A
@@ -1216,7 +1217,7 @@ export function overlayRecognizedReplies<T extends OverlayPost>(
     place(
       item.publishedId || item.id,
       item.text || item.mediaLabel || (item.poll ? 'poll' : ''),
-      toOptimisticConversationPost(item) as T,
+      toOptimisticConversationPost(item) as unknown as T,
       true
     );
   }
@@ -1270,7 +1271,7 @@ export function seedBranchesFromReplyPreviews<T extends SeedBranch>(
       );
       if (!keepExisting) {
         if (posts === branch.posts) posts = { ...posts };
-        posts[preview.identifier] = seeded as T['posts'][string];
+        posts[preview.identifier] = seeded as unknown as T['posts'][string];
         changed = true;
       }
       if (!metas.some((meta) => meta.identifier === preview.identifier)) {

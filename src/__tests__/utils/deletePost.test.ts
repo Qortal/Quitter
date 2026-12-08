@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { QortalMetadata } from 'qapp-core';
 import { deletePost, postAuxiliaryResources } from '../../utils/postQdn';
 import type { Post, PostAttachment } from '../../utils/postQdn';
@@ -208,5 +208,98 @@ describe('deletePost', () => {
     await deletePost(postMetadata, post({}), deleteResource);
 
     expect(deleteResource).toHaveBeenCalledWith([postMetadata]);
+  });
+
+  it('deletes the pin in the same publish, so it never outlives the post', async () => {
+    const deleteResource = vi.fn(async () => true);
+    const pin = {
+      name: 'alice',
+      service: 'DOCUMENT',
+      identifier: 'PIN_HASH',
+    } as QortalMetadata;
+
+    await expect(
+      deletePost(postMetadata, post({}), deleteResource, undefined, [pin])
+    ).resolves.toEqual({ mediaKept: false });
+
+    expect(deleteResource).toHaveBeenCalledTimes(1);
+    expect(deleteResource).toHaveBeenCalledWith([postMetadata, pin]);
+  });
+
+  describe('an encrypted group post', () => {
+    afterEach(() => vi.unstubAllGlobals());
+
+    it('deletes the uploads it hides once it is opened', async () => {
+      const hidden = { text: 'secret', attachments: [uploadedFile] };
+      vi.stubGlobal(
+        'qortalRequest',
+        vi.fn(async () => btoa(JSON.stringify(hidden)))
+      );
+      const deleteResource = vi.fn(async () => true);
+
+      await expect(
+        deletePost(
+          postMetadata,
+          post({
+            text: '',
+            groupId: 7,
+            encryptedContent: 'CIPHERTEXT',
+            resourcesTypes: ['attachment'],
+          }),
+          deleteResource
+        )
+      ).resolves.toEqual({ mediaKept: false });
+
+      const deleted = (
+        deleteResource.mock.calls[0] as unknown as [QortalMetadata[]]
+      )[0].map((ref) => `${ref.service}:${ref.identifier}`);
+      expect(deleted).toContain('FILE:qshare_file_notes_AAA');
+    });
+
+    it("says its videos and files stay when it can't be opened", async () => {
+      vi.stubGlobal(
+        'qortalRequest',
+        vi.fn(async () => {
+          throw new Error('No group key found');
+        })
+      );
+      const deleteResource = vi.fn(async () => true);
+
+      await expect(
+        deletePost(
+          postMetadata,
+          post({
+            text: '',
+            groupId: 7,
+            encryptedContent: 'CIPHERTEXT',
+            resourcesTypes: ['image', 'video'],
+          }),
+          deleteResource
+        )
+      ).resolves.toEqual({ mediaKept: true });
+      expect(deleteResource).toHaveBeenCalledWith([postMetadata]);
+    });
+
+    it('keeps nothing back when it only held pictures', async () => {
+      vi.stubGlobal(
+        'qortalRequest',
+        vi.fn(async () => {
+          throw new Error('No group key found');
+        })
+      );
+
+      await expect(
+        deletePost(
+          postMetadata,
+          post({
+            text: '',
+            groupId: 7,
+            encryptedContent: 'CIPHERTEXT',
+            resourcesTypes: ['image', 'gif'],
+          }),
+          vi.fn(async () => true)
+        )
+      ).resolves.toEqual({ mediaKept: false });
+    });
   });
 });

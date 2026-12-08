@@ -32,11 +32,15 @@ import { GROUP_PRIVATE } from '../constants/qdn';
 import { LoaderState, LoaderItem } from './LoaderState';
 import { AddGroupPage } from './AddGroupPage';
 import { ScrollAwayHeader } from './ScrollAwayHeader';
-import { useAtomValue } from 'jotai';
+import { useAtomValue, useSetAtom } from 'jotai';
 import {
   groupOwnerPrimaryNamesAtom,
   memberGroupsAtom,
+  memberGroupsFailedAtom,
+  memberGroupsReloadAtom,
 } from '../state/global/profile';
+import { LoadFailed } from './LoadFailed';
+import { recordError } from '../utils/errorLog';
 
 const PageContainer = styled('div')({
   width: '100%',
@@ -202,6 +206,10 @@ export function GroupsPage({
     setSearchParams(next, { replace: true });
   };
   const memberGroups = useAtomValue(memberGroupsAtom);
+  const memberGroupsFailed = useAtomValue(memberGroupsFailedAtom);
+  const reloadMemberGroups = useSetAtom(memberGroupsReloadAtom);
+  const [prefixFailed, setPrefixFailed] = useState(false);
+  const [prefixAttempt, setPrefixAttempt] = useState(0);
 
   const [secondaryDataSources, setSecondaryDataSources] = useState<
     any[] | undefined | null
@@ -270,8 +278,10 @@ export function GroupsPage({
   // Build search prefix for group posts
   useEffect(() => {
     const buildPrefix = async () => {
-      if (!identifierOperations || !memberGroups) return;
+      // No groups is the empty state below, not a failure.
+      if (!identifierOperations || !memberGroups?.size) return;
 
+      setPrefixFailed(false);
       try {
         const groupId = Array.from(memberGroups.keys())[0];
         const prefix = await identifierOperations.buildSearchPrefix(
@@ -285,11 +295,14 @@ export function GroupsPage({
         }
       } catch (error) {
         console.error('Error building group posts prefix:', error);
+        recordError(error, 'Subscriptions');
+        setPrefixFailed(true);
       }
     };
 
     buildPrefix();
-  }, [identifierOperations, memberGroups]);
+    // groupOwnerNames: the owners' names can arrive after the groups.
+  }, [identifierOperations, memberGroups, groupOwnerNames, prefixAttempt]);
 
   // Search for group posts by group owners
   const groupPostsSearch = useMemo((): QortalSearchParams => {
@@ -346,6 +359,20 @@ export function GroupsPage({
 
   const handleBack = () => {
     navigate('/');
+  };
+
+  const loadFailed =
+    (memberGroups === null && memberGroupsFailed) || prefixFailed;
+  const feedWaiting =
+    !loadFailed &&
+    (memberGroups === null ||
+      (memberGroups.size > 0 &&
+        (!groupPostsPrefix ||
+          !primaryNamesGroup ||
+          secondaryDataSources === null)));
+  const retryLoad = () => {
+    if (memberGroups === null) reloadMemberGroups((count) => count + 1);
+    setPrefixAttempt((count) => count + 1);
   };
 
   return (
@@ -492,6 +519,15 @@ export function GroupsPage({
 
       {/* Group Posts Feed */}
       <PostsContainer>
+        {loadFailed ? (
+          <LoadFailed
+            title="Couldn't load your subscriptions"
+            onRetry={retryLoad}
+          />
+        ) : feedWaiting ? (
+          <LoaderState status="LOADING" />
+        ) : null}
+
         {/* Show empty state when user has no subscriptions */}
         {memberGroups &&
           myPrivateSubscriptions &&

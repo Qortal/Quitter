@@ -59,6 +59,7 @@ import { bookmarksLoadedForAtom } from '../../state/global/bookmarks';
 import { fireEvent } from '@testing-library/react';
 import { afterEach } from 'vitest';
 import { Post, type PostData } from '../../components/Post';
+import { resetExpandedPosts } from '../../utils/expandedPosts';
 
 const APP = 'qortal://APP/Q-Mail';
 
@@ -102,6 +103,7 @@ const REPORTED =
 
 describe('Show more on a post', () => {
   afterEach(() => {
+    resetExpandedPosts();
     vi.restoreAllMocks();
   });
 
@@ -122,6 +124,17 @@ describe('Show more on a post', () => {
 
     expect(screen.getByText(/the end/)).toBeInTheDocument();
     expect(screen.getByText('Show less')).toBeInTheDocument();
+  });
+
+  it('opens the same way when a card the feed let go comes back', () => {
+    const first = renderPost({ text: `${'word '.repeat(100)}the end` });
+    fireEvent.click(showMore() as HTMLElement);
+    first.unmount();
+
+    renderPost({ text: `${'word '.repeat(100)}the end` });
+    expect(screen.getByText(/the end/)).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Show less'));
+    expect(screen.queryByText(/the end/)).toBeNull();
   });
 
   it('offers nothing for a formatted reply like the one reported', () => {

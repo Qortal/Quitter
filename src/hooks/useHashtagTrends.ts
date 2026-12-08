@@ -8,20 +8,26 @@ import {
   ENTITY_ROOT,
 } from '../constants/qdn';
 import { isMobileGoClient } from '../utils/qdnMemoryCache';
+import { afterStartup } from '../utils/startupSettled';
 import {
   HASHTAG_TREND_CACHE_MS,
   HASHTAG_TREND_MAX_PAGES,
   invalidateHashtagTrendCache,
   loadHashtagTrends,
   peekHashtagTrends,
+  peekLastHashtagTrends,
   subscribeHashtagTrends,
   type HashtagTrend,
   type HashtagTrendSource,
 } from '../utils/hashtagTrends';
 
+/**
+ * The trends found last (kept on this device) show at once. They're fetched
+ * again once they're 15 minutes old, after the open's first page is in.
+ */
 export function useHashtagTrends() {
   const { identifierOperations } = useGlobal();
-  const initial = peekHashtagTrends();
+  const initial = peekLastHashtagTrends();
   const [trends, setTrends] = useState<HashtagTrend[]>(initial ?? []);
   const [isLoading, setIsLoading] = useState(!initial);
   const [error, setError] = useState<string | null>(null);
@@ -84,15 +90,20 @@ export function useHashtagTrends() {
         }
       } catch (err) {
         console.error('Error fetching trending data:', err);
-        if (isMounted) {
+        if (!isMounted) return;
+        // The last trends found stay up rather than an error.
+        const last = peekLastHashtagTrends();
+        if (last) {
+          setTrends(last);
+        } else {
           setError('Failed to load trending topics');
           setTrends([]);
-          setIsLoading(false);
         }
+        setIsLoading(false);
       }
     };
 
-    void fetchTrendingData();
+    const cancelFirst = afterStartup(() => void fetchTrendingData());
     const interval = setInterval(() => {
       if (typeof document !== 'undefined' && document.hidden) return;
       invalidateHashtagTrendCache();
@@ -101,6 +112,7 @@ export function useHashtagTrends() {
 
     return () => {
       isMounted = false;
+      cancelFirst();
       unsubscribe();
       clearInterval(interval);
     };

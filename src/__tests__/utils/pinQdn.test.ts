@@ -6,7 +6,7 @@ vi.mock('qapp-core', () => ({
 }));
 
 const qortalRequestMock = vi.fn();
-(global as any).qortalRequest = qortalRequestMock;
+(globalThis as any).qortalRequest = qortalRequestMock;
 
 import {
   buildPinIdentifier,

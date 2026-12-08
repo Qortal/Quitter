@@ -6,6 +6,7 @@ import {
   SUPER_LIKE_BASE,
 } from '../constants/qdn';
 import { mapPool } from '../hooks/replyThread';
+import { FriendlyError } from './friendlyError';
 
 declare const qortalRequest: (
   params: Record<string, unknown>
@@ -452,12 +453,16 @@ export async function sendQTubeSuperLike(params: {
 }): Promise<string> {
   const { viewer, channel, metadataIdentifier, comment = '' } = params;
   const amount = Math.floor(params.amount);
-  if (!viewer) throw new Error('Sign in with a Qortal name to SuperLike.');
+  if (!viewer)
+    throw new FriendlyError('Sign in with a Qortal name to SuperLike.');
   if (!(amount >= QTUBE_SUPER_LIKE_MIN)) {
-    throw new Error(`A SuperLike is at least ${QTUBE_SUPER_LIKE_MIN} QORT.`);
+    throw new FriendlyError(
+      `A SuperLike is at least ${QTUBE_SUPER_LIKE_MIN} QORT.`
+    );
   }
   const recipient = await ownerAddress(channel);
-  if (!recipient) throw new Error(`Could not find ${channel}'s address.`);
+  if (!recipient)
+    throw new FriendlyError(`Couldn't find ${channel}'s address.`);
   const payment = await qortalRequest({
     action: 'SEND_COIN',
     coin: 'QORT',

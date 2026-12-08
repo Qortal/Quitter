@@ -10,6 +10,12 @@ import {
 import { ENTITY_POST, ENTITY_ROOT, ENTITY_REPLY } from '../constants/qdn';
 import { loadFollowingList } from '../utils/followingStorageDB';
 import { currentQortalAppName } from '../utils/hubLocation';
+import {
+  appMentionMarker,
+  superLikeMentionMarker,
+  torqSearchPrefix,
+  websiteMentionMarker,
+} from '../utils/mentionMarkers';
 import { TORQ_APP_NAME } from '../utils/quitterCompat';
 import { revSearchPrefix } from '../utils/revQdn';
 import {
@@ -17,6 +23,7 @@ import {
   revReplyNotificationPrefix,
 } from '../utils/revReplies';
 import { superLikeAuthorMarker } from '../utils/superLikes';
+import { afterStartup } from '../utils/startupSettled';
 
 declare const qortalRequest: (params: any) => Promise<any>;
 
@@ -38,6 +45,15 @@ const REV_REPLY_NOTIFICATION_ID = (userName: string) =>
   `quitter-rev-reply-${userName}`;
 const SUPER_LIKE_NOTIFICATION_ID = (userName: string) =>
   `quitter-superlike-${userName}`;
+const SUPER_LIKE_MENTION_NOTIFICATION_ID = (userName: string) =>
+  `quitter-superlike-mention-${userName}`;
+const REPLY_MENTION_NOTIFICATION_ID = (userName: string) =>
+  `quitter-reply-mention-${userName}`;
+// By account: an app or website is the account's, whichever name is in use.
+const APP_MENTION_NOTIFICATION_ID = (address: string) =>
+  `quitter-app-mention-${address}`;
+const WEBSITE_MENTION_NOTIFICATION_ID = (address: string) =>
+  `quitter-website-mention-${address}`;
 
 type NotificationMessage = Record<string, string>;
 
@@ -54,6 +70,21 @@ const MENTION_NOTIFICATION_MESSAGE: NotificationMessage = {
   es: '{name} te mencionó en una publicación',
   ja: '{name} が投稿であなたをメンションしました',
   zh: '{name} 在帖子中提到了你',
+};
+
+const REPLY_MENTION_NOTIFICATION_MESSAGE: NotificationMessage = {
+  en: '{name} mentioned you in a reply',
+  de: '{name} hat dich in einer Antwort erwähnt',
+  ar: 'ذكرك {name} في رد',
+  fi: '{name} mainitsi sinut vastauksessa',
+  it: '{name} ti ha menzionato in una risposta',
+  et: '{name} mainis sind vastuses',
+  ru: '{name} упомянул(а) вас в ответе',
+  fr: '{name} vous a mentionné dans une réponse',
+  pt: '{name} mencionou-te numa resposta',
+  es: '{name} te mencionó en una respuesta',
+  ja: '{name} が返信であなたをメンションしました',
+  zh: '{name} 在回复中提到了你',
 };
 
 const REV_MENTION_NOTIFICATION_MESSAGE: NotificationMessage = {
@@ -114,6 +145,51 @@ const SUPER_LIKE_NOTIFICATION_MESSAGE: NotificationMessage = {
   es: '{name} envió un SuperLike a tu publicación',
   ja: '{name} があなたの投稿に SuperLike を送りました',
   zh: '{name} 给你的帖子发送了 SuperLike',
+};
+
+const SUPER_LIKE_MENTION_NOTIFICATION_MESSAGE: NotificationMessage = {
+  en: '{name} mentioned you in a SuperLike',
+  de: '{name} hat dich in einem SuperLike erwähnt',
+  ar: 'ذكرك {name} في SuperLike',
+  fi: '{name} mainitsi sinut SuperLikessa',
+  it: '{name} ti ha menzionato in un SuperLike',
+  et: '{name} mainis sind SuperLike’is',
+  ru: '{name} упомянул(а) вас в SuperLike',
+  fr: '{name} vous a mentionné dans un SuperLike',
+  pt: '{name} mencionou-te num SuperLike',
+  es: '{name} te mencionó en un SuperLike',
+  ja: '{name} が SuperLike であなたをメンションしました',
+  zh: '{name} 在 SuperLike 中提到了你',
+};
+
+const APP_MENTION_NOTIFICATION_MESSAGE: NotificationMessage = {
+  en: '{name} mentioned your Q-App',
+  de: '{name} hat deine Q-App erwähnt',
+  ar: 'ذكر {name} تطبيقك Q-App',
+  fi: '{name} mainitsi Q-Appisi',
+  it: '{name} ha menzionato la tua Q-App',
+  et: '{name} mainis sinu Q-Appi',
+  ru: '{name} упомянул(а) ваше Q-App',
+  fr: '{name} a mentionné votre Q-App',
+  pt: '{name} mencionou a tua Q-App',
+  es: '{name} mencionó tu Q-App',
+  ja: '{name} があなたの Q-App をメンションしました',
+  zh: '{name} 提到了你的 Q-App',
+};
+
+const WEBSITE_MENTION_NOTIFICATION_MESSAGE: NotificationMessage = {
+  en: '{name} mentioned your website',
+  de: '{name} hat deine Website erwähnt',
+  ar: 'ذكر {name} موقعك',
+  fi: '{name} mainitsi verkkosivustosi',
+  it: '{name} ha menzionato il tuo sito web',
+  et: '{name} mainis sinu veebisaiti',
+  ru: '{name} упомянул(а) ваш сайт',
+  fr: '{name} a mentionné votre site web',
+  pt: '{name} mencionou o teu site',
+  es: '{name} mencionó tu sitio web',
+  ja: '{name} があなたのウェブサイトをメンションしました',
+  zh: '{name} 提到了你的网站',
 };
 
 const FOLLOWING_POST_NOTIFICATION_MESSAGE: NotificationMessage = {
@@ -199,7 +275,10 @@ export async function updateFollowingPostsNotification(
  * Global hook: when notification permission is granted, registers NOTIFICATION_ADD
  * so the user receives push notifications for:
  * - mentions in posts
+ * - mentions in replies
  * - mentions in Revs
+ * - mentions in SuperLike messages
+ * - posts and replies that open a Q-App or website the account publishes
  * - main posts from users they follow, unless hidden in Settings
  * - replies to their posts
  * - replies to their Revs
@@ -220,18 +299,20 @@ export function useMentionNotificationRegistration() {
 
   useEffect(() => {
     const userName = auth?.name;
+    const address = auth?.address;
     if (!notificationPermission || !userName || !identifierOperations) {
       return;
     }
     const withRevs = !revsHidden;
     const withFollowedPosts = !followedPostsHidden;
-    const key = `revs:${withRevs};followed-posts:${withFollowedPosts}`;
+    // The address too: its Q-App and website alerts are the account's.
+    const key = `revs:${withRevs};followed-posts:${withFollowedPosts};address:${address || ''}`;
     const requested = () => requestedKeyRef.current === key;
     if (requested()) return;
 
     let cancelled = false;
 
-    (async () => {
+    const register = async () => {
       try {
         const hashedName = await identifierOperations.hashString(
           userName,
@@ -265,6 +346,15 @@ export function useMentionNotificationRegistration() {
         const superLikePrefix = await identifierOperations
           .hashString('superlike', EnumCollisionStrength.HIGH)
           .catch(() => null);
+        if (cancelled) return;
+        if (requested()) return;
+
+        // Marks for the Q-Apps and websites this account publishes.
+        const hashedAddress = address
+          ? await identifierOperations
+              .hashString(address, EnumCollisionStrength.HIGH)
+              .catch(() => null)
+          : null;
         if (cancelled) return;
         if (requested()) return;
 
@@ -323,7 +413,69 @@ export function useMentionNotificationRegistration() {
               mode: 'ALL' as const,
             },
           },
+          {
+            // The same mark as a post's. A reply doesn't mark the person it
+            // answers: the reply alert above tells them.
+            notificationId: REPLY_MENTION_NOTIFICATION_ID(userName),
+            link: appLink('post/{name}/{identifier}'),
+            image: ALERT_IMAGE,
+            message: REPLY_MENTION_NOTIFICATION_MESSAGE,
+            filters: {
+              service: SERVICE_DOCUMENT,
+              identifier: replyPrefix,
+              description: mentionDescription,
+              excludeBlocked: true,
+              mode: 'ALL' as const,
+            },
+          },
+          {
+            // A SuperLike's message is a reply, with its own mark.
+            notificationId: SUPER_LIKE_MENTION_NOTIFICATION_ID(userName),
+            link: appLink('post/{name}/{identifier}'),
+            image: ALERT_IMAGE,
+            message: SUPER_LIKE_MENTION_NOTIFICATION_MESSAGE,
+            filters: {
+              service: SERVICE_DOCUMENT,
+              identifier: replyPrefix,
+              description: superLikeMentionMarker(hashedName),
+              excludeBlocked: true,
+              mode: 'ALL' as const,
+            },
+          },
         ];
+
+        if (address && hashedAddress && prefix) {
+          // Posts and replies alike: every Torq identifier starts this way.
+          const torqPrefix = torqSearchPrefix(prefix);
+          notifications.push(
+            {
+              notificationId: APP_MENTION_NOTIFICATION_ID(address),
+              link: appLink('post/{name}/{identifier}'),
+              image: ALERT_IMAGE,
+              message: APP_MENTION_NOTIFICATION_MESSAGE,
+              filters: {
+                service: SERVICE_DOCUMENT,
+                identifier: torqPrefix,
+                description: appMentionMarker(hashedAddress),
+                excludeBlocked: true,
+                mode: 'ALL' as const,
+              },
+            },
+            {
+              notificationId: WEBSITE_MENTION_NOTIFICATION_ID(address),
+              link: appLink('post/{name}/{identifier}'),
+              image: ALERT_IMAGE,
+              message: WEBSITE_MENTION_NOTIFICATION_MESSAGE,
+              filters: {
+                service: SERVICE_DOCUMENT,
+                identifier: torqPrefix,
+                description: websiteMentionMarker(hashedAddress),
+                excludeBlocked: true,
+                mode: 'ALL' as const,
+              },
+            }
+          );
+        }
 
         if (revPrefix) {
           notifications.push({
@@ -426,14 +578,20 @@ export function useMentionNotificationRegistration() {
           console.error('Failed to register notifications:', err);
         }
       }
-    })();
+    };
+
+    // Asked on every open, so it waits until the open's first page of posts
+    // is in.
+    const cancelRegister = afterStartup(() => void register());
 
     return () => {
       cancelled = true;
+      cancelRegister();
     };
   }, [
     notificationPermission,
     auth?.name,
+    auth?.address,
     identifierOperations,
     revsHidden,
     followedPostsHidden,

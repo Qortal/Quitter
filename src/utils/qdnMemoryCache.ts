@@ -5,6 +5,7 @@
  * keeps them a bit longer (slower hops).
  */
 import { searchOmittingHiddenPublishers } from './hiddenFeed';
+import type { QortalMetadata } from 'qapp-core';
 
 export const QDN_BODY_TTL_MS = 480_000;
 export const QDN_BODY_TTL_MOBILE_MS = 600_000;
@@ -21,7 +22,7 @@ export type QdnResourceRef = {
 
 export type LikeSnapshot = {
   identifier: string;
-  resources: unknown[];
+  resources: QortalMetadata[];
 };
 
 export type PollVoteSnapshot = {
@@ -294,7 +295,8 @@ function wrapQortalRequest(original: QortalRequest): QortalRequest {
 /** Hub can replace qortalRequest after boot. Wrap whatever is there now. */
 export function ensureQortalRequestWrapped(): void {
   if (typeof window === 'undefined') return;
-  const target = window as Window & { qortalRequest?: QortalRequest };
+  // qapp-core declares qortalRequest on window with its own type.
+  const target = window as unknown as { qortalRequest?: QortalRequest };
   const current = target.qortalRequest;
   if (typeof current !== 'function') return;
   if ((current as QortalRequest & { [WRAPPED]?: boolean })[WRAPPED]) return;
@@ -308,7 +310,8 @@ export function ensureQortalRequestWrapped(): void {
 export function installQdnFetchCache(): void {
   if (typeof window === 'undefined') return;
 
-  const target = window as Window & { qortalRequest?: QortalRequest };
+  // qapp-core declares qortalRequest on window with its own type.
+  const target = window as unknown as { qortalRequest?: QortalRequest };
   ensureQortalRequestWrapped();
 
   try {

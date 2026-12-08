@@ -16,9 +16,12 @@ export function LikeHeart({
   liked,
   burst,
   emoji,
+  pending = false,
 }: {
   liked: boolean;
   burst: number;
+  /** Shown lighter while Hub is still saving the like or unlike. */
+  pending?: boolean;
   /**
    * Shown instead of the heart (a Rev can pick its own): in colour once
    * liked, greyed out before. Size it with `.like-emoji`.
@@ -54,8 +57,11 @@ export function LikeHeart({
       data-testid="like-heart"
       data-burst={play ? 'true' : undefined}
       data-release={release ? 'true' : undefined}
+      data-pending={pending ? 'true' : undefined}
       sx={{
         position: 'relative',
+        opacity: pending ? 0.45 : 1,
+        transition: 'opacity 0.2s ease',
         display: 'inline-flex',
         alignItems: 'center',
         justifyContent: 'center',

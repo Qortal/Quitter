@@ -1,7 +1,7 @@
 import { useContext, type ReactNode } from 'react';
 import { keyframes, styled } from '@mui/system';
 import LockOutlinedIcon from '@mui/icons-material/LockOutlined';
-import torqMark from '../../assets/images/torq-mark.png';
+import torqMark from '../../assets/images/torq-mark.webp';
 import { QortalAvatar } from '../QortalAvatar';
 import { useRevPostCard } from '../../hooks/useRevPostCard';
 import { formatNotificationTimestamp } from '../../utils/notifications';

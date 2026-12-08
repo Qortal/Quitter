@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { appLinksAsNames } from '../utils/appMentions';
 import { useAtomValue } from 'jotai';
 import { Box, ButtonBase, Skeleton, Typography } from '@mui/material';
 import { styled } from '@mui/material/styles';
@@ -26,7 +27,7 @@ import { postImageDisplayUrls } from '../utils/postImageUrl';
 import { visiblePostText } from '../utils/quitterCompat';
 import { isValidPoll } from '../utils/polls';
 import { backgroundVideoPostContext } from '../utils/backgroundVideos';
-import type { PostData } from '../utils/postQdn';
+import type { PostData } from './Post';
 
 declare const qortalRequest: (
   params: Record<string, unknown>
@@ -234,7 +235,7 @@ export function ReplyTargetPreview({
     [content, embeddedImages]
   );
   const text = useMemo(() => {
-    const visible = visiblePostText(content?.text || '', {
+    const visible = visiblePostText(appLinksAsNames(content?.text || ''), {
       hasEmbeddedAttachment: attachments.length > 0,
       hasEmbeddedGif: gifs.length > 0,
       hasEmbeddedImage: embeddedImages.length > 0,

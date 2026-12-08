@@ -37,6 +37,7 @@ import {
   pointerMidpoint,
   rubberBand,
   settleView,
+  tapBesidePicture,
   wheelZoomDelta,
   zoomToward,
   type ImageView,
@@ -472,7 +473,7 @@ export function ImageViewer({
       showSuccess('Image saved');
     } catch (error) {
       console.error('Failed to save image:', error);
-      showError('Could not save this image');
+      showError("Couldn't save this image. Try again.");
     } finally {
       setIsSaving(false);
     }
@@ -689,6 +690,17 @@ export function ImageViewer({
     }
   };
 
+  const clickBesidePhoto = (x: number, y: number) => {
+    const photo = photoRef.current;
+    if (!photo) return false;
+    // The box follows the zoom, so a zoomed photo's edges count too.
+    return tapBesidePicture(
+      photo.getBoundingClientRect(),
+      { width: photo.naturalWidth, height: photo.naturalHeight },
+      { x, y }
+    );
+  };
+
   const endPointers = (event: PointerEvent<HTMLDivElement>) => {
     if (
       isViewerChrome(event.target) &&
@@ -714,6 +726,20 @@ export function ImageViewer({
     const drag = dragRef.current;
     dragRef.current = null;
     if (!drag) return;
+
+    // On a computer a click on the black beside the photo closes it, the
+    // way the X does. A phone tap there shows or hides the controls instead.
+    if (
+      !drag.moved &&
+      event.type === 'pointerup' &&
+      event.button === 0 &&
+      !phoneGallery() &&
+      clickBesidePhoto(event.clientX, event.clientY)
+    ) {
+      lastTapRef.current = 0;
+      onClose();
+      return;
+    }
 
     const now = Date.now();
     if (!drag.moved && now - lastTapRef.current < 280) {

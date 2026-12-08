@@ -369,6 +369,65 @@ describe('ImageViewer', () => {
     expect(screen.queryByRole('button', { name: 'Back' })).toBeNull();
   });
 
+  function layOutPhoto(photo: HTMLElement) {
+    // A 400 x 200 picture drawn at 800 x 400, from (100, 200).
+    vi.spyOn(photo, 'getBoundingClientRect').mockReturnValue({
+      left: 100,
+      top: 200,
+      right: 900,
+      bottom: 600,
+      width: 800,
+      height: 400,
+      x: 100,
+      y: 200,
+      toJSON: () => ({}),
+    });
+    Object.defineProperty(photo, 'naturalWidth', { value: 400 });
+    Object.defineProperty(photo, 'naturalHeight', { value: 200 });
+  }
+
+  function clickStage(stage: HTMLElement, x: number, y: number) {
+    fireEvent.pointerDown(stage, { pointerId: 4, clientX: x, clientY: y });
+    fireEvent.pointerUp(stage, { pointerId: 4, clientX: x, clientY: y });
+  }
+
+  it('closes on a click on the black beside the photo', () => {
+    const { onClose } = renderViewer();
+    const photo = screen.getByAltText('Photo 1');
+    layOutPhoto(photo);
+    clickStage(stageFor(photo), 40, 400);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('stays open on a click on the photo', () => {
+    const { onClose } = renderViewer();
+    const photo = screen.getByAltText('Photo 1');
+    layOutPhoto(photo);
+    clickStage(stageFor(photo), 500, 400);
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('stays open after a drag that ends beside the photo', () => {
+    const { onClose } = renderViewer();
+    const photo = screen.getByAltText('Photo 1');
+    layOutPhoto(photo);
+    const stage = stageFor(photo);
+    fireEvent.pointerDown(stage, { pointerId: 5, clientX: 500, clientY: 400 });
+    fireEvent.pointerMove(stage, { pointerId: 5, clientX: 40, clientY: 400 });
+    fireEvent.pointerUp(stage, { pointerId: 5, clientX: 40, clientY: 400 });
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('keeps a phone tap beside the photo for the controls', () => {
+    mockPhone();
+    const { onClose } = renderViewer();
+    const photo = screen.getByAltText('Photo 1');
+    layOutPhoto(photo);
+    clickStage(stageFor(photo), 40, 400);
+    expect(onClose).not.toHaveBeenCalled();
+    vi.mocked(window.matchMedia).mockRestore?.();
+  });
+
   it('double-taps to zoom in and back out', () => {
     renderViewer();
     const stage = screen.getByAltText('Photo 1').parentElement as HTMLElement;

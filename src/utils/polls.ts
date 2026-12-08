@@ -19,7 +19,7 @@ export interface PollOption {
 
 /** Who may vote. Votes from anyone else are left out of the results. */
 export interface PollVoterRules {
-  /** Only members of this public group. */
+  /** Only members of this group, public or private. */
   groupId?: number;
   /** The group's name when the poll was made, so readers needn't look it up. */
   groupName?: string;
@@ -380,4 +380,66 @@ export function readVoteOptionId(resource: {
     readText(resource.qortalMetadata?.description) ||
     readText(resource.description);
   return isVoteOptionId(title) ? title : null;
+}
+
+/** How a closed poll came out, for the results card on a repost or quote. */
+export interface PollResultsSummary {
+  /** The choices with the top share: more than one on a tie. */
+  winners: PollOption[];
+  winnerPercent: number;
+  /** Votes the first winner got. */
+  winnerVotes: number;
+  /** The best of the rest, when there is a single winner. */
+  runnerUp: { option: PollOption; percent: number } | null;
+  /** Percentage points the winner is ahead by; 0 on a tie. */
+  lead: number;
+  voteCount: number;
+  choices: number;
+}
+
+export function summarizePollResults(
+  options: PollOption[],
+  results: {
+    shareOf: (optionId: string) => number;
+    countOf: (optionId: string) => number;
+    totalShare: number;
+    voteCount: number;
+  }
+): PollResultsSummary | null {
+  const { shareOf, countOf, totalShare, voteCount } = results;
+  if (!options.length || totalShare <= 0) return null;
+  const percentOf = (optionId: string) =>
+    Math.round((shareOf(optionId) / totalShare) * 100);
+  const topShare = Math.max(...options.map((option) => shareOf(option.id)));
+  if (topShare <= 0) return null;
+  const winners = options.filter((option) => shareOf(option.id) === topShare);
+  const rest = options
+    .filter((option) => shareOf(option.id) < topShare)
+    .sort((a, b) => shareOf(b.id) - shareOf(a.id));
+  const winnerPercent = percentOf(winners[0].id);
+  const runnerUp =
+    winners.length === 1 && rest[0]
+      ? { option: rest[0], percent: percentOf(rest[0].id) }
+      : null;
+  return {
+    winners,
+    winnerPercent,
+    winnerVotes: countOf(winners[0].id),
+    runnerUp,
+    lead:
+      winners.length > 1 ? 0 : winnerPercent - (runnerUp ? runnerUp.percent : 0),
+    voteCount,
+    choices: options.length,
+  };
+}
+
+/** "Ended 26 Nov", with the year when it isn't this one. */
+export function pollEndedLabel(endsAt: number, now = Date.now()): string {
+  const ended = new Date(endsAt);
+  const sameYear = ended.getFullYear() === new Date(now).getFullYear();
+  return `Ended ${ended.toLocaleDateString(undefined, {
+    day: 'numeric',
+    month: 'short',
+    ...(sameYear ? {} : { year: 'numeric' }),
+  })}`;
 }

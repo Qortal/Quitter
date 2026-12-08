@@ -77,7 +77,7 @@ describe('fetchSubwireArticle', () => {
     resetSubwirePreviewCache();
     qortalRequestMock.mockReset();
     (
-      global as unknown as { qortalRequest: typeof qortalRequestMock }
+      globalThis as unknown as { qortalRequest: typeof qortalRequestMock }
     ).qortalRequest = qortalRequestMock;
   });
 
@@ -189,7 +189,7 @@ describe('resolveSubwireArticleMedia', () => {
   beforeEach(() => {
     qortalRequestMock.mockReset();
     (
-      global as unknown as { qortalRequest: typeof qortalRequestMock }
+      globalThis as unknown as { qortalRequest: typeof qortalRequestMock }
     ).qortalRequest = qortalRequestMock;
   });
 

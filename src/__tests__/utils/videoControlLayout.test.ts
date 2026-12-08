@@ -4,7 +4,10 @@ import {
   compactOptionMetrics,
   layoutVideoControls,
   fillMobileFullscreenVideo,
+  findFullscreenButton,
   hidePlayingControls,
+  isCenterPlayButton,
+  pointerHoldsControls,
   revealPlayingControls,
   videoCornerReserve,
   VIDEO_CORNER_INSET,
@@ -244,6 +247,71 @@ describe('videoControlLayout', () => {
 
     expect(overlay.style.display).toBe('none');
     expect(seen).toHaveBeenCalledOnce();
+  });
+
+  it('marks the time readout so fullscreen can enlarge it', () => {
+    const root = document.createElement('div');
+    const time = document.createElement('p');
+    time.textContent = '00:04 / 00:58';
+    const waiting = document.createElement('p');
+    waiting.textContent = ' / ';
+    const label = document.createElement('p');
+    label.textContent = 'Loading 4 / 58 chunks';
+    root.append(time, waiting, label);
+    document.body.append(root);
+
+    layoutVideoControls(root, 10);
+
+    expect(time.dataset.torqVideoTime).toBe('1');
+    expect(waiting.dataset.torqVideoTime).toBe('1');
+    expect(label.dataset.torqVideoTime).toBeUndefined();
+    root.remove();
+  });
+
+  it('finds the fullscreen button in the wide player bar by its icon', () => {
+    const root = document.createElement('div');
+    const bar = document.createElement('div');
+    const play = document.createElement('button');
+    const fullscreen = document.createElement('button');
+    const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    const drawing = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    drawing.setAttribute('d', 'M7 14H5v5h5v-2H7zm-2-4h2V7h3V5H5zm12 7h-3v2h5v-5h-2zM14 5v2h3v3h2V5z');
+    icon.append(drawing);
+    fullscreen.append(icon);
+    bar.append(play, fullscreen);
+    root.append(bar);
+
+    expect(findFullscreenButton(root)).toBe(fullscreen);
+    expect(findFullscreenButton(document.createElement('div'))).toBeNull();
+  });
+
+  it('tells play/pause apart from rewind and forward in the center row', () => {
+    const center = document.createElement('div');
+    Object.assign(center.style, {
+      position: 'absolute',
+      display: 'flex',
+      transform: 'translate(-50%, -50%)',
+    });
+    const [rewind, play, forward] = [0, 1, 2].map(() => document.createElement('button'));
+    center.append(rewind, play, forward);
+    document.body.append(center);
+
+    expect(isCenterPlayButton(play)).toBe(true);
+    expect(isCenterPlayButton(rewind)).toBe(false);
+    expect(isCenterPlayButton(forward)).toBe(false);
+    center.remove();
+  });
+
+  it('keeps the controls up while the timeline is under the pointer or being dragged', () => {
+    const slider = document.createElement('span');
+    slider.className = 'MuiSlider-root';
+    const thumb = document.createElement('span');
+    slider.append(thumb);
+    const picture = document.createElement('video');
+
+    expect(pointerHoldsControls(thumb)).toBe(true);
+    expect(pointerHoldsControls(picture)).toBe(false);
+    expect(pointerHoldsControls(picture, 1)).toBe(true);
   });
 
   it('stretches a fullscreen video to the bottom of the frame', () => {

@@ -1,7 +1,6 @@
 export type ProfileTabId =
   | 'posts'
   | 'group-posts'
-  | 'revs'
   | 'replies'
   | 'likes'
   | 'followers'
@@ -24,7 +23,6 @@ export const PROFILE_TABS: readonly ProfileTab[] = [
     suffix: '/group-posts',
     testId: 'profile-tab-sub-posts',
   },
-  { id: 'revs', label: 'Revs', suffix: '/revs', testId: 'profile-tab-revs' },
   {
     id: 'replies',
     label: 'Replies',
@@ -57,19 +55,15 @@ function withoutTabs(...ids: ProfileTabId[]): readonly ProfileTab[] {
 
 // Made once, so the same tabs are always the same list.
 const WITHOUT_SUB_POSTS = withoutTabs('group-posts');
-const WITHOUT_REVS = withoutTabs('revs');
-const WITHOUT_EITHER = withoutTabs('group-posts', 'revs');
 
 /**
- * Sub Posts only shows for a profile with a subscription, and Revs only
- * while they are on in Settings.
+ * Sub Posts only shows for a profile with a subscription. Revs have no tab:
+ * they sit at the top of Posts.
  */
 export function visibleProfileTabs(
-  showSubPosts: boolean,
-  showRevs = true
+  showSubPosts: boolean
 ): readonly ProfileTab[] {
-  if (showRevs) return showSubPosts ? PROFILE_TABS : WITHOUT_SUB_POSTS;
-  return showSubPosts ? WITHOUT_REVS : WITHOUT_EITHER;
+  return showSubPosts ? PROFILE_TABS : WITHOUT_SUB_POSTS;
 }
 
 // The whole address, so someone named "likes" opens on Posts, not Likes.
@@ -81,17 +75,19 @@ export function profileBasePath(pathname: string): string | null {
   return pathname.match(PROFILE_TAB_ROUTE)?.[1] ?? null;
 }
 
-/** A tab that isn't showing opens Posts instead. */
+/**
+ * A tab that isn't showing opens Posts instead. So does the old Revs tab's
+ * address: the Revs are at the top of Posts.
+ */
 export function profileTabFromPath(
   pathname: string,
-  showSubPosts: boolean,
-  showRevs = true
+  showSubPosts: boolean
 ): ProfileTabId {
   const match = pathname.match(PROFILE_TAB_ROUTE);
-  const id = (match?.[2] ?? 'posts') as ProfileTabId;
+  const id = match?.[2] ?? 'posts';
+  if (id === 'revs') return 'posts';
   if (id === 'group-posts' && !showSubPosts) return 'posts';
-  if (id === 'revs' && !showRevs) return 'posts';
-  return id;
+  return id as ProfileTabId;
 }
 
 export function profileTabPath(userName: string, id: ProfileTabId): string {

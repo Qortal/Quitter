@@ -1,8 +1,8 @@
 import { useState, useEffect } from 'react';
 import { useSearchRetry } from './useSearchRetry';
-import { useAtomValue } from 'jotai';
+import { useAtomEntry } from './useAtomEntry';
 import { useGlobal, EnumCollisionStrength, useListReturn } from 'qapp-core';
-import { shownLikesAtom } from '../state/global/likes';
+import { sameShownLike, shownLikesAtom } from '../state/global/likes';
 import {
   cachedHashString,
   searchQdnResources,
@@ -20,10 +20,16 @@ import { feedCountsReady } from '../utils/feedCounts';
  */
 export function useHasLiked(postIdentifier: string, shouldFetch: boolean = true): {
   hasLiked: boolean;
+  /** Shown already, while Hub is still publishing the like or unlike. */
+  likePending: boolean;
   isLoading: boolean;
 } {
   const { identifierOperations, auth, lists } = useGlobal();
-  const optimistic = useAtomValue(shownLikesAtom)[postIdentifier];
+  const optimistic = useAtomEntry(
+    shownLikesAtom,
+    postIdentifier,
+    sameShownLike
+  );
   const cachedLikes = peekLikeSnapshot(postIdentifier);
   const [likeIdentifier, setLikeIdentifier] = useState<string | null>(
     cachedLikes?.identifier ?? null
@@ -97,7 +103,7 @@ export function useHasLiked(postIdentifier: string, shouldFetch: boolean = true)
         });
         setIsLoading(false);
         setHasFetched(true);
-      } catch (error) {
+      } catch {
         setIsLoading(false);
         if (!retryLater()) setHasFetched(true);
       }
@@ -122,10 +128,11 @@ export function useHasLiked(postIdentifier: string, shouldFetch: boolean = true)
         return name === auth.name;
       })
   );
-  const hasLiked =
+  const mine = Boolean(
     optimistic && auth?.name && optimistic.userName === auth.name
-      ? optimistic.liked
-      : remoteLiked;
+  );
+  const hasLiked = mine ? Boolean(optimistic?.liked) : remoteLiked;
+  const likePending = mine && Boolean(optimistic?.pending);
 
-  return { hasLiked, isLoading };
+  return { hasLiked, likePending, isLoading };
 }

@@ -94,7 +94,7 @@ describe('Post Q-App embed', () => {
       makeGlobalMock({ authName: 'alice' }) as ReturnType<typeof useGlobal>
     );
     (
-      global as unknown as { qortalRequest: ReturnType<typeof vi.fn> }
+      globalThis as unknown as { qortalRequest: ReturnType<typeof vi.fn> }
     ).qortalRequest = vi.fn(async (request: { action: string }) => {
       if (request.action === 'SEARCH_QDN_RESOURCES') {
         return [
@@ -176,7 +176,7 @@ describe('Post Q-App embed', () => {
     const open = await screen.findByRole('button', { name: 'Open Website' });
     fireEvent.click(open);
     const request = (
-      global as unknown as { qortalRequest: ReturnType<typeof vi.fn> }
+      globalThis as unknown as { qortalRequest: ReturnType<typeof vi.fn> }
     ).qortalRequest;
     await waitFor(() => {
       expect(request).toHaveBeenCalledWith({

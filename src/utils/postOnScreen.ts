@@ -16,9 +16,12 @@ export function isPostOnScreen(postId: string): boolean {
     window.innerHeight || document.documentElement.clientHeight;
   const viewportWidth =
     window.innerWidth || document.documentElement.clientWidth;
-  const cards = document.querySelectorAll<HTMLElement>('[data-torq-post-id]');
+  // Only this post's cards: the check runs often while a notification shows.
+  const quoted = postId.replace(/["\\]/g, '\\$&');
+  const cards = document.querySelectorAll<HTMLElement>(
+    `[data-torq-post-id="${quoted}"]`
+  );
   for (const card of cards) {
-    if (card.getAttribute('data-torq-post-id') !== postId) continue;
     const rect = card.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) continue;
     if (rect.right <= 0 || rect.left >= viewportWidth) continue;

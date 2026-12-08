@@ -38,35 +38,6 @@ function nudgeScroller(start: HTMLElement, delta: number): boolean {
   return (window.scrollY || 0) !== beforeY;
 }
 
-function pageScroller(start: HTMLElement): HTMLElement | null {
-  const candidates: HTMLElement[] = [];
-  let parent = start.parentElement;
-  while (parent) {
-    candidates.push(parent);
-    parent = parent.parentElement;
-  }
-  if (document.scrollingElement instanceof HTMLElement) {
-    candidates.push(document.scrollingElement);
-  }
-  const root = document.getElementById('root');
-  if (root) candidates.push(root);
-  candidates.push(document.documentElement, document.body);
-
-  let best: HTMLElement | null = null;
-  let room = 0;
-  const seen = new Set<HTMLElement>();
-  for (const node of candidates) {
-    if (seen.has(node)) continue;
-    seen.add(node);
-    const extra = node.scrollHeight - node.clientHeight;
-    if (extra > room) {
-      room = extra;
-      best = node;
-    }
-  }
-  return room > 1 ? best : null;
-}
-
 function viewportMiddleDelta(node: HTMLElement): number | null {
   const frame = visibleFrame();
   const frameHeight = Math.max(0, frame.bottom - frame.top);
@@ -112,7 +83,7 @@ function withInstantScroll<T>(run: () => T): T {
 }
 
 /** Move whichever container actually shifts this node, ignoring Hub's dummy scrollers. */
-function jumpNodeBy(node: HTMLElement, delta: number): boolean {
+function jumpNodeBy(node: HTMLElement): boolean {
   return withInstantScroll(() => {
     try {
       node.scrollIntoView({
@@ -161,7 +132,7 @@ export function glideElementToViewportMiddle(
   node.style.contentVisibility = 'visible';
   const delta = viewportMiddleDelta(node);
   if (delta != null && Math.abs(delta) < 36) return true;
-  return jumpNodeBy(node, delta ?? 0);
+  return jumpNodeBy(node);
 }
 
 function replyCard(focusId: string): HTMLElement | null {

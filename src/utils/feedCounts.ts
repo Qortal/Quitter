@@ -1,7 +1,7 @@
 import { ENTITY_REPLY } from '../constants/qdn';
 import type { ReplyResourceMeta } from '../hooks/replyThread';
 import { primeReplyChildren } from './listReplyChildren';
-import { primeQdnSearch } from './qdnResourceSearch';
+import { onQdnCacheReset, primeQdnSearch } from './qdnResourceSearch';
 import { qdnSearchTtlMs } from './qdnMemoryCache';
 import { primeSuperLikeRows, superLikePostHash } from './superLikes';
 
@@ -13,8 +13,9 @@ import { primeSuperLikeRows, superLikePostHash } from './superLikes';
  * none of them can be older than that post. So every reply, like and repost
  * made since the oldest loaded post holds the full answer for all of them:
  * the rows are grouped by that hash and stored where each card's own search
- * would look. A card whose post is older, such as the original of a repost,
- * still searches for itself.
+ * would look. The original of a repost is stored too once its card has read
+ * it, if it is no older than the oldest loaded post; an older one still
+ * searches for itself.
  */
 
 export type FeedCountRow = {
@@ -40,6 +41,12 @@ export type FeedCountDeps = {
   replyPrefix: string;
   /** `${app}-${REPOST}-` */
   repostPrefix: string;
+  /**
+   * Identifiers of private group posts start with one of these. Their likes
+   * and reposts are named as any post's; their replies are private, and
+   * they have no SuperLikes, so those two are left to their cards.
+   */
+  groupPrefixes?: Array<string | null | undefined>;
   /** Identifier hash, the same one used to build like and parent identifiers. */
   hash: (value: string) => Promise<string | null | undefined>;
   /** One page of a Core resource search. */
@@ -80,6 +87,11 @@ type State = {
 
 let state: State = freshState();
 let pending: Promise<void> | null = null;
+/** What the last batch searched with, for posts stored one at a time. */
+let setup: {
+  prefixes: Record<Kind, string>;
+  hash: FeedCountDeps['hash'];
+} | null = null;
 const turns: Array<() => void> = [];
 
 /** Resolves in the next task that has room, a few callers per task. */
@@ -108,10 +120,17 @@ function freshState(): State {
   };
 }
 
+/**
+ * Forget the rows, as when the Home feed is dropped: kept, they cover every
+ * post back to the oldest one ever loaded. A batch still running finishes
+ * without storing anything.
+ */
 export function resetFeedCounts() {
   state = freshState();
   pending = null;
 }
+
+onQdnCacheReset(resetFeedCounts);
 
 /** Resolves when the running batch is done, or after a short wait at most. */
 export async function feedCountsReady(
@@ -207,11 +226,12 @@ function groupOf(
 }
 
 function remember(
+  current: State,
   kind: Kind,
   rows: FeedCountRow[],
   prefixes: Record<Kind, string>
 ) {
-  const store = state.rows[kind];
+  const store = current.rows[kind];
   for (const row of rows) {
     const identifier = row.identifier || '';
     const group = groupOf(kind, identifier, prefixes);
@@ -225,13 +245,19 @@ function remember(
   }
 }
 
-function groups(kind: Kind, prefixes: Record<Kind, string>) {
+/** Rows by the hash of the post they belong to; only one post's with `only`. */
+function groups(
+  current: State,
+  kind: Kind,
+  prefixes: Record<Kind, string>,
+  only?: string
+) {
   const byParent = new Map<string, FeedCountRow[]>();
-  for (const row of state.rows[kind].values()) {
+  for (const row of current.rows[kind].values()) {
     if (kind !== 'reply' && deleted(row)) continue;
     const identifier = row.identifier || '';
     const group = groupOf(kind, identifier, prefixes);
-    if (!group) continue;
+    if (!group || (only && group !== only)) continue;
     const list = byParent.get(group);
     if (list) list.push(row);
     else byParent.set(group, [row]);
@@ -239,15 +265,64 @@ function groups(kind: Kind, prefixes: Record<Kind, string>) {
   return byParent;
 }
 
+/** Store one post's rows where its card's searches look. */
+function primePost(
+  identifier: string,
+  hash: string,
+  groupPost: boolean,
+  found: Record<Kind, Map<string, FeedCountRow[]>>,
+  prefixes: Record<Kind, string>,
+  expires: number
+) {
+  if (!groupPost) {
+    primeReplyChildren(
+      ENTITY_REPLY,
+      identifier,
+      (found.reply.get(hash) || []) as ReplyResourceMeta[],
+      expires
+    );
+  }
+  primeQdnSearch(
+    {
+      identifier: `${prefixes.like}${hash}`,
+      service: 'DOCUMENT',
+      limit: 0,
+      mode: 'LATEST',
+    },
+    found.like.get(hash) || []
+  );
+  primeQdnSearch(
+    {
+      service: 'DOCUMENT',
+      identifier: `${prefixes.repost}${hash}-`,
+      prefix: true,
+      limit: 0,
+      mode: 'LATEST',
+    },
+    found.repost.get(hash) || []
+  );
+  if (!groupPost) {
+    primeSuperLikeRows(identifier, found.superlike.get(hash) || [], expires);
+  }
+}
+
 async function run(items: FeedCountItem[], deps: FeedCountDeps) {
+  // A reset while this runs leaves its rows out of the new state.
+  const current = state;
   const now = (deps.now ?? Date.now)();
+  const groupPrefixes = (deps.groupPrefixes ?? []).filter(
+    (prefix): prefix is string => Boolean(prefix)
+  );
+  const isGroupPost = (identifier: string) =>
+    groupPrefixes.some((prefix) => identifier.startsWith(prefix));
   const posts = items.filter(
     (item): item is Required<FeedCountItem> =>
       typeof item?.identifier === 'string' &&
       typeof item?.name === 'string' &&
       typeof item?.created === 'number' &&
       (item.identifier.startsWith(deps.postPrefix) ||
-        item.identifier.startsWith(deps.replyPrefix))
+        item.identifier.startsWith(deps.replyPrefix) ||
+        isGroupPost(item.identifier))
   );
   if (posts.length === 0) return;
   const [likePrefix, superLikePrefix] = await Promise.all([
@@ -261,21 +336,24 @@ async function run(items: FeedCountItem[], deps: FeedCountDeps) {
     repost: deps.repostPrefix,
     superlike: superLikePrefix,
   };
+  setup = { prefixes, hash: deps.hash };
 
   const from = Math.min(...posts.map((post) => post.created));
   const ranges: Array<{ after: number; before?: number }> = [];
-  if (state.coveredFrom === Infinity) {
+  if (current.coveredFrom === Infinity) {
     ranges.push({ after: from - 1 });
   } else {
-    if (from < state.coveredFrom) {
-      ranges.push({ after: from - 1, before: state.coveredFrom + 1 });
+    if (from < current.coveredFrom) {
+      ranges.push({ after: from - 1, before: current.coveredFrom + 1 });
     }
-    if (now - state.coveredUntil >= REFRESH_MS) {
-      ranges.push({ after: state.coveredUntil - LATE_ARRIVAL_MS });
+    if (now - current.coveredUntil >= REFRESH_MS) {
+      ranges.push({ after: current.coveredUntil - LATE_ARRIVAL_MS });
     }
   }
   let coveredFrom =
-    state.coveredFrom === Infinity ? from : Math.min(state.coveredFrom, from);
+    current.coveredFrom === Infinity
+      ? from
+      : Math.min(current.coveredFrom, from);
   for (const range of ranges) {
     const results = await Promise.all(
       (Object.keys(prefixes) as Kind[]).map(async (kind) => ({
@@ -290,66 +368,79 @@ async function run(items: FeedCountItem[], deps: FeedCountDeps) {
       }))
     );
     for (const result of results) {
-      remember(result.kind, result.rows, prefixes);
+      remember(current, result.kind, result.rows, prefixes);
       // A capped range covers only what is newer than its last row.
       if (result.floor > range.after + 1) {
         coveredFrom = Math.max(coveredFrom, result.floor);
       }
     }
   }
+  if (current !== state) return;
   if (ranges.length > 0) {
-    state.coveredFrom = coveredFrom;
-    state.coveredUntil = now;
+    current.coveredFrom = coveredFrom;
+    current.coveredUntil = now;
   }
 
-  const replies = groups('reply', prefixes);
-  const likes = groups('like', prefixes);
-  const reposts = groups('repost', prefixes);
-  const superLikes = groups('superlike', prefixes);
+  const found: Record<Kind, Map<string, FeedCountRow[]>> = {
+    reply: groups(current, 'reply', prefixes),
+    like: groups(current, 'like', prefixes),
+    repost: groups(current, 'repost', prefixes),
+    superlike: groups(current, 'superlike', prefixes),
+  };
   // Cache lifetime is wall-clock time, whatever clock the ranges used.
   const expires = Date.now() + qdnSearchTtlMs();
 
   // Posts on the feed, and every reply found: a reply can have replies too.
-  const parents = new Map<string, number>();
-  for (const post of posts) parents.set(post.identifier, post.created);
-  for (const row of state.rows.reply.values()) {
+  const parents = new Map<string, { created: number; groupPost: boolean }>();
+  for (const post of posts) {
+    parents.set(post.identifier, {
+      created: post.created,
+      groupPost: isGroupPost(post.identifier),
+    });
+  }
+  for (const row of current.rows.reply.values()) {
     if (row.identifier && typeof row.created === 'number') {
-      parents.set(row.identifier, row.created);
+      parents.set(row.identifier, { created: row.created, groupPost: false });
     }
   }
 
-  for (const [identifier, created] of parents) {
+  for (const [identifier, { created, groupPost }] of parents) {
     // Outside the searched time: older replies may be missing, and a post
     // newer than the last search has had nothing searched at all.
-    if (created < state.coveredFrom || created > state.coveredUntil) continue;
+    if (created < current.coveredFrom || created > current.coveredUntil) {
+      continue;
+    }
     const hash = await deps.hash(identifier);
     if (!hash) continue;
-    primeReplyChildren(
-      ENTITY_REPLY,
-      identifier,
-      (replies.get(hash) || []) as ReplyResourceMeta[],
-      expires
-    );
-    primeQdnSearch(
-      {
-        identifier: `${likePrefix}${hash}`,
-        service: 'DOCUMENT',
-        limit: 0,
-        mode: 'LATEST',
-      },
-      likes.get(hash) || []
-    );
-    primeQdnSearch(
-      {
-        service: 'DOCUMENT',
-        identifier: `${deps.repostPrefix}${hash}-`,
-        prefix: true,
-        limit: 0,
-        mode: 'LATEST',
-      },
-      reposts.get(hash) || []
-    );
-    primeSuperLikeRows(identifier, superLikes.get(hash) || [], expires);
+    primePost(identifier, hash, groupPost, found, prefixes, expires);
+  }
+}
+
+/**
+ * Store what the batch already holds for one post the feed doesn't list,
+ * such as the original of a repost, if the batch searched its time.
+ */
+export async function primeFeedCountsForPost(
+  identifier: string,
+  created: number
+): Promise<void> {
+  const current = state;
+  const known = setup;
+  if (!known || !identifier || !Number.isFinite(created)) return;
+  if (created < current.coveredFrom || created > current.coveredUntil) return;
+  try {
+    const hash = await known.hash(identifier);
+    if (!hash || current !== state) return;
+    const found: Record<Kind, Map<string, FeedCountRow[]>> = {
+      reply: groups(current, 'reply', known.prefixes, hash),
+      like: groups(current, 'like', known.prefixes, hash),
+      repost: groups(current, 'repost', known.prefixes, hash),
+      superlike: groups(current, 'superlike', known.prefixes, hash),
+    };
+    const expires = Date.now() + qdnSearchTtlMs();
+    primePost(identifier, hash, false, found, known.prefixes, expires);
+  } catch {
+    // Its card searches for itself.
   }
 }
 

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { appLinksAsNames } from '../utils/appMentions';
 import {
   Box,
   Button,
@@ -46,13 +47,8 @@ import {
   backgroundVideosAtom,
   openBackgroundVideoIdAtom,
 } from '../state/global/backgroundVideos';
-import {
-  bumpLikeBurst,
-  commitLikeAfterAccept,
-  likeBurstAtom,
-  optimisticLikesAtom,
-  setOptimisticLike,
-} from '../state/global/likes';
+import { likeBurstAtom } from '../state/global/likes';
+import { useToggleLike } from '../hooks/useToggleLike';
 import {
   addOptimisticReply,
   confirmOptimisticReply,
@@ -63,6 +59,7 @@ import {
 import { useHasLiked } from '../hooks/useHasLiked';
 import { useHasReposted } from '../hooks/useHasReposted';
 import { useLikes } from '../hooks/useLikes';
+import { useAtomEntry } from '../hooks/useAtomEntry';
 import { useReposts } from '../hooks/useReposts';
 import { useUnrepost } from '../hooks/useUnrepost';
 import { useDidTurnOff } from './Vanish';
@@ -71,12 +68,7 @@ import {
   setOptimisticRepost,
   optimisticRepostsAtom,
 } from '../state/global/reposts';
-import {
-  likePost,
-  publishReply,
-  publishRepost,
-  unlikePost,
-} from '../utils/postQdn';
+import { publishReply, publishRepost } from '../utils/postQdn';
 import {
   backgroundVideoStatusLabel,
   patchBackgroundVideo,
@@ -84,6 +76,7 @@ import {
   type BackgroundVideoPost,
   type ParkedKind,
 } from '../utils/backgroundVideos';
+import { showFailure } from '../utils/showFailure';
 
 function parkedKind(entry: BackgroundVideo): ParkedKind {
   return entry.kind || 'video';
@@ -325,8 +318,11 @@ export function BackgroundVideoStack({
                 );
               })
               .catch((error) => {
-                showError(
-                  error instanceof Error ? error.message : 'Could not save file'
+                showFailure(
+                  error,
+                  "Couldn't save the file. Try again.",
+                  'Save file',
+                  /abort/i
                 );
               });
           };
@@ -498,7 +494,7 @@ function postDataFromContext(post: BackgroundVideoPost): PostData {
       identifier: post.replyToIdentifier,
       service: post.service as PostData['qortalMetadata']['service'],
       created: post.created || Date.now(),
-    },
+    } as PostData['qortalMetadata'],
     ...(post.reposterName ? { reposterName: post.reposterName } : {}),
   };
 }
@@ -506,19 +502,16 @@ function postDataFromContext(post: BackgroundVideoPost): PostData {
 function VideoPostActions({ post }: { post: BackgroundVideoPost }) {
   const { auth, identifierOperations, lists } = useGlobal();
   const { publishMultipleResources } = usePublish();
-  const setOptimisticLikes = useSetAtom(optimisticLikesAtom);
-  const setLikeBursts = useSetAtom(likeBurstAtom);
+  const likeNow = useToggleLike();
   const setOptimisticReplies = useSetAtom(optimisticRepliesAtom);
   const setOptimisticReposts = useSetAtom(optimisticRepostsAtom);
   const unrepost = useUnrepost();
-  const repostBusy = useAtomValue(repostBusyAtom)[post.replyToIdentifier];
-  const likeGeneration = useRef(new Map<string, number>());
-  const likeQueue = useRef(new Map<string, Promise<void>>());
+  const repostBusy = useAtomEntry(repostBusyAtom, post.replyToIdentifier);
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
   const [confirmRepost, setConfirmRepost] = useState(false);
-  const { hasLiked } = useHasLiked(post.likeIdentifier, true);
-  const likeBurst = useAtomValue(likeBurstAtom)[post.likeIdentifier] ?? 0;
+  const { hasLiked, likePending } = useHasLiked(post.likeIdentifier, true);
+  const likeBurst = useAtomEntry(likeBurstAtom, post.likeIdentifier) ?? 0;
   const { count: likeCount } = useLikes(post.likeIdentifier, true);
   const { hasReposted, repostResource } = useHasReposted(
     post.replyToIdentifier,
@@ -541,66 +534,16 @@ function VideoPostActions({ post }: { post: BackgroundVideoPost }) {
 
   const toggleLike = () => {
     if (!auth?.name || cannotLike) {
-      if (!auth?.name) showError('You must be logged in to like a post');
+      if (!auth?.name) showError('Sign in with a Qortal name to like a post.');
       return;
     }
-    const postId = post.likeIdentifier;
-    const userName = auth.name;
-    const wantLiked = !hasLiked;
-    const generation = (likeGeneration.current.get(postId) ?? 0) + 1;
-    likeGeneration.current.set(postId, generation);
-    const previous = likeQueue.current.get(postId) ?? Promise.resolve();
-    const run = previous
-      .catch(() => undefined)
-      .then(async () => {
-        try {
-          await commitLikeAfterAccept({
-            wantLiked,
-            publishLike: () =>
-              likePost(
-                postId,
-                identifierOperations,
-                userName,
-                lists.addNewResources
-              ),
-            publishUnlike: () =>
-              unlikePost(
-                postId,
-                identifierOperations,
-                userName,
-                lists.deleteResource
-              ),
-            commit: (liked) => {
-              if (likeGeneration.current.get(postId) !== generation) return;
-              setOptimisticLikes((current) =>
-                setOptimisticLike(current, { postId, userName, liked })
-              );
-              if (liked) {
-                setLikeBursts((current) => bumpLikeBurst(current, postId));
-              }
-            },
-          });
-        } catch (error) {
-          if (likeGeneration.current.get(postId) !== generation) return;
-          showError(
-            error instanceof Error
-              ? error.message
-              : 'Failed to like/unlike post. Please try again.'
-          );
-        }
-      });
-    likeQueue.current.set(
-      postId,
-      run.then(
-        () => undefined,
-        () => undefined
-      )
-    );
+    void likeNow(post.likeIdentifier, hasLiked);
   };
 
   const repost = async () => {
-    if (!auth?.name || cannotRepost) {
-      if (!auth?.name) showError('A Qortal name is required to repost');
+    const userName = auth?.name;
+    if (!userName || cannotRepost) {
+      if (!userName) showError('Sign in with a Qortal name to repost.');
       return;
     }
     setConfirmRepost(false);
@@ -610,24 +553,20 @@ function VideoPostActions({ post }: { post: BackgroundVideoPost }) {
       const publishedRepostId = await publishRepost({
         identifierOperations,
         addNewResources: lists.addNewResources,
-        userName: auth.name,
+        userName,
         originalPost: postDataFromContext(post),
       });
       setOptimisticReposts((current) =>
         setOptimisticRepost(current, {
           postId: post.replyToIdentifier,
-          userName: auth.name,
+          userName,
           reposted: true,
-          resource: { name: auth.name, identifier: publishedRepostId },
+          resource: { name: userName, identifier: publishedRepostId },
         })
       );
-      showSuccess('Reposted successfully!');
+      showSuccess('Reposted');
     } catch (error) {
-      showError(
-        error instanceof Error
-          ? error.message
-          : 'Failed to repost. Please try again.'
-      );
+      showFailure(error, "Couldn't repost. Try again.", 'Repost');
     } finally {
       if (loadId) dismissToast(loadId);
     }
@@ -667,16 +606,12 @@ function VideoPostActions({ post }: { post: BackgroundVideoPost }) {
         confirmOptimisticReply(list, optimistic.id, identifier)
       );
       setDraft('');
-      showSuccess('Reply published successfully!');
+      showSuccess('Reply published');
     } catch (error) {
       setOptimisticReplies((list) =>
         removeOptimisticReply(list, optimistic.id)
       );
-      showError(
-        error instanceof Error
-          ? error.message
-          : 'Failed to publish reply. Please try again.'
-      );
+      showFailure(error, "Couldn't send your reply. Try again.", 'Reply');
     } finally {
       if (loadId) dismissToast(loadId);
       setSending(false);
@@ -701,12 +636,13 @@ function VideoPostActions({ post }: { post: BackgroundVideoPost }) {
         <IconButton
           aria-label={hasLiked ? 'Unlike' : 'Like'}
           aria-pressed={hasLiked}
+          aria-busy={likePending || undefined}
           disabled={cannotLike}
           onClick={toggleLike}
           color={hasLiked ? 'error' : 'default'}
           size="small"
         >
-          <LikeHeart liked={hasLiked} burst={likeBurst} />
+          <LikeHeart liked={hasLiked} burst={likeBurst} pending={likePending} />
         </IconButton>
         {likeCount > 0 ? (
           <Typography variant="body2" color="text.secondary">
@@ -805,7 +741,7 @@ export function BackgroundVideoDialog() {
   const file = opened && parkedKind(opened) !== 'video' ? opened : null;
   const video = file ? null : opened;
   const post = video?.post;
-  const caption = visiblePostText(post?.text || '', {
+  const caption = visiblePostText(appLinksAsNames(post?.text || ''), {
     hasEmbeddedVideo: true,
     hasEmbeddedAttachment: true,
     hasEmbeddedGif: true,
@@ -1010,10 +946,11 @@ function ParkedFileViewer({
               void saveQdnFile(track)
                 .then(() => showSuccess('Saved'))
                 .catch((error) => {
-                  showError(
-                    error instanceof Error
-                      ? error.message
-                      : 'Could not save file'
+                  showFailure(
+                    error,
+                    "Couldn't save the file. Try again.",
+                    'Save file',
+                    /abort/i
                   );
                 });
             }}

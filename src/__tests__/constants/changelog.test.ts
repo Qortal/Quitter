@@ -11,6 +11,11 @@ describe('Torq changelog', () => {
     expect(packageJson.version).toBe(TORQ_VERSION);
     expect(TORQ_CHANGELOG[0]?.version).toBe(TORQ_VERSION);
     expect(TORQ_CHANGELOG.map((release) => release.version)).toEqual([
+      '2.0.0',
+      '1.8.0',
+      '1.7.9',
+      '1.7.8',
+      '1.7.7',
       '1.7.6',
       '1.7.5',
       '1.7.4',

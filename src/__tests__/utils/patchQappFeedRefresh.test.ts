@@ -85,11 +85,30 @@ describe('patchQappFeedRefresh', () => {
 
     expect(merge).toContain('existingIdentifiers,\n              true\n');
     expect(merge).toContain(
-      'fetchDataFromResults(allResults, returnType);\n      return allResults;'
+      'fetchDataFromResults(allResults, returnType, listName);\n      return allResults;'
     );
     expect(
-      patched.match(/if \(!skipBodies\) fetchDataFromResults\(/g)
+      patched.match(/if \(!skipBodies\) fetchDataFromResults\([^)]*listName\)/g)
     ).toHaveLength(4);
+  });
+
+  it("lets Torq's feeds hold each body until its row is near the screen", () => {
+    const patched = patchQappFeedRefresh(source);
+    const start = patched.indexOf('const fetchDataFromResults = useCallback6(');
+    const fetchAll = patched.slice(start, patched.indexOf('\n  );', start));
+
+    expect(fetchAll).toContain('(responseData, returnType, listName) => {');
+    expect(fetchAll).toContain('globalThis.__torqFetchBodiesWhenNear');
+    // Asked before the page's loop, so a held page fetches nothing now.
+    expect(fetchAll).toMatch(
+      /whenNear\(\s*listName,\s*\(item\) => fetchIndividualPublishJson\(item, returnType, false\),\s*responseData\s*\)\) return;\n\s+for \(const item of responseData\)/
+    );
+    // The row waiting for its body is told which item it is.
+    expect(
+      patched.match(
+        /renderListItemLoader\(validResource === null \? "LOADING" : "ERROR", item\)/g
+      )
+    ).toHaveLength(2);
   });
 
   it('keeps one empty list for list hooks that have no list yet', () => {
@@ -103,5 +122,15 @@ describe('patchQappFeedRefresh', () => {
     );
     expect(hook).toContain('if (!listName) return TORQ_NO_LIST_ITEMS;');
     expect(hook).not.toMatch(/: \[\]\)/);
+  });
+
+  it('hands Torq its list and body stores for the last Home page', () => {
+    const patched = patchQappFeedRefresh(source);
+    const handOut = patched.indexOf(
+      'globalThis.__torqQappStores = { useCacheStore, useListStore };'
+    );
+
+    expect(handOut).toBeGreaterThan(patched.indexOf('var useListStore = '));
+    expect(handOut).toBeGreaterThan(patched.indexOf('var useCacheStore = '));
   });
 });

@@ -131,4 +131,40 @@ describe('useSendSuperLike', () => {
     expect(publishReply).toHaveBeenCalledTimes(2);
     expect(result.current.unfinishedByPost.POST_0).toBeUndefined();
   });
+
+  it('refuses a second send on the post while the first waits for Hub', async () => {
+    const { result } = setup();
+    let approve: (value: { signature: string }) => void = () => {};
+    qortalRequest.mockImplementationOnce(
+      () =>
+        new Promise<{ signature: string }>((resolve) => {
+          approve = resolve;
+        })
+    );
+
+    let first: Promise<unknown> = Promise.resolve();
+    act(() => {
+      first = result.current.send(input(''));
+    });
+    await expect(result.current.send(input(''))).rejects.toThrow(
+      'still waiting for Hub'
+    );
+    // Hub is showing the payment.
+    await vi.waitFor(() => expect(qortalRequest).toHaveBeenCalledTimes(1));
+
+    await act(async () => {
+      approve({ signature: SIG });
+      await first;
+    });
+    expect(actions()).toEqual(['SEND_COIN', 'PUBLISH_QDN_RESOURCE']);
+
+    // Once Hub has answered, the post can be SuperLiked again.
+    await act(() => result.current.send(input('')));
+    expect(actions()).toEqual([
+      'SEND_COIN',
+      'PUBLISH_QDN_RESOURCE',
+      'SEND_COIN',
+      'PUBLISH_QDN_RESOURCE',
+    ]);
+  });
 });

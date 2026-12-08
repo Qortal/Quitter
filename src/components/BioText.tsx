@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useMemo } from 'react';
 import { styled } from '@mui/system';
 import { showError } from 'qapp-core';
 import OpenInNewRoundedIcon from '@mui/icons-material/OpenInNewRounded';
 import { QortalAvatar } from './QortalAvatar';
-import { fetchQortalAppMetadata } from '../utils/qortalAppMetadata';
+import { appKindLabel, useQortalAppTitle } from './InlineMentions';
 import {
   openableQortalLink,
   type QortalPublishedService,
@@ -71,14 +71,6 @@ const AppChip = styled('span')(({ theme }) => ({
   },
 }));
 
-/** "Website" or "Q-App", unless the title already says so. */
-function kindLabel(service: QortalPublishedService, title: string) {
-  if (service === 'WEBSITE') {
-    return /\b(web)?site\b/i.test(title) ? null : 'Website';
-  }
-  return /\b(q-?)?app\b/i.test(title) ? null : 'Q-App';
-}
-
 /** A website or Q-App in a bio: its icon and title, opening in a new tab. */
 function BioAppChip({
   url,
@@ -91,20 +83,8 @@ function BioAppChip({
   service: QortalPublishedService;
   onOpen: (event: React.SyntheticEvent) => void;
 }) {
-  const [title, setTitle] = useState(name);
-
-  useEffect(() => {
-    let live = true;
-    setTitle(name);
-    void fetchQortalAppMetadata(service, name).then((metadata) => {
-      if (live && metadata?.title) setTitle(metadata.title);
-    });
-    return () => {
-      live = false;
-    };
-  }, [name, service]);
-
-  const kind = kindLabel(service, title);
+  const title = useQortalAppTitle(service, name);
+  const kind = appKindLabel(service, title);
 
   return (
     <AppChip
@@ -165,7 +145,7 @@ export function BioText({ text }: BioTextProps) {
       });
     } catch (error) {
       console.error('Failed to open Qortal link:', error);
-      showError('Could not open Qortal link');
+      showError("Couldn't open that Qortal link. Try again.");
     }
   }, []);
 
@@ -177,7 +157,7 @@ export function BioText({ text }: BioTextProps) {
     } catch (error) {
       releaseCopiedWebLink();
       console.error('Failed to copy link:', error);
-      showError('Could not copy link');
+      showError("Couldn't copy the link. Try again.");
     }
   }, []);
 
