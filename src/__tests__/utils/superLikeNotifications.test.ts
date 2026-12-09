@@ -10,6 +10,7 @@ import {
 
 const SIG_A = 'A'.repeat(20) + '1'.repeat(40) + 'b'.repeat(28);
 const SIG_B = 'B'.repeat(20) + '2'.repeat(40) + 'c'.repeat(28);
+const SIG_C = 'C'.repeat(20) + '3'.repeat(40) + 'd'.repeat(28);
 
 const hash = async (value: string) => `H${value}`;
 
@@ -53,10 +54,12 @@ beforeEach(() => {
         searches.push(new URLSearchParams(url.split('?')[1]));
         return new Response(
           JSON.stringify([
-            row('sl-1', 'bob', SIG_A, 'REPLY-abc'),
-            row('sl-2', 'carol', SIG_B, 'POST-xyz'),
+            row('Hsuperlike-1', 'bob', SIG_A, 'REPLY-abc'),
+            row('Hsuperlike-2', 'carol', SIG_B, 'POST-xyz'),
             // A name that only looks like yours in a case-blind search.
-            row('sl-3', 'carol', SIG_B, 'POST-xyz', 'alicex'),
+            row('Hsuperlike-3', 'carol', SIG_B, 'POST-xyz', 'alicex'),
+            // Paid, but its identifier only contains the SuperLike prefix.
+            row('x-Hsuperlike-4', 'bob', SIG_C, 'POST-xyz'),
           ])
         );
       }
@@ -69,6 +72,13 @@ beforeEach(() => {
       const signature = url.match(/^\/transactions\/signature\/(.+)$/)?.[1];
       const payments: Record<string, unknown> = {
         [SIG_A]: {
+          type: 'PAYMENT',
+          creatorAddress: 'Qbob',
+          recipient: 'Qalice',
+          amount: '5.00000000',
+          timestamp: 9_500,
+        },
+        [SIG_C]: {
           type: 'PAYMENT',
           creatorAddress: 'Qbob',
           recipient: 'Qalice',
@@ -103,11 +113,12 @@ describe('loadSuperLikeNotifications', () => {
     });
 
     expect(searches[0].get('identifier')).toBe('Hsuperlike');
-    expect(searches[0].get('prefix')).toBe('true');
+    // Off, or Core would match the description from its start too.
+    expect(searches[0].get('prefix')).toBe('false');
     expect(searches[0].get('description')).toBe('~slHalice~');
     expect(notifications).toEqual([
       {
-        id: 'superlike-sl-1',
+        id: 'superlike-Hsuperlike-1',
         type: 'superlike',
         userName: 'bob',
         message: 'SuperLiked your reply 🚀 · 5 QORT',
@@ -117,7 +128,7 @@ describe('loadSuperLikeNotifications', () => {
         postName: 'alice',
         emoji: '🚀',
         amount: 5,
-        superLikeIdentifier: 'sl-1',
+        superLikeIdentifier: 'Hsuperlike-1',
       },
     ]);
   });

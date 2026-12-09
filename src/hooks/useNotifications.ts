@@ -138,6 +138,12 @@ export function useNotifications(): {
     }
     const search = (params: Parameters<typeof searchQdnResources>[1]) =>
       searchQdnResources(lists, params, { fresh: force });
+    // A search for a mark in the description sends no `prefix`, so Core
+    // matches its identifier anywhere. Keep the rows that start with it.
+    const searchMarks = async (params: Parameters<typeof search>[0]) =>
+      (await search(params)).filter((row) =>
+        row?.identifier?.startsWith(params.identifier)
+      );
     try {
       if (!auth?.name || !identifierOperations) {
         if (notificationsRef.current.length > 0) setNotifications([]);
@@ -306,7 +312,7 @@ export function useNotifications(): {
       if (prefix && hashedName) {
         tried += 1;
         try {
-          const mentions = (await search(
+          const mentions = (await searchMarks(
             mentionNotificationSearch(prefix, hashedName)
           )) as NotificationResource[];
 
@@ -343,7 +349,7 @@ export function useNotifications(): {
       if (replyPrefix && hashedName) {
         tried += 1;
         try {
-          const mentions = (await search(
+          const mentions = (await searchMarks(
             superLikeMentionNotificationSearch(replyPrefix, hashedName)
           )) as NotificationResource[];
           for (const mention of mentions) {
@@ -372,7 +378,7 @@ export function useNotifications(): {
       if (replyPrefix && hashedName) {
         tried += 1;
         try {
-          const mentions = (await search(
+          const mentions = (await searchMarks(
             replyMentionNotificationSearch(replyPrefix, hashedName)
           )) as NotificationResource[];
           for (const mention of mentions) {
@@ -413,7 +419,7 @@ export function useNotifications(): {
       if (prefix && hashedAddress) {
         tried += 1;
         try {
-          const found = (await search(
+          const found = (await searchMarks(
             accountMentionNotificationSearch(
               torqSearchPrefix(prefix),
               hashedAddress
@@ -460,7 +466,7 @@ export function useNotifications(): {
         tried += 1;
         try {
           const revPrefix = await revSearchPrefix(identifierOperations);
-          const revMentions = (await search(
+          const revMentions = (await searchMarks(
             revMentionNotificationSearch(revPrefix, hashedName)
           )) as NotificationResource[];
           for (const rev of revMentions) {
@@ -491,7 +497,7 @@ export function useNotifications(): {
         try {
           const revReplyPrefix =
             await revReplyNotificationPrefix(identifierOperations);
-          const revReplies = (await search(
+          const revReplies = (await searchMarks(
             revReplyNotificationSearch(revReplyPrefix, hashedName)
           )) as NotificationResource[];
           for (const reply of revReplies) {
@@ -525,7 +531,7 @@ export function useNotifications(): {
       if (replyPrefix && hashedName) {
         tried += 1;
         try {
-          const replies = (await search(
+          const replies = (await searchMarks(
             replyNotificationSearch(replyPrefix, hashedName)
           )) as NotificationResource[];
 

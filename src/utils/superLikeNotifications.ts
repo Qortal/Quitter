@@ -50,6 +50,9 @@ export async function loadSuperLikeNotifications(options: {
   const params = {
     identifier: prefix,
     description: superLikeAuthorMarker(nameHash),
+    // Off: with it, Core matches the description from its start too. The
+    // identifier is then matched anywhere, so rows are checked below.
+    prefix: 'false',
     limit: String(SUPER_LIKE_NOTIFICATION_SCAN),
   };
   const rows = await rememberedHttpSearch(
@@ -59,6 +62,7 @@ export async function loadSuperLikeNotifications(options: {
   );
   const key = userName.toLowerCase();
   const mine = rows
+    .filter((row) => row?.identifier?.startsWith(prefix))
     .map(parseSuperLikeRow)
     .filter(
       (record): record is SuperLikeRecord =>

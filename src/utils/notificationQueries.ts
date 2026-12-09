@@ -8,6 +8,11 @@ import type { QdnSearchParams } from './qdnResourceSearch';
 /**
  * Same description markers Hub uses for Quitter alerts.
  * A reply or mention from someone you do not follow still notifies you there.
+ *
+ * No `prefix`, here or in the other searches that filter the description:
+ * with it, Core matches the description from its start too, and a mark can
+ * sit anywhere in it. Without it the identifier is matched anywhere, so the
+ * notification list keeps only the rows that start with it.
  */
 export function mentionNotificationSearch(
   postPrefix: string,
@@ -16,7 +21,6 @@ export function mentionNotificationSearch(
   return {
     service: 'DOCUMENT',
     identifier: postPrefix,
-    prefix: true,
     description: encodeURIComponent(`~@${hashedName}~`),
     limit: 20,
     reverse: true,
@@ -35,7 +39,6 @@ export function replyMentionNotificationSearch(
   return {
     service: 'DOCUMENT',
     identifier: replyPrefix,
-    prefix: true,
     description: encodeURIComponent(personMentionMarker(hashedName)),
     includeMetadata: true,
     limit: 20,
@@ -66,7 +69,6 @@ export function superLikeMentionNotificationSearch(
   return {
     service: 'DOCUMENT',
     identifier: replyPrefix,
-    prefix: true,
     description: encodeURIComponent(superLikeMentionMarker(hashedName)),
     limit: 20,
     reverse: true,
@@ -86,7 +88,6 @@ export function accountMentionNotificationSearch(
   return {
     service: 'DOCUMENT',
     identifier: torqPrefix,
-    prefix: true,
     description: encodeURIComponent(accountMentionTail(hashedAddress)),
     includeMetadata: true,
     limit: 20,
@@ -103,7 +104,6 @@ export function revMentionNotificationSearch(
   return {
     service: 'DOCUMENT',
     identifier: revPrefix,
-    prefix: true,
     description: encodeURIComponent(`~@${hashedName}~`),
     limit: 20,
     reverse: true,
@@ -122,7 +122,6 @@ export function revReplyNotificationSearch(
   return {
     service: 'DOCUMENT',
     identifier: revReplyPrefix,
-    prefix: true,
     description: encodeURIComponent(`~rply${hashedName}~`),
     includeMetadata: true,
     limit: 20,
@@ -146,7 +145,6 @@ export function replyNotificationSearch(
   return {
     service: 'DOCUMENT',
     identifier: replyPrefix,
-    prefix: true,
     description: encodeURIComponent(`~rply${hashedName}~`),
     limit: 20,
     reverse: true,

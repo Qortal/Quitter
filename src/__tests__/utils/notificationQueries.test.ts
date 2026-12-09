@@ -12,10 +12,11 @@ import {
 
 describe('notification searches', () => {
   it('matches Hub Quitter alerts for mentions and replies from anyone', () => {
+    // No prefix: with it, Core matches the description from its start too,
+    // and a mark can sit anywhere in it.
     expect(mentionNotificationSearch('post-prefix', 'HASH')).toEqual({
       service: 'DOCUMENT',
       identifier: 'post-prefix',
-      prefix: true,
       description: encodeURIComponent('~@HASH~'),
       limit: 20,
       reverse: true,
@@ -28,7 +29,6 @@ describe('notification searches', () => {
     expect(replyNotificationSearch('reply-prefix', 'HASH')).toEqual({
       service: 'DOCUMENT',
       identifier: 'reply-prefix',
-      prefix: true,
       description: encodeURIComponent('~rplyHASH~'),
       limit: 20,
       reverse: true,
@@ -43,7 +43,6 @@ describe('notification searches', () => {
     expect(revMentionNotificationSearch('rev-prefix', 'HASH')).toEqual({
       service: 'DOCUMENT',
       identifier: 'rev-prefix',
-      prefix: true,
       description: encodeURIComponent('~@HASH~'),
       limit: 20,
       reverse: true,
@@ -59,7 +58,6 @@ describe('notification searches', () => {
     expect(revReplyNotificationSearch('rev-reply-prefix', 'HASH')).toEqual({
       service: 'DOCUMENT',
       identifier: 'rev-reply-prefix',
-      prefix: true,
       description: encodeURIComponent('~rplyHASH~'),
       includeMetadata: true,
       limit: 20,

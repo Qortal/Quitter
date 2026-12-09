@@ -121,7 +121,6 @@ describe('useNotifications: reply, SuperLike, Q-App and website mentions', () =>
     expect(global.lists.fetchResourcesResultsOnly).toHaveBeenCalledWith({
       service: 'DOCUMENT',
       identifier: 'APP-REPLY--',
-      prefix: true,
       description: SUPER_LIKE_MENTION,
       limit: 20,
       reverse: true,
@@ -175,7 +174,6 @@ describe('useNotifications: reply, SuperLike, Q-App and website mentions', () =>
     expect(global.lists.fetchResourcesResultsOnly).toHaveBeenCalledWith({
       service: 'DOCUMENT',
       identifier: 'APP-REPLY--',
-      prefix: true,
       description: PERSON_MENTION,
       includeMetadata: true,
       limit: 20,
@@ -260,7 +258,6 @@ describe('useNotifications: reply, SuperLike, Q-App and website mentions', () =>
     expect(global.lists.fetchResourcesResultsOnly).toHaveBeenCalledWith({
       service: 'DOCUMENT',
       identifier: 'APP-',
-      prefix: true,
       description: ACCOUNT_TAIL,
       includeMetadata: true,
       limit: 20,
@@ -287,6 +284,55 @@ describe('useNotifications: reply, SuperLike, Q-App and website mentions', () =>
       message: 'mentioned your website',
       postId: 'APP-REPLY--r1',
     });
+    unmount();
+  });
+
+  it('keeps only the rows that start with their search’s prefix', async () => {
+    // A search for a mark sends no `prefix`, so Core matches its identifier
+    // anywhere. A row that only contains the prefix isn't one it looked for.
+    const REPLY = encodeURIComponent('~rplyHASHalice~');
+    const global = setup({
+      results: {
+        [`APP-POST-ROOT- ${PERSON_MENTION}`]: [
+          { name: 'bob', identifier: 'APP-POST-ROOT-p1', created: 1000 },
+          { name: 'eve', identifier: 'x-APP-POST-ROOT-p2', created: 9000 },
+        ],
+        [`APP-REPLY-- ${REPLY}`]: [
+          { name: 'carol', identifier: 'APP-REPLY--r1', created: 2000 },
+          { name: 'eve', identifier: 'x-APP-REPLY--r2', created: 9000 },
+        ],
+        [`APP- ${ACCOUNT_TAIL}`]: [
+          {
+            name: 'dave',
+            identifier: 'APP-POST-ROOT-p3',
+            created: 3000,
+            metadata: { description: '#qortal ~qapp@HASHQALICE~' },
+          },
+          {
+            name: 'eve',
+            identifier: 'x-APP-POST-ROOT-p4',
+            created: 9000,
+            metadata: { description: '~qapp@HASHQALICE~' },
+          },
+        ],
+      },
+    });
+    const { store, unmount } = renderNotifications();
+
+    await waitFor(() =>
+      expect(ids(store)).toEqual([
+        'app-mention-APP-POST-ROOT-p3',
+        'reply-APP-REPLY--r1',
+        'mention-APP-POST-ROOT-p1',
+      ])
+    );
+    const sent = global.lists.fetchResourcesResultsOnly.mock.calls.map(
+      ([params]) => params as { prefix?: boolean; description?: string }
+    );
+    expect(sent.filter((params) => params.description)).not.toHaveLength(0);
+    expect(
+      sent.filter((params) => params.description && params.prefix)
+    ).toEqual([]);
     unmount();
   });
 

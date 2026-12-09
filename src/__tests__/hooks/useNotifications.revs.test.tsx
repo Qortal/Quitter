@@ -157,7 +157,6 @@ describe('useNotifications Revs', () => {
     expect(global.lists.fetchResourcesResultsOnly).toHaveBeenCalledWith({
       service: 'DOCUMENT',
       identifier: 'REV:ROOT',
-      prefix: true,
       description: MENTION,
       limit: 20,
       reverse: true,
@@ -213,7 +212,6 @@ describe('useNotifications Revs', () => {
     expect(global.lists.fetchResourcesResultsOnly).toHaveBeenCalledWith({
       service: 'DOCUMENT',
       identifier: 'REV_REPLY:',
-      prefix: true,
       description: REPLY,
       includeMetadata: true,
       limit: 20,
