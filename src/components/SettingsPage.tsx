@@ -100,6 +100,8 @@ import { MentionAutocomplete } from './MentionAutocomplete';
 import { NameSwitcher } from './NameSwitcher';
 import { ConfirmDialog } from './ConfirmDialog';
 import { TORQ_VERSION } from '../constants/version';
+import { useOwnsName } from '../hooks/useOwnsName';
+import { TORQ_APP_NAME } from '../utils/quitterCompat';
 
 // The changelog (about 40 KB of notes) loads only when it's opened.
 const loadChangelogDialog = () => import('./ChangelogDialog');
@@ -108,6 +110,8 @@ const ChangelogDialog = lazy(() =>
     default: module.ChangelogDialog,
   }))
 );
+// Only the account that owns the Torq name sees it, so only it loads it.
+const QSearchSettings = lazy(() => import('./qsearch/QSearchSettings'));
 
 const PageContainer = styled('div')(() => ({
   width: '100%',
@@ -439,6 +443,7 @@ export function SettingsPage({
   const phone = usePhoneLayout();
   const { auth } = useGlobal();
   const isPublicNode = useAtomValue(isPublicNodeAtom);
+  const ownsTorqName = useOwnsName(auth?.address, TORQ_APP_NAME);
   const [uiTheme, setUiTheme] = useAtom(uiThemeAtom);
   const [storedColorMode, setColorMode] = useAtom(colorModeAtom);
   const colorMode = normalizeColorMode(storedColorMode);
@@ -867,6 +872,15 @@ export function SettingsPage({
           onChange={setRightPanelNotificationsEnabled}
         />
       </Section>
+
+      {ownsTorqName ? (
+        <Section>
+          <SectionTitle>Q-Search</SectionTitle>
+          <Suspense fallback={null}>
+            <QSearchSettings />
+          </Suspense>
+        </Section>
+      ) : null}
 
       <Section>
         <SectionTitle>Privacy &amp; safety</SectionTitle>

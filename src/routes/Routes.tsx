@@ -2,6 +2,7 @@ import { createBrowserRouter, RouterProvider } from 'react-router-dom';
 import { AppWrapper } from '../AppWrapper';
 import App from '../App';
 import { RouteErrorPage } from './RouteErrorPage';
+import { HashtagLinkRedirect } from './HashtagLinkRedirect';
 import { resolveQdnBase } from '../utils/hubLocation';
 
 const appRoute = { element: <App /> };
@@ -96,6 +97,11 @@ const router = createBrowserRouter(
         {
           path: 'search/hashtags',
           ...appRoute,
+        },
+        {
+          // qortal://APP/Torq/hashtag/{tag}: Q-Search's link to a tag's page.
+          path: 'hashtag/:tag',
+          element: <HashtagLinkRedirect />,
         },
         {
           path: 'search/superliked',
