@@ -36,7 +36,7 @@ import {
   type ComponentType,
   type ReactNode,
 } from 'react';
-import { createPortal } from 'react-dom';
+import { createPortal, flushSync } from 'react-dom';
 import type { EmojiClickData, EmojiStyle, Theme } from 'emoji-picker-react';
 import type { VideoMetadata as VideoMetadataType } from './VideoMetadataDialog';
 import { useVideoMetadata } from '../hooks/useVideoMetadata';
@@ -106,6 +106,8 @@ import {
 import { useMentionSearch } from '../hooks/useMentionSearch';
 import { useAppMentionSearch } from '../hooks/useAppMentionSearch';
 import { useComposerChips } from '../hooks/useComposerChips';
+import { useComposerUndo } from '../hooks/useComposerUndo';
+import { shortcutMod } from '../utils/shortcutLabel';
 import { composerChipHtml } from '../utils/composerChips';
 import {
   appMentionLink,
@@ -952,6 +954,47 @@ function typingMentionAtCaret(editor: HTMLElement | null): boolean {
   return query !== null && !query.includes('qortal://');
 }
 
+/** The writing in every field at one moment: a step of undo and redo. */
+interface ComposerWriting {
+  text: string;
+  html: string;
+  afterText: string;
+  afterHtml: string;
+  cardGaps: CardGap[];
+  /** Each field between cards as it stands, by the gap's id. */
+  gapHtml: Record<number, string>;
+  detachedEmbeds: string[];
+  plainLinks: string[];
+}
+
+/** A field's HTML, without which @names the selection happens to cover. */
+function fieldHtml(field: HTMLElement | null): string {
+  return (field?.innerHTML ?? '').replace(/ data-in-selection=""/g, '');
+}
+
+function writingKey(writing: ComposerWriting): string {
+  return JSON.stringify([
+    writing.text,
+    writing.html,
+    writing.afterText,
+    writing.afterHtml,
+    writing.cardGaps.map((gap) => [gap.id, gap.text]),
+    writing.gapHtml,
+    writing.detachedEmbeds,
+    writing.plainLinks,
+  ]);
+}
+
+/** Ctrl+Enter or Cmd+Enter: post. */
+function isPostShortcut(event: KeyboardEvent): boolean {
+  return (
+    event.key === 'Enter' &&
+    (event.ctrlKey || event.metaKey) &&
+    !event.altKey &&
+    !event.isComposing
+  );
+}
+
 let lastCardGapId = 0;
 function newCardGap(text = '', html?: string): CardGap {
   lastCardGapId += 1;
@@ -1571,6 +1614,8 @@ export function NewPostInput({
   const composerRootRef = useRef<HTMLDivElement>(null);
   const handleFormatRef = useRef<(command: FormatCommand) => void>(() => {});
   const handleListRef = useRef<(command: ListCommand) => void>(() => {});
+  /** Ctrl+Enter: posts when the Post button could. */
+  const postShortcutRef = useRef<() => void>(() => {});
   const emojiPickerRef = useRef<HTMLDivElement>(null);
   const emojiCaretRef = useRef<{
     field: ComposerField;
@@ -1642,6 +1687,63 @@ export function NewPostInput({
       afterEditorRef.current.innerHTML = restored.afterHtml;
     }
   }, [restored]);
+
+  // Ctrl+Z and redo, kept by the composer: see utils/composerHistory.
+  const composerUndo = useComposerUndo<ComposerWriting, ComposerField>({
+    rootRef: composerRootRef,
+    fieldOf: fieldHolding,
+    editorOf: editorOfField,
+    keyOf: writingKey,
+    isComposing: () => isComposingRef.current,
+    read: () => {
+      const gapHtml: Record<number, string> = {};
+      for (const gap of cardGaps) {
+        const editor = gapEditorsRef.current.get(gap.id);
+        if (editor) gapHtml[gap.id] = fieldHtml(editor);
+      }
+      return {
+        text,
+        html: fieldHtml(contentEditableRef.current),
+        afterText,
+        afterHtml: fieldHtml(afterEditorRef.current),
+        cardGaps,
+        gapHtml,
+        detachedEmbeds,
+        plainLinks,
+      };
+    },
+    apply: (writing) => {
+      // The fields there are now, then again once the cards it had are back,
+      // over what their own effects write in as they open.
+      const writeFields = () => {
+        if (contentEditableRef.current) {
+          contentEditableRef.current.innerHTML = writing.html;
+        }
+        if (afterEditorRef.current) {
+          afterEditorRef.current.innerHTML = writing.afterHtml;
+        }
+        for (const gap of writing.cardGaps) {
+          const editor = gapEditorsRef.current.get(gap.id);
+          const html = writing.gapHtml[gap.id];
+          if (editor && html !== undefined) editor.innerHTML = html;
+        }
+      };
+      writeFields();
+      flushSync(() => {
+        setText(writing.text);
+        setAfterText(writing.afterText);
+        setCardGaps(writing.cardGaps);
+        setDetachedEmbeds(writing.detachedEmbeds);
+        setPlainLinks(writing.plainLinks);
+        setShowMentionPopover(false);
+        setMentionSearchQuery('');
+      });
+      writeFields();
+      mentionPopoverPositionSetRef.current = false;
+      resetMentionSearch();
+      refreshFormatState();
+    },
+  });
 
   // Everything in the composer, read from the fields as they are now.
   const readDraftRef = useRef<() => ComposerDraft | null>(() => null);
@@ -2021,6 +2123,8 @@ export function NewPostInput({
 
   /** Empties the fields once the post went out or its draft was thrown away. */
   const emptyComposer = () => {
+    // Nothing to undo back into: the post went out, or was thrown away.
+    composerUndo.reset();
     // The fields read back as they were until they render empty. A composer
     // that closes before then (a reply's dialog does, once it is published)
     // must not keep that as its draft again.
@@ -3809,6 +3913,13 @@ export function NewPostInput({
     const onKeyDown = (event: KeyboardEvent) => {
       if (applyFormatShortcut(event)) {
         event.stopPropagation();
+        return;
+      }
+      if (isPostShortcut(event)) {
+        // Not a new line, wherever in the composer it is pressed.
+        event.preventDefault();
+        event.stopPropagation();
+        postShortcutRef.current();
       }
     };
 
@@ -4608,6 +4719,20 @@ export function NewPostInput({
     avatarImage
   );
 
+  const postDisabled =
+    (!text.trim() &&
+      !afterText.trim() &&
+      media.length === 0 &&
+      !poll &&
+      !quotedPost &&
+      detachedEmbeds.length === 0 &&
+      chosenRevs.length === 0) ||
+    isPublishing ||
+    Boolean(groupKeyProblem);
+  postShortcutRef.current = () => {
+    if (!postDisabled && !postingRef.current) void handlePost();
+  };
+
   return (
     <>
       <NewPostContainer
@@ -5143,17 +5268,9 @@ export function NewPostInput({
                 )}
               <PostButton
                 className="torq-composer-post"
-                disabled={
-                  (!text.trim() &&
-                    !afterText.trim() &&
-                    media.length === 0 &&
-                    !poll &&
-                    !quotedPost &&
-                    detachedEmbeds.length === 0 &&
-                    chosenRevs.length === 0) ||
-                  isPublishing ||
-                  Boolean(groupKeyProblem)
-                }
+                aria-keyshortcuts="Control+Enter Meta+Enter"
+                title={`Post (${shortcutMod}Enter)`}
+                disabled={postDisabled}
                 onClick={handlePost}
               >
                 {isPublishing

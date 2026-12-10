@@ -7,6 +7,7 @@ import FormatItalicIcon from '@mui/icons-material/FormatItalic';
 import FormatUnderlinedIcon from '@mui/icons-material/FormatUnderlined';
 import FormatListBulletedIcon from '@mui/icons-material/FormatListBulleted';
 import FormatListNumberedIcon from '@mui/icons-material/FormatListNumbered';
+import { shortcutMod } from '../utils/shortcutLabel';
 
 export type FormatCommand = 'bold' | 'italic' | 'underline';
 export type ListCommand = 'disc' | 'dash' | 'ol';
@@ -62,11 +63,6 @@ const DashMark = styled('span')({
   width: 20,
   textAlign: 'center',
 });
-
-const shortcutMod =
-  typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
-    ? '⌘'
-    : 'Ctrl+';
 
 export function FormatToolbar({ active, onFormat, onList }: FormatToolbarProps) {
   const keepSelection = (event: MouseEvent | PointerEvent) => {
