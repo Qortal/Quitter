@@ -1,0 +1,225 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  buildDescription,
+  commentIdentifier,
+  foreignParentKey,
+  nameKey,
+  parseDescription,
+  threadKey,
+  tqc1Subjects,
+  type Tqc1Row,
+} from '../../utils/tqc1';
+import {
+  deleteTqc1Comment,
+  editTqc1Comment,
+  fetchMissingBodies,
+  flattenTqc1,
+  loadTqc1Thread,
+  publishTqc1Comment,
+  resetTqc1Cache,
+  utf8ToBase64,
+} from '../../utils/tqc1Qdn';
+
+const POST = tqc1Subjects.qdn(
+  'DOCUMENT',
+  'Alice',
+  'MhNiRYdzkaP9dz-kX47dT-XrFXaYetyErMdF-AbCdEfGhIjKlMnO-v1'
+);
+
+let searchRows: Tqc1Row[] = [];
+let bodies: Record<string, unknown> = {};
+const request = vi.fn(async (params: Record<string, unknown>) => {
+  if (params.action === 'SEARCH_QDN_RESOURCES') return searchRows;
+  if (params.action === 'FETCH_QDN_RESOURCE') {
+    return bodies[`${params.name}|${params.identifier}`];
+  }
+  return true;
+});
+
+beforeEach(() => {
+  resetTqc1Cache();
+  searchRows = [];
+  bodies = {};
+  request.mockClear();
+  (globalThis as unknown as { qortalRequest: unknown }).qortalRequest = request;
+});
+
+afterEach(() => {
+  delete (globalThis as unknown as { qortalRequest?: unknown }).qortalRequest;
+});
+
+const publishes = () =>
+  request.mock.calls
+    .map(([params]) => params)
+    .filter((p) => String(p.action).startsWith('PUBLISH'));
+
+describe('publishing tqc1 comments', () => {
+  it('publishes the subject record with the first comment of a thread', async () => {
+    const published = await publishTqc1Comment({
+      subject: POST,
+      myName: 'Bob',
+      text: 'First!',
+      subjectPublisher: 'Alice',
+    });
+    const [call] = publishes();
+    expect(call.action).toBe('PUBLISH_MULTIPLE_QDN_RESOURCES');
+    const resources = call.resources as Record<string, string>[];
+    expect(resources.map((r) => r.identifier)).toEqual([
+      published.identifier,
+      `tqc1-${published.S}-subject`,
+    ]);
+    expect(resources[0].service).toBe('COMMENT');
+    expect(resources[0].description).toBe(
+      `~tqc1~~r:${await nameKey('Alice')}~\nFirst!`
+    );
+    expect(atob(resources[0].data64)).toBe('{"tqc":1,"text":"First!"}');
+
+    // Search doesn't list it yet; the thread shows it anyway.
+    const { tree } = await loadTqc1Thread(POST, { fresh: true });
+    expect(tree.comments.map((c) => c.text)).toEqual(['First!']);
+    expect(tree.hasSubjectRecord).toBe(true);
+  });
+
+  it('publishes one resource when the thread already has its record', async () => {
+    const S = await threadKey(POST);
+    searchRows = [
+      {
+        name: 'Carol',
+        identifier: `tqc1-${S}-subject`,
+        created: 1,
+        metadata: { description: `~tqc1~~s~\n${POST}` },
+      },
+    ];
+    await publishTqc1Comment({ subject: POST, myName: 'Bob', text: 'Hi' });
+    const [call] = publishes();
+    expect(call.action).toBe('PUBLISH_QDN_RESOURCE');
+    expect(call.service).toBe('COMMENT');
+  });
+
+  it('answers an older-format reply with its key and author', async () => {
+    const reply = {
+      kind: 'foreign' as const,
+      service: 'DOCUMENT',
+      name: 'Dave',
+      identifier: 'MhNiRYdzkaP9dz-Tj2WBN-AAAAAAAAAAAAAA-BBBBBBBBBBBBBBB-v1',
+    };
+    const published = await publishTqc1Comment({
+      subject: POST,
+      myName: 'Bob',
+      text: 'Answer',
+      parent: reply,
+    });
+    const key = await foreignParentKey(
+      reply.service,
+      reply.name,
+      reply.identifier
+    );
+    expect(published.identifier).toBe(
+      commentIdentifier(published.S, key, published.C)
+    );
+    const resources = publishes()[0].resources as Record<string, string>[];
+    expect(parseDescription(resources[0].description)?.answers).toBe(
+      await nameKey('Dave')
+    );
+    expect(JSON.parse(atob(resources[0].data64)).parent).toEqual({
+      service: 'DOCUMENT',
+      name: 'Dave',
+      identifier: reply.identifier,
+    });
+    const { tree } = await loadTqc1Thread(POST, {
+      fresh: true,
+      foreignParents: new Set([key]),
+    });
+    expect(tree.foreignAnswers.get(key)?.[0].text).toBe('Answer');
+  });
+
+  it('stops using its own copy once search lists the comment', async () => {
+    const published = await publishTqc1Comment({
+      subject: POST,
+      myName: 'Bob',
+      text: 'Hello',
+    });
+    searchRows = [
+      {
+        ...published.row,
+        metadata: { description: '~tqc1~\nHello from search' },
+      },
+    ];
+    const { tree } = await loadTqc1Thread(POST, { fresh: true });
+    expect(tree.comments.map((c) => c.text)).toEqual(['Hello from search']);
+  });
+
+  it('shows an edit and a delete before search catches up', async () => {
+    const S = await threadKey(POST);
+    const identifier = commentIdentifier(S, '0', 'aaaaaaaaaaaa');
+    searchRows = [
+      {
+        name: 'Bob',
+        identifier,
+        created: Date.now() - 100_000,
+        size: 64,
+        metadata: { description: '~tqc1~\nold text' },
+      },
+    ];
+    await editTqc1Comment({
+      subject: POST,
+      myName: 'Bob',
+      identifier,
+      created: searchRows[0].created!,
+      text: 'new text',
+    });
+    let { tree } = await loadTqc1Thread(POST, { fresh: true });
+    expect(tree.comments[0].text).toBe('new text');
+    expect(tree.comments[0].updated).not.toBeNull();
+
+    await deleteTqc1Comment({
+      subject: POST,
+      myName: 'Bob',
+      identifier,
+      created: searchRows[0].created!,
+    });
+    ({ tree } = await loadTqc1Thread(POST, { fresh: true }));
+    expect(tree.comments[0].deleted).toBe(true);
+    expect(tree.count).toBe(0);
+  });
+});
+
+describe('reading tqc1 bodies', () => {
+  it('fetches bodies only where the description says so, base64 or not', async () => {
+    const S = await threadKey(POST);
+    const long = 'word '.repeat(80).trim();
+    const longId = commentIdentifier(S, '0', 'llllllllllll');
+    const shortId = commentIdentifier(S, '0', 'ssssssssssss');
+    const bareId = commentIdentifier(S, '0', 'bbbbbbbbbbbb');
+    searchRows = [
+      {
+        name: 'Bob',
+        identifier: longId,
+        created: 1,
+        size: 600,
+        metadata: { description: buildDescription({ text: long }) },
+      },
+      {
+        name: 'Bob',
+        identifier: shortId,
+        created: 2,
+        size: 64,
+        metadata: { description: '~tqc1~\nshort' },
+      },
+      { name: 'Eve', identifier: bareId, created: 3, size: 64, metadata: null },
+    ];
+    bodies[`Bob|${longId}`] = utf8ToBase64(
+      JSON.stringify({ tqc: 1, text: long })
+    );
+    bodies[`Eve|${bareId}`] = { tqc: 1, text: 'no metadata yet' };
+    const { tree } = await loadTqc1Thread(POST, { fresh: true });
+    const found = await fetchMissingBodies(flattenTqc1(tree));
+    expect(found.get(`Bob|${longId}`)?.text).toBe(long);
+    expect(found.get(`Eve|${bareId}`)?.text).toBe('no metadata yet');
+    expect(found.has(`Bob|${shortId}`)).toBe(false);
+    const fetched = request.mock.calls.filter(
+      ([p]) => p.action === 'FETCH_QDN_RESOURCE'
+    );
+    expect(fetched).toHaveLength(2);
+  });
+});

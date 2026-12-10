@@ -335,6 +335,11 @@ export function NewPostModal({
           editingPostGroupId={editingPostGroupId}
           replyingToGroupId={replyingToGroupId}
           isReplying={isReplying}
+          replyTo={
+            replyToUsername && replyToIdentifier
+              ? { name: replyToUsername, identifier: replyToIdentifier }
+              : undefined
+          }
           draftKey={draftKey}
           expanded
         />

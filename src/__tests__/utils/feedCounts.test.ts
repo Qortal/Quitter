@@ -18,6 +18,16 @@ import {
   searchQdnResources,
 } from '../../utils/qdnResourceSearch';
 import { dropHomeFeedList } from '../../utils/homeFeedRefresh';
+import {
+  buildDescription,
+  commentIdentifier,
+  foreignParentKey,
+  nameKey,
+  threadKey,
+  tqc1Subjects,
+} from '../../utils/tqc1';
+import { resetTqc1Cache } from '../../utils/tqc1Qdn';
+import { resetTqc1Replies } from '../../utils/tqc1Replies';
 
 /** A stand-in for the identifier hash: 14 characters, no dashes. */
 async function hash(value: string): Promise<string> {
@@ -101,7 +111,71 @@ describe('primeFeedCounts', () => {
     resetFeedCounts();
     resetQdnResourceCaches();
     resetSuperLikeCaches();
+    resetTqc1Cache();
+    resetTqc1Replies();
     lists.fetchResourcesResultsOnly.mockClear();
+  });
+
+  it("adds the Torq Standard comments on the feed's posts to their replies", async () => {
+    const { p1, r1, r2, search, deps, items } = await world();
+    const S = await threadKey(tqc1Subjects.qdn('DOCUMENT', 'alice', p1));
+    const onPost = commentIdentifier(S, '0', 'c0mment0n0p1');
+    const onReply = commentIdentifier(
+      S,
+      await foreignParentKey('DOCUMENT', 'carol', r1),
+      'answer0carol'
+    );
+    const comment = async (
+      name: string,
+      identifier: string,
+      created: number,
+      to: string
+    ) => ({
+      name,
+      identifier,
+      created,
+      size: 64,
+      metadata: {
+        description: buildDescription({
+          answersKey: await nameKey(to),
+          text: 'Hi',
+        }),
+      },
+    });
+    const comments = [
+      await comment('frank', onPost, 1550, 'alice'),
+      await comment('gina', onReply, 1700, 'carol'),
+      // Another app's thread: not on this feed.
+      await comment(
+        'hal',
+        commentIdentifier('ab'.repeat(8), '0', 'elsewhere000'),
+        1800,
+        'x'
+      ),
+    ];
+    const base = search.getMockImplementation()!;
+    search.mockImplementation(async (params: Record<string, string>) =>
+      params.identifier === 'tqc1-'
+        ? comments.filter((row) => row.created > Number(params.after))
+        : base(params)
+    );
+
+    await primeFeedCounts(items, deps);
+
+    await vi.waitFor(() =>
+      expect(
+        readCachedReplyChildren('REPLY', p1)?.map((row) => row.identifier)
+      ).toEqual([r1, onPost])
+    );
+    await vi.waitFor(() =>
+      expect(
+        readCachedReplyChildren('REPLY', r1)?.map((row) => row.identifier)
+      ).toEqual([r2, onReply])
+    );
+    // One search for every thread on the feed, none of its own.
+    expect(
+      search.mock.calls.filter(([params]) => params.service === 'COMMENT')
+    ).toHaveLength(1);
   });
 
   afterEach(() => {
@@ -113,7 +187,16 @@ describe('primeFeedCounts', () => {
 
     await primeFeedCounts(items, deps);
 
-    expect(search).toHaveBeenCalledTimes(4);
+    // Four kinds, and Torq Standard comments.
+    expect(search).toHaveBeenCalledTimes(5);
+    expect(search).toHaveBeenCalledWith(
+      expect.objectContaining({
+        service: 'COMMENT',
+        identifier: 'tqc1-',
+        prefix: 'true',
+        includemetadata: 'true',
+      })
+    );
     expect(
       readCachedReplyChildren('REPLY', p1)?.map((row) => row.identifier)
     ).toEqual([r1]);
@@ -150,7 +233,7 @@ describe('primeFeedCounts', () => {
     search.mockClear();
     await primeFeedCounts(items, deps);
 
-    expect(search).toHaveBeenCalledTimes(4);
+    expect(search).toHaveBeenCalledTimes(5);
     for (const [params] of search.mock.calls) {
       expect(params.after).toBe('999');
       expect(params.before).toBe('2001');
@@ -519,7 +602,7 @@ describe('primeFeedCounts', () => {
     search.mockImplementation(base);
     search.mockClear();
     await primeFeedCounts(items, deps);
-    expect(search).toHaveBeenCalledTimes(4);
+    expect(search).toHaveBeenCalledTimes(5);
     for (const [params] of search.mock.calls) {
       expect(params.after).toBe('999');
       expect(params.before).toBeUndefined();

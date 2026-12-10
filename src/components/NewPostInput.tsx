@@ -279,6 +279,11 @@ import {
   clipboardToPostRichHtml,
   insertPostRichHtmlAtCursor,
 } from '../utils/markdownToPostRichText';
+import {
+  postBodyFitsOnChain,
+  textMayFitOnChain,
+  type ReplyTarget,
+} from '../utils/onChainText';
 
 // The video details dialog carries the rich text editor (about 230 KB). It
 // loads once a video is chosen.
@@ -384,6 +389,26 @@ function rememberQTubeDisplay(display: VideoDisplayChoice) {
     localStorage.setItem(QTUBE_SHARE_KEY, display);
   } catch {
     // Private mode or blocked storage: ask with the default next time.
+  }
+}
+
+// Once per device: the tip on where words go once too long for the chain.
+const CHAIN_TIP_KEY = 'torq-chain-text-tip';
+
+function chainTipSeen(): boolean {
+  try {
+    return localStorage.getItem(CHAIN_TIP_KEY) === 'seen';
+  } catch {
+    // Blocked storage can't remember it, so it is never shown.
+    return true;
+  }
+}
+
+function rememberChainTipSeen() {
+  try {
+    localStorage.setItem(CHAIN_TIP_KEY, 'seen');
+  } catch {
+    // Blocked storage: chainTipSeen() says seen anyway.
   }
 }
 
@@ -1041,6 +1066,7 @@ const StyledContentEditable = styled('div')(({ theme }) => ({
   outline: 'none',
   color: theme.palette.text.primary,
   fontFamily: 'inherit',
+  transition: 'font-size 150ms ease',
   // Mobile optimizations
   '@media (max-width: 1000px)': {
     fontSize: '16px', // iOS requires 16px to prevent auto-zoom
@@ -1049,6 +1075,17 @@ const StyledContentEditable = styled('div')(({ theme }) => ({
     padding: '12px 0',
     // Smooth scrolling on mobile
     WebkitOverflowScrolling: 'touch',
+  },
+  // Words that would be stored on the chain show a quarter larger, and ease
+  // back once they no longer fit. See utils/onChainText.
+  '&[data-on-chain="true"]': {
+    fontSize: '25px',
+    '@media (max-width: 1000px)': {
+      fontSize: '20px',
+    },
+  },
+  '@media (prefers-reduced-motion: reduce)': {
+    transition: 'none',
   },
   '&:empty:before': {
     content: 'attr(data-placeholder)',
@@ -1222,6 +1259,11 @@ interface NewPostInputProps {
    * composer opened with content of its own.
    */
   draftKey?: string;
+  /**
+   * The post a reply answers. A reply's body names it, so without it a
+   * reply's words never show the larger size for the chain.
+   */
+  replyTo?: ReplyTarget;
 }
 
 export function NewPostInput({
@@ -1249,6 +1291,7 @@ export function NewPostInput({
   onFocusChange,
   expanded = false,
   draftKey,
+  replyTo,
 }: NewPostInputProps) {
   const theme = useTheme();
   // Read once: a composer opened with text, media or a poll of its own (an
@@ -4043,6 +4086,78 @@ export function NewPostInput({
     }
   };
 
+  // Words alone that would be stored on the chain show larger: see
+  // utils/onChainText. Media goes to QDN anyway and a group's post is
+  // encrypted. An edit keeps fields this composer doesn't see, and a reply's
+  // body names the post it answers: without that, it can't be measured.
+  const replyTarget = isReplying ? replyTo : undefined;
+  const chainSizable =
+    !isEditing &&
+    !isGroupPost &&
+    !replyingToGroupId &&
+    (!isReplying || Boolean(replyTarget)) &&
+    !media.length &&
+    !pollOpen &&
+    !quotedPost &&
+    !hasRevs &&
+    !detachedEmbeds.length &&
+    !composerCards.length &&
+    !isAttachingQTube &&
+    !isAttachingQuotedPost &&
+    !isAttachingFile &&
+    !attachProgress;
+  const [wordsOnChain, setWordsOnChain] = useState(false);
+  const wordsOnChainRef = useRef(false);
+  const [chainTipOpen, setChainTipOpen] = useState(false);
+  const replyTargetName = replyTarget?.name;
+  const replyTargetIdentifier = replyTarget?.identifier;
+  // It comes after the effect that writes text from outside into the field,
+  // so it reads the field as it is now.
+  useEffect(() => {
+    const hasWords = text.trim().length > 0;
+    let fits = false;
+    if (chainSizable && hasWords && textMayFitOnChain(text)) {
+      // As handlePost reads it: formatting is in the field, not in `text`.
+      const lead = readComposerPublishPayload(contentEditableRef.current, text);
+      const publishText = composeAroundCardEmbeds(lead.text, [], afterText);
+      fits = postBodyFitsOnChain({
+        text: publishText,
+        richText: lead.richText,
+        plainLinks: prunePlainQortalLinks(plainLinks, publishText),
+        name: userName,
+        replyTo:
+          replyTargetName && replyTargetIdentifier
+            ? { name: replyTargetName, identifier: replyTargetIdentifier }
+            : undefined,
+      });
+    }
+    // The first time the words grow too long for the chain, say where they
+    // go instead. Not when media or a poll takes them off it.
+    if (
+      wordsOnChainRef.current &&
+      !fits &&
+      chainSizable &&
+      hasWords &&
+      !chainTipSeen()
+    ) {
+      rememberChainTipSeen();
+      setChainTipOpen(true);
+    }
+    if (!hasWords) setChainTipOpen(false);
+    wordsOnChainRef.current = fits;
+    setWordsOnChain(fits);
+    // formatState: bold or a list changes the published HTML, not `text`.
+  }, [
+    afterText,
+    chainSizable,
+    formatState,
+    plainLinks,
+    replyTargetIdentifier,
+    replyTargetName,
+    text,
+    userName,
+  ]);
+
   const hasComposerDraft = Boolean(
     text.trim() ||
       afterText.trim() ||
@@ -4572,6 +4687,7 @@ export function NewPostInput({
               ref={contentEditableRef}
               contentEditable
               data-testid="new-post-composer"
+              data-on-chain={wordsOnChain ? 'true' : undefined}
               data-placeholder={
                 hasRevs
                   ? chosenRevs.length > 1
@@ -4611,6 +4727,15 @@ export function NewPostInput({
               suppressContentEditableWarning
             />
           </TextFieldWrapper>
+          {chainTipOpen ? (
+            <Box
+              role="status"
+              data-testid="composer-chain-tip"
+              sx={{ fontSize: 12, color: 'text.secondary' }}
+            >
+              Longer posts are saved to QDN instead of the chain.
+            </Box>
+          ) : null}
           {showFormatToolbar && (
             <FormatToolbar
               active={formatState}

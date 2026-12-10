@@ -30,6 +30,8 @@ import {
 } from '../utils/notifications';
 import {
   accountMentionNotificationSearch,
+  commentNotificationKind,
+  commentNotificationSearch,
   followedPostNotificationSearch,
   mentionNotificationSearch,
   isOwnReply,
@@ -52,6 +54,8 @@ import { subscribeNotificationRefresh } from '../utils/homeFeedRefresh';
 import { afterStartup } from '../utils/startupSettled';
 import { recordError } from '../utils/errorLog';
 import { useCachedFetchPublish } from './useCachedFetchPublish';
+import { nameKey } from '../utils/tqc1';
+import { isTqc1Reply } from '../utils/tqc1Replies';
 
 type NotificationResource = {
   name?: string;
@@ -123,328 +127,508 @@ export function useNotifications(): {
   const lastForcedRef = useRef(0);
   const lastLoadedRef = useRef(0);
 
-  const fetchNotifications = useCallback(async (fresh = false) => {
-    let force = fresh;
-    if (force) {
-      const now = Date.now();
-      if (now - lastForcedRef.current < FORCED_REFRESH_GAP_MS) force = false;
-      else lastForcedRef.current = now;
-    }
-    // A call while a refresh is still running waits for it, then runs once
-    // more, so a change made meanwhile (such as turning Revs on) is fetched.
-    if (inFlightRef.current && !force) {
-      rerunRef.current = true;
-      return;
-    }
-    const search = (params: Parameters<typeof searchQdnResources>[1]) =>
-      searchQdnResources(lists, params, { fresh: force });
-    // A search for a mark in the description sends no `prefix`, so Core
-    // matches its identifier anywhere. Keep the rows that start with it.
-    const searchMarks = async (params: Parameters<typeof search>[0]) =>
-      (await search(params)).filter((row) =>
-        row?.identifier?.startsWith(params.identifier)
-      );
-    try {
-      if (!auth?.name || !identifierOperations) {
-        if (notificationsRef.current.length > 0) setNotifications([]);
-        setNotificationsUserName(null);
+  const fetchNotifications = useCallback(
+    async (fresh = false) => {
+      let force = fresh;
+      if (force) {
+        const now = Date.now();
+        if (now - lastForcedRef.current < FORCED_REFRESH_GAP_MS) force = false;
+        else lastForcedRef.current = now;
+      }
+      // A call while a refresh is still running waits for it, then runs once
+      // more, so a change made meanwhile (such as turning Revs on) is fetched.
+      if (inFlightRef.current && !force) {
+        rerunRef.current = true;
         return;
       }
-      inFlightRef.current = true;
-
-      if (notificationsRef.current.length === 0) setIsLoading(true);
-      setError(null);
-
-      // Get current notifications to preserve unread status
-      const currentNotifications = notificationsRef.current;
-      const existingNotificationsMap = new Map<string, Notification>();
-      currentNotifications.forEach((n) => {
-        existingNotificationsMap.set(n.id, n);
-      });
-
-      const allNotifications: Notification[] = [];
-      // A search that fails keeps what it found last time. Only when every
-      // one fails is the refresh a failure, shown with a Retry.
-      let tried = 0;
-      let failed = 0;
-      const keepPrevious = (
-        err: unknown,
-        ...types: Notification['type'][]
-      ) => {
-        failed += 1;
-        recordError(err, 'Notifications');
-        allNotifications.push(
-          ...currentNotifications.filter((notification) =>
-            types.includes(notification.type)
-          )
+      const search = (params: Parameters<typeof searchQdnResources>[1]) =>
+        searchQdnResources(lists, params, { fresh: force });
+      // A search for a mark in the description sends no `prefix`, so Core
+      // matches its identifier anywhere. Keep the rows that start with it.
+      const searchMarks = async (params: Parameters<typeof search>[0]) =>
+        (await search(params)).filter((row) =>
+          row?.identifier?.startsWith(params.identifier)
         );
-      };
-      // The same, for searches that share a type: by the start of the id.
-      const keepPreviousIds = (err: unknown, ...starts: string[]) => {
-        failed += 1;
-        recordError(err, 'Notifications');
-        allNotifications.push(
-          ...currentNotifications.filter((notification) =>
-            starts.some((start) => notification.id.startsWith(start))
-          )
-        );
-      };
-
-      // 1. Fetch new followers
-      tried += 1;
       try {
-        const followHash = await cachedHashString(
+        if (!auth?.name || !identifierOperations) {
+          if (notificationsRef.current.length > 0) setNotifications([]);
+          setNotificationsUserName(null);
+          return;
+        }
+        inFlightRef.current = true;
+
+        if (notificationsRef.current.length === 0) setIsLoading(true);
+        setError(null);
+
+        // Get current notifications to preserve unread status
+        const currentNotifications = notificationsRef.current;
+        const existingNotificationsMap = new Map<string, Notification>();
+        currentNotifications.forEach((n) => {
+          existingNotificationsMap.set(n.id, n);
+        });
+
+        const allNotifications: Notification[] = [];
+        // A search that fails keeps what it found last time. Only when every
+        // one fails is the refresh a failure, shown with a Retry.
+        let tried = 0;
+        let failed = 0;
+        const keepPrevious = (
+          err: unknown,
+          ...types: Notification['type'][]
+        ) => {
+          failed += 1;
+          recordError(err, 'Notifications');
+          allNotifications.push(
+            ...currentNotifications.filter((notification) =>
+              types.includes(notification.type)
+            )
+          );
+        };
+        // The same, for searches that share a type: by the start of the id.
+        const keepPreviousIds = (err: unknown, ...starts: string[]) => {
+          failed += 1;
+          recordError(err, 'Notifications');
+          allNotifications.push(
+            ...currentNotifications.filter((notification) =>
+              starts.some((start) => notification.id.startsWith(start))
+            )
+          );
+        };
+
+        // 1. Fetch new followers
+        tried += 1;
+        try {
+          const followHash = await cachedHashString(
+            identifierOperations,
+            'follow',
+            EnumCollisionStrength.HIGH
+          );
+          const userHash = await cachedHashString(
+            identifierOperations,
+            auth.name,
+            EnumCollisionStrength.HIGH
+          );
+
+          if (followHash && userHash) {
+            const followIdentifier = followHash + userHash;
+
+            const followResources = (await search({
+              identifier: followIdentifier,
+              service: 'DOCUMENT',
+              limit: 0,
+              prefix: true,
+              reverse: true,
+            })) as NotificationResource[];
+            const newestFollows = followResources
+              .filter((resource) => resource?.name)
+              .sort(
+                (left, right) =>
+                  (right.updated || right.created || 0) -
+                  (left.updated || left.created || 0)
+              )
+              .slice(0, 40);
+            for (const resource of newestFollows) {
+              if (resource && resource.name) {
+                const notificationId = `follower-${resource.name}-${resource.identifier}`;
+                const existingNotification =
+                  existingNotificationsMap.get(notificationId);
+
+                // Always add the notification, but preserve unread status if it already exists
+                allNotifications.push({
+                  id: notificationId,
+                  type: 'follower',
+                  userName: resource.name,
+                  message: 'started following you',
+                  timestamp: resource.updated || resource.created || 0,
+                  unread: existingNotification
+                    ? existingNotification.unread
+                    : true, // New notifications are unread
+                });
+              }
+            }
+            // The search above leaves deleted follows out, which is what an
+            // unfollow is. A failed search keeps the ones already on the list.
+            // Kept like the searches above, so a tick doesn't repeat it.
+            try {
+              const unfollows = unfollowsFromFollowRows(
+                await rememberedHttpSearch(
+                  `unfollows:${followIdentifier}`,
+                  () =>
+                    searchResourcesOverHttp({
+                      service: 'DOCUMENT',
+                      identifier: followIdentifier,
+                      prefix: 'false',
+                      limit: '0',
+                      reverse: 'true',
+                      mode: 'ALL',
+                      excludeblocked: 'true',
+                    }),
+                  force
+                )
+              );
+              for (const unfollow of unfollows) {
+                const notificationId = `unfollow-${unfollow.name}-${unfollow.at}`;
+                const existingNotification =
+                  existingNotificationsMap.get(notificationId);
+                allNotifications.push({
+                  id: notificationId,
+                  type: 'unfollow',
+                  userName: unfollow.name,
+                  message: 'unfollowed you',
+                  timestamp: unfollow.at,
+                  unread: existingNotification
+                    ? existingNotification.unread
+                    : true,
+                });
+              }
+            } catch (err) {
+              console.error('Error fetching unfollows:', err);
+              allNotifications.push(
+                ...currentNotifications.filter(
+                  (notification) => notification.type === 'unfollow'
+                )
+              );
+            }
+          }
+        } catch (err) {
+          console.error('Error fetching followers:', err);
+          keepPrevious(err, 'follower', 'unfollow');
+        }
+        const prefix = await cachedSearchPrefix(
           identifierOperations,
-          'follow',
-          EnumCollisionStrength.HIGH
+          ENTITY_POST,
+          ENTITY_ROOT
         );
-        const userHash = await cachedHashString(
+        const replyPrefix = await cachedSearchPrefix(
+          identifierOperations,
+          ENTITY_REPLY,
+          ''
+        );
+        const followedUsers = followedPostsHiddenRef.current
+          ? []
+          : await fetchFollowedNames();
+        const hashedName = await cachedHashString(
           identifierOperations,
           auth.name,
           EnumCollisionStrength.HIGH
         );
 
-        if (followHash && userHash) {
-          const followIdentifier = followHash + userHash;
-
-          const followResources = (await search({
-            identifier: followIdentifier,
-            service: 'DOCUMENT',
-            limit: 0,
-            prefix: true,
-            reverse: true,
-          })) as NotificationResource[];
-          const newestFollows = followResources
-            .filter((resource) => resource?.name)
-            .sort(
-              (left, right) =>
-                (right.updated || right.created || 0) -
-                (left.updated || left.created || 0)
-            )
-            .slice(0, 40);
-          for (const resource of newestFollows) {
-            if (resource && resource.name) {
-              const notificationId = `follower-${resource.name}-${resource.identifier}`;
-              const existingNotification =
-                existingNotificationsMap.get(notificationId);
-
-              // Always add the notification, but preserve unread status if it already exists
-              allNotifications.push({
-                id: notificationId,
-                type: 'follower',
-                userName: resource.name,
-                message: 'started following you',
-                timestamp: resource.updated || resource.created || 0,
-                unread: existingNotification
-                  ? existingNotification.unread
-                  : true, // New notifications are unread
-              });
-            }
-          }
-          // The search above leaves deleted follows out, which is what an
-          // unfollow is. A failed search keeps the ones already on the list.
-          // Kept like the searches above, so a tick doesn't repeat it.
+        // Mentions from anyone. Hub's Quitter alert uses this same marker.
+        if (prefix && hashedName) {
+          tried += 1;
           try {
-            const unfollows = unfollowsFromFollowRows(
-              await rememberedHttpSearch(
-                `unfollows:${followIdentifier}`,
-                () =>
-                  searchResourcesOverHttp({
-                    service: 'DOCUMENT',
-                    identifier: followIdentifier,
-                    prefix: 'false',
-                    limit: '0',
-                    reverse: 'true',
-                    mode: 'ALL',
-                    excludeblocked: 'true',
-                  }),
-                force
-              )
-            );
-            for (const unfollow of unfollows) {
-              const notificationId = `unfollow-${unfollow.name}-${unfollow.at}`;
-              const existingNotification =
-                existingNotificationsMap.get(notificationId);
-              allNotifications.push({
-                id: notificationId,
-                type: 'unfollow',
-                userName: unfollow.name,
-                message: 'unfollowed you',
-                timestamp: unfollow.at,
-                unread: existingNotification
-                  ? existingNotification.unread
-                  : true,
-              });
+            const mentions = (await searchMarks(
+              mentionNotificationSearch(prefix, hashedName)
+            )) as NotificationResource[];
+
+            // Process mentions
+            for (const mention of mentions) {
+              if (mention && mention.name) {
+                const notificationId = `mention-${mention.identifier}`;
+                const existingNotification =
+                  existingNotificationsMap.get(notificationId);
+
+                // Always add the notification, but preserve unread status if it already exists
+                allNotifications.push({
+                  id: notificationId,
+                  type: 'mention',
+                  userName: mention.name,
+                  message: 'mentioned you in a post',
+                  timestamp: mention.updated || mention.created || 0,
+                  unread: existingNotification
+                    ? existingNotification.unread
+                    : true, // New notifications are unread
+                  postId: mention.identifier,
+                  postName: mention.name,
+                });
+              }
             }
           } catch (err) {
-            console.error('Error fetching unfollows:', err);
-            allNotifications.push(
-              ...currentNotifications.filter(
-                (notification) => notification.type === 'unfollow'
-              )
-            );
+            console.error('Error fetching mentions:', err);
+            keepPreviousIds(err, 'mention-');
           }
         }
-      } catch (err) {
-        console.error('Error fetching followers:', err);
-        keepPrevious(err, 'follower', 'unfollow');
-      }
-      const prefix = await cachedSearchPrefix(
-        identifierOperations,
-        ENTITY_POST,
-        ENTITY_ROOT
-      );
-      const replyPrefix = await cachedSearchPrefix(
-        identifierOperations,
-        ENTITY_REPLY,
-        ''
-      );
-      const followedUsers = followedPostsHiddenRef.current
-        ? []
-        : await fetchFollowedNames();
-      const hashedName = await cachedHashString(
-        identifierOperations,
-        auth.name,
-        EnumCollisionStrength.HIGH
-      );
 
-      // Mentions from anyone. Hub's Quitter alert uses this same marker.
-      if (prefix && hashedName) {
-        tried += 1;
-        try {
-          const mentions = (await searchMarks(
-            mentionNotificationSearch(prefix, hashedName)
-          )) as NotificationResource[];
-
-          // Process mentions
-          for (const mention of mentions) {
-            if (mention && mention.name) {
-              const notificationId = `mention-${mention.identifier}`;
+        // A SuperLike's message that mentions you. Its own mark, as the post's
+        // author already hears of the SuperLike and isn't marked in it.
+        if (replyPrefix && hashedName) {
+          tried += 1;
+          try {
+            const mentions = (await searchMarks(
+              superLikeMentionNotificationSearch(replyPrefix, hashedName)
+            )) as NotificationResource[];
+            for (const mention of mentions) {
+              if (!mention?.name || !mention.identifier) continue;
+              const notificationId = `superlike-mention-${mention.identifier}`;
               const existingNotification =
                 existingNotificationsMap.get(notificationId);
-
-              // Always add the notification, but preserve unread status if it already exists
               allNotifications.push({
                 id: notificationId,
                 type: 'mention',
                 userName: mention.name,
-                message: 'mentioned you in a post',
+                message: 'mentioned you in a SuperLike',
                 timestamp: mention.updated || mention.created || 0,
                 unread: existingNotification
                   ? existingNotification.unread
-                  : true, // New notifications are unread
+                  : true,
                 postId: mention.identifier,
                 postName: mention.name,
               });
             }
+          } catch (err) {
+            console.error('Error fetching SuperLike mentions:', err);
+            keepPreviousIds(err, 'superlike-mention-');
           }
-        } catch (err) {
-          console.error('Error fetching mentions:', err);
-          keepPreviousIds(err, 'mention-');
         }
-      }
 
-      // A SuperLike's message that mentions you. Its own mark, as the post's
-      // author already hears of the SuperLike and isn't marked in it.
-      if (replyPrefix && hashedName) {
-        tried += 1;
-        try {
-          const mentions = (await searchMarks(
-            superLikeMentionNotificationSearch(replyPrefix, hashedName)
-          )) as NotificationResource[];
-          for (const mention of mentions) {
-            if (!mention?.name || !mention.identifier) continue;
-            const notificationId = `superlike-mention-${mention.identifier}`;
-            const existingNotification =
-              existingNotificationsMap.get(notificationId);
-            allNotifications.push({
-              id: notificationId,
-              type: 'mention',
-              userName: mention.name,
-              message: 'mentioned you in a SuperLike',
-              timestamp: mention.updated || mention.created || 0,
-              unread: existingNotification ? existingNotification.unread : true,
-              postId: mention.identifier,
-              postName: mention.name,
-            });
-          }
-        } catch (err) {
-          console.error('Error fetching SuperLike mentions:', err);
-          keepPreviousIds(err, 'superlike-mention-');
-        }
-      }
-
-      // Replies that mention you. One to your own post is told as a reply.
-      if (replyPrefix && hashedName) {
-        tried += 1;
-        try {
-          const mentions = (await searchMarks(
-            replyMentionNotificationSearch(replyPrefix, hashedName)
-          )) as NotificationResource[];
-          for (const mention of mentions) {
-            if (!mention?.name || !mention.identifier) continue;
-            if (isOwnReply(mention.name, auth.name)) continue;
-            if (isReplyToYou(mention.metadata?.description, hashedName)) {
-              continue;
-            }
-            const notificationId = `reply-mention-${mention.identifier}`;
-            const existingNotification =
-              existingNotificationsMap.get(notificationId);
-            allNotifications.push({
-              id: notificationId,
-              type: 'mention',
-              userName: mention.name,
-              message: 'mentioned you in a reply',
-              timestamp: mention.updated || mention.created || 0,
-              unread: existingNotification ? existingNotification.unread : true,
-              postId: mention.identifier,
-              postName: mention.name,
-            });
-          }
-        } catch (err) {
-          console.error('Error fetching reply mentions:', err);
-          keepPreviousIds(err, 'reply-mention-');
-        }
-      }
-
-      // Posts and replies that open a Q-App or website your account
-      // publishes, under whichever of your names.
-      const hashedAddress = auth.address
-        ? await cachedHashString(
-            identifierOperations,
-            auth.address,
-            EnumCollisionStrength.HIGH
-          )
-        : null;
-      if (prefix && hashedAddress) {
-        tried += 1;
-        try {
-          const found = (await searchMarks(
-            accountMentionNotificationSearch(
-              torqSearchPrefix(prefix),
-              hashedAddress
-            )
-          )) as NotificationResource[];
-          for (const post of found) {
-            if (!post?.name || !post.identifier) continue;
-            // Yours: marked only when the node couldn't say whose name it was.
-            if (post.name === auth.name) continue;
-            const kinds = accountMentionKinds(
-              post.metadata?.description,
-              hashedAddress
-            );
-            for (const kind of kinds) {
-              const notificationId = `${kind}-mention-${post.identifier}`;
+        // Replies that mention you. One to your own post is told as a reply.
+        if (replyPrefix && hashedName) {
+          tried += 1;
+          try {
+            const mentions = (await searchMarks(
+              replyMentionNotificationSearch(replyPrefix, hashedName)
+            )) as NotificationResource[];
+            for (const mention of mentions) {
+              if (!mention?.name || !mention.identifier) continue;
+              if (isOwnReply(mention.name, auth.name)) continue;
+              if (isReplyToYou(mention.metadata?.description, hashedName)) {
+                continue;
+              }
+              const notificationId = `reply-mention-${mention.identifier}`;
               const existingNotification =
                 existingNotificationsMap.get(notificationId);
               allNotifications.push({
                 id: notificationId,
                 type: 'mention',
+                userName: mention.name,
+                message: 'mentioned you in a reply',
+                timestamp: mention.updated || mention.created || 0,
+                unread: existingNotification
+                  ? existingNotification.unread
+                  : true,
+                postId: mention.identifier,
+                postName: mention.name,
+              });
+            }
+          } catch (err) {
+            console.error('Error fetching reply mentions:', err);
+            keepPreviousIds(err, 'reply-mention-');
+          }
+        }
+
+        // Posts and replies that open a Q-App or website your account
+        // publishes, under whichever of your names.
+        const hashedAddress = auth.address
+          ? await cachedHashString(
+              identifierOperations,
+              auth.address,
+              EnumCollisionStrength.HIGH
+            )
+          : null;
+        if (prefix && hashedAddress) {
+          tried += 1;
+          try {
+            const found = (await searchMarks(
+              accountMentionNotificationSearch(
+                torqSearchPrefix(prefix),
+                hashedAddress
+              )
+            )) as NotificationResource[];
+            for (const post of found) {
+              if (!post?.name || !post.identifier) continue;
+              // Yours: marked only when the node couldn't say whose name it was.
+              if (post.name === auth.name) continue;
+              const kinds = accountMentionKinds(
+                post.metadata?.description,
+                hashedAddress
+              );
+              for (const kind of kinds) {
+                const notificationId = `${kind}-mention-${post.identifier}`;
+                const existingNotification =
+                  existingNotificationsMap.get(notificationId);
+                allNotifications.push({
+                  id: notificationId,
+                  type: 'mention',
+                  userName: post.name,
+                  message:
+                    kind === 'app'
+                      ? 'mentioned your Q-App'
+                      : 'mentioned your website',
+                  timestamp: post.updated || post.created || 0,
+                  unread: existingNotification
+                    ? existingNotification.unread
+                    : true,
+                  postId: post.identifier,
+                  postName: post.name,
+                });
+              }
+            }
+          } catch (err) {
+            console.error('Error fetching Q-App and website mentions:', err);
+            keepPreviousIds(err, 'app-mention-', 'website-mention-');
+          }
+        }
+
+        // Revs that mention you, from anyone. Hub's Rev alert uses this marker.
+        // Nothing about Revs is looked for while they are off.
+        if (hashedName && !revsHiddenRef.current) {
+          tried += 1;
+          try {
+            const revPrefix = await revSearchPrefix(identifierOperations);
+            const revMentions = (await searchMarks(
+              revMentionNotificationSearch(revPrefix, hashedName)
+            )) as NotificationResource[];
+            for (const rev of revMentions) {
+              if (!rev?.name || !rev.identifier) continue;
+              const notificationId = `rev-mention-${rev.identifier}`;
+              const existingNotification =
+                existingNotificationsMap.get(notificationId);
+              allNotifications.push({
+                id: notificationId,
+                type: 'rev-mention',
+                userName: rev.name,
+                message: 'mentioned you in a Rev',
+                timestamp: rev.updated || rev.created || 0,
+                unread: existingNotification
+                  ? existingNotification.unread
+                  : true,
+                revName: rev.name,
+                revIdentifier: rev.identifier,
+              });
+            }
+          } catch (err) {
+            console.error('Error fetching Rev mentions:', err);
+            keepPrevious(err, 'rev-mention');
+          }
+        }
+
+        // Replies to your Revs. Each one's description names its Rev.
+        if (hashedName && !revsHiddenRef.current) {
+          tried += 1;
+          try {
+            const revReplyPrefix =
+              await revReplyNotificationPrefix(identifierOperations);
+            const revReplies = (await searchMarks(
+              revReplyNotificationSearch(revReplyPrefix, hashedName)
+            )) as NotificationResource[];
+            for (const reply of revReplies) {
+              if (!reply?.name || !reply.identifier) continue;
+              if (isOwnReply(reply.name, auth.name)) continue;
+              const revIdentifier = revIdentifierFromDescription(
+                reply.metadata?.description
+              );
+              if (!revIdentifier) continue;
+              const notificationId = `rev-reply-${reply.identifier}`;
+              const existingNotification =
+                existingNotificationsMap.get(notificationId);
+              allNotifications.push({
+                id: notificationId,
+                type: 'rev-reply',
+                userName: reply.name,
+                message: 'replied to your Rev',
+                timestamp: reply.updated || reply.created || 0,
+                unread: existingNotification
+                  ? existingNotification.unread
+                  : true,
+                revName: auth.name,
+                revIdentifier,
+              });
+            }
+          } catch (err) {
+            console.error('Error fetching Rev replies:', err);
+            keepPrevious(err, 'rev-reply');
+          }
+        }
+
+        // Replies from anyone, not only people you follow.
+        if (replyPrefix && hashedName) {
+          tried += 1;
+          try {
+            const replies = (await searchMarks(
+              replyNotificationSearch(replyPrefix, hashedName)
+            )) as NotificationResource[];
+
+            // Process replies
+            for (const reply of replies) {
+              if (reply && reply.name && !isOwnReply(reply.name, auth.name)) {
+                const notificationId = `reply-${reply.identifier}`;
+                const existingNotification =
+                  existingNotificationsMap.get(notificationId);
+
+                // Always add the notification, but preserve unread status if it already exists
+                allNotifications.push({
+                  id: notificationId,
+                  type: 'reply',
+                  userName: reply.name,
+                  message: 'replied to your post',
+                  timestamp: reply.updated || reply.created || 0,
+                  unread: existingNotification
+                    ? existingNotification.unread
+                    : true, // New notifications are unread
+                  postId: reply.identifier,
+                  postName: reply.name,
+                });
+              }
+            }
+          } catch (err) {
+            console.error('Error fetching replies:', err);
+            keepPrevious(err, 'reply');
+          }
+        }
+
+        // Torq Standard comments that answer or mention you, from any app.
+        tried += 1;
+        try {
+          const key = await nameKey(auth.name);
+          const comments = (await search(
+            commentNotificationSearch(key)
+          )) as NotificationResource[];
+          for (const comment of comments) {
+            if (!comment?.name || !isTqc1Reply(comment.identifier)) continue;
+            if (isOwnReply(comment.name, auth.name)) continue;
+            const kind = commentNotificationKind(
+              comment.metadata?.description,
+              key
+            );
+            if (!kind) continue;
+            const notificationId = `comment-${comment.name}-${comment.identifier}`;
+            const existingNotification =
+              existingNotificationsMap.get(notificationId);
+            allNotifications.push({
+              id: notificationId,
+              type: kind,
+              userName: comment.name,
+              message:
+                kind === 'reply'
+                  ? 'replied to you'
+                  : 'mentioned you in a comment',
+              timestamp: comment.updated || comment.created || 0,
+              unread: existingNotification ? existingNotification.unread : true,
+              postId: comment.identifier,
+              postName: comment.name,
+            });
+          }
+        } catch (err) {
+          console.error('Error fetching comments:', err);
+          keepPreviousIds(err, 'comment-');
+        }
+
+        if (prefix && followedUsers.length > 0) {
+          tried += 1;
+          try {
+            const posts = (await search(
+              followedPostNotificationSearch(prefix, followedUsers)
+            )) as NotificationResource[];
+            for (const post of posts) {
+              if (!post?.name || !post.identifier) continue;
+              const notificationId = `post-${post.identifier}`;
+              const existingNotification =
+                existingNotificationsMap.get(notificationId);
+              allNotifications.push({
+                id: notificationId,
+                type: 'post',
                 userName: post.name,
-                message:
-                  kind === 'app'
-                    ? 'mentioned your Q-App'
-                    : 'mentioned your website',
+                message: 'posted',
                 timestamp: post.updated || post.created || 0,
                 unread: existingNotification
                   ? existingNotification.unread
@@ -453,273 +637,148 @@ export function useNotifications(): {
                 postName: post.name,
               });
             }
+          } catch (err) {
+            console.error('Error fetching posts from people you follow:', err);
+            keepPrevious(err, 'post');
           }
-        } catch (err) {
-          console.error('Error fetching Q-App and website mentions:', err);
-          keepPreviousIds(err, 'app-mention-', 'website-mention-');
         }
-      }
 
-      // Revs that mention you, from anyone. Hub's Rev alert uses this marker.
-      // Nothing about Revs is looked for while they are off.
-      if (hashedName && !revsHiddenRef.current) {
         tried += 1;
         try {
-          const revPrefix = await revSearchPrefix(identifierOperations);
-          const revMentions = (await searchMarks(
-            revMentionNotificationSearch(revPrefix, hashedName)
-          )) as NotificationResource[];
-          for (const rev of revMentions) {
-            if (!rev?.name || !rev.identifier) continue;
-            const notificationId = `rev-mention-${rev.identifier}`;
-            const existingNotification =
-              existingNotificationsMap.get(notificationId);
-            allNotifications.push({
-              id: notificationId,
-              type: 'rev-mention',
-              userName: rev.name,
-              message: 'mentioned you in a Rev',
-              timestamp: rev.updated || rev.created || 0,
-              unread: existingNotification ? existingNotification.unread : true,
-              revName: rev.name,
-              revIdentifier: rev.identifier,
-            });
-          }
-        } catch (err) {
-          console.error('Error fetching Rev mentions:', err);
-          keepPrevious(err, 'rev-mention');
-        }
-      }
-
-      // Replies to your Revs. Each one's description names its Rev.
-      if (hashedName && !revsHiddenRef.current) {
-        tried += 1;
-        try {
-          const revReplyPrefix =
-            await revReplyNotificationPrefix(identifierOperations);
-          const revReplies = (await searchMarks(
-            revReplyNotificationSearch(revReplyPrefix, hashedName)
-          )) as NotificationResource[];
-          for (const reply of revReplies) {
-            if (!reply?.name || !reply.identifier) continue;
-            if (isOwnReply(reply.name, auth.name)) continue;
-            const revIdentifier = revIdentifierFromDescription(
-              reply.metadata?.description
-            );
-            if (!revIdentifier) continue;
-            const notificationId = `rev-reply-${reply.identifier}`;
-            const existingNotification =
-              existingNotificationsMap.get(notificationId);
-            allNotifications.push({
-              id: notificationId,
-              type: 'rev-reply',
-              userName: reply.name,
-              message: 'replied to your Rev',
-              timestamp: reply.updated || reply.created || 0,
-              unread: existingNotification ? existingNotification.unread : true,
-              revName: auth.name,
-              revIdentifier,
-            });
-          }
-        } catch (err) {
-          console.error('Error fetching Rev replies:', err);
-          keepPrevious(err, 'rev-reply');
-        }
-      }
-
-      // Replies from anyone, not only people you follow.
-      if (replyPrefix && hashedName) {
-        tried += 1;
-        try {
-          const replies = (await searchMarks(
-            replyNotificationSearch(replyPrefix, hashedName)
-          )) as NotificationResource[];
-
-          // Process replies
-          for (const reply of replies) {
-            if (reply && reply.name && !isOwnReply(reply.name, auth.name)) {
-              const notificationId = `reply-${reply.identifier}`;
-              const existingNotification =
-                existingNotificationsMap.get(notificationId);
-
-              // Always add the notification, but preserve unread status if it already exists
-              allNotifications.push({
-                id: notificationId,
-                type: 'reply',
-                userName: reply.name,
-                message: 'replied to your post',
-                timestamp: reply.updated || reply.created || 0,
-                unread: existingNotification
-                  ? existingNotification.unread
-                  : true, // New notifications are unread
-                postId: reply.identifier,
-                postName: reply.name,
-              });
-            }
-          }
-        } catch (err) {
-          console.error('Error fetching replies:', err);
-          keepPrevious(err, 'reply');
-        }
-      }
-
-      if (prefix && followedUsers.length > 0) {
-        tried += 1;
-        try {
-          const posts = (await search(
-            followedPostNotificationSearch(prefix, followedUsers)
-          )) as NotificationResource[];
-          for (const post of posts) {
-            if (!post?.name || !post.identifier) continue;
-            const notificationId = `post-${post.identifier}`;
-            const existingNotification =
-              existingNotificationsMap.get(notificationId);
-            allNotifications.push({
-              id: notificationId,
-              type: 'post',
-              userName: post.name,
-              message: 'posted',
-              timestamp: post.updated || post.created || 0,
-              unread: existingNotification ? existingNotification.unread : true,
-              postId: post.identifier,
-              postName: post.name,
-            });
-          }
-        } catch (err) {
-          console.error('Error fetching posts from people you follow:', err);
-          keepPrevious(err, 'post');
-        }
-      }
-
-      tried += 1;
-      try {
-        const likeNotifications = await loadLikeNotifications({
-          userName: auth.name,
-          postPrefix: prefix || '',
-          replyPrefix: replyPrefix || '',
-          search: (params) =>
-            search(params) as Promise<
-              Array<{
-                name?: string;
-                identifier?: string;
-                created?: number;
-                updated?: number;
-              }>
-            >,
-          hash: (value) =>
-            cachedHashString(
-              identifierOperations,
-              value,
-              EnumCollisionStrength.HIGH
-            ),
-        });
-        allNotifications.push(...likeNotifications);
-      } catch (err) {
-        console.error('Error fetching likes:', err);
-        keepPrevious(err, 'like');
-      }
-
-      tried += 1;
-      try {
-        const superLikeNotifications = await loadSuperLikeNotifications({
-          userName: auth.name,
-          replyPrefix: replyPrefix || '',
-          fresh: force,
-          hash: (value) =>
-            cachedHashString(
-              identifierOperations,
-              value,
-              EnumCollisionStrength.HIGH
-            ),
-        });
-        for (const notification of superLikeNotifications) {
-          const existing = existingNotificationsMap.get(notification.id);
-          allNotifications.push({
-            ...notification,
-            unread: existing ? existing.unread : true,
+          const likeNotifications = await loadLikeNotifications({
+            userName: auth.name,
+            postPrefix: prefix || '',
+            replyPrefix: replyPrefix || '',
+            search: (params) =>
+              search(params) as Promise<
+                Array<{
+                  name?: string;
+                  identifier?: string;
+                  created?: number;
+                  updated?: number;
+                }>
+              >,
+            hash: (value) =>
+              cachedHashString(
+                identifierOperations,
+                value,
+                EnumCollisionStrength.HIGH
+              ),
           });
+          allNotifications.push(...likeNotifications);
+        } catch (err) {
+          console.error('Error fetching likes:', err);
+          keepPrevious(err, 'like');
         }
-      } catch (err) {
-        console.error('Error fetching SuperLikes:', err);
-        keepPrevious(err, 'superlike');
-      }
 
-      // Nothing came back: keep the list as it was, and say so.
-      if (failed > 0 && failed === tried) {
-        throw new Error('Every notification search failed');
-      }
-
-      // Create a map of all fetched notifications by ID to handle duplicates
-      const fetchedNotificationsMap = new Map<string, Notification>();
-      allNotifications.forEach((n) => {
-        // If we have multiple notifications with the same ID, keep the one with the latest timestamp
-        const existing = fetchedNotificationsMap.get(n.id);
-        if (!existing || n.timestamp > existing.timestamp) {
-          fetchedNotificationsMap.set(n.id, n);
-        }
-      });
-
-      // Keep existing notifications that weren't fetched (in case they're no longer relevant)
-      // But for now, we'll replace all with the fetched ones
-      const latest = new Map(
-        notificationsRef.current.map((notification) => [notification.id, notification])
-      );
-      const finalNotifications = Array.from(fetchedNotificationsMap.values()).map(
-        (notification) => withPreservedReadState(latest.get(notification.id), notification)
-      );
-
-      // Sort by timestamp (newest first)
-      finalNotifications.sort((a, b) => b.timestamp - a.timestamp);
-
-      // An unchanged list must not re-render the app shell and every post.
-      if (!sameNotifications(notificationsRef.current, finalNotifications)) {
-        setNotifications(finalNotifications);
-        // Posts a notification card may pop up for are fetched ahead of a
-        // click. The rest wait until a list of notifications is open
-        // (useWarmNotificationPosts).
-        const shown = new Set(jotai.get(shownNotificationIdsAtom));
-        const since = Date.now() - POP_UP_WINDOW_MS;
-        const warm = finalNotifications
-          .filter(
-            (notification) =>
-              notification.unread &&
-              notification.timestamp > since &&
-              !shown.has(notification.id)
-          )
-          .slice(0, NOTIFICATION_PREFETCH_LIMIT);
-        if (warm.length > 0) {
-          whenIdle(() => {
-            void prefetchNotificationPosts(warm, fetchPublish);
+        tried += 1;
+        try {
+          const superLikeNotifications = await loadSuperLikeNotifications({
+            userName: auth.name,
+            replyPrefix: replyPrefix || '',
+            fresh: force,
+            hash: (value) =>
+              cachedHashString(
+                identifierOperations,
+                value,
+                EnumCollisionStrength.HIGH
+              ),
           });
+          for (const notification of superLikeNotifications) {
+            const existing = existingNotificationsMap.get(notification.id);
+            allNotifications.push({
+              ...notification,
+              unread: existing ? existing.unread : true,
+            });
+          }
+        } catch (err) {
+          console.error('Error fetching SuperLikes:', err);
+          keepPrevious(err, 'superlike');
+        }
+
+        // Nothing came back: keep the list as it was, and say so.
+        if (failed > 0 && failed === tried) {
+          throw new Error('Every notification search failed');
+        }
+
+        // Create a map of all fetched notifications by ID to handle duplicates
+        const fetchedNotificationsMap = new Map<string, Notification>();
+        allNotifications.forEach((n) => {
+          // If we have multiple notifications with the same ID, keep the one with the latest timestamp
+          const existing = fetchedNotificationsMap.get(n.id);
+          if (!existing || n.timestamp > existing.timestamp) {
+            fetchedNotificationsMap.set(n.id, n);
+          }
+        });
+
+        // Keep existing notifications that weren't fetched (in case they're no longer relevant)
+        // But for now, we'll replace all with the fetched ones
+        const latest = new Map(
+          notificationsRef.current.map((notification) => [
+            notification.id,
+            notification,
+          ])
+        );
+        const finalNotifications = Array.from(
+          fetchedNotificationsMap.values()
+        ).map((notification) =>
+          withPreservedReadState(latest.get(notification.id), notification)
+        );
+
+        // Sort by timestamp (newest first)
+        finalNotifications.sort((a, b) => b.timestamp - a.timestamp);
+
+        // An unchanged list must not re-render the app shell and every post.
+        if (!sameNotifications(notificationsRef.current, finalNotifications)) {
+          setNotifications(finalNotifications);
+          // Posts a notification card may pop up for are fetched ahead of a
+          // click. The rest wait until a list of notifications is open
+          // (useWarmNotificationPosts).
+          const shown = new Set(jotai.get(shownNotificationIdsAtom));
+          const since = Date.now() - POP_UP_WINDOW_MS;
+          const warm = finalNotifications
+            .filter(
+              (notification) =>
+                notification.unread &&
+                notification.timestamp > since &&
+                !shown.has(notification.id)
+            )
+            .slice(0, NOTIFICATION_PREFETCH_LIMIT);
+          if (warm.length > 0) {
+            whenIdle(() => {
+              void prefetchNotificationPosts(warm, fetchPublish);
+            });
+          }
+        }
+        setNotificationsUserName(auth.name);
+        lastLoadedRef.current = Date.now();
+      } catch (err) {
+        console.error('Error fetching notifications:', err);
+        recordError(err, 'Notifications');
+        setError("Couldn't load notifications");
+      } finally {
+        inFlightRef.current = false;
+        setIsLoading(false);
+        if (rerunRef.current) {
+          rerunRef.current = false;
+          void fetchNotificationsRef.current();
         }
       }
-      setNotificationsUserName(auth.name);
-      lastLoadedRef.current = Date.now();
-    } catch (err) {
-      console.error('Error fetching notifications:', err);
-      recordError(err, 'Notifications');
-      setError("Couldn't load notifications");
-    } finally {
-      inFlightRef.current = false;
-      setIsLoading(false);
-      if (rerunRef.current) {
-        rerunRef.current = false;
-        void fetchNotificationsRef.current();
-      }
-    }
-  }, [
-    auth?.name,
-    auth?.address,
-    identifierOperations,
-    lists,
-    setNotifications,
-    setNotificationsUserName,
-    setIsLoading,
-    setError,
-    fetchFollowedNames,
-    fetchPublish,
-    jotai,
-  ]);
+    },
+    [
+      auth?.name,
+      auth?.address,
+      identifierOperations,
+      lists,
+      setNotifications,
+      setNotificationsUserName,
+      setIsLoading,
+      setError,
+      fetchFollowedNames,
+      fetchPublish,
+      jotai,
+    ]
+  );
   // The rerun above uses the newest callback, such as after an account switch.
   const fetchNotificationsRef = useRef(fetchNotifications);
   fetchNotificationsRef.current = fetchNotifications;

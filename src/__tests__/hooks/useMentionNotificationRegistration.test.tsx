@@ -28,6 +28,7 @@ import {
 } from '../../state/global/settings';
 import { loadFollowingList } from '../../utils/followingStorageDB';
 import { revReplyMarker } from '../../utils/revReplies';
+import { nameKey } from '../../utils/tqc1';
 import {
   markStartupSettled,
   resetStartupSettled,
@@ -135,6 +136,8 @@ describe('useMentionNotificationRegistration', () => {
       'quitter-reply-alice',
       'quitter-reply-mention-alice',
       'quitter-superlike-mention-alice',
+      'torq-comment-reply-alice',
+      'torq-comment-mention-alice',
       'quitter-rev-mention-alice',
       'quitter-rev-reply-alice',
       'quitter-superlike-alice',
@@ -212,6 +215,8 @@ describe('useMentionNotificationRegistration', () => {
       'quitter-reply-alice',
       'quitter-reply-mention-alice',
       'quitter-superlike-mention-alice',
+      'torq-comment-reply-alice',
+      'torq-comment-mention-alice',
       'quitter-rev-mention-alice',
       'quitter-rev-reply-alice',
       'quitter-superlike-alice',
@@ -259,6 +264,35 @@ describe('useMentionNotificationRegistration', () => {
     expect(actions()).toEqual(['NOTIFICATION_ADD']);
   });
 
+  it('alerts on Torq Standard comments that answer or mention you, in any app', async () => {
+    register();
+    const notifications = await addedNotifications();
+    const key = await nameKey('alice');
+    for (const [id, mark, en] of [
+      ['torq-comment-reply-alice', `~r:${key}~`, '{name} replied to you'],
+      [
+        'torq-comment-mention-alice',
+        `~@:${key}~`,
+        '{name} mentioned you in a comment',
+      ],
+    ]) {
+      expect(byId(notifications, id)).toEqual({
+        notificationId: id,
+        // Torq opens them under the post they answer, or on their own.
+        link: 'qortal://APP/Torq/post/{name}/{identifier}',
+        image: expect.any(String),
+        message: expect.objectContaining({ en }),
+        filters: {
+          service: 'COMMENT',
+          identifier: 'tqc1-',
+          description: mark,
+          excludeBlocked: true,
+          mode: 'ALL',
+        },
+      });
+    }
+  });
+
   it('leaves out the Rev alerts while Revs are off, and asks again when they change', async () => {
     const { store } = register(true);
     const notifications = await addedNotifications();
@@ -267,6 +301,8 @@ describe('useMentionNotificationRegistration', () => {
       'quitter-reply-alice',
       'quitter-reply-mention-alice',
       'quitter-superlike-mention-alice',
+      'torq-comment-reply-alice',
+      'torq-comment-mention-alice',
       'quitter-superlike-alice',
     ]);
 
@@ -286,6 +322,8 @@ describe('useMentionNotificationRegistration', () => {
       'quitter-reply-alice',
       'quitter-reply-mention-alice',
       'quitter-superlike-mention-alice',
+      'torq-comment-reply-alice',
+      'torq-comment-mention-alice',
       'quitter-rev-mention-alice',
       'quitter-rev-reply-alice',
       'quitter-superlike-alice',
@@ -306,6 +344,8 @@ describe('useMentionNotificationRegistration', () => {
       'quitter-reply-alice',
       'quitter-reply-mention-alice',
       'quitter-superlike-mention-alice',
+      'torq-comment-reply-alice',
+      'torq-comment-mention-alice',
       'quitter-superlike-alice',
     ]);
     await waitFor(() =>
@@ -330,6 +370,8 @@ describe('useMentionNotificationRegistration', () => {
       'quitter-reply-alice',
       'quitter-reply-mention-alice',
       'quitter-superlike-mention-alice',
+      'torq-comment-reply-alice',
+      'torq-comment-mention-alice',
       'quitter-rev-mention-alice',
       'quitter-rev-reply-alice',
       'quitter-superlike-alice',
@@ -514,6 +556,8 @@ describe('useMentionNotificationRegistration', () => {
         'quitter-reply-alice',
         'quitter-reply-mention-alice',
         'quitter-superlike-mention-alice',
+        'torq-comment-reply-alice',
+        'torq-comment-mention-alice',
         kept,
         'quitter-superlike-alice',
       ]);
@@ -607,6 +651,8 @@ describe('useMentionNotificationRegistration against Hub', () => {
         'quitter-reply-alice',
         'quitter-reply-mention-alice',
         'quitter-superlike-mention-alice',
+        'torq-comment-reply-alice',
+        'torq-comment-mention-alice',
         'quitter-rev-mention-alice',
         'quitter-rev-reply-alice',
         'quitter-superlike-alice',
@@ -620,6 +666,8 @@ describe('useMentionNotificationRegistration against Hub', () => {
         'quitter-reply-alice',
         'quitter-reply-mention-alice',
         'quitter-superlike-mention-alice',
+        'torq-comment-reply-alice',
+        'torq-comment-mention-alice',
         'quitter-superlike-alice',
       ],
     ],

@@ -14,6 +14,12 @@ import {
 } from './qdnResourceSearch';
 import { qdnSearchTtlMs } from './qdnMemoryCache';
 import type { QdnSearchLists } from './qappTypes';
+import {
+  hasNoTqc1Replies,
+  knowsConversationOf,
+  rememberReplyChildren,
+  tqc1RepliesUnder,
+} from './tqc1Replies';
 
 type IdentifierOperations = {
   buildSearchPrefix: (
@@ -152,6 +158,36 @@ export function keepLatestReplyVersions(
   return [...byId.values(), ...anonymous];
 }
 
+const keepNewest = (metas: ReplyResourceMeta[]) =>
+  metas.length > CONVERSATION_AUTO_EXPAND_LIMIT
+    ? metas.slice(metas.length - CONVERSATION_AUTO_EXPAND_LIMIT)
+    : metas;
+
+/**
+ * A post's replies with the Torq Standard comments that answer it
+ * (utils/tqc1Replies), in time order. Group posts have none: their replies
+ * are encrypted, which comments can't be.
+ */
+export async function withStandardReplies(
+  parentId: string,
+  metas: ReplyResourceMeta[],
+  groupId?: number
+): Promise<ReplyResourceMeta[]> {
+  if (groupId) return metas;
+  rememberReplyChildren(parentId, metas);
+  if (!knowsConversationOf(parentId)) return metas;
+  let comments: ReplyResourceMeta[] = [];
+  try {
+    comments = await tqc1RepliesUnder(parentId);
+  } catch {
+    return metas;
+  }
+  if (comments.length === 0) return metas;
+  return keepNewest(
+    sortReplyMetas(keepLatestReplyVersions([...metas, ...comments]))
+  );
+}
+
 type ReplyListEntry = {
   promise: Promise<ReplyResourceMeta[]>;
   value?: ReplyResourceMeta[];
@@ -195,11 +231,22 @@ export function primeReplyChildren(
   const key = replyListKey(entityType, parentId);
   const existing = liveReplyList(key);
   if (existing?.own) return;
-  const sorted = sortReplyMetas(metas);
-  const value =
-    sorted.length > CONVERSATION_AUTO_EXPAND_LIMIT
-      ? sorted.slice(sorted.length - CONVERSATION_AUTO_EXPAND_LIMIT)
-      : sorted;
+  const value = keepNewest(sortReplyMetas(metas));
+  if (entityType === ENTITY_REPLY) rememberReplyChildren(parentId, value);
+  if (
+    entityType === ENTITY_REPLY &&
+    knowsConversationOf(parentId) &&
+    !hasNoTqc1Replies(parentId)
+  ) {
+    // Its comments join the list before anyone reads it.
+    const entry = { expires } as ReplyListEntry;
+    entry.promise = withStandardReplies(parentId, value).then((merged) => {
+      if (fullReplyLists.get(key) === entry) entry.value = merged;
+      return merged;
+    });
+    fullReplyLists.set(key, entry);
+    return;
+  }
   fullReplyLists.set(key, { promise: Promise.resolve(value), value, expires });
 }
 
@@ -267,11 +314,11 @@ export function loadCachedReplyChildren(params: {
         if (replyPageIsComplete(page, QDN_SEARCH_PAGE) || added === 0) break;
         offset += page.length;
       }
-      const sorted = sortReplyMetas(collected);
-      const metas =
-        sorted.length > CONVERSATION_AUTO_EXPAND_LIMIT
-          ? sorted.slice(sorted.length - CONVERSATION_AUTO_EXPAND_LIMIT)
-          : sorted;
+      const metas = await withStandardReplies(
+        params.parentId,
+        keepNewest(sortReplyMetas(collected)),
+        params.groupId
+      );
       // An empty search is not kept at all. A busy node or a prefix that was
       // not ready yet would hide replies hover already found, and every open
       // until it expired would trust that empty list.

@@ -163,6 +163,8 @@ import {
 import { ConfirmDialog } from './ConfirmDialog';
 import { revViewerAtom } from '../state/global/revs';
 import { useRevComposeLink } from '../hooks/useRevComposeLink';
+import { useTorqStandardLink } from '../hooks/useTorqStandardLink';
+import { TorqStandardHost } from './torqStandard/TorqStandardHost';
 import { fetchRevReply } from '../utils/revReplies';
 import { parseRevLinkPath } from '../utils/revQdn';
 import { parseSuperLikeLinkPath } from '../utils/superLikeNotifications';
@@ -749,6 +751,8 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
     authName: auth?.name,
     isLoadingUser: auth?.isLoadingUser,
   });
+  // qortal://APP/Torq/standard: the Torq Standard guide over Home.
+  useTorqStandardLink(location.pathname, navigate);
 
   // Determine which page we're on
   const isPostPage = !!params.postId && !!params.name;
@@ -2208,6 +2212,11 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
       </RenderBoundary>
 
       <BackgroundVideoHost />
+
+      {/* The Torq Standard guide, from Settings, a card or its link. */}
+      <RenderBoundary quiet>
+        <TorqStandardHost />
+      </RenderBoundary>
 
       <DraftUndoToast />
 

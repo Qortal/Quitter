@@ -218,6 +218,8 @@ export interface SubscreenTitleDetails {
   subcategory?: number;
   duration?: number;
   episodeCount: number;
+  /** The resource that holds these details, whichever form the link took. */
+  source?: { service: string; identifier: string };
   video?: {
     name: string;
     identifier: string;
@@ -356,6 +358,7 @@ export async function fetchSubscreenTitle(
           data.subcategory === undefined ? undefined : Number(data.subcategory) || undefined,
         duration,
         episodeCount: videos.length,
+        source: { service, identifier },
         video,
       };
     }

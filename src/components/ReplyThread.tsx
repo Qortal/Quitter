@@ -993,6 +993,7 @@ function ReplyNode(props: ReplyNodeProps) {
             placeholder={`Reply to @${author}…`}
             replyingToGroupId={groupId}
             isReplying
+            replyTo={{ name: author, identifier }}
             draftKey={replyDraftKey(identifier)}
           />
         </ComposerWrap>

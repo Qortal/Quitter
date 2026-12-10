@@ -82,6 +82,7 @@ import { BookieCard } from './BookieCard';
 import { QortalWorldCard } from './QortalWorldCard';
 import { CooperateCard } from './CooperateCard';
 import { QBountyCard } from './QBountyCard';
+import { tqc1Subjects } from '../utils/tqc1';
 
 const APPS = {
   share: { brand: 'Q-Share', accent: '#3B82F6' },
@@ -130,6 +131,15 @@ function QShareShareCard({
       accent={APPS.share.accent}
       kicker={value?.category || undefined}
       onDismiss={onDismiss}
+      comments={
+        value && !value.deleted
+          ? {
+              subject: tqc1Subjects.qdn('DOCUMENT', link.name, link.identifier),
+              subjectPublisher: link.name,
+              title: value.title,
+            }
+          : null
+      }
       footer={
         <>
           {value && !value.deleted && value.files.length ? (

@@ -44,14 +44,22 @@ import { RichQAppCard } from './QAppRichCards';
 import { QMintershipCard } from './qmintership/QMintershipCard';
 import { parseQMintershipLink } from '../utils/qmintershipLinks';
 import { RevShareCard } from './revs/RevShareCard';
+import { StandardEmbedCard } from './StandardEmbedCard';
 import { WidgetCard } from './WidgetEmbed';
 import { inlineAppLink } from '../utils/appMentions';
 import { parseRevShareLink } from '../utils/revShareLinks';
+import { isTorqStandardLink } from '../utils/torqStandardLink';
+import { TorqStandardCard } from './torqStandard/TorqStandardCard';
 import {
   parseRichQAppLink,
   type RichQAppLink,
 } from '../utils/qappRichLinks';
 import { showFailure } from '../utils/showFailure';
+import {
+  loadEmbedCard,
+  peekEmbedCard,
+  type Tqe1EmbedCard,
+} from '../utils/tqe1';
 
 const SITE_ACCENT = '#12b886';
 
@@ -495,6 +503,48 @@ function AppCard({
   );
 }
 
+/**
+ * A link no card above knows: the plain app card, or the card the app's
+ * Torq Standard embed manifest (tqe1) gives the link. The app card shows
+ * while the manifest loads, and stays when it has no card for the link.
+ */
+function AppOrStandardCard({
+  link,
+  onDismiss,
+}: {
+  link: QortalAppOrWebsiteLink;
+  onDismiss?: (url: string) => void;
+}) {
+  // Apps and websites both describe their links in a manifest.
+  const isApp = link.service === 'APP' || link.service === 'WEBSITE';
+  const [found, setFound] = useState<{
+    url: string;
+    embed: Tqe1EmbedCard | null;
+  }>(() => ({
+    url: link.url,
+    embed: isApp ? (peekEmbedCard(link.url) ?? null) : null,
+  }));
+  useEffect(() => {
+    if (!isApp) return undefined;
+    let alive = true;
+    void loadEmbedCard(link.url).then((embed) => {
+      if (alive) setFound({ url: link.url, embed });
+    });
+    return () => {
+      alive = false;
+    };
+  }, [isApp, link.url]);
+  const embed = found.url === link.url ? found.embed : null;
+  return embed ? (
+    <StandardEmbedCard
+      embed={embed}
+      onDismiss={onDismiss ? () => onDismiss(link.url) : undefined}
+    />
+  ) : (
+    <AppCard link={link} onDismiss={onDismiss} />
+  );
+}
+
 export function QortalAppEmbeds({
   source,
   channelsOnly = false,
@@ -553,6 +603,15 @@ export function QortalAppEmbeds({
         />
       ))}
       {links.map((link) => {
+        // The Torq Standard guide, which opens over the page.
+        if (link.service === 'APP' && isTorqStandardLink(link.url)) {
+          return (
+            <TorqStandardCard
+              key={`standard:${link.url}`}
+              onDismiss={onDismiss ? () => onDismiss(link.url) : undefined}
+            />
+          );
+        }
         // A shared Rev plays here, whatever the Revs setting.
         const rev = link.service === 'APP' ? parseRevShareLink(link.url) : null;
         if (rev) {
@@ -599,7 +658,8 @@ export function QortalAppEmbeds({
             onDismiss={onDismiss ? () => onDismiss(link.url) : undefined}
           />
         ) : (
-          <AppCard
+          // Any other app may describe its links in a manifest.
+          <AppOrStandardCard
             key={`${link.service}:${link.name}:${link.url}`}
             link={link}
             onDismiss={onDismiss}

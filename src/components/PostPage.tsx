@@ -447,6 +447,7 @@ export function PostPage({
               placeholder="Post your reply..."
               replyingToGroupId={groupId}
               isReplying={true}
+              replyTo={{ name: heroName, identifier: heroId }}
               draftKey={replyDraftKey(heroId)}
             />
           </ReplyInputContainer>

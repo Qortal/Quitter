@@ -40,6 +40,7 @@ import { showError, showSuccess, useGlobal } from 'qapp-core';
 import { makeGlobalMock } from '../../test/qappCoreMock';
 import { createTestStore, jotaiWrapper } from '../../test/jotaiTestHelpers';
 import { SettingsPage } from '../../components/SettingsPage';
+import { TorqStandardHost } from '../../components/torqStandard/TorqStandardHost';
 import { useQdnBackupSync } from '../../hooks/useQdnBackup';
 import {
   backupStatusAtom,
@@ -117,6 +118,7 @@ function renderSettings(
       <ThemeProvider theme={createTheme()}>
         <SettingsPage onBlockedUsers={onBlockedUsers} />
         <BackupHost />
+        <TorqStandardHost />
       </ThemeProvider>
     </Wrapper>
   );
@@ -249,6 +251,28 @@ describe('SettingsPage', () => {
     expect(screen.getByText(note)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Show less' }));
     expect(screen.queryByText(note)).not.toBeInTheDocument();
+  });
+
+  it('opens the Torq Standard guide for builders', async () => {
+    renderSettings();
+
+    fireEvent.click(screen.getByRole('button', { name: /Torq Standard/ }));
+    // Loaded on first open, not with Settings.
+    const dialog = await screen.findByRole('dialog', {
+      name: /Torq Standard/,
+    });
+    expect(
+      within(dialog).getByRole('button', { name: 'Copy for agents' })
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByRole('heading', { name: 'Comments in four steps' })
+    ).toBeInTheDocument();
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: 'Close Torq Standard' })
+    );
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    );
   });
 
   it('groups settings into Look, Home, Notifications, Privacy & safety and a folded More', () => {

@@ -4,6 +4,10 @@ import { alpha, styled } from '@mui/material/styles';
 import { embedFill } from '../styles/theme/theme';
 import { EmbedDismissButton } from './EmbedDismissButton';
 import { LinkedText } from './LinkedText';
+import {
+  Tqc1CommentsButton,
+  type Tqc1CommentsTarget,
+} from './tqc1/Tqc1CommentsButton';
 
 /**
  * Card for content from another Q-App (Subscreen, Q-Tube, Q-Share, Q-Blog…):
@@ -76,6 +80,7 @@ export function MediaEmbedCard({
   media,
   children,
   footer,
+  comments,
 }: {
   testId: string;
   brand: string;
@@ -91,6 +96,8 @@ export function MediaEmbedCard({
   /** The details; a card whose media says it all leaves them out. */
   children?: ReactNode;
   footer?: ReactNode;
+  /** The item's Torq Standard comment thread: a count at the start of the footer. */
+  comments?: Tqc1CommentsTarget | null;
 }) {
   return (
     <Card
@@ -132,7 +139,14 @@ export function MediaEmbedCard({
       {children === undefined || children === null ? null : (
         <Body>{children}</Body>
       )}
-      {footer ? <Footer>{footer}</Footer> : null}
+      {footer || comments ? (
+        <Footer>
+          {comments ? (
+            <Tqc1CommentsButton target={comments} accent={accent} />
+          ) : null}
+          {footer}
+        </Footer>
+      ) : null}
     </Card>
   );
 }

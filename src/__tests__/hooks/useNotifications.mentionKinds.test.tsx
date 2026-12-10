@@ -35,6 +35,7 @@ import {
 } from '../../state/global/notifications';
 import { markStartupSettled } from '../../utils/startupSettled';
 import { resetQdnResourceCaches } from '../../utils/qdnResourceSearch';
+import { buildDescription, commentIdentifier, nameKey } from '../../utils/tqc1';
 
 // The mock hashes a value as HASH + value.
 const SUPER_LIKE_MENTION = encodeURIComponent('~sl@HASHalice~');
@@ -103,6 +104,52 @@ describe('useNotifications: reply, SuperLike, Q-App and website mentions', () =>
   afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+  });
+
+  it('tells you of Torq Standard comments that answer or mention you, from any app', async () => {
+    const key = await nameKey('alice');
+    const S = 'ab'.repeat(8);
+    const reply = commentIdentifier(S, '0', 'reply0000000');
+    const mention = commentIdentifier(S, '0', 'mention00000');
+    const own = commentIdentifier(S, '0', 'own000000000');
+    const row = (
+      name: string,
+      identifier: string,
+      created: number,
+      description: string
+    ) => ({ name, identifier, created, metadata: { description } });
+    setup({
+      results: {
+        [`tqc1- ${encodeURIComponent(`:${key}~`)}`]: [
+          row('bob', reply, 3000, buildDescription({ answersKey: key })),
+          row(
+            'cy',
+            mention,
+            2900,
+            buildDescription({ answersKey: 'f'.repeat(16), mentionKeys: [key] })
+          ),
+          // Your own comment answering your post is no news.
+          row('alice', own, 2800, buildDescription({ answersKey: key })),
+        ],
+      },
+    });
+    const { store, unmount } = renderNotifications();
+
+    await waitFor(() =>
+      expect(ids(store)).toEqual([
+        `comment-bob-${reply}`,
+        `comment-cy-${mention}`,
+      ])
+    );
+    expect(
+      store
+        .get(notificationsAtom)
+        .map((item) => [item.type, item.message, item.postName, item.postId])
+    ).toEqual([
+      ['reply', 'replied to you', 'bob', reply],
+      ['mention', 'mentioned you in a comment', 'cy', mention],
+    ]);
+    unmount();
   });
 
   it('tells you a SuperLike’s message mentions you', async () => {

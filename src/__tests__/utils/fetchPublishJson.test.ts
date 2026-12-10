@@ -3,6 +3,19 @@ import {
   fetchPublishJson,
   resetFetchPublishJson,
 } from '../../utils/fetchPublishJson';
+import {
+  buildDescription,
+  commentIdentifier,
+  nameKey,
+  threadKey,
+  tqc1Subjects,
+} from '../../utils/tqc1';
+import { resetTqc1Cache } from '../../utils/tqc1Qdn';
+import {
+  rememberConversationRoot,
+  resetTqc1Replies,
+  tqc1RepliesUnder,
+} from '../../utils/tqc1Replies';
 
 const ref = { name: 'Ann Lee', service: 'DOCUMENT', identifier: 'post-1' };
 const meta = { name: 'Ann Lee', identifier: 'post-1', size: 120, created: 5 };
@@ -23,6 +36,45 @@ describe('fetchPublishJson', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.useRealTimers();
+  });
+
+  it('reads a Torq Standard comment from its thread, not as a DOCUMENT', async () => {
+    const S = await threadKey(
+      tqc1Subjects.qdn('DOCUMENT', 'Ann Lee', 'post-1')
+    );
+    const identifier = commentIdentifier(S, '0', 'c0mment00001');
+    const request = vi.fn(async () => [
+      {
+        name: 'Bo',
+        identifier,
+        created: 9,
+        size: 90,
+        metadata: {
+          description: buildDescription({
+            answersKey: await nameKey('Ann Lee'),
+            text: 'Hello from another app',
+          }),
+        },
+      },
+    ]);
+    vi.stubGlobal('qortalRequest', request);
+    resetTqc1Cache();
+    resetTqc1Replies();
+    rememberConversationRoot('Ann Lee', 'post-1');
+    // Threads list their replies before reading them.
+    expect(await tqc1RepliesUnder('post-1')).toHaveLength(1);
+
+    const result = await fetchPublishJson({
+      name: 'Bo',
+      service: 'DOCUMENT',
+      identifier,
+    });
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(result.resource?.data).toMatchObject({
+      text: 'Hello from another app',
+      location: { name: 'Ann Lee', identifier: 'post-1' },
+    });
   });
 
   it('downloads the post as plain JSON, not base64', async () => {

@@ -35,6 +35,7 @@ import {
   listReplyChildren,
   readCachedReplyChildren,
   replyEntityType,
+  withStandardReplies,
 } from '../utils/listReplyChildren';
 import { replyFetchConcurrency } from '../utils/qdnResourceSearch';
 import { invalidateQdnResource } from '../utils/qdnMemoryCache';
@@ -194,7 +195,7 @@ export function useReplyThread(
       await feedCountsReady();
       const known = readCachedReplyChildren(entityType, parentId);
       if (known) return known;
-      return listReplyChildren({
+      const listed = await listReplyChildren({
         identifierOperations,
         lists,
         parentId,
@@ -204,6 +205,7 @@ export function useReplyThread(
         reverse: true,
         priority: false,
       });
+      return withStandardReplies(parentId, listed, groupId);
     };
 
     // Each level joins this tree as soon as it is read, so a reply to a reply

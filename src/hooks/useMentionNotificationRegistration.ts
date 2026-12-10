@@ -24,6 +24,7 @@ import {
 } from '../utils/revReplies';
 import { superLikeAuthorMarker } from '../utils/superLikes';
 import { afterStartup } from '../utils/startupSettled';
+import { nameKey, TQC1_PREFIX, TQC1_SERVICE } from '../utils/tqc1';
 
 declare const qortalRequest: (params: any) => Promise<any>;
 
@@ -54,6 +55,11 @@ const APP_MENTION_NOTIFICATION_ID = (address: string) =>
   `quitter-app-mention-${address}`;
 const WEBSITE_MENTION_NOTIFICATION_ID = (address: string) =>
   `quitter-website-mention-${address}`;
+// Torq Standard comments, in Torq or any other app.
+const COMMENT_REPLY_NOTIFICATION_ID = (userName: string) =>
+  `torq-comment-reply-${userName}`;
+const COMMENT_MENTION_NOTIFICATION_ID = (userName: string) =>
+  `torq-comment-mention-${userName}`;
 
 type NotificationMessage = Record<string, string>;
 
@@ -115,6 +121,36 @@ const REPLY_NOTIFICATION_MESSAGE: NotificationMessage = {
   es: '{name} respondió a tu publicación',
   ja: '{name} があなたの投稿に返信しました',
   zh: '{name} 回复了你的帖子',
+};
+
+const COMMENT_REPLY_NOTIFICATION_MESSAGE: NotificationMessage = {
+  en: '{name} replied to you',
+  de: '{name} hat dir geantwortet',
+  ar: 'رد عليك {name}',
+  fi: '{name} vastasi sinulle',
+  it: '{name} ti ha risposto',
+  et: '{name} vastas sulle',
+  ru: '{name} ответил(а) вам',
+  fr: '{name} vous a répondu',
+  pt: '{name} respondeu-te',
+  es: '{name} te respondió',
+  ja: '{name} があなたに返信しました',
+  zh: '{name} 回复了你',
+};
+
+const COMMENT_MENTION_NOTIFICATION_MESSAGE: NotificationMessage = {
+  en: '{name} mentioned you in a comment',
+  de: '{name} hat dich in einem Kommentar erwähnt',
+  ar: 'ذكرك {name} في تعليق',
+  fi: '{name} mainitsi sinut kommentissa',
+  it: '{name} ti ha menzionato in un commento',
+  et: '{name} mainis sind kommentaaris',
+  ru: '{name} упомянул(а) вас в комментарии',
+  fr: '{name} vous a mentionné dans un commentaire',
+  pt: '{name} mencionou-te num comentário',
+  es: '{name} te mencionó en un comentario',
+  ja: '{name} がコメントであなたをメンションしました',
+  zh: '{name} 在评论中提到了你',
 };
 
 const REV_REPLY_NOTIFICATION_MESSAGE: NotificationMessage = {
@@ -443,6 +479,39 @@ export function useMentionNotificationRegistration() {
             },
           },
         ];
+
+        // Torq Standard comments that answer or mention you, in any app.
+        // They open in Torq: under the post they answer, or on their own.
+        const commentKey = await nameKey(userName);
+        if (cancelled) return;
+        notifications.push(
+          {
+            notificationId: COMMENT_REPLY_NOTIFICATION_ID(userName),
+            link: appLink('post/{name}/{identifier}'),
+            image: ALERT_IMAGE,
+            message: COMMENT_REPLY_NOTIFICATION_MESSAGE,
+            filters: {
+              service: TQC1_SERVICE,
+              identifier: TQC1_PREFIX,
+              description: `~r:${commentKey}~`,
+              excludeBlocked: true,
+              mode: 'ALL' as const,
+            },
+          },
+          {
+            notificationId: COMMENT_MENTION_NOTIFICATION_ID(userName),
+            link: appLink('post/{name}/{identifier}'),
+            image: ALERT_IMAGE,
+            message: COMMENT_MENTION_NOTIFICATION_MESSAGE,
+            filters: {
+              service: TQC1_SERVICE,
+              identifier: TQC1_PREFIX,
+              description: `~@:${commentKey}~`,
+              excludeBlocked: true,
+              mode: 'ALL' as const,
+            },
+          }
+        );
 
         if (address && hashedAddress && prefix) {
           // Posts and replies alike: every Torq identifier starts this way.

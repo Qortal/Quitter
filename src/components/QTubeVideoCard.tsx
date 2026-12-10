@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Box, Button, CircularProgress, Skeleton } from '@mui/material';
 import { alpha, styled } from '@mui/material/styles';
 import ThumbUpRoundedIcon from '@mui/icons-material/ThumbUpRounded';
@@ -27,6 +27,11 @@ import type {
 } from '../utils/backgroundVideos';
 import { InlinePostVideo } from './InlinePostVideo';
 import { MediaEmbedCard, MediaEmbedText } from './MediaEmbedCard';
+import {
+  Tqc1CommentsButton,
+  type Tqc1CommentsTarget,
+} from './tqc1/Tqc1CommentsButton';
+import { tqc1Subjects } from '../utils/tqc1';
 import { QortalAvatar } from './QortalAvatar';
 import { QortalDisplayName } from './QortalDisplayName';
 import { QTubeSuperLikeDialog } from './QTubeSuperLikeDialog';
@@ -84,6 +89,11 @@ const StatLabel = styled('span')({
   minWidth: 0,
   overflow: 'hidden',
   textOverflow: 'ellipsis',
+});
+
+/** On a phone the SuperLike pill shows its count; the words are in its label. */
+const NarrowHidden = styled('span')({
+  '@container (max-width: 420px)': { display: 'none' },
 });
 
 const NO_STATS: QTubeVideoStats = {
@@ -263,6 +273,17 @@ export function QTubeVideoCard({
     service: 'DOCUMENT',
   });
 
+  // Its comment thread: Torq Standard comments, with Q-Tube's own.
+  const commentsTarget = useMemo<Tqc1CommentsTarget>(
+    () => ({
+      subject: tqc1Subjects.qdn('DOCUMENT', channel, metadataIdentifier),
+      subjectPublisher: channel,
+      title,
+      older: { app: 'Q-Tube', metadataIdentifier },
+    }),
+    [channel, metadataIdentifier, title]
+  );
+
   const openQTube = (event: React.MouseEvent) => {
     event.stopPropagation();
     if (preview) return;
@@ -348,6 +369,14 @@ export function QTubeVideoCard({
                 '@container (max-width: 420px)': { gap: 0.5 },
               }}
             >
+              {metadataIdentifier ? (
+                <Tqc1CommentsButton
+                  target={commentsTarget}
+                  accent={QTUBE_RED}
+                  disabled={preview}
+                  active={visible}
+                />
+              ) : null}
               {shownStats ? (
                 <>
                   <QTubeLikersTooltip
@@ -409,7 +438,20 @@ export function QTubeVideoCard({
                         <AutoAwesomeRoundedIcon
                           sx={{ color: SUPER_LIKE_GOLD, fontSize: 15 }}
                         />
-                        <StatLabel>{superLikesLabel}</StatLabel>
+                        <StatLabel>
+                          {shownStats.superLikes > 0 ? (
+                            <>
+                              {shownStats.superLikes}
+                              <NarrowHidden>
+                                {superLikesLabel.slice(
+                                  String(shownStats.superLikes).length
+                                )}
+                              </NarrowHidden>
+                            </>
+                          ) : (
+                            superLikesLabel
+                          )}
+                        </StatLabel>
                       </StatButton>
                     </Box>
                   </QTubeSuperLikersTooltip>

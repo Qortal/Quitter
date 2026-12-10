@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { buildDescription, deletedDescription } from '../../utils/tqc1';
 import {
+  commentNotificationKind,
+  commentNotificationSearch,
   followedPostNotificationSearch,
   isOwnReply,
   isReplyToYou,
@@ -91,15 +94,62 @@ describe('notification searches', () => {
   });
 
   it('loads new posts from people you follow the same way Hub does', () => {
-    expect(followedPostNotificationSearch('post-prefix', ['igorcoin'])).toEqual({
-      service: 'DOCUMENT',
-      identifier: 'post-prefix',
-      names: ['igorcoin'],
-      exactMatchNames: true,
-      prefix: true,
+    expect(followedPostNotificationSearch('post-prefix', ['igorcoin'])).toEqual(
+      {
+        service: 'DOCUMENT',
+        identifier: 'post-prefix',
+        names: ['igorcoin'],
+        exactMatchNames: true,
+        prefix: true,
+        limit: 20,
+        reverse: true,
+        mode: 'ALL',
+      }
+    );
+  });
+});
+
+describe('Torq Standard comment notifications', () => {
+  const me = '0123456789abcdef';
+
+  it('finds comments that answer or mention you in one search', () => {
+    // No prefix: with it, Core would match the description from its start.
+    expect(commentNotificationSearch(me)).toEqual({
+      service: 'COMMENT',
+      identifier: 'tqc1-',
+      description: encodeURIComponent(`:${me}~`),
+      includeMetadata: true,
       limit: 20,
       reverse: true,
       mode: 'ALL',
     });
+  });
+
+  it('tells a reply from a mention by the description', () => {
+    expect(
+      commentNotificationKind(
+        buildDescription({ answersKey: me, text: 'hi' }),
+        me
+      )
+    ).toBe('reply');
+    expect(
+      commentNotificationKind(
+        buildDescription({
+          answersKey: 'ffffffffffffffff',
+          mentionKeys: [me],
+          text: 'hi @me',
+        }),
+        me
+      )
+    ).toBe('mention');
+    // Its text may hold anything: only the tokens count.
+    expect(
+      commentNotificationKind(
+        buildDescription({ answersKey: 'ffffffffffffffff', text: `:${me}~` }),
+        me
+      )
+    ).toBeNull();
+    expect(commentNotificationKind(deletedDescription(), me)).toBeNull();
+    expect(commentNotificationKind('not a comment', me)).toBeNull();
   });
 });

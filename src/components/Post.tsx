@@ -147,16 +147,20 @@ import {
   readRevPostItems,
 } from '../utils/revPost';
 import { parseRevShareLink } from '../utils/revShareLinks';
+import { isTqc1Reply, rememberConversationRoot } from '../utils/tqc1Replies';
 import { RevPostBlock, RevPostRibbon } from './revs/RevPostBlock';
 import { isValidPoll, type PostPoll as PostPollData } from '../utils/polls';
 import {
   cardEmbedTextParts,
+  findTorqPostLinks,
   textAroundCards,
   parseTorqPostLink,
   shouldHideQuitterCompatLink,
   visiblePostText,
   visibleRichPostText,
 } from '../utils/quitterCompat';
+import { isPlainQortalLink } from '../utils/plainQortalLinks';
+import { onChainFontSize, postStoredOnChain } from '../utils/onChainText';
 import {
   attachmentKey,
   attachmentKind,
@@ -890,6 +894,20 @@ export function Post({
   const menuOpen = Boolean(anchorEl);
   const blockMenuOpen = Boolean(blockMenuAnchorEl);
 
+  // A post that starts a conversation: Torq Standard comments on it are its
+  // replies too. Replies join their conversation as threads list them.
+  if (
+    !post.data?.groupId &&
+    typeof post.data?.text === 'string' &&
+    !post.data.location &&
+    !isTqc1Reply(post.qortalMetadata.identifier)
+  ) {
+    rememberConversationRoot(
+      post.qortalMetadata.name,
+      post.qortalMetadata.identifier
+    );
+  }
+
   // Only fetch counts when post becomes visible
   const {
     count: replyCount,
@@ -1029,6 +1047,9 @@ export function Post({
   const MAX_TEXT_LENGTH = 280;
   // Determine if this is a repost
   const isRepost = !!post.data?.repostMetadata;
+
+  // A Torq Standard comment, written in another app: changed there for now.
+  const isStandardComment = isTqc1Reply(post.qortalMetadata.identifier);
 
   // Check ownership: for reposts, check both qortalMetadata.name and reposterName
   const isOwnPost =
@@ -2133,6 +2154,35 @@ export function Post({
         : storedVideos,
     [revItems.length, storedVideos]
   );
+  // Words alone, stored on the chain, show a quarter larger. Anything else
+  // in the post (photos, videos, GIFs, files, a poll, Revs, a card or a
+  // quote) keeps them normal size. See utils/onChainText.
+  const onChainWords = useMemo(
+    () =>
+      !imageSources.length &&
+      !storedVideos?.length &&
+      !displayGifs.length &&
+      !displayAttachments.length &&
+      !revItems.length &&
+      !postCardUrls.length &&
+      !isValidPoll(activeDecrypted?.poll || post.data?.poll) &&
+      !findTorqPostLinks(postBodyText).some(
+        (link) => !isPlainQortalLink(link.url, postPlainLinks)
+      ) &&
+      postStoredOnChain(post),
+    [
+      activeDecrypted?.poll,
+      displayAttachments.length,
+      displayGifs.length,
+      imageSources.length,
+      post,
+      postBodyText,
+      postCardUrls.length,
+      postPlainLinks,
+      revItems.length,
+      storedVideos?.length,
+    ]
+  );
   const { videosWithMetadata, isLoading: isLoadingVideos } = useVideoMetadata(
     videosToFetch,
     post.data?.groupId
@@ -2827,7 +2877,7 @@ export function Post({
                     </ListItemText>
                   </MenuItem>
                 ) : null}
-                {!isRepost && (
+                {!isRepost && !isStandardComment && (
                   <MenuItem onClick={handleEdit}>
                     <ListItemIcon>
                       <EditIcon fontSize="small" />
@@ -2835,12 +2885,14 @@ export function Post({
                     <ListItemText>Edit</ListItemText>
                   </MenuItem>
                 )}
-                <MenuItem onClick={handleDelete} sx={{ color: 'error.main' }}>
-                  <ListItemIcon>
-                    <DeleteIcon fontSize="small" color="error" />
-                  </ListItemIcon>
-                  <ListItemText>Delete</ListItemText>
-                </MenuItem>
+                {!isStandardComment && (
+                  <MenuItem onClick={handleDelete} sx={{ color: 'error.main' }}>
+                    <ListItemIcon>
+                      <DeleteIcon fontSize="small" color="error" />
+                    </ListItemIcon>
+                    <ListItemText>Delete</ListItemText>
+                  </MenuItem>
+                )}
               </Menu>
             </>
           ) : (
@@ -3015,7 +3067,15 @@ export function Post({
             ) : null}
             {(hasLeadText || needsShowMore) &&
               (hasRichPostText ? (
-                <Box sx={{ mb: displayAttachments.length ? 0.5 : 1 }}>
+                <Box
+                  sx={{
+                    mb: displayAttachments.length ? 0.5 : 1,
+                    fontSize: onChainWords
+                      ? (theme) =>
+                          onChainFontSize(theme.typography.body1.fontSize)
+                      : undefined,
+                  }}
+                >
                   <Box
                     sx={{
                       maxHeight:
@@ -3054,6 +3114,10 @@ export function Post({
                     mb: displayAttachments.length ? 0.5 : 1,
                     whiteSpace: 'pre-wrap',
                     wordBreak: 'break-word',
+                    fontSize: onChainWords
+                      ? (theme) =>
+                          onChainFontSize(theme.typography.body1.fontSize)
+                      : undefined,
                   }}
                 >
                   {renderTextWithHashtags}

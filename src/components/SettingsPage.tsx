@@ -45,7 +45,8 @@ import CloudSyncIcon from '@mui/icons-material/CloudSync';
 import DynamicFeedIcon from '@mui/icons-material/DynamicFeed';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import TuneOutlinedIcon from '@mui/icons-material/TuneOutlined';
-import { useAtom, useAtomValue } from 'jotai';
+import IntegrationInstructionsOutlinedIcon from '@mui/icons-material/IntegrationInstructionsOutlined';
+import { useAtom, useAtomValue, useSetAtom } from 'jotai';
 import { showError, showSuccess, useGlobal } from 'qapp-core';
 import { recordError } from '../utils/errorLog';
 import { useBackUpNow, useQdnBackup } from '../hooks/useQdnBackup';
@@ -95,6 +96,8 @@ import {
   stripLastHiddenUserToken,
 } from '../utils/contentFilters';
 import { followedUsersAtom } from '../state/global/follows';
+import { torqStandardOpenAtom } from '../state/global/torqStandard';
+import { loadTorqStandardDialog } from './torqStandard/loadTorqStandardDialog';
 import { useMentionSearch } from '../hooks/useMentionSearch';
 import { MentionAutocomplete } from './MentionAutocomplete';
 import { NameSwitcher } from './NameSwitcher';
@@ -485,6 +488,8 @@ export function SettingsPage({
   const [changelogOpen, setChangelogOpen] = useState(false);
   // Built on first open and kept, so closing it still animates.
   const [changelogMounted, setChangelogMounted] = useState(false);
+  // TorqStandardHost shows the guide, as it does for its link and cards.
+  const openStandard = useSetAtom(torqStandardOpenAtom);
   const [userInput, setUserInput] = useState('');
   const [moreOpen, setMoreOpen] = useState(false);
   const backup = useQdnBackup();
@@ -1207,6 +1212,33 @@ export function SettingsPage({
             </FilterBlock>
           </div>
         ) : null}
+      </Section>
+
+      <Section>
+        <LinkRow
+          type="button"
+          onPointerEnter={() => void loadTorqStandardDialog()}
+          onFocus={() => void loadTorqStandardDialog()}
+          onClick={() => openStandard(true)}
+        >
+          <SettingCopy>
+            <RowTitle
+              icon={
+                <IntegrationInstructionsOutlinedIcon
+                  fontSize="small"
+                  color="primary"
+                />
+              }
+            >
+              Torq Standard
+            </RowTitle>
+            <Typography variant="body2" color="text.secondary">
+              For builders: make a Q-App's or website's comments and links work
+              with Torq. A guide for coders and agents.
+            </Typography>
+          </SettingCopy>
+          <ArrowForwardIosIcon sx={{ fontSize: 16, opacity: 0.6 }} />
+        </LinkRow>
       </Section>
 
       <Section>

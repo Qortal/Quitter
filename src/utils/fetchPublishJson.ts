@@ -1,4 +1,5 @@
 import type { QortalMetadata } from 'qapp-core';
+import { fetchTqc1ReplyPublish, isTqc1Reply } from './tqc1Replies';
 
 /**
  * A QDN JSON document, such as a post, with its search metadata: what
@@ -72,6 +73,8 @@ async function downloadJson(path: string): Promise<unknown> {
 export async function fetchPublishJson(
   ref: PublishRef
 ): Promise<FetchedPublish> {
+  // A Torq Standard comment, read as a reply wherever Torq lists it.
+  if (isTqc1Reply(ref.identifier)) return fetchTqc1ReplyPublish(ref);
   const name = encodeURIComponent(ref.name);
   const identifier = encodeURIComponent(ref.identifier);
   let hasResource: boolean | null = null;

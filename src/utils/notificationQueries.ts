@@ -4,6 +4,7 @@ import {
   superLikeMentionMarker,
 } from './mentionMarkers';
 import type { QdnSearchParams } from './qdnResourceSearch';
+import { TQC1_PREFIX, TQC1_SERVICE, parseDescription } from './tqc1';
 
 /**
  * Same description markers Hub uses for Quitter alerts.
@@ -166,4 +167,36 @@ export function followedPostNotificationSearch(
     reverse: true,
     mode: 'ALL',
   };
+}
+
+/**
+ * Torq Standard comments, in Torq or any other app, that answer you
+ * (`~r:key~`) or mention you (`~@:key~`): one search for both, as both end
+ * in `:key~`. The metadata says which. `key` is tqc1's name key.
+ *
+ * No `prefix`: Core would read the description as "starts with" too, and a
+ * comment's description starts with `~tqc1~`. The identifier then only has
+ * to contain `tqc1-`; each row is checked anyway.
+ */
+export function commentNotificationSearch(key: string): QdnSearchParams {
+  return {
+    service: TQC1_SERVICE,
+    identifier: TQC1_PREFIX,
+    description: encodeURIComponent(`:${key}~`),
+    includeMetadata: true,
+    limit: 20,
+    reverse: true,
+    mode: 'ALL',
+  };
+}
+
+/** What a comment does for you: answers you, mentions you, or neither. */
+export function commentNotificationKind(
+  description: unknown,
+  key: string
+): 'reply' | 'mention' | null {
+  const parsed = parseDescription(description);
+  if (!parsed || parsed.deleted || parsed.subjectRecord) return null;
+  if (parsed.answers === key) return 'reply';
+  return parsed.mentions.includes(key) ? 'mention' : null;
 }

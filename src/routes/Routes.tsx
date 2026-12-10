@@ -120,6 +120,11 @@ const router = createBrowserRouter(
           ...appRoute,
         },
         {
+          // qortal://APP/Torq/standard: the Torq Standard guide over Home.
+          path: 'standard',
+          ...appRoute,
+        },
+        {
           path: 'blocked',
           ...appRoute,
         },

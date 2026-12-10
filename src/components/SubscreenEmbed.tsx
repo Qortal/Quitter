@@ -8,6 +8,11 @@ import { QortalAvatar } from './QortalAvatar';
 import { QortalDisplayName } from './QortalDisplayName';
 import { SubscreenAvatar } from './SubscreenAvatar';
 import { MediaEmbedCard, MediaEmbedText } from './MediaEmbedCard';
+import {
+  Tqc1CommentsButton,
+  type Tqc1CommentsTarget,
+} from './tqc1/Tqc1CommentsButton';
+import { tqc1Subjects } from '../utils/tqc1';
 import { openQortalAppOrWebsite } from '../utils/qortalAppMetadata';
 import {
   fetchSubscreenTitle,
@@ -269,6 +274,16 @@ export function SubscreenEmbed({
     ? `${details.episodeCount} ${details.episodeCount === 1 ? 'episode' : 'episodes'}`
     : '';
   const resource = playback?.resource || details?.video;
+  // Its comment thread: the resource that holds the title's details.
+  const source = details?.source;
+  const commentsTarget: Tqc1CommentsTarget | null =
+    source && name
+      ? {
+          subject: tqc1Subjects.qdn(source.service, name, source.identifier),
+          subjectPublisher: name,
+          title,
+        }
+      : null;
   const filename = playback?.filename || details?.video?.filename;
 
   const rate = async (score: number) => {
@@ -413,6 +428,9 @@ export function SubscreenEmbed({
               onRate={(score) => void rate(score)}
             />
           </Box>
+          {commentsTarget ? (
+            <Tqc1CommentsButton target={commentsTarget} accent={ACCENT} />
+          ) : null}
           <Button
             aria-label="Watch in Subscreen"
             onClick={openSubscreen}

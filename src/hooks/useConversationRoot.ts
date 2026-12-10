@@ -11,6 +11,7 @@ import {
   type AncestryNode,
   type ReplyAncestry,
 } from '../utils/replyAncestry';
+import { isTqc1Reply, rememberConversationRoot } from '../utils/tqc1Replies';
 
 function warmAncestry(postName: string, postId: string): ReplyAncestry | null {
   const peeked = peekReplyAncestry(postName, postId);
@@ -209,6 +210,22 @@ export function useConversationRoot(
   const root = ancestry
     ? (ancestryToPost(ancestry.root) as unknown as PostData)
     : null;
+  // Its Torq Standard comments are replies in this conversation.
+  const rootData = root?.data as
+    | { location?: unknown; groupId?: unknown }
+    | undefined;
+  if (
+    root &&
+    rootData &&
+    !rootData.location &&
+    !rootData.groupId &&
+    !isTqc1Reply(root.qortalMetadata.identifier)
+  ) {
+    rememberConversationRoot(
+      root.qortalMetadata.name,
+      root.qortalMetadata.identifier
+    );
+  }
 
   return {
     opened,

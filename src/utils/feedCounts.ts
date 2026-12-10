@@ -4,6 +4,9 @@ import { primeReplyChildren } from './listReplyChildren';
 import { onQdnCacheReset, primeQdnSearch } from './qdnResourceSearch';
 import { qdnSearchTtlMs } from './qdnMemoryCache';
 import { primeSuperLikeRows, superLikePostHash } from './superLikes';
+import { TQC1_PREFIX, TQC1_SERVICE, type Tqc1Row } from './tqc1';
+import { primeThreadRows } from './tqc1Qdn';
+import { conversationThreadKey, rememberConversationRoot } from './tqc1Replies';
 
 /**
  * Likes, reposts, replies and SuperLikes for every post in the loaded feed,
@@ -83,6 +86,14 @@ type State = {
   rows: Record<Kind, Map<string, FeedCountRow>>;
   coveredFrom: number;
   coveredUntil: number;
+  /**
+   * Torq Standard comments, by name and identifier: every thread's, as other
+   * apps comment too. A capped search covers less than the other kinds, so
+   * comments keep their own floor; a failed one leaves them to each post.
+   */
+  comments: Map<string, FeedCountRow>;
+  commentsFrom: number;
+  commentsFailed: boolean;
 };
 
 let state: State = freshState();
@@ -117,6 +128,9 @@ function freshState(): State {
     },
     coveredFrom: Infinity,
     coveredUntil: 0,
+    comments: new Map(),
+    commentsFrom: Infinity,
+    commentsFailed: false,
   };
 }
 
@@ -182,14 +196,15 @@ async function fetchKind(
   identifier: string,
   after: number,
   before?: number,
-  withMetadata = false
+  withMetadata = false,
+  service = 'DOCUMENT'
 ): Promise<{ rows: FeedCountRow[]; floor: number }> {
   const rows: FeedCountRow[] = [];
   let cursor = before;
   for (let page = 0; page < MAX_PAGES; page += 1) {
     const params: Record<string, string> = {
       mode: 'ALL',
-      service: 'DOCUMENT',
+      service,
       identifier,
       prefix: 'true',
       after: String(after),
@@ -325,6 +340,14 @@ async function run(items: FeedCountItem[], deps: FeedCountDeps) {
         isGroupPost(item.identifier))
   );
   if (posts.length === 0) return;
+  // Posts that start a conversation: comments on them are replies too.
+  const isFirstPost = (identifier: string) =>
+    identifier.startsWith(deps.postPrefix) && !isGroupPost(identifier);
+  for (const post of posts) {
+    if (isFirstPost(post.identifier)) {
+      rememberConversationRoot(post.name, post.identifier);
+    }
+  }
   const [likePrefix, superLikePrefix] = await Promise.all([
     deps.hash('like'),
     deps.hash('superlike'),
@@ -354,19 +377,39 @@ async function run(items: FeedCountItem[], deps: FeedCountDeps) {
     current.coveredFrom === Infinity
       ? from
       : Math.min(current.coveredFrom, from);
+  // Comments missing from an earlier capped search stay missing.
+  let commentsFrom =
+    current.coveredFrom === Infinity
+      ? from
+      : current.commentsFrom > current.coveredFrom
+        ? current.commentsFrom
+        : Math.min(current.commentsFrom, from);
+  let commentsFailed = current.commentsFailed;
   for (const range of ranges) {
-    const results = await Promise.all(
-      (Object.keys(prefixes) as Kind[]).map(async (kind) => ({
-        kind,
-        ...(await fetchKind(
-          deps,
-          prefixes[kind],
-          range.after,
-          range.before,
-          kind === 'superlike'
-        )),
-      }))
-    );
+    const [results, comments] = await Promise.all([
+      Promise.all(
+        (Object.keys(prefixes) as Kind[]).map(async (kind) => ({
+          kind,
+          ...(await fetchKind(
+            deps,
+            prefixes[kind],
+            range.after,
+            range.before,
+            kind === 'superlike'
+          )),
+        }))
+      ),
+      commentsFailed
+        ? Promise.resolve(null)
+        : fetchKind(
+            deps,
+            TQC1_PREFIX,
+            range.after,
+            range.before,
+            true,
+            TQC1_SERVICE
+          ).catch(() => null),
+    ]);
     for (const result of results) {
       remember(current, result.kind, result.rows, prefixes);
       // A capped range covers only what is newer than its last row.
@@ -374,11 +417,21 @@ async function run(items: FeedCountItem[], deps: FeedCountDeps) {
         coveredFrom = Math.max(coveredFrom, result.floor);
       }
     }
+    if (!comments) {
+      commentsFailed = true;
+    } else {
+      rememberComments(current, comments.rows);
+      if (comments.floor > range.after + 1) {
+        commentsFrom = Math.max(commentsFrom, comments.floor);
+      }
+    }
   }
   if (current !== state) return;
   if (ranges.length > 0) {
     current.coveredFrom = coveredFrom;
     current.coveredUntil = now;
+    current.commentsFrom = Math.max(commentsFrom, coveredFrom);
+    current.commentsFailed = commentsFailed;
   }
 
   const found: Record<Kind, Map<string, FeedCountRow[]>> = {
@@ -391,20 +444,30 @@ async function run(items: FeedCountItem[], deps: FeedCountDeps) {
   const expires = Date.now() + qdnSearchTtlMs();
 
   // Posts on the feed, and every reply found: a reply can have replies too.
-  const parents = new Map<string, { created: number; groupPost: boolean }>();
+  // Oldest first, so a reply's parent is stored, and joins its
+  // conversation, before the reply's own replies.
+  const parents = new Map<
+    string,
+    { created: number; groupPost: boolean; firstPostBy?: string }
+  >();
   for (const post of posts) {
     parents.set(post.identifier, {
       created: post.created,
       groupPost: isGroupPost(post.identifier),
+      ...(isFirstPost(post.identifier) ? { firstPostBy: post.name } : {}),
     });
   }
-  for (const row of current.rows.reply.values()) {
+  const replies = [...current.rows.reply.values()].sort(
+    (a, b) => (a.created || 0) - (b.created || 0)
+  );
+  for (const row of replies) {
     if (row.identifier && typeof row.created === 'number') {
       parents.set(row.identifier, { created: row.created, groupPost: false });
     }
   }
+  const threads = commentThreads(current);
 
-  for (const [identifier, { created, groupPost }] of parents) {
+  for (const [identifier, { created, groupPost, firstPostBy }] of parents) {
     // Outside the searched time: older replies may be missing, and a post
     // newer than the last search has had nothing searched at all.
     if (created < current.coveredFrom || created > current.coveredUntil) {
@@ -412,8 +475,42 @@ async function run(items: FeedCountItem[], deps: FeedCountDeps) {
     }
     const hash = await deps.hash(identifier);
     if (!hash) continue;
+    if (
+      firstPostBy &&
+      !current.commentsFailed &&
+      created >= current.commentsFrom
+    ) {
+      const S = await conversationThreadKey({ name: firstPostBy, identifier });
+      primeThreadRows(S, threads.get(S) || [], expires);
+    }
     primePost(identifier, hash, groupPost, found, prefixes, expires);
   }
+}
+
+/** Every publish of a comment is listed; the newest counts. */
+function rememberComments(current: State, rows: FeedCountRow[]) {
+  for (const row of rows) {
+    if (!row.name || !row.identifier?.startsWith(TQC1_PREFIX)) continue;
+    const key = `${row.name.toLowerCase()}\n${row.identifier}`;
+    const existing = current.comments.get(key);
+    if (!existing || rowTime(row) >= rowTime(existing)) {
+      current.comments.set(key, row);
+    }
+  }
+}
+
+/** Comment rows by thread key, deleted ones too: answers hang off them. */
+function commentThreads(current: State): Map<string, Tqc1Row[]> {
+  const threads = new Map<string, Tqc1Row[]>();
+  for (const row of current.comments.values()) {
+    const S = /^tqc1-([0-9a-f]{16})-/.exec(row.identifier || '')?.[1];
+    if (!S || !row.name || !row.identifier) continue;
+    const list = threads.get(S);
+    const comment = row as Tqc1Row;
+    if (list) list.push(comment);
+    else threads.set(S, [comment]);
+  }
+  return threads;
 }
 
 /**
