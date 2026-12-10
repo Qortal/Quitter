@@ -112,7 +112,12 @@ import { MediaContainer, MediaGrid, mediaCellMinHeight } from './PostMediaGrid';
 import { userNamesAtom } from '../state/global/userNames';
 import { useOwnNames } from '../hooks/useOwnNames';
 import { isPublicNodeAtom } from '../state/global/system';
-import { memberGroupsAtom } from '../state/global/profile';
+import {
+  memberGroupsAtom,
+  subscriptionGroupIdsAtom,
+} from '../state/global/profile';
+import { findGroupSubscription } from '../utils/profileSubscriptions';
+import { useNavigateIfRouted } from './chain/cardHelpers';
 import { useBlockedNames } from '../hooks/useBlockedNames';
 import { useIsFollowingFromList } from '../hooks/useFollows';
 import { useRevRing } from '../hooks/useRevRing';
@@ -170,7 +175,11 @@ import {
 } from '../utils/qdnAttachments';
 import { fetchGroupInfo } from '../utils/groupMetadata';
 import { GroupAvatarImage } from './GroupAvatar';
-import { subscriberOnlyMessage } from '../utils/subscriberPostMessage';
+import {
+  groupKeyPendingMessage,
+  groupMembersOnlyMessage,
+  subscriberOnlyMessage,
+} from '../utils/subscriberPostMessage';
 import {
   clickLinkInLineGap,
   linkInLineGap,
@@ -857,13 +866,15 @@ export function Post({
   feedAnchor,
   wide = false,
 }: PostProps) {
-  const { auth } = useGlobal();
+  const { auth, identifierOperations } = useGlobal();
+  const navigate = useNavigateIfRouted();
   const { addToBlockedList } = useBlockedNamesQapp();
   const { hasFetched } = useBlockedNames();
   const userNames = useAtomValue(userNamesAtom);
   const ownNames = useOwnNames();
   const isPublicNode = useAtomValue(isPublicNodeAtom);
   const memberGroups = useAtomValue(memberGroupsAtom);
+  const subscriptionGroupIds = useAtomValue(subscriptionGroupIdsAtom);
   const [hiddenUsers, setHiddenUsers] = useAtom(hiddenUsersAtom);
   const [anchorEl, setAnchorEl] = useState<null | HTMLElement>(null);
   const [blockMenuAnchorEl, setBlockMenuAnchorEl] =
@@ -1030,6 +1041,36 @@ export function Post({
   const knownEncryptedGroupName = post.data?.groupId
     ? memberGroups?.get(post.data.groupId) || null
     : null;
+  // Why a group post stays locked: a member whose key is still to come, a
+  // subscription to take out, or a private group to join.
+  const lockedGroupId = decryptionFailed ? post.data?.groupId : undefined;
+  const lockedForMember = Boolean(
+    lockedGroupId && memberGroups?.has(lockedGroupId)
+  );
+  const [lockedSubscription, setLockedSubscription] = useState<
+    boolean | null
+  >(null);
+  useEffect(() => {
+    if (!lockedGroupId || lockedForMember) return;
+    let cancelled = false;
+    setLockedSubscription(null);
+    void findGroupSubscription(
+      lockedGroupId,
+      identifierOperations as unknown as Parameters<
+        typeof findGroupSubscription
+      >[1]
+    ).then((found) => {
+      if (!cancelled) setLockedSubscription(Boolean(found));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [identifierOperations, lockedForMember, lockedGroupId]);
+  const isSubscriptionGroup = Boolean(
+    post.data?.groupId &&
+      (subscriptionGroupIds?.includes(post.data.groupId) ||
+        (lockedSubscription && !lockedForMember))
+  );
 
   useEffect(() => {
     if (!post.data?.groupId) return;
@@ -1540,8 +1581,15 @@ export function Post({
     [onUserClick]
   );
 
+  // The badge opens the group's page, where members read its posts and
+  // anyone else can ask to join.
   const handleEncryptedBadgeClick = (event: React.MouseEvent<HTMLElement>) => {
     event.stopPropagation();
+    const groupId = post.data?.groupId;
+    if (navigate && groupId) {
+      navigate(`/search/groups/${groupId}`);
+      return;
+    }
     setEncryptedBadgeAnchorEl(event.currentTarget);
   };
 
@@ -1557,6 +1605,12 @@ export function Post({
     <EncryptedIndicator
       sx={{ cursor: 'pointer' }}
       onClick={handleEncryptedBadgeClick}
+      role="button"
+      aria-label={
+        subscriptionGroupName
+          ? `Encrypted to ${subscriptionGroupName}. Open the group`
+          : 'Encrypted to a private group. Open the group'
+      }
     >
       <LockIcon />
       <span className="encrypted-text">Encrypted</span>
@@ -2984,7 +3038,9 @@ export function Post({
               variant="h6"
               sx={{ fontWeight: 600, textAlign: 'center' }}
             >
-              This post is encrypted
+              {lockedForMember
+                ? "This post didn't open"
+                : 'This post is encrypted'}
             </Typography>
             <Typography
               variant="body2"
@@ -2996,10 +3052,18 @@ export function Post({
                 width: '100%',
               }}
             >
-              {subscriberOnlyMessage(
-                originalPostAuthor,
-                knownEncryptedGroupName || encryptedGroupName
-              )}
+              {lockedForMember
+                ? groupKeyPendingMessage(
+                    knownEncryptedGroupName || encryptedGroupName
+                  )
+                : isSubscriptionGroup
+                  ? subscriberOnlyMessage(
+                      originalPostAuthor,
+                      knownEncryptedGroupName || encryptedGroupName
+                    )
+                  : groupMembersOnlyMessage(
+                      knownEncryptedGroupName || encryptedGroupName
+                    )}
             </Typography>
             {post.data.resourcesTypes &&
               post.data.resourcesTypes.length > 0 && (
@@ -3496,10 +3560,8 @@ export function Post({
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
           <LockIcon sx={{ fontSize: '16px', color: 'warning.main' }} />
           <Typography variant="body2" sx={{ fontWeight: 500 }}>
-            {memberGroups &&
-            post.data?.groupId &&
-            memberGroups.get(post.data.groupId)
-              ? `Subscription: ${memberGroups.get(post.data.groupId)}`
+            {subscriptionGroupName
+              ? `${isSubscriptionGroup ? 'Subscription' : 'Private group'}: ${subscriptionGroupName}`
               : 'Encrypted Post'}
           </Typography>
         </Box>

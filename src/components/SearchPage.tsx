@@ -30,9 +30,11 @@ import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import TagIcon from '@mui/icons-material/Tag';
 import LeaderboardIcon from '@mui/icons-material/Leaderboard';
 import AutoAwesomeRoundedIcon from '@mui/icons-material/AutoAwesomeRounded';
+import GroupsOutlinedIcon from '@mui/icons-material/GroupsOutlined';
 import { HashtagSearchResults } from './search/HashtagSearchResults';
 import { TopCreators } from './search/TopCreators';
 import { SuperLikedPosts } from './search/SuperLikedPosts';
+import { PrivateGroups } from './search/PrivateGroups';
 import { WhatsHappening } from './WhatsHappening';
 import { HashtagSuggestions } from './search/HashtagSuggestions';
 import { PostData } from './Post';
@@ -227,6 +229,7 @@ const SEARCH_TABS: readonly { type: SearchType; label: string }[] = [
   { type: 'creators', label: 'Creators' },
   { type: 'hashtags', label: 'Hashtags' },
   { type: 'superliked', label: 'SuperLiked' },
+  { type: 'groups', label: 'Groups' },
 ];
 
 interface SearchPageProps {
@@ -245,7 +248,14 @@ interface SearchPageProps {
   onUnfollow?: (userName: string) => void;
 }
 
-type SearchType = 'creators' | 'hashtags' | 'superliked';
+type SearchType = 'creators' | 'hashtags' | 'superliked' | 'groups';
+
+/** /search/groups/123 opens that group's page in the Groups tab. */
+function openGroupId(pathname: string): number | undefined {
+  const match = /^\/search\/groups\/(\d+)\/?$/.exec(pathname);
+  const id = match ? Number(match[1]) : NaN;
+  return Number.isSafeInteger(id) && id > 0 ? id : undefined;
+}
 
 export function SearchPage({
   onBack,
@@ -271,7 +281,10 @@ export function SearchPage({
     ? 'hashtags'
     : location.pathname.endsWith('/superliked')
       ? 'superliked'
-      : 'creators';
+      : location.pathname.startsWith('/search/groups')
+        ? 'groups'
+        : 'creators';
+  const groupId = openGroupId(location.pathname);
   const oldUsersAddress = location.pathname.endsWith('/search/users');
   useEffect(() => {
     if (oldUsersAddress) {
@@ -422,7 +435,8 @@ export function SearchPage({
   }, [queryFromUrl, searchNameSuggestions, searchType]);
 
   const goToType = (newType: SearchType) => {
-    if (newType === searchType) return;
+    // Groups again, from a group's page, goes back to the list.
+    if (newType === searchType && !(newType === 'groups' && groupId)) return;
     closeNameMenu();
     setInputValue('');
     // Switching tabs replaces the entry: Back leaves Discover instead of
@@ -434,7 +448,8 @@ export function SearchPage({
     _event: React.MouseEvent<HTMLElement>,
     newType: SearchType | null
   ) => {
-    if (newType) goToType(newType);
+    // The tab already on is null here, which a group's page also needs.
+    goToType(newType ?? searchType);
   };
 
   // Swipe the results sideways for the tab beside this one.
@@ -684,7 +699,9 @@ export function SearchPage({
           <Typography variant="body2" color="text.secondary">
             {searchType === 'superliked'
               ? 'Posts people sent QORT to, the latest SuperLiked first.'
-              : 'See who is active across Torq.'}
+              : searchType === 'groups'
+                ? 'Your private groups. Their posts are encrypted, so only members read them.'
+                : 'See who is active across Torq.'}
           </Typography>
         )}
 
@@ -706,6 +723,10 @@ export function SearchPage({
           <ToggleButton value="superliked">
             <AutoAwesomeRoundedIcon fontSize="small" />
             SuperLiked
+          </ToggleButton>
+          <ToggleButton value="groups">
+            <GroupsOutlinedIcon fontSize="small" />
+            Groups
           </ToggleButton>
         </StyledToggleButtonGroup>
         </div>
@@ -735,6 +756,27 @@ export function SearchPage({
               names={suggestions}
               namesLoading={isSearching}
               onUserClick={openCreatorResult}
+            />
+          ) : searchType === 'groups' ? (
+            <PrivateGroups
+              groupId={groupId}
+              onUserClick={onUserClick}
+              onPostClick={onPostClick}
+              onLike={onLike}
+              onRetweet={onRetweet}
+              onReply={onReply}
+              onShare={onShare}
+              onEdit={onEdit}
+              onDelete={onDelete}
+              onPin={onPin}
+              pinnedPostIds={pinnedPostIds}
+              onHashtagClick={(tag) =>
+                navigate(
+                  `/search/hashtags?q=${encodeURIComponent(tag.replace(/^#/, ''))}`
+                )
+              }
+              onFollow={onFollow}
+              onUnfollow={onUnfollow}
             />
           ) : searchType === 'superliked' ? (
             <SuperLikedPosts

@@ -14,7 +14,7 @@ import {
   invalidatePollVotes,
   invalidateQdnResource,
 } from './qdnMemoryCache';
-import { FriendlyError } from './friendlyError';
+import { encryptForGroup } from './groupEncryption';
 import type { QappIdentifierOperations, QappLists } from './qappTypes';
 
 declare const qortalRequest: (params: {
@@ -152,15 +152,7 @@ async function encryptGroupVote(
   payload: object,
   groupId: number
 ): Promise<string> {
-  const encrypted = await qortalRequest({
-    action: 'ENCRYPT_QORTAL_GROUP_DATA',
-    groupId,
-    base64: await objectToBase64(payload),
-  });
-  if (typeof encrypted !== 'string' || !encrypted.trim()) {
-    throw new FriendlyError("Couldn't encrypt your vote. Try again.");
-  }
-  return encrypted;
+  return encryptForGroup(groupId, await objectToBase64(payload));
 }
 
 async function decryptGroupVote(

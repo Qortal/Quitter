@@ -7,9 +7,7 @@ import { PostData } from './Post';
 import { PostWrapper } from './PostWrapper';
 import { NewPostInput, PostContent } from './NewPostInput';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useAtomValue } from 'jotai';
 import { useGlobal } from 'qapp-core';
-import { subscriptionsEnabledAtom } from '../state/global/settings';
 import { useRemovalPhase } from '../hooks/useRemovedSnapshot';
 import { LoaderItem } from './LoaderState';
 import { isOwnName } from '../utils/contentFilters';
@@ -252,7 +250,6 @@ export function PostPage({
   isPinned = false,
 }: PostPageProps) {
   const { auth } = useGlobal();
-  const subscriptionsEnabled = useAtomValue(subscriptionsEnabledAtom);
   const conversation = useConversationRoot(postName, postId);
   const [hashFocus, setHashFocus] = useState<string | null>(hashReplyId);
   const [focusOverride, setFocusOverride] = useState<string | null>(null);
@@ -284,7 +281,8 @@ export function PostPage({
     () => (focusId ? expandParentsForPreview(focusId) : []),
     [focusId]
   );
-  const groupId = subscriptionsEnabled ? heroPost?.data?.groupId : undefined;
+  // A group post's replies are encrypted to the group too.
+  const groupId = heroPost?.data?.groupId;
   const ownNames = useOwnNames();
   const showHiddenRepliesOnMyPost = isOwnName(heroName, ownNames);
 

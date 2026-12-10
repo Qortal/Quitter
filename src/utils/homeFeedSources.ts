@@ -54,8 +54,8 @@ export function buildHomeFeedSecondarySources(input: {
   repostPrefix: string;
   followingNames: string[];
   repliesToNameHash?: string | null;
-  groupPrefixes?: string[];
-  groupNames?: string[];
+  /** Private groups with posts; names only for a subscription's owner. */
+  groupSources?: { prefix: string; names?: string[] }[];
 }): HomeFeedSecondarySource[] {
   const sources: HomeFeedSecondarySource[] = [];
   let priority = 1;
@@ -80,12 +80,20 @@ export function buildHomeFeedSecondarySources(input: {
     push(replyNotificationSearch(input.replyPrefix, hash));
   }
 
-  const groupNames = input.groupNames || [];
-  for (const prefix of input.groupPrefixes || []) {
-    if (!prefix) continue;
-    for (const names of chunkFollowedNames(groupNames)) {
-      push(prefixedNamesSearch(prefix, names));
+  for (const group of input.groupSources || []) {
+    if (!group.prefix) continue;
+    if (group.names?.length) {
+      push(prefixedNamesSearch(group.prefix, group.names));
+      continue;
     }
+    push({
+      service: 'DOCUMENT',
+      identifier: group.prefix,
+      prefix: true,
+      limit: 20,
+      reverse: true,
+      mode: 'ALL',
+    });
   }
 
   return sources;

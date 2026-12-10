@@ -1,5 +1,4 @@
 import { ENTITY_REPLY, ENTITY_REPLY_PRIVATE } from '../constants/qdn';
-import { readSubscriptionsEnabled } from '../state/global/settings';
 import {
   CONVERSATION_AUTO_EXPAND_LIMIT,
   sortReplyMetas,
@@ -30,10 +29,9 @@ type IdentifierOperations = {
 
 type Lists = QdnSearchLists;
 
+/** Replies to a private group post are encrypted too, whatever Settings say. */
 export function replyEntityType(groupId?: number): string {
-  return readSubscriptionsEnabled() && groupId
-    ? ENTITY_REPLY_PRIVATE
-    : ENTITY_REPLY;
+  return groupId ? ENTITY_REPLY_PRIVATE : ENTITY_REPLY;
 }
 
 export async function listReplyChildren(params: {

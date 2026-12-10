@@ -6,6 +6,7 @@ import {
   Select,
   Menu,
   MenuItem,
+  ListSubheader,
   FormControl,
   alpha,
 } from '@mui/material';
@@ -49,16 +50,19 @@ import { useMediaInfo } from '../hooks/useMediaInfo';
 import { showError, showSuccess } from 'qapp-core';
 import { recordError } from '../utils/errorLog';
 import { useAtomValue } from 'jotai';
-import { attachedGroupsAtom, ownedGroupsAtom } from '../state/global/profile';
-import { AttachedGroup } from '../utils/profileQdn';
-import { subscriptionsEnabledAtom } from '../state/global/settings';
+import {
+  postableGroupIdsAtom,
+  privateGroupsAtom,
+  subscriptionGroupIdsAtom,
+} from '../state/global/profile';
+import type { PrivateGroup } from '../utils/privateGroups';
 import { usePhoneLayout } from '../hooks/usePhoneLayout';
+import { useGroupKeyCheck } from '../hooks/useGroupKeyCheck';
 import { holdElementAboveKeyboard } from '../utils/pageScroll';
 import {
   popReplyComposer,
   pushReplyComposer,
 } from '../utils/replyComposerFocus';
-import { fetchGroupInfo } from '../utils/groupMetadata';
 import { GroupAvatarImage } from './GroupAvatar';
 import { suppressPostNavigation } from '../utils/textSelection';
 import { MAX_POST_GIFS, MAX_POST_IMAGES } from '../constants/media';
@@ -1249,6 +1253,8 @@ interface NewPostInputProps {
   isEditing?: boolean;
   editingPostGroupId?: number; // Group ID of the post being edited (for encrypted posts)
   replyingToGroupId?: number; // Group ID of the post being replied to (for encrypted replies)
+  /** A new post starts encrypted to this private group, as its page opens it. */
+  initialGroupId?: number;
   isReplying?: boolean; // Whether this is a reply to any post (public or encrypted)
   onFocusChange?: (isFocused: boolean) => void; // Callback when input focus changes
   /** Phone create-post screen: show the image, GIF, and video actions immediately. */
@@ -1287,6 +1293,7 @@ export function NewPostInput({
   isEditing = false,
   editingPostGroupId,
   replyingToGroupId,
+  initialGroupId,
   isReplying = false,
   onFocusChange,
   expanded = false,
@@ -1314,8 +1321,9 @@ export function NewPostInput({
     draftSlot ? readComposerDraft(draftSlot) : null
   );
   const { getMediaInfo } = useMediaInfo();
-  const attachedGroups = useAtomValue(attachedGroupsAtom);
-  const ownedGroups = useAtomValue(ownedGroupsAtom);
+  const privateGroups = useAtomValue(privateGroupsAtom);
+  const subscriptionGroupIds = useAtomValue(subscriptionGroupIdsAtom);
+  const postableGroupIds = useAtomValue(postableGroupIdsAtom);
   const followedUsers = useAtomValue(followedUsersAtom);
   const followedNames = useMemo(
     () => followedUsers.map((user) => user.userName).filter(Boolean),
@@ -1503,86 +1511,53 @@ export function NewPostInput({
     dash: false,
     ol: false,
   });
-  const subscriptionsEnabled = useAtomValue(subscriptionsEnabledAtom);
   const phoneLayout = usePhoneLayout();
-  const [groupOwnerNames, setGroupOwnerNames] = useState<
-    Record<number, string>
-  >({});
   // Set initial visibility based on replyingToGroupId (for encrypted replies) or editingPostGroupId (for editing)
   const [visibility, setVisibility] = useState<string>(
-    !subscriptionsEnabled
-      ? 'public'
-      : replyingToGroupId?.toString() ||
-          editingPostGroupId?.toString() ||
-          restored?.visibility ||
-          'public'
+    replyingToGroupId?.toString() ||
+      editingPostGroupId?.toString() ||
+      initialGroupId?.toString() ||
+      restored?.visibility ||
+      'public'
   );
   // A group's videos are encrypted: never on Q-Tube, so never a card.
-  const isGroupPost =
-    (subscriptionsEnabled && visibility !== 'public') ||
-    Boolean(editingPostGroupId);
+  const isGroupPost = visibility !== 'public' || Boolean(editingPostGroupId);
 
-  // Enrich attached groups with groupName from ownedGroups if missing
-  const enrichedAttachedGroups = useMemo(() => {
-    if (!subscriptionsEnabled) return [];
+  // The private groups this account may post to: any it is in, except a
+  // creator's subscription group, where only the owner posts. Waits for the
+  // subscription check, so a group never shows and then goes.
+  const postableGroups = useMemo((): PrivateGroup[] => {
+    if (!privateGroups || !postableGroupIds) return [];
+    return privateGroups.filter((group) =>
+      postableGroupIds.includes(group.groupId)
+    );
+  }, [postableGroupIds, privateGroups]);
 
-    const groups = attachedGroups
-      .filter((item) => !!ownedGroups.find((g) => g.groupId === item))
-      .map((attachedGroup) => {
-        // If groupName is missing, look it up from ownedGroups
+  const audienceGroup = (id: string) =>
+    privateGroups?.find((group) => String(group.groupId) === id);
 
-        const ownedGroup = ownedGroups.find((g) => g.groupId === attachedGroup);
+  // Hub must be able to open the group's key for this account, or the post
+  // fails at Publish. Checked as soon as the group is chosen.
+  const groupKeyProblem = useGroupKeyCheck(
+    visibility !== 'public' && !hasRevs ? Number(visibility) : undefined
+  );
 
-        return {
-          groupId: attachedGroup,
-          groupName: ownedGroup?.groupName || '',
-        };
-      });
-
-    // When editing, ensure the editingPostGroupId is in the list
-    if (isEditing && editingPostGroupId) {
-      const hasEditingGroup = groups.some(
-        (g) => g.groupId === editingPostGroupId
-      );
-      if (!hasEditingGroup) {
-        const editingGroup = ownedGroups.find(
-          (g) => g.groupId === editingPostGroupId
-        );
-        if (editingGroup) {
-          groups.push({
-            groupId: editingPostGroupId,
-            groupName: editingGroup.groupName || `Group ${editingPostGroupId}`,
-          });
-        }
-      }
-    }
-
-    return groups;
-  }, [
-    attachedGroups,
-    editingPostGroupId,
-    isEditing,
-    ownedGroups,
-    subscriptionsEnabled,
-  ]);
-
+  // A kept draft's group may since be one this account can't post to.
   useEffect(() => {
-    let cancelled = false;
-    for (const group of enrichedAttachedGroups) {
-      if (groupOwnerNames[group.groupId]) continue;
-      void fetchGroupInfo(group.groupId).then((info) => {
-        if (cancelled || !info?.ownerName) return;
-        setGroupOwnerNames((current) =>
-          current[group.groupId] === info.ownerName
-            ? current
-            : { ...current, [group.groupId]: info.ownerName }
-        );
-      });
+    if (visibility === 'public' || isEditing || isReplying) return;
+    if (!privateGroups || !postableGroupIds) return;
+    if (postableGroups.some((group) => String(group.groupId) === visibility)) {
+      return;
     }
-    return () => {
-      cancelled = true;
-    };
-  }, [enrichedAttachedGroups, groupOwnerNames]);
+    setVisibility('public');
+  }, [
+    isEditing,
+    isReplying,
+    postableGroupIds,
+    postableGroups,
+    privateGroups,
+    visibility,
+  ]);
 
   const [hasInitialized, setHasInitialized] = useState(false);
   const [pendingVideo, setPendingVideo] = useState<{
@@ -1793,14 +1768,8 @@ export function NewPostInput({
       setPollEndsAt(pollEndsAt(initialPoll));
       setPollRules(pollVoterRules(initialPoll));
       setPollWeighs(pollWeighting(initialPoll));
-      // Set visibility based on editingPostGroupId
-      if (!subscriptionsEnabled) {
-        setVisibility('public');
-      } else if (editingPostGroupId) {
-        setVisibility(editingPostGroupId.toString());
-      } else {
-        setVisibility('public');
-      }
+      // An edit stays in the post's group; publishing reads it from the post.
+      setVisibility(editingPostGroupId ? editingPostGroupId.toString() : 'public');
       setHasInitialized(true);
     }
     // Reset initialization flag when not editing
@@ -1815,7 +1784,6 @@ export function NewPostInput({
     initialMedia,
     initialPoll,
     editingPostGroupId,
-    subscriptionsEnabled,
   ]);
 
   // The field under a card embed has its own caret, so remember which field
@@ -2141,9 +2109,7 @@ export function NewPostInput({
         // Get groupId from visibility if it's not 'public'
         // Revs are public, so a Rev post is too.
         const selectedGroupId =
-          subscriptionsEnabled && visibility !== 'public' && !hasRevs
-            ? parseInt(visibility)
-            : undefined;
+          visibility !== 'public' && !hasRevs ? parseInt(visibility) : undefined;
 
         const published = readComposerPublishPayload(
           contentEditableRef.current,
@@ -4804,6 +4770,16 @@ export function NewPostInput({
             </Box>
           )}
 
+          {groupKeyProblem && (
+            <Box
+              role="alert"
+              data-testid="group-key-problem"
+              sx={{ fontSize: 13, color: 'warning.main', mt: 0.75 }}
+            >
+              {groupKeyProblem}
+            </Box>
+          )}
+
           <ActionsBar className="torq-composer-actions">
             <MediaActions className="torq-composer-tools">
               {/* A Rev post is its Revs and your words. */}
@@ -5011,10 +4987,10 @@ export function NewPostInput({
               }}
             >
               {/* Only show visibility selector when creating a new post (not editing or replying) */}
-              {subscriptionsEnabled &&
-                !isEditing &&
+              {!isEditing &&
                 !isReplying &&
-                !hasRevs && (
+                !hasRevs &&
+                (postableGroups.length > 0 || visibility !== 'public') && (
                   <VisibilitySelector
                     size="small"
                     sx={phoneLayout ? { width: 64, minWidth: 64 } : undefined}
@@ -5023,13 +4999,17 @@ export function NewPostInput({
                       value={visibility}
                       onChange={(e) => setVisibility(String(e.target.value))}
                       displayEmpty
+                      MenuProps={{
+                        PaperProps: { sx: { maxHeight: 360, maxWidth: 320 } },
+                      }}
                       inputProps={{
                         'aria-label':
                           visibility === 'public'
                             ? 'Public'
-                            : enrichedAttachedGroups.find(
-                                (group) => String(group.groupId) === visibility
-                              )?.groupName || 'Encrypted group',
+                            : `Only members of ${
+                                audienceGroup(visibility)?.groupName ||
+                                'the group'
+                              }`,
                       }}
                       renderValue={(selected) => {
                         const id = String(selected);
@@ -5049,14 +5029,12 @@ export function NewPostInput({
                             </Box>
                           );
                         }
-                        const group = enrichedAttachedGroups.find(
-                          (item) => String(item.groupId) === id
-                        );
+                        const group = audienceGroup(id);
                         const mark = (
                           <GroupAudienceIcon
                             groupId={Number(id)}
                             groupName={group?.groupName || ''}
-                            ownerName={groupOwnerNames[Number(id)]}
+                            ownerName={group?.ownerName}
                           />
                         );
                         if (phoneLayout) return mark;
@@ -5104,7 +5082,20 @@ export function NewPostInput({
                           <span>Public</span>
                         </Box>
                       </MenuItem>
-                      {enrichedAttachedGroups.map((group: AttachedGroup) => (
+                      {postableGroups.length > 0 ? (
+                        <ListSubheader
+                          disableSticky
+                          sx={{
+                            lineHeight: 1.4,
+                            pt: 1,
+                            pb: 0.5,
+                            fontSize: 12,
+                          }}
+                        >
+                          Private groups: only members can read
+                        </ListSubheader>
+                      ) : null}
+                      {postableGroups.map((group) => (
                         <MenuItem
                           key={group.groupId}
                           value={String(group.groupId)}
@@ -5114,14 +5105,36 @@ export function NewPostInput({
                               display: 'flex',
                               alignItems: 'center',
                               gap: 1,
+                              minWidth: 0,
                             }}
                           >
                             <GroupAudienceIcon
                               groupId={group.groupId}
                               groupName={group.groupName}
-                              ownerName={groupOwnerNames[group.groupId]}
+                              ownerName={group.ownerName}
                             />
-                            <span>{group.groupName}</span>
+                            <Box
+                              component="span"
+                              sx={{
+                                minWidth: 0,
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                              }}
+                            >
+                              {group.groupName}
+                            </Box>
+                            {subscriptionGroupIds?.includes(group.groupId) ? (
+                              <Box
+                                component="span"
+                                sx={{
+                                  color: 'text.secondary',
+                                  flexShrink: 0,
+                                  fontSize: 12,
+                                }}
+                              >
+                                Subscribers
+                              </Box>
+                            ) : null}
                           </Box>
                         </MenuItem>
                       ))}
@@ -5138,7 +5151,8 @@ export function NewPostInput({
                     !quotedPost &&
                     detachedEmbeds.length === 0 &&
                     chosenRevs.length === 0) ||
-                  isPublishing
+                  isPublishing ||
+                  Boolean(groupKeyProblem)
                 }
                 onClick={handlePost}
               >

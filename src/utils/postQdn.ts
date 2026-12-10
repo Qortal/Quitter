@@ -65,6 +65,7 @@ import { revPosterIdentifier } from './revQdn';
 import Compressor from 'compressorjs';
 import ShortUniqueId from 'short-unique-id';
 import { FriendlyError } from './friendlyError';
+import { encryptForGroup } from './groupEncryption';
 
 // Initialize ShortUniqueId instances
 const uid = new ShortUniqueId({ length: 8 }); // For video IDs
@@ -496,6 +497,29 @@ function persistableAttachment(attachment: PostAttachment): PostAttachment {
   return rest;
 }
 
+/**
+ * A group post's media is encrypted, but each resource's title, description
+ * and file name are public on QDN. Those stay plain words ("video", "file"),
+ * and only the post's own resource keeps its description (a reply mark).
+ * The real names travel inside the encrypted post.
+ */
+export function hideGroupResourceNames(
+  resources: Array<Record<string, unknown>>,
+  postIdentifier: string
+): void {
+  for (const resource of resources) {
+    if (!resource || resource.identifier === postIdentifier) continue;
+    delete resource.title;
+    delete resource.description;
+    delete resource.tag1;
+    if (typeof resource.filename === 'string') {
+      const ext = /\.[a-z0-9]{1,8}$/i.exec(resource.filename)?.[0] ?? '';
+      const word = resource.service === 'VIDEO' ? 'video' : 'file';
+      resource.filename = `${word}${ext.toLowerCase()}`;
+    }
+  }
+}
+
 async function publishQshareCatalog(
   uploaded: PostAttachment[],
   userName: string,
@@ -567,7 +591,9 @@ async function preparePublishedAttachments(
     fallbackId: string,
     title: string
   ): Promise<PostAttachment['thumbnail'] | undefined> => {
-    if (!item.thumbnailFile) {
+    // A cover would be a plain picture anyone can open, so a group's files
+    // go without one.
+    if (!item.thumbnailFile || groupId) {
       return item.existingAttachment?.thumbnail;
     }
     const shareKey = item.sharedThumbnailId || `unique:${fallbackId}`;
@@ -638,7 +664,11 @@ async function preparePublishedAttachments(
       item.attachmentFilename || item.file.name
     );
     const publishFile = fileWithName(item.file, filename);
-    const identifier = createQshareFileIdentifier(title, qshareUid.rnd());
+    // A group file's identifier would show its title, so it says "file".
+    const identifier = createQshareFileIdentifier(
+      groupId ? 'file' : title,
+      qshareUid.rnd()
+    );
     const service = 'FILE';
     const mimeType = publishFile.type || guessMimeFromFilename(filename);
     let encryptionKey: string | undefined;
@@ -980,30 +1010,7 @@ export async function publishPost({
         encryptionIv = bytesToBase64(iv);
 
         // Encrypt the video metadata for private groups
-        try {
-          metadataBase64 = await qortalRequest({
-            action: 'ENCRYPT_QORTAL_GROUP_DATA',
-            groupId,
-            base64: metadataBase64,
-          });
-        } catch (error: any) {
-          console.log('error', error);
-          if (error?.message?.includes('No group key found')) {
-            throw new FriendlyError(
-              'This group has no encryption keys yet. Create them in Qortal Chat, then try again.'
-            );
-          }
-          // Check if error is due to missing encryption keys
-          if (
-            error?.message?.includes('encrypt') ||
-            error?.error?.includes('encrypt')
-          ) {
-            throw new FriendlyError(
-              'This group has no encryption keys yet. Create them in Qortal Chat, then try again.'
-            );
-          }
-          throw error;
-        }
+        metadataBase64 = await encryptForGroup(groupId, metadataBase64);
       }
 
       // Add video file resource to publish queue (with additional metadata)
@@ -1165,39 +1172,15 @@ export async function publishPost({
       const contentBase64 = await objectToBase64(contentToEncrypt);
 
       // Encrypt the content using the group's encryption keys
-      try {
-        const encryptedContent = await qortalRequest({
-          action: 'ENCRYPT_QORTAL_GROUP_DATA',
-          groupId,
-          base64: contentBase64,
-        });
-
-        // Create post with encrypted content
-        post = {
-          text: '', // Empty text for encrypted posts
-          timestamp: Date.now(),
-          name: userName,
-          groupId,
-          resourcesTypes,
-          encryptedContent,
-        };
-      } catch (error: any) {
-        // Check if error is due to missing encryption keys
-        if (error?.message?.includes('No group key found')) {
-          throw new FriendlyError(
-            'This group has no encryption keys yet. Create them in Qortal Chat, then try again.'
-          );
-        }
-        if (
-          error?.message?.includes('encrypt') ||
-          error?.error?.includes('encrypt')
-        ) {
-          throw new FriendlyError(
-            "Couldn't encrypt this for the group. Check the group's keys in Qortal Chat, then try again."
-          );
-        }
-        throw error;
-      }
+      const encryptedContent = await encryptForGroup(groupId, contentBase64);
+      post = {
+        text: '', // Empty text for encrypted posts
+        timestamp: Date.now(),
+        name: userName,
+        groupId,
+        resourcesTypes,
+        encryptedContent,
+      };
     } else {
       // Standard public post
       post = {
@@ -1220,15 +1203,19 @@ export async function publishPost({
     }
 
     // Extract hashtags from post text. Packed after the marks so they fit.
-    const hashtagMatches = text.match(/#\w+/g) ?? [];
+    // A group post's description is public: it would give away what the
+    // encrypted post says, so it carries no hashtags or mentions.
+    const hashtagMatches = groupId ? [] : (text.match(/#\w+/g) ?? []);
 
     // Who it concerns: the first person it mentions (only that one, so
     // hashtags still fit), and whoever owns the Q-App and website it opens.
-    const markers = await mentionMarkers(text, {
-      author: userName,
-      hash: (value) =>
-        identifierOperations.hashString(value, EnumCollisionStrength.HIGH),
-    });
+    const markers = groupId
+      ? []
+      : await mentionMarkers(text, {
+          author: userName,
+          hash: (value) =>
+            identifierOperations.hashString(value, EnumCollisionStrength.HIGH),
+        });
 
     const keywordString = packHashtagKeywords(hashtagMatches, markers);
 
@@ -1257,6 +1244,7 @@ export async function publishPost({
     }
 
     resources.push(postResource);
+    if (groupId) hideGroupResourceNames(resources, postIdentifier);
 
     // Publish all resources (videos + post metadata) in a single transaction
     await publishMultipleResources(resources);
@@ -1633,39 +1621,20 @@ export async function publishReply({
       const contentBase64 = await objectToBase64(contentToEncrypt);
 
       // Encrypt the content using the group's encryption keys
-      try {
-        const encryptedContent = await qortalRequest({
-          action: 'ENCRYPT_QORTAL_GROUP_DATA',
-          groupId,
-          base64: contentBase64,
-        });
-
-        // Create encrypted reply structure
-        reply = {
-          text: '', // Empty text for encrypted replies
-          timestamp: Date.now(),
-          name: userName,
-          groupId,
-          resourcesTypes,
-          encryptedContent,
-          location: {
-            name: replyToPostName,
-            identifier: replyToPostIdentifier,
-            service: 'DOCUMENT',
-          },
-        };
-      } catch (error: any) {
-        // Check if error is due to missing encryption keys
-        if (
-          error?.message?.includes('encrypt') ||
-          error?.message?.includes('key')
-        ) {
-          throw new FriendlyError(
-            `Couldn't encrypt your reply. Check that you're still in group ${groupId}.`
-          );
-        }
-        throw error;
-      }
+      const encryptedContent = await encryptForGroup(groupId, contentBase64);
+      reply = {
+        text: '', // Empty text for encrypted replies
+        timestamp: Date.now(),
+        name: userName,
+        groupId,
+        resourcesTypes,
+        encryptedContent,
+        location: {
+          name: replyToPostName,
+          identifier: replyToPostIdentifier,
+          service: 'DOCUMENT',
+        },
+      };
     } else {
       // Public reply
       reply = {
@@ -1694,11 +1663,12 @@ export async function publishReply({
     }
 
     // Extract hashtags from reply text. Packed after the marks so they fit.
-    const hashtagMatches = text.match(/#\w+/g) ?? [];
+    // A group reply's description is public, so it keeps only the reply mark.
+    const hashtagMatches = groupId ? [] : (text.match(/#\w+/g) ?? []);
 
     // Who it concerns: the first person it mentions (only that one, so
     // hashtags still fit), and whoever owns the Q-App and website it opens.
-    const markers = await mentionMarkers(text, {
+    const markers = groupId ? [] : await mentionMarkers(text, {
       author: userName,
       hash: (value) =>
         identifierOperations.hashString(value, EnumCollisionStrength.HIGH),
@@ -1756,7 +1726,9 @@ export async function publishReply({
       replyResource.description = descriptionParts.join(',');
     }
 
-    resources.push(replyResource, ...alsoPublish);
+    resources.push(replyResource);
+    if (groupId) hideGroupResourceNames(resources, replyIdentifier);
+    resources.push(...alsoPublish);
 
     // Publish all resources (videos + reply metadata) in a single transaction
     await publishMultipleResources(resources);
@@ -2423,24 +2395,10 @@ export async function updatePost(
           encryptionIv = bytesToBase64(iv);
 
           // Encrypt the video metadata for private groups
-          try {
-            metadataBase64 = await qortalRequest({
-              action: 'ENCRYPT_QORTAL_GROUP_DATA',
-              groupId: post.data.groupId!,
-              base64: metadataBase64,
-            });
-          } catch (error: any) {
-            // Check if error is due to missing encryption keys
-            if (
-              error?.message?.includes('encrypt') ||
-              error?.error?.includes('encrypt')
-            ) {
-              throw new FriendlyError(
-                "Couldn't encrypt this for the group. Check the group's keys in Qortal Chat, then try again."
-              );
-            }
-            throw error;
-          }
+          metadataBase64 = await encryptForGroup(
+            post.data.groupId!,
+            metadataBase64
+          );
         }
 
         // Add video file resource to publish queue
@@ -2677,46 +2635,31 @@ export async function updatePost(
       const contentBase64 = await objectToBase64(contentToEncrypt);
 
       // Encrypt the content using the group's encryption keys
-      try {
-        const encryptedContent = await qortalRequest({
-          action: 'ENCRYPT_QORTAL_GROUP_DATA',
-          groupId: post.data.groupId,
-          base64: contentBase64,
-        });
+      const encryptedContent = await encryptForGroup(
+        post.data.groupId,
+        contentBase64
+      );
 
-        // Build resourcesTypes array
-        const resourcesTypes: string[] = [];
-        if (images && images.length > 0) {
-          images.forEach(() => resourcesTypes.push('image'));
-        }
-        if (videos && videos.length > 0) {
-          videos.forEach(() => resourcesTypes.push('video'));
-        }
-        resolvedGifs.forEach(() => resourcesTypes.push('gif'));
-        resourcesTypes.push(...attachmentResourceTypes(resolvedAttachments));
-
-        // Create encrypted post structure
-        updatedPost = {
-          text: '', // Empty text for encrypted posts
-          timestamp: Date.now(),
-          name: userName,
-          groupId: post.data.groupId,
-          resourcesTypes:
-            resourcesTypes.length > 0 ? resourcesTypes : undefined,
-          encryptedContent,
-        };
-      } catch (error: any) {
-        // Check if error is due to missing encryption keys
-        if (
-          error?.message?.includes('encrypt') ||
-          error?.message?.includes('key')
-        ) {
-          throw new FriendlyError(
-            `Couldn't encrypt your post. Check that you're still in group ${post.data.groupId}.`
-          );
-        }
-        throw error;
+      // Build resourcesTypes array
+      const resourcesTypes: string[] = [];
+      if (images && images.length > 0) {
+        images.forEach(() => resourcesTypes.push('image'));
       }
+      if (videos && videos.length > 0) {
+        videos.forEach(() => resourcesTypes.push('video'));
+      }
+      resolvedGifs.forEach(() => resourcesTypes.push('gif'));
+      resourcesTypes.push(...attachmentResourceTypes(resolvedAttachments));
+
+      // Create encrypted post structure
+      updatedPost = {
+        text: '', // Empty text for encrypted posts
+        timestamp: Date.now(),
+        name: userName,
+        groupId: post.data.groupId,
+        resourcesTypes: resourcesTypes.length > 0 ? resourcesTypes : undefined,
+        encryptedContent,
+      };
     } else {
       // Standard public post update
       updatedPost = {
@@ -2787,7 +2730,9 @@ export async function updatePost(
     }
 
     // Extract hashtags from new text. Packed after the marks so they fit.
-    const hashtagMatches = newText.match(/#\w+/g) ?? [];
+    // An encrypted group post keeps them out of its public description.
+    const privateEdit = Boolean(post.data.groupId);
+    const hashtagMatches = privateEdit ? [] : (newText.match(/#\w+/g) ?? []);
 
     // An edited SuperLike message stays one, and an edited reply keeps the
     // mark that tells the post's author about it.
@@ -2798,7 +2743,7 @@ export async function updatePost(
     const replyTo = superLikeOn === undefined ? answered : undefined;
     // Who it concerns: the first person it mentions (only that one, so
     // hashtags still fit), and whoever owns the Q-App and website it opens.
-    const markers = await mentionMarkers(newText, {
+    const markers = privateEdit ? [] : await mentionMarkers(newText, {
       author: userName,
       hash: (value) =>
         _identifierOperations.hashString(value, EnumCollisionStrength.HIGH),
@@ -2847,6 +2792,7 @@ export async function updatePost(
     }
 
     resources.push(postResource);
+    if (post.data.groupId) hideGroupResourceNames(resources, identifier);
 
     // Publish everything together (deletions, new videos, and updated post)
     await publishMultipleResources(resources);

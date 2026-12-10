@@ -117,7 +117,7 @@ import { useFollowsList } from '../hooks/useFollowsList';
 import { useNotifications } from '../hooks/useNotifications';
 import { useUnreadNotificationDot } from '../hooks/useUnreadNotificationDot';
 import { useBlockedNames } from '../hooks/useBlockedNames';
-import { useGroupOwnerNames } from '../hooks/useGroupOwnerNames';
+import { useInitializePrivateGroups } from '../hooks/useInitializePrivateGroups';
 import { useAtom, useAtomValue, useSetAtom, useStore } from 'jotai';
 import { useComposeSeed } from '../hooks/useComposeSeed';
 import { followedUsersAtom } from '../state/global/follows';
@@ -591,9 +591,8 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
   // Pages Home doesn't show load once Torq has opened.
   useEffect(() => preloadPagePartsWhenIdle(), []);
 
-  // Fetch group owner primary names when address becomes available
-  // This hook fetches groups the user is a member of and stores owner primary names in Jotai
-  useGroupOwnerNames();
+  // The private groups the viewer is in, for Home, Discover and the composer.
+  useInitializePrivateGroups();
 
   // Fetch blocked names when user authenticates
   const { refetch: refetchBlockedNames, hasFetched: hasBlockedNamesFetched } =
@@ -2159,6 +2158,9 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
             replyToIdentifier={replyingToPost?.id}
             editingPostGroupId={editingPost?.post.data.groupId}
             replyingToGroupId={replyingToPost?.groupId}
+            initialGroupId={
+              editingPost || replyingToPost ? undefined : composeSeed?.groupId
+            }
           />
         </RenderBoundary>
       )}

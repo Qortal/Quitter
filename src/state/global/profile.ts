@@ -1,5 +1,6 @@
 import { atom } from 'jotai';
 import { atomWithStorage } from 'jotai/utils';
+import type { PrivateGroup } from '../../utils/privateGroups';
 
 export interface OwnedGroup {
   groupId: number;
@@ -65,6 +66,20 @@ export const isLoadingGroupOwnerNamesAtom = atom<boolean>(false);
 // Atom to store groups the user is a member of (for looking up group names by ID)
 // Null means not yet loaded, Map means loaded (can be empty)
 export const memberGroupsAtom = atom<Map<number, string> | null>(null);
+/** The closed groups the viewer is in. Null until loaded. */
+export const privateGroupsAtom = atom<PrivateGroup[] | null>(null);
+/** Which of those a creator offers as a subscription. Null until checked. */
+export const subscriptionGroupIdsAtom = atom<number[] | null>(null);
+/**
+ * The private groups this account may start posts in: all it is in, except
+ * someone else's subscription group. Null until the subscriptions are known.
+ */
+export const postableGroupIdsAtom = atom<number[] | null>(null);
+/**
+ * Those with Torq posts, and when the newest went out. Null until checked;
+ * Home waits for it, so a failed check leaves it empty instead.
+ */
+export const groupPostTimesAtom = atom<Record<number, number> | null>(null);
 /** The member groups couldn't be fetched: Subscriptions offers Retry. */
 export const memberGroupsFailedAtom = atom(false);
 /** Bumped by Retry to fetch the member groups again. */

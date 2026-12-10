@@ -7,7 +7,12 @@ import {
   readFollowedPostNotificationsHidden,
   revsHiddenAtom,
 } from '../state/global/settings';
-import { ENTITY_POST, ENTITY_ROOT, ENTITY_REPLY } from '../constants/qdn';
+import {
+  ENTITY_POST,
+  ENTITY_ROOT,
+  ENTITY_REPLY,
+  ENTITY_REPLY_PRIVATE,
+} from '../constants/qdn';
 import { loadFollowingList } from '../utils/followingStorageDB';
 import { currentQortalAppName } from '../utils/hubLocation';
 import {
@@ -50,6 +55,8 @@ const SUPER_LIKE_MENTION_NOTIFICATION_ID = (userName: string) =>
   `quitter-superlike-mention-${userName}`;
 const REPLY_MENTION_NOTIFICATION_ID = (userName: string) =>
   `quitter-reply-mention-${userName}`;
+const GROUP_REPLY_NOTIFICATION_ID = (userName: string) =>
+  `quitter-group-reply-${userName}`;
 // By account: an app or website is the account's, whichever name is in use.
 const APP_MENTION_NOTIFICATION_ID = (address: string) =>
   `quitter-app-mention-${address}`;
@@ -121,6 +128,21 @@ const REPLY_NOTIFICATION_MESSAGE: NotificationMessage = {
   es: '{name} respondió a tu publicación',
   ja: '{name} があなたの投稿に返信しました',
   zh: '{name} 回复了你的帖子',
+};
+
+const GROUP_REPLY_NOTIFICATION_MESSAGE: NotificationMessage = {
+  en: '{name} replied to your group post',
+  de: '{name} hat auf deinen Gruppenbeitrag geantwortet',
+  ar: 'رد {name} على منشورك في المجموعة',
+  fi: '{name} vastasi ryhmäjulkaisuusi',
+  it: '{name} ha risposto al tuo post nel gruppo',
+  et: '{name} vastas sinu grupipostitusele',
+  ru: '{name} ответил(а) на вашу публикацию в группе',
+  fr: '{name} a répondu à votre publication de groupe',
+  pt: '{name} respondeu à tua publicação no grupo',
+  es: '{name} respondió a tu publicación del grupo',
+  ja: '{name} があなたのグループ投稿に返信しました',
+  zh: '{name} 回复了你的群组帖子',
 };
 
 const COMMENT_REPLY_NOTIFICATION_MESSAGE: NotificationMessage = {
@@ -371,6 +393,13 @@ export function useMentionNotificationRegistration() {
         if (cancelled) return;
         if (requested()) return;
 
+        // Replies to private group posts: encrypted, but marked the same.
+        const groupReplyPrefix = await identifierOperations
+          .buildSearchPrefix(ENTITY_REPLY_PRIVATE, '')
+          .catch(() => null);
+        if (cancelled) return;
+        if (requested()) return;
+
         // Without its prefix, the Rev filter would match post mentions too.
         const revPrefix = withRevs
           ? await revSearchPrefix(identifierOperations).catch(() => null)
@@ -544,6 +573,22 @@ export function useMentionNotificationRegistration() {
               },
             }
           );
+        }
+
+        if (groupReplyPrefix) {
+          notifications.push({
+            notificationId: GROUP_REPLY_NOTIFICATION_ID(userName),
+            link: appLink('post/{name}/{identifier}'),
+            image: ALERT_IMAGE,
+            message: GROUP_REPLY_NOTIFICATION_MESSAGE,
+            filters: {
+              service: SERVICE_DOCUMENT,
+              identifier: groupReplyPrefix,
+              description: replyDescription,
+              excludeBlocked: true,
+              mode: 'ALL' as const,
+            },
+          });
         }
 
         if (revPrefix) {

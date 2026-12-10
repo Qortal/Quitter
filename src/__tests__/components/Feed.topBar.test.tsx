@@ -11,7 +11,10 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import type { LoaderListStatus } from 'qapp-core';
 import { Feed } from '../../components/Feed';
 import { followedUsersAtom } from '../../state/global/follows';
-import { feedFilterPreferencesAtom } from '../../state/global/profile';
+import {
+  feedFilterPreferencesAtom,
+  groupPostTimesAtom,
+} from '../../state/global/profile';
 import {
   homeTopBarAtom,
   revTopBarAtom,
@@ -128,6 +131,8 @@ function renderFeed({
     [homeTopBarAtom, bar],
     [trendingEnabledAtom, trending],
     [feedFilterPreferencesAtom, { 'Qalice-alice': filter }],
+    // The app's group loader has run: no group has posts.
+    [groupPostTimesAtom, {}],
   ]);
   const Wrapper = jotaiWrapper(store);
   const tree = (isActive: boolean) => (

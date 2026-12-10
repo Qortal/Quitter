@@ -138,6 +138,7 @@ describe('useMentionNotificationRegistration', () => {
       'quitter-superlike-mention-alice',
       'torq-comment-reply-alice',
       'torq-comment-mention-alice',
+      'quitter-group-reply-alice',
       'quitter-rev-mention-alice',
       'quitter-rev-reply-alice',
       'quitter-superlike-alice',
@@ -217,6 +218,7 @@ describe('useMentionNotificationRegistration', () => {
       'quitter-superlike-mention-alice',
       'torq-comment-reply-alice',
       'torq-comment-mention-alice',
+      'quitter-group-reply-alice',
       'quitter-rev-mention-alice',
       'quitter-rev-reply-alice',
       'quitter-superlike-alice',
@@ -303,6 +305,7 @@ describe('useMentionNotificationRegistration', () => {
       'quitter-superlike-mention-alice',
       'torq-comment-reply-alice',
       'torq-comment-mention-alice',
+      'quitter-group-reply-alice',
       'quitter-superlike-alice',
     ]);
 
@@ -324,6 +327,7 @@ describe('useMentionNotificationRegistration', () => {
       'quitter-superlike-mention-alice',
       'torq-comment-reply-alice',
       'torq-comment-mention-alice',
+      'quitter-group-reply-alice',
       'quitter-rev-mention-alice',
       'quitter-rev-reply-alice',
       'quitter-superlike-alice',
@@ -346,6 +350,7 @@ describe('useMentionNotificationRegistration', () => {
       'quitter-superlike-mention-alice',
       'torq-comment-reply-alice',
       'torq-comment-mention-alice',
+      'quitter-group-reply-alice',
       'quitter-superlike-alice',
     ]);
     await waitFor(() =>
@@ -372,6 +377,7 @@ describe('useMentionNotificationRegistration', () => {
       'quitter-superlike-mention-alice',
       'torq-comment-reply-alice',
       'torq-comment-mention-alice',
+      'quitter-group-reply-alice',
       'quitter-rev-mention-alice',
       'quitter-rev-reply-alice',
       'quitter-superlike-alice',
@@ -460,6 +466,31 @@ describe('useMentionNotificationRegistration', () => {
     });
     expect(Object.keys(alert!.message).sort()).toEqual(
       Object.keys(byId(notifications, 'quitter-mention-alice')!.message).sort()
+    );
+  });
+
+  it('adds an alert for a reply to your private group post', async () => {
+    register();
+    const notifications = await addedNotifications();
+
+    const alert = byId(notifications, 'quitter-group-reply-alice');
+    expect(alert).toEqual({
+      notificationId: 'quitter-group-reply-alice',
+      link: 'qortal://APP/Torq/post/{name}/{identifier}',
+      image: IMAGE,
+      message: expect.objectContaining({
+        en: '{name} replied to your group post',
+      }),
+      filters: {
+        service: 'DOCUMENT',
+        identifier: 'REPLY_PRIVATE:',
+        description: '~rplyHASHalice~',
+        excludeBlocked: true,
+        mode: 'ALL',
+      },
+    });
+    expect(Object.keys(alert!.message).sort()).toEqual(
+      Object.keys(byId(notifications, 'quitter-reply-alice')!.message).sort()
     );
   });
 
@@ -558,6 +589,7 @@ describe('useMentionNotificationRegistration', () => {
         'quitter-superlike-mention-alice',
         'torq-comment-reply-alice',
         'torq-comment-mention-alice',
+        'quitter-group-reply-alice',
         kept,
         'quitter-superlike-alice',
       ]);
@@ -653,6 +685,7 @@ describe('useMentionNotificationRegistration against Hub', () => {
         'quitter-superlike-mention-alice',
         'torq-comment-reply-alice',
         'torq-comment-mention-alice',
+        'quitter-group-reply-alice',
         'quitter-rev-mention-alice',
         'quitter-rev-reply-alice',
         'quitter-superlike-alice',
@@ -668,6 +701,7 @@ describe('useMentionNotificationRegistration against Hub', () => {
         'quitter-superlike-mention-alice',
         'torq-comment-reply-alice',
         'torq-comment-mention-alice',
+        'quitter-group-reply-alice',
         'quitter-superlike-alice',
       ],
     ],

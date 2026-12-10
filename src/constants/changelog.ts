@@ -29,6 +29,90 @@ export function releaseSections(release: TorqRelease): TorqReleaseSection[] {
 
 export const TORQ_CHANGELOG: TorqRelease[] = [
   {
+    version: '2.0.1',
+    date: '9 December 2026',
+    title: 'Private group posts, chain cards, and Q-App cards',
+    summary:
+      'Post privately to any closed group you’re in: the post, its attachments, its poll and its replies are encrypted so only members read them, and Discover gets a Groups tab. Link a Qortal transaction, trade or block in a post and it shows as a live card read from the chain, with Buy on names for sale and open trade offers, and votes on polls. Q-Mintership links show nominations and decisions with their scores, and links to Linqs, Bookie, Qortal World, Cooperate and QBounty get proper cards. Q-Tube, Subscreen and Q-Share cards get comments, and Settings has the Torq Standard, a guide for builders.',
+    sections: [
+      {
+        title: 'Private group posts',
+        notes: [
+          'Post to any closed group you’re in: pick the group under the post box instead of Public. The post, its photos, videos, files and poll are encrypted, so only the group’s members can read it, vote or reply. No subscription needed, and it works with Subscriptions on or off.',
+          'Replies to a group post are encrypted to the same group.',
+          'In a creator’s subscription group only the owner starts posts. Subscribers still reply, like and vote.',
+          'Group posts show on Home with the group’s badge. Tap the badge to open the group.',
+          'Discover has a new Groups tab listing your private groups, most recently active first. Open one to see its posts, or tap Post to this group.',
+          'Hashtags, mentions, file names, video titles and covers stay inside the encryption too, so nothing about a group post is public beyond who posted it and to which group.',
+          'Someone outside the group sees that the post is for members only. If you joined a group after its encryption key was made, Torq says so as soon as you pick the group, and on its posts: a group admin needs to renew the key in Hub’s group chat.',
+          'Torq and Hub tell you when someone replies to your group post.',
+        ],
+      },
+      {
+        title: 'Torq Standard',
+        notes: [
+          'Settings → Torq Standard is a guide for builders, coders and agents: how a Q-App or website can make its comments and links work with Torq. The link qortal://APP/Torq/standard opens it, and shows in posts as a card with Open guide.',
+          'Q-Tube, Subscreen and Q-Share cards get a comments button: read an item’s comments and answer them right in Torq. Q-Tube’s own comments show there too.',
+          'Comments other apps write under a Torq post in the Torq Standard show with its replies, and Torq and Hub tell you when one answers or mentions you.',
+          'A Q-App or website that publishes Torq Standard cards gets its own card for its links in posts.',
+          'A post of words alone, short enough to be stored on the chain itself, shows a quarter larger: in the post box while it fits, and in the feed.',
+        ],
+      },
+      {
+        title: 'Missed notifications',
+        notes: [
+          'Mentions and replies whose mark sat later in a post’s description never showed in notifications. Now they do: mentions in posts, replies, SuperLikes and Revs, mentions of your Q-Apps and websites, and replies to your posts and Revs.',
+        ],
+      },
+      {
+        title: 'Hashtags in Q-Search',
+        notes: [
+          'Q-Search can list Torq’s hashtag pages. A hashtag result opens that hashtag’s page in Torq, newest posts first.',
+        ],
+      },
+      {
+        title: 'Chain cards',
+        notes: [
+          'Link a Qortal transaction, trade or block in a post and it shows as a card read straight from the chain. Tap it for a page with every detail.',
+          'Paste a bare signature, trade address or block signature into the post box and it becomes the link.',
+          'Cards for trades with their live state, names registered, bought, sold or put up for sale, payments, groups with the group’s own card, polls with live results, and Hub app ratings as stars.',
+          'Cards for assets and asset orders with how much is filled, Q-Fund crowdfunds and gifts to them, sponsorships and minting keys with the minter’s level, and QDN publishes shown as the app, post, Q-Fund, Q-Blog or Q-Music card they point to. Anything else gets a plain card.',
+          'A block card opens a page listing the block’s transactions.',
+          'Private messages never get a card.',
+          'Every chain card and its page has an Explorer button that opens it in Q-Mintership Explorer.',
+        ],
+      },
+      {
+        title: 'Buy and vote from a card',
+        notes: [
+          'A name for sale gets Buy for its price while the seller still owns it.',
+          'An open trade offer gets Buy only while the seller’s trade bot is online, so your coins aren’t locked waiting for a seller who has gone. If the price is well above the market, or the market price can’t be found, Torq asks first.',
+          'Tap an option on a poll card to vote.',
+          'Each button checks the chain again first, and Hub asks you to confirm. None show in the post box or on your own listing.',
+        ],
+      },
+      {
+        title: 'Q-Mintership',
+        notes: [
+          'Q-Mintership links show live cards: the board of open nominations, a nomination, a decision, a Minter Admin poll, a comment, a Q-Mintership 3 card with its poll, Explorer accounts and transactions, and the Propose pages.',
+          'Nominations and decisions show their score: the Minter Admins’ approvals against the number needed, and the community’s Yes and No. Score so far while it’s open, and Final score with the outcome once it’s decided.',
+          'Older Q-Mintership+ links show the same cards and open in Q-Mintership.',
+        ],
+      },
+      {
+        title: 'Q-App cards',
+        notes: [
+          'Linqs pages show in their own colours, font and background, with their first buttons and the coins they take tips in.',
+          'Bookie and Bookie Pro links show the next open games with their odds and stake limits, and say that the bookmaker holds the stakes.',
+          'Qortal World islands show in their landscape and flag colours with their sign. Venues list their apps, and the lookout has a card too.',
+          'Cooperate projects show their cover, status, reward, helpers and milestones. Private projects and drafts stay hidden.',
+          'QBounty bounties show their reward, deadline or winner, and their submissions.',
+          'A chain card for one of these apps’ QDN publishes shows the same card.',
+        ],
+      },
+    ],
+  },
+  {
     version: '2.0.0',
     date: '8 December 2026',
     title: 'Rev posts, Revs on profiles, and a faster Torq',

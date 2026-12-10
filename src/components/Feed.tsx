@@ -20,7 +20,6 @@ import {
   ENTITY_REPLY,
   ENTITY_REPOST,
   ENTITY_ROOT,
-  GROUP_PRIVATE,
   LIST_POSTS_FEED,
   LIST_POSTS_FEED_FOLLOWING_SUB,
 } from '../constants/qdn';
@@ -98,11 +97,15 @@ import { usePhoneLayout } from '../hooks/usePhoneLayout';
 import { PullToRefresh } from './PullToRefresh';
 import { useAtom, useAtomValue } from 'jotai';
 import {
-  groupOwnerPrimaryNamesAtom,
-  isLoadingGroupOwnerNamesAtom,
-  memberGroupsAtom,
   feedFilterPreferencesAtom,
+  groupPostTimesAtom,
+  privateGroupsAtom,
+  subscriptionGroupIdsAtom,
 } from '../state/global/profile';
+import {
+  groupPostPrefix,
+  postingGroupIds,
+} from '../utils/privateGroups';
 import {
   hiddenUsersAtom,
   homeTopBarAtom,
@@ -426,7 +429,6 @@ export function Feed({
   onInputFocusChange,
   active = true,
 }: FeedProps) {
-  const [isLoadingGroupOwnerNames] = useAtom(isLoadingGroupOwnerNamesAtom);
   const [feedFilterPreferences, setFeedFilterPreferences] = useAtom(
     feedFilterPreferencesAtom
   );
@@ -744,27 +746,34 @@ export function Feed({
     return reloadFeedList();
   }, [reloadFeedList]);
   const fetchFollowedNames = useFollowedNamesDB();
-  const [groupSearchPrefix, setGroupSearchPrefix] = useState<string | null>(
-    null
-  );
   const [followingNames, setFollowingNames] = useState<string[] | null>(null);
   const [feedSourcesReady, setFeedSourcesReady] = useState(false);
-  // Access group owner primary names on the fly without dependency
-  const groupOwnerNames = useAtomValue(groupOwnerPrimaryNamesAtom);
-  const [primaryNamesGroup, setPrimaryNamesGroup] = useState<string[] | null>(
-    null
-  );
-  const memberGroups = useAtomValue(memberGroupsAtom);
-
-  const [groupSearchPrefixes, setGroupSearchPrefixes] = useState<
-    string[] | null
+  // Private groups with Torq posts. Any member's posts show, except in a
+  // subscription group, where only its owner's do.
+  const privateGroups = useAtomValue(privateGroupsAtom);
+  const groupPostTimes = useAtomValue(groupPostTimesAtom);
+  const subscriptionGroupIds = useAtomValue(subscriptionGroupIdsAtom);
+  const postingGroupsKey = postingGroupIds(groupPostTimes).join(',');
+  const groupSourcesKey = useMemo(() => {
+    if (groupPostTimes === null) return null;
+    const subscriptions = new Set(subscriptionGroupIds || []);
+    const posting = new Set(postingGroupsKey.split(',').map(Number));
+    return JSON.stringify(
+      (privateGroups || [])
+        .filter((group) => posting.has(group.groupId))
+        .map((group) => [
+          group.groupId,
+          subscriptions.has(group.groupId) ? group.ownerName : '',
+        ])
+    );
+  }, [groupPostTimes, postingGroupsKey, privateGroups, subscriptionGroupIds]);
+  const [groupSources, setGroupSources] = useState<
+    { prefix: string; names?: string[] }[] | null
   >(null);
 
   // Build the search prefix for the secondary data source
   useEffect(() => {
-    if (isLoadingGroupOwnerNames) return;
     if (!identifierOperations) return;
-    if (subscriptionsEnabled && memberGroups === null) return;
     let cancelled = false;
     const buildPrefix = async () => {
       try {
@@ -791,40 +800,6 @@ export function Feed({
         } else {
           setViewerNameHash(null);
         }
-        if (!subscriptionsEnabled) {
-          setGroupSearchPrefix(null);
-          setPrimaryNamesGroup([]);
-          setGroupSearchPrefixes([]);
-          setFeedSourcesReady(true);
-          return;
-        }
-
-        const groupPrefix = await identifierOperations.buildSearchPrefix(
-          null,
-          '',
-          GROUP_PRIVATE
-        );
-        if (cancelled) return;
-
-        setGroupSearchPrefix(groupPrefix);
-        setPrimaryNamesGroup(groupOwnerNames || []);
-
-        const groupIds = Array.from(memberGroups?.keys() || []);
-        if (groupIds.length > 0) {
-          const groupSearchPrefixesResponses = await Promise.all(
-            groupIds.map(async (groupId) => {
-              return await identifierOperations.buildSearchPrefix(
-                groupId.toString(),
-                '',
-                GROUP_PRIVATE
-              );
-            })
-          );
-          if (cancelled) return;
-          setGroupSearchPrefixes(groupSearchPrefixesResponses);
-        } else {
-          setGroupSearchPrefixes([]);
-        }
         setFeedSourcesReady(true);
       } catch (error) {
         console.error('Failed to build search prefix:', error);
@@ -836,15 +811,35 @@ export function Feed({
     return () => {
       cancelled = true;
     };
-  }, [
-    fetchFollowedNames,
-    groupOwnerNames,
-    identifierOperations,
-    isLoadingGroupOwnerNames,
-    auth?.name,
-    memberGroups,
-    subscriptionsEnabled,
-  ]);
+  }, [fetchFollowedNames, identifierOperations, auth?.name]);
+
+  // One source per private group with posts. Waits for the groups (kept on
+  // the device after the first open), so the list is built once.
+  useEffect(() => {
+    if (!identifierOperations || groupSourcesKey === null) return;
+    let cancelled = false;
+    const wanted = JSON.parse(groupSourcesKey) as [number, string][];
+    void Promise.all(
+      wanted.map(async ([groupId, ownerName]) => ({
+        prefix: await groupPostPrefix(groupId, identifierOperations),
+        ...(ownerName ? { names: [ownerName] } : {}),
+      }))
+    )
+      .then((sources) => {
+        if (!cancelled) setGroupSources(sources);
+      })
+      .catch((error) => {
+        console.error('Failed to build group sources:', error);
+        if (!cancelled) setGroupSources([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [groupSourcesKey, identifierOperations]);
+  const groupSearchPrefixes = useMemo(
+    () => groupSources?.map((source) => source.prefix) ?? null,
+    [groupSources]
+  );
 
   // The feed stays mounted under other pages, so a follow or unfollow made
   // there must reach the Following sources and the "not following" prompt.
@@ -1025,7 +1020,7 @@ export function Feed({
       !searchPrefix ||
       !replySearchPrefix ||
       !repostSearchPrefix ||
-      (subscriptionsEnabled && (!primaryNamesGroup || !groupSearchPrefix))
+      !groupSources
     )
       return undefined;
 
@@ -1036,8 +1031,7 @@ export function Feed({
       repostPrefix: repostSearchPrefix,
       followingNames,
       repliesToNameHash: viewerNameHash,
-      groupPrefixes: groupSearchPrefixes || [],
-      groupNames: primaryNamesGroup || [],
+      groupSources,
     });
   }, [
     feedFilter,
@@ -1046,10 +1040,7 @@ export function Feed({
     repostSearchPrefix,
     followingNames,
     viewerNameHash,
-    groupSearchPrefix,
-    primaryNamesGroup,
-    groupSearchPrefixes,
-    subscriptionsEnabled,
+    groupSources,
   ]);
 
   const followingIntervalSearch = useMemo((): QortalSearchParams | null => {
@@ -1107,7 +1098,6 @@ export function Feed({
     !intervalSearch ||
     !searchPrefix ||
     !replySearchPrefix ||
-    (subscriptionsEnabled && !groupSearchPrefix) ||
     !repostSearchPrefix
   ) {
     return (

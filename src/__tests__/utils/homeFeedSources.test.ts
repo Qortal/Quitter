@@ -83,4 +83,24 @@ describe('home feed sources', () => {
       ['alice', 'bob'],
     ]);
   });
+
+  it('reads every member\'s posts in a private group, and only the owner\'s in a subscription', () => {
+    const sources = buildHomeFeedSecondarySources({
+      ...base,
+      feed: 'all',
+      groupSources: [
+        { prefix: 'group-1-' },
+        { prefix: 'group-2-', names: ['Alice'] },
+      ],
+    });
+    const open = sources.find((source) => source.params.identifier === 'group-1-');
+    const owned = sources.find((source) => source.params.identifier === 'group-2-');
+    expect(open?.params).toMatchObject({ prefix: true, reverse: true });
+    expect(open?.params).not.toHaveProperty('names');
+    expect(owned?.params).toMatchObject({
+      names: ['Alice'],
+      exactMatchNames: true,
+      prefix: true,
+    });
+  });
 });

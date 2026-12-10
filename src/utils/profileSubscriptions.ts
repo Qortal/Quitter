@@ -263,6 +263,15 @@ function checkGroup(
   });
 }
 
+/** The subscription a creator offers with this group, if any. */
+export function findGroupSubscription(
+  groupId: number,
+  identifierOperations: IdentifierOperations | null | undefined
+): Promise<ProfileSubscription | null> {
+  if (!identifierOperations) return Promise.resolve(null);
+  return checkGroup(groupId, identifierOperations);
+}
+
 async function activeSubscriptions(
   ids: number[],
   identifierOperations: IdentifierOperations,

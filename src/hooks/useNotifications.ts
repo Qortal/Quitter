@@ -20,7 +20,12 @@ import {
   Notification,
 } from '../state/global/notifications';
 import { useFollowedNamesDB } from './useFollowingListDB';
-import { ENTITY_POST, ENTITY_REPLY, ENTITY_ROOT } from '../constants/qdn';
+import {
+  ENTITY_POST,
+  ENTITY_REPLY,
+  ENTITY_REPLY_PRIVATE,
+  ENTITY_ROOT,
+} from '../constants/qdn';
 import { loadLikeNotifications } from '../utils/likeNotifications';
 import { loadSuperLikeNotifications } from '../utils/superLikeNotifications';
 import { prefetchNotificationPosts } from '../utils/notificationPosts';
@@ -304,6 +309,11 @@ export function useNotifications(): {
           ENTITY_REPLY,
           ''
         );
+        const groupReplyPrefix = await cachedSearchPrefix(
+          identifierOperations,
+          ENTITY_REPLY_PRIVATE,
+          ''
+        );
         const followedUsers = followedPostsHiddenRef.current
           ? []
           : await fetchFollowedNames();
@@ -573,6 +583,39 @@ export function useNotifications(): {
           } catch (err) {
             console.error('Error fetching replies:', err);
             keepPrevious(err, 'reply');
+          }
+        }
+
+        // Replies to your private group posts. Their text is encrypted, but
+        // the reply mark stays in the public description.
+        if (groupReplyPrefix && hashedName) {
+          tried += 1;
+          try {
+            const replies = (await searchMarks(
+              replyNotificationSearch(groupReplyPrefix, hashedName)
+            )) as NotificationResource[];
+            for (const reply of replies) {
+              if (!reply?.name || !reply.identifier) continue;
+              if (isOwnReply(reply.name, auth.name)) continue;
+              const notificationId = `group-reply-${reply.identifier}`;
+              const existingNotification =
+                existingNotificationsMap.get(notificationId);
+              allNotifications.push({
+                id: notificationId,
+                type: 'reply',
+                userName: reply.name,
+                message: 'replied to your group post',
+                timestamp: reply.updated || reply.created || 0,
+                unread: existingNotification
+                  ? existingNotification.unread
+                  : true,
+                postId: reply.identifier,
+                postName: reply.name,
+              });
+            }
+          } catch (err) {
+            console.error('Error fetching group replies:', err);
+            keepPreviousIds(err, 'group-reply-');
           }
         }
 

@@ -564,6 +564,86 @@ describe('formatting under a card embed', () => {
     ).toBe(false);
   });
 
+  it('keeps a group post\'s words, file names and covers out of its public metadata', async () => {
+    const encrypted: string[] = [];
+    (globalThis as unknown as { qortalRequest: unknown }).qortalRequest = vi.fn(
+      async (params: { action: string; base64?: string }) => {
+        if (params.action === 'ENCRYPT_QORTAL_GROUP_DATA') {
+          encrypted.push(params.base64 || '');
+          return 'cipher-text';
+        }
+        return true;
+      }
+    );
+    const file = new File(['minutes'], 'Board minutes.pdf', {
+      type: 'application/pdf',
+    });
+    const identifierOperations = {
+      buildIdentifier: async () => 'GROUP_POST',
+      hashString: async () => 'hash',
+    };
+    type Resources = Array<Record<string, unknown>>;
+    const publishPostResources = vi.fn(
+      async (_resources: Resources) => undefined
+    );
+    await publishPost({
+      text: 'Meeting moved #secretplan @bob',
+      media: [
+        {
+          type: 'file',
+          file,
+          preview: '',
+          attachmentTitle: 'Board minutes',
+          thumbnailFile: new File(['cover'], 'cover.jpg', { type: 'image/jpeg' }),
+        },
+      ],
+      identifierOperations,
+      addNewResources: vi.fn(),
+      userName: 'alice',
+      publishMultipleResources: publishPostResources,
+      updateNewResources: vi.fn(),
+      groupId: 7,
+    });
+
+    const resources = publishPostResources.mock.calls[0][0];
+    const post = resources.find((item) => item.identifier === 'GROUP_POST');
+    const fileResource = resources.find((item) => item.service === 'FILE');
+    // Hashtags and mentions would say what the encrypted post says.
+    expect(post?.description).toBeUndefined();
+    expect(fileResource).not.toHaveProperty('title');
+    expect(fileResource).not.toHaveProperty('description');
+    expect(fileResource?.filename).toBe('file.pdf');
+    expect(String(fileResource?.identifier)).toMatch(/^qshare_file_file_/);
+    // No cover: it would be a plain picture anyone can open.
+    expect(resources.some((item) => item.service === 'IMAGE')).toBe(false);
+    // The real names travel inside the encrypted post.
+    const inside = JSON.parse(atob(encrypted[0]));
+    expect(inside.attachments[0]).toMatchObject({
+      title: 'Board minutes',
+      filename: 'Board minutes.pdf',
+    });
+
+    const publishReplyResources = vi.fn(
+      async (_resources: Resources) => undefined
+    );
+    await publishReply({
+      text: 'Agreed #secretplan @carol',
+      media: [],
+      identifierOperations,
+      addNewResources: vi.fn(),
+      userName: 'alice',
+      replyToPostIdentifier: 'GROUP_POST',
+      replyToPostName: 'bob',
+      publishMultipleResources: publishReplyResources,
+      groupId: 7,
+    });
+    const replyResources = publishReplyResources.mock.calls[0][0];
+    // Only the mark that tells the post's author of the reply.
+    expect(replyResources[replyResources.length - 1]?.description).toBe(
+      '~rplyhash~'
+    );
+  });
+
   it('encrypts the continuation formatting with a group post and reply', async () => {
     const encrypted: string[] = [];
     (globalThis as unknown as { qortalRequest: unknown }).qortalRequest = vi.fn(

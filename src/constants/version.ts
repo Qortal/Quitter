@@ -3,4 +3,4 @@
  * the release notes. Keep `version` in package.json and the newest release in
  * changelog.ts the same as this.
  */
-export const TORQ_VERSION = '2.0.0';
+export const TORQ_VERSION = '2.0.1';

@@ -108,6 +108,15 @@ const router = createBrowserRouter(
           ...appRoute,
         },
         {
+          // Discover's Groups: the viewer's private groups, and one group.
+          path: 'search/groups',
+          ...appRoute,
+        },
+        {
+          path: 'search/groups/:groupId',
+          ...appRoute,
+        },
+        {
           path: 'notifications',
           ...appRoute,
         },

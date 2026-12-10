@@ -185,6 +185,8 @@ interface NewPostModalProps {
   replyToIdentifier?: string;
   editingPostGroupId?: number;
   replyingToGroupId?: number;
+  /** A new post starts encrypted to this private group. */
+  initialGroupId?: number;
 }
 
 export function NewPostModal({
@@ -212,6 +214,7 @@ export function NewPostModal({
   replyToIdentifier,
   editingPostGroupId,
   replyingToGroupId,
+  initialGroupId,
 }: NewPostModalProps) {
   const livePhone = usePhoneLayout();
   // Pick the motion once, when the composer opens. Swapping MUI's transition
@@ -334,6 +337,7 @@ export function NewPostModal({
           placeholder={isReplying ? 'Post your reply...' : undefined}
           editingPostGroupId={editingPostGroupId}
           replyingToGroupId={replyingToGroupId}
+          initialGroupId={initialGroupId}
           isReplying={isReplying}
           replyTo={
             replyToUsername && replyToIdentifier

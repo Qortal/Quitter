@@ -1116,7 +1116,7 @@ export function SettingsPage({
             <ToggleRow
               icon={<GroupsIcon fontSize="small" color="primary" />}
               title="Subscriptions"
-              description="Encrypted group posts and the Subscriptions page. Profiles with a subscription always show Subscribe."
+              description="The Subscriptions page. Profiles with a subscription always show Subscribe, and private group posts work either way."
               checked={subscriptionsEnabled}
               onChange={setSubscriptionsEnabled}
             />

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ThemeProvider, createTheme } from '@mui/material/styles';
 
@@ -19,9 +19,25 @@ vi.mock('../../hooks/useVideoMetadata', () => ({
 import { NewPostInput } from '../../components/NewPostInput';
 import { createTestStore, jotaiWrapper } from '../../test/jotaiTestHelpers';
 import { qortalAvatarUrl } from '../../utils/mentionSearch';
-import { subscriptionsEnabledAtom } from '../../state/global/settings';
-import { ownedGroupsAtom, profileDataAtom } from '../../state/global/profile';
+import {
+  postableGroupIdsAtom,
+  privateGroupsAtom,
+  subscriptionGroupIdsAtom,
+} from '../../state/global/profile';
+import type { PrivateGroup } from '../../utils/privateGroups';
 import { stubImageLoading } from '../../test/fakeImage';
+import { resetGroupKeyChecks } from '../../hooks/useGroupKeyCheck';
+import { KEY_NOT_YOURS } from '../../utils/groupEncryption';
+
+const group = (over: Partial<PrivateGroup>): PrivateGroup => ({
+  groupId: 7,
+  groupName: 'Mansion',
+  description: '',
+  owner: 'ADDR',
+  ownerName: 'esmeralda',
+  memberCount: 4,
+  ...over,
+});
 
 describe('NewPostInput composer avatar', () => {
   it('fetches the logged-in user avatar next to the composer', () => {
@@ -79,9 +95,9 @@ describe('NewPostInput composer avatar', () => {
     try {
       const Wrapper = jotaiWrapper(
         createTestStore([
-          [subscriptionsEnabledAtom, true],
-          [profileDataAtom, { bio: '', groups: [7] }],
-          [ownedGroupsAtom, [{ groupId: 7, groupName: 'Mansion' }]],
+          [privateGroupsAtom, [group({})]],
+          [subscriptionGroupIdsAtom, []],
+          [postableGroupIdsAtom, [7]],
         ])
       );
       render(
@@ -119,5 +135,113 @@ describe('NewPostInput composer avatar', () => {
       window.matchMedia = original;
       vi.unstubAllGlobals();
     }
+  });
+
+  it('offers the private groups you may post to, and posts to the one picked', async () => {
+    const onPost = vi.fn();
+    const Wrapper = jotaiWrapper(
+      createTestStore([
+        [
+          privateGroupsAtom,
+          [group({}), group({ groupId: 8, groupName: 'Alice paid' })],
+        ],
+        [subscriptionGroupIdsAtom, [8]],
+        // Alice's subscription group is hers to post in.
+        [postableGroupIdsAtom, [7]],
+      ])
+    );
+    render(
+      <Wrapper>
+        <ThemeProvider theme={createTheme()}>
+          <NewPostInput userName="alice" onPost={onPost} />
+        </ThemeProvider>
+      </Wrapper>
+    );
+
+    await userEvent.click(screen.getByRole('combobox'));
+    expect(
+      screen.getByText('Private groups: only members can read')
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: /Alice paid/ })).toBeNull();
+    await userEvent.click(screen.getByRole('option', { name: /Mansion/ }));
+    expect(screen.getByRole('combobox')).toHaveAccessibleName(
+      'Only members of Mansion'
+    );
+
+    const editor = screen.getByTestId('new-post-composer');
+    editor.textContent = 'Members only';
+    fireEvent.input(editor);
+    fireEvent.click(screen.getByRole('button', { name: 'Post' }));
+    await waitFor(() => expect(onPost).toHaveBeenCalled());
+    expect(onPost.mock.calls[0][0].groupId).toBe(7);
+  });
+
+  it('says why, and holds Post, when Hub cannot open the group key', async () => {
+    resetGroupKeyChecks();
+    // Hub's answer when the key was made before you joined.
+    const qortalRequest = vi.fn(async () => {
+      throw { error: 'Unable to decrypt', message: 'Unable to decrypt' };
+    });
+    vi.stubGlobal('qortalRequest', qortalRequest);
+    try {
+      const Wrapper = jotaiWrapper(
+        createTestStore([
+          [privateGroupsAtom, [group({})]],
+          [subscriptionGroupIdsAtom, []],
+          [postableGroupIdsAtom, [7]],
+        ])
+      );
+      render(
+        <Wrapper>
+          <ThemeProvider theme={createTheme()}>
+            <NewPostInput userName="alice" />
+          </ThemeProvider>
+        </Wrapper>
+      );
+      const editor = screen.getByTestId('new-post-composer');
+      editor.textContent = 'Members only';
+      fireEvent.input(editor);
+      expect(screen.getByRole('button', { name: 'Post' })).toBeEnabled();
+
+      await userEvent.click(screen.getByRole('combobox'));
+      await userEvent.click(screen.getByRole('option', { name: /Mansion/ }));
+
+      expect(await screen.findByRole('alert')).toHaveTextContent(KEY_NOT_YOURS);
+      expect(screen.getByRole('button', { name: 'Post' })).toBeDisabled();
+      expect(qortalRequest).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: 'ENCRYPT_QORTAL_GROUP_DATA',
+          groupId: 7,
+        })
+      );
+
+      // Public needs no key.
+      await userEvent.click(screen.getByRole('combobox'));
+      await userEvent.click(screen.getByRole('option', { name: /Public/ }));
+      await waitFor(() =>
+        expect(screen.queryByTestId('group-key-problem')).toBeNull()
+      );
+      expect(screen.getByRole('button', { name: 'Post' })).toBeEnabled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('has no audience choice without a group to post to', () => {
+    const Wrapper = jotaiWrapper(
+      createTestStore([
+        [privateGroupsAtom, [group({})]],
+        [subscriptionGroupIdsAtom, [7]],
+        [postableGroupIdsAtom, []],
+      ])
+    );
+    render(
+      <Wrapper>
+        <ThemeProvider theme={createTheme()}>
+          <NewPostInput userName="alice" />
+        </ThemeProvider>
+      </Wrapper>
+    );
+    expect(screen.queryByRole('combobox')).toBeNull();
   });
 });

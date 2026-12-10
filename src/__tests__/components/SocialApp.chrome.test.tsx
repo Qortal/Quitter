@@ -55,8 +55,8 @@ vi.mock('../../hooks/useBookmarks', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   useBookmarksLoader: () => {},
 }));
-vi.mock('../../hooks/useGroupOwnerNames', () => ({
-  useGroupOwnerNames: () => {},
+vi.mock('../../hooks/useInitializePrivateGroups', () => ({
+  useInitializePrivateGroups: () => {},
 }));
 vi.mock('../../hooks/useBlockedNames', () => ({
   useBlockedNames: () => ({ refetch: () => {}, hasFetched: true }),
