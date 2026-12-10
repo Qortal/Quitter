@@ -359,7 +359,7 @@ the thread's subject record (section 6).
 | Torq | post; a reply's thread is its first post's | `DOCUMENT:{name}`⏎`{post identifier}` | Torq and Quitter replies |
 | Torq | Rev | `DOCUMENT:{name}`⏎`{Rev identifier}` | Torq Rev replies |
 | Q-Tube | video | `DOCUMENT:{channel}`⏎`{qtube_vid_…_metadata}` | its BLOG_COMMENT comments, without answers to SuperLikes |
-| Subscreen | film, series | the resource that holds its details: `DOCUMENT:{name}`⏎`{…_metadata}`, or `PLAYLIST:{name}`⏎`{identifier}` | none |
+| Subscreen | film, series | the resource that holds its details: `DOCUMENT:{name}`⏎`{…_metadata}`, or `PLAYLIST:{name}`⏎`{identifier}` | its BLOG_COMMENT comments, in Q-Tube's format but keyed by the title's `commentsId` |
 | Q-Share, q-support | share, issue | `DOCUMENT:{name}`⏎`{its _metadata identifier}` | their BLOG_COMMENT comments |
 | q-fund | crowdfund | `DOCUMENT:{name}`⏎`{crowdfund identifier}` | its BLOG_COMMENT comments |
 | SubWire | article | `DOCUMENT:{name}`⏎`{article identifier}` | none |
