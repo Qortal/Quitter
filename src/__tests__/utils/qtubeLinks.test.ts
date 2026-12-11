@@ -3,9 +3,11 @@ import {
   buildQTubeAppLink,
   findQTubeChannelLinks,
   findQTubeLinks,
+  findQTubeVideoLink,
   parseQTubeChannelLink,
   parseQTubeLink,
   qTubeAttachmentKey,
+  qtubeVideoAppLink,
   removeUrlFromText,
 } from '../../utils/qtubeLinks';
 
@@ -138,5 +140,48 @@ describe('removeUrlFromText', () => {
         'qortal://APP/Q-Tube/video/Alice/qtube_vid_hello_abc_metadata'
       )
     ).toBe('Watch');
+  });
+});
+
+describe('the link Watch on Q-Tube opens', () => {
+  const LINK =
+    'qortal://APP/Q-Tube/video/Simon%20James/qtube_vid_project-hail-mary-2026_ryTGo2_metadata?t=90';
+  const ref = {
+    name: 'Simon James',
+    identifier: 'qtube_vid_project-hail-mary-2026_ryTGo2_metadata',
+    service: 'DOCUMENT' as const,
+  };
+
+  it('is the posted link exactly, with everything after ?', () => {
+    expect(qtubeVideoAppLink(LINK, ref)).toBe(LINK);
+    expect(
+      findQTubeVideoLink(`Watch from 1:30 ${LINK} tonight`, {
+        name: 'Simon James',
+        identifier: 'qtube_vid_project-hail-mary-2026_ryTGo2_metadata',
+      })
+    ).toBe(LINK);
+  });
+
+  it('opens another form of the link in Q-Tube, keeping its query', () => {
+    expect(
+      qtubeVideoAppLink(
+        'qortal://DOCUMENT/Simon%20James/qtube_vid_project-hail-mary-2026_ryTGo2_metadata?t=90',
+        ref
+      )
+    ).toBe(LINK);
+    // A use-embed link's query is the video itself, not a moment.
+    expect(
+      qtubeVideoAppLink(
+        'qortal://use-embed/VIDEO?name=Simon%20James&identifier=qtube_vid_project-hail-mary-2026_ryTGo2',
+        ref
+      )
+    ).toBe(LINK.replace('?t=90', ''));
+  });
+
+  it('is nothing when the post never linked that video', () => {
+    expect(
+      findQTubeVideoLink(LINK, { name: 'Simon James', identifier: 'qtube_vid_other_metadata' })
+    ).toBeUndefined();
+    expect(findQTubeVideoLink(LINK, {})).toBeUndefined();
   });
 });

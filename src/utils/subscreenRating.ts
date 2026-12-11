@@ -7,6 +7,9 @@ import {
 import { readQdnJson } from './qtubeLinks';
 import type { SubscreenTitleRef } from './subscreenLinks';
 import type { QdnSearchLists } from './qappTypes';
+import { subscreenTitleHash } from './subscreenHash';
+
+export { subscreenHash, subscreenTitleHash } from './subscreenHash';
 
 declare const qortalRequest: (params: {
   action: string;
@@ -33,29 +36,6 @@ export interface SubscreenRatingSummary {
   average: number;
   count: number;
   userScore?: number;
-}
-
-function toInt32(value: number): number {
-  const wrapped = value | 0;
-  return wrapped;
-}
-
-/** Same FNV mix Subscreen uses so a rating published here is the rating there. */
-export function subscreenTitleHash(
-  service: string,
-  name: string,
-  identifier: string
-): string {
-  let h1 = toInt32(0x811c9dc5);
-  let h2 = toInt32(0x811c9dc5);
-  const input = `${service}:${name}:${identifier}`;
-  for (let i = 0; i < input.length; i += 1) {
-    const code = input.charCodeAt(i);
-    h1 = toInt32(Math.imul(h1 ^ code, 0x01000193));
-    h2 = toInt32(Math.imul(h2 ^ (code + i * 13), 0x01000193));
-  }
-  const hex = (value: number) => (value >>> 0).toString(16).padStart(8, '0');
-  return hex(h1) + hex(h2);
 }
 
 export function subscreenRatingIdentifier(ref: SubscreenTitleRef): string {

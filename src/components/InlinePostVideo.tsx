@@ -76,6 +76,7 @@ export function InlinePostVideo({
   hideCaption = false,
   playRequest = 0,
   badge,
+  startAt,
 }: {
   title: string;
   poster?: string;
@@ -89,6 +90,8 @@ export function InlinePostVideo({
   playRequest?: number;
   /** Shown over the poster, bottom right, until the video plays. */
   badge?: ReactNode;
+  /** Seconds to start at: a shared link's `?t=`. */
+  startAt?: number;
 }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [playing, setPlaying] = useState(false);
@@ -153,6 +156,7 @@ export function InlinePostVideo({
                 encryption={encryption}
                 videoRef={videoRef}
                 onMinimize={minimize}
+                startAt={startAt}
               />
             </div>
           ) : (

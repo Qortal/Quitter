@@ -2,6 +2,7 @@ import { isPlainQortalLink } from './plainQortalLinks';
 import {
   decodeLinkPart,
   fetchQTubeMetadata,
+  findQTubeLinks,
   isQTubeIdentifier,
   readQdnJson,
   toMetadataIdentifier,
@@ -381,6 +382,46 @@ export function subscreenCardForVideo(
     return item.ref.name === video.name && itemId === videoId;
   });
   if (direct) return direct;
-  if (options.videoCount === 1 && links.length === 1) return links[0];
+  // An older post's one Subscreen title with its one video (an episode of a
+  // series). A Q-Tube link of the video itself means it was linked as such,
+  // and the title beside it is a card of its own.
+  const linkedAsVideo = findQTubeLinks(text).some(
+    (item) =>
+      item.ref.name === video.name &&
+      item.ref.identifier.replace(/_metadata$/, '') === videoId
+  );
+  if (!linkedAsVideo && options.videoCount === 1 && links.length === 1) {
+    return links[0];
+  }
   return null;
+}
+
+/**
+ * The Subscreen links an older post attached as its videos: up to Torq 2.0.1
+ * a pasted Subscreen title became the post's video. They show with that video,
+ * not as cards of their own as Subscreen links do now.
+ */
+export function subscreenVideoLinks(
+  text: string,
+  videos:
+    | Array<{ name?: string; identifier?: string; source?: string } | null | undefined>
+    | null
+    | undefined,
+  options: { plainLinks?: string[] } = {}
+): string[] {
+  const attached = (videos || []).filter(
+    (video): video is { name: string; identifier: string; source?: string } =>
+      Boolean(video?.name && video.identifier) && video?.source !== 'rev'
+  );
+  if (!attached.length || !text.includes('Subscreen')) return [];
+  const urls = attached
+    .map(
+      (video) =>
+        subscreenCardForVideo(text, video, {
+          plainLinks: options.plainLinks,
+          videoCount: attached.length,
+        })?.url
+    )
+    .filter((url): url is string => Boolean(url));
+  return unique(urls);
 }

@@ -29,10 +29,12 @@ import {
   type QortalPublishedService,
 } from '../utils/qortalAppLinks';
 import { isEmbeddableVideoLink } from '../utils/quitterCompat';
+import { findQTubeChannelLinks } from '../utils/qtubeLinks';
 import {
-  findQTubeChannelLinks,
-  type QTubeChannelLink,
-} from '../utils/qtubeLinks';
+  parseQTubeShareLink,
+  type QTubeShareLink,
+} from '../utils/qtubeShareLinks';
+import { QTubeShareCard } from './qtube/QTubeShareCard';
 import {
   fetchQortalAppMetadata,
   openQortalAppOrWebsite,
@@ -76,130 +78,6 @@ function alreadyRatedLabel(service: QortalPublishedService) {
   return service === 'WEBSITE'
     ? 'You already rated this website'
     : 'You already rated this app';
-}
-
-const CHANNEL_ACCENT = '#e23d3d';
-
-function ChannelCard({
-  link,
-  onDismiss,
-}: {
-  link: QTubeChannelLink;
-  onDismiss?: (url: string) => void;
-}) {
-  const theme = useTheme();
-
-  const open = async (event: React.MouseEvent) => {
-    event.stopPropagation();
-    try {
-      await openQortalAppOrWebsite(link.url);
-    } catch (error) {
-      console.error('Failed to open Q-Tube channel:', error);
-      showError("Couldn't open this channel. Try again.");
-    }
-  };
-
-  return (
-    <Box
-      data-post-control=""
-      data-qtube-channel-embed=""
-      onPointerDown={(event) => event.stopPropagation()}
-      onMouseDown={(event) => event.stopPropagation()}
-      onClick={(event) => void open(event)}
-      sx={{
-        cursor: 'pointer',
-        position: 'relative',
-        pr: onDismiss ? 4.5 : undefined,
-        bgcolor: 'background.paper',
-        border: '1px solid',
-        borderColor: 'divider',
-        borderRadius: '16px',
-        boxShadow:
-          theme.palette.mode === 'dark'
-            ? '0 6px 15px rgba(0,0,0,0.18)'
-            : '0 4px 12px rgba(0,0,0,0.08)',
-        mt: 1,
-        overflow: 'hidden',
-        width: 'min(520px, 100%)',
-      }}
-    >
-      {onDismiss ? (
-        <EmbedDismissButton onDismiss={() => onDismiss(link.url)} />
-      ) : null}
-      <Box
-        sx={{
-          alignItems: 'center',
-          display: 'flex',
-          gap: 1.5,
-          px: { xs: 1.25, sm: 1.5 },
-          py: 1.5,
-        }}
-      >
-        <QortalAvatar
-          name={link.name}
-          alt={`${link.name} avatar`}
-          preferOriginal
-          sx={{
-            bgcolor: 'action.hover',
-            boxShadow: `0 0 0 3px ${theme.palette.background.paper}, 0 0 0 5px ${CHANNEL_ACCENT}`,
-            flexShrink: 0,
-            fontSize: 26,
-            fontWeight: 800,
-            height: 72,
-            width: 72,
-          }}
-        >
-          {link.name[0]?.toUpperCase()}
-        </QortalAvatar>
-
-        <Box sx={{ flex: 1, minWidth: 0 }}>
-          <Typography
-            sx={{
-              color: CHANNEL_ACCENT,
-              fontSize: 11,
-              fontWeight: 800,
-              letterSpacing: '0.08em',
-              lineHeight: 1.2,
-            }}
-          >
-            Q-TUBE
-          </Typography>
-          <Typography
-            sx={{
-              fontSize: 16,
-              fontWeight: 650,
-              lineHeight: 1.3,
-              mt: 0.35,
-              overflowWrap: 'anywhere',
-            }}
-          >
-            Channel of{' '}
-            <Box component="span" sx={{ fontWeight: 800 }}>
-              <QortalDisplayName name={link.name} />
-            </Box>
-          </Typography>
-        </Box>
-
-        <Button
-          onClick={(event) => void open(event)}
-          variant="contained"
-          sx={{
-            bgcolor: CHANNEL_ACCENT,
-            borderRadius: '999px',
-            flexShrink: 0,
-            fontSize: 13,
-            fontWeight: 700,
-            minHeight: 36,
-            px: 1.75,
-            textTransform: 'none',
-            '&:hover': { bgcolor: '#c62828' },
-          }}
-        >
-          Open
-        </Button>
-      </Box>
-    </Box>
-  );
 }
 
 function AppCard({
@@ -582,9 +460,13 @@ export function QortalAppEmbeds({
   );
   const channels = useMemo(
     () =>
-      findQTubeChannelLinks(source).filter(
-        (link) => !isPlainQortalLink(link.url, plainLinks)
-      ),
+      findQTubeChannelLinks(source)
+        .filter((link) => !isPlainQortalLink(link.url, plainLinks))
+        .map((link) => parseQTubeShareLink(link.url))
+        .filter(
+          (link): link is Extract<QTubeShareLink, { kind: 'channel' }> =>
+            link?.kind === 'channel'
+        ),
     [plainLinks, source]
   );
   if (links.length === 0 && channels.length === 0 && shares.length === 0) {
@@ -593,7 +475,11 @@ export function QortalAppEmbeds({
   return (
     <>
       {channels.map((link) => (
-        <ChannelCard key={link.url} link={link} onDismiss={onDismiss} />
+        <QTubeShareCard
+          key={link.url}
+          link={link}
+          onDismiss={onDismiss ? () => onDismiss(link.url) : undefined}
+        />
       ))}
       {shares.map((link) => (
         <RichQAppCard
@@ -608,6 +494,18 @@ export function QortalAppEmbeds({
           return (
             <TorqStandardCard
               key={`standard:${link.url}`}
+              onDismiss={onDismiss ? () => onDismiss(link.url) : undefined}
+            />
+          );
+        }
+        // Q-Tube's films, series, playlists and people, and Subscreen's titles.
+        const qtube =
+          link.service === 'APP' ? parseQTubeShareLink(link.url) : null;
+        if (qtube) {
+          return (
+            <QTubeShareCard
+              key={`qtube:${link.url}`}
+              link={qtube}
               onDismiss={onDismiss ? () => onDismiss(link.url) : undefined}
             />
           );

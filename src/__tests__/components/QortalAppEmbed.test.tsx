@@ -159,8 +159,13 @@ describe('QortalAppEmbeds', () => {
       onDismiss
     );
 
-    const card = screen.getByText(/Channel of/).closest('[data-qtube-channel-embed]');
-    expect(card).toHaveTextContent('Channel of Dane Wigington');
+    const card = screen
+      .getByTestId('qtube-channel-card')
+      .closest('[data-qtube-channel-embed]');
+    expect(card).toHaveTextContent('Dane Wigington');
+    expect(
+      screen.getByRole('button', { name: 'Open channel on Q-Tube' })
+    ).toBeInTheDocument();
     expect(screen.getByAltText('Dane Wigington avatar')).toHaveAttribute(
       'src',
       expect.stringContaining('/arbitrary/THUMBNAIL/Dane%20Wigington/qortal_avatar')
@@ -173,11 +178,51 @@ describe('QortalAppEmbeds', () => {
       'qortal://APP/Q-Tube/channel/Dane%20Wigington/videos'
     );
 
-    fireEvent.click(screen.getByRole('button', { name: 'Open' }));
+    // The link opens exactly as it was posted.
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Open channel on Q-Tube' })
+    );
     expect(qortalRequest).toHaveBeenCalledWith({
       action: 'OPEN_NEW_TAB',
       qortalLink: 'qortal://APP/Q-Tube/channel/Dane%20Wigington/videos',
     });
+  });
+
+  it('gives films, series, playlists and people their own cards, each dismissable', async () => {
+    const film =
+      'qortal://APP/Q-Tube/title/DOCUMENT/Stonecrow/qtube_vid_the-gentlemen_j8rWjB_metadata';
+    const series =
+      'qortal://APP/Subscreen/title/PLAYLIST/subscreen/subscreen_series_futureman?episode=0&title=Future%20Man';
+    const playlist =
+      'qortal://APP/Q-Tube/playlist/Stonecrow/qtube_playlist_future-man-season-3_61KCnO';
+    const person = 'qortal://APP/Q-Tube/people/Matt%20Damon';
+    const onDismiss = vi.fn();
+    renderEmbeds(`${film}\n${series}\n${playlist}\n${person}`, onDismiss);
+
+    expect(screen.getByTestId('qtube-film-card')).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByTestId('qtube-tv-series-card')).toHaveTextContent(
+        'Future Man'
+      )
+    );
+    expect(screen.getByTestId('qtube-playlist-card')).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByTestId('qtube-person-card')).toHaveTextContent(
+        'Matt Damon'
+      )
+    );
+    // Not the plain app card.
+    expect(screen.queryByText('Watch videos on Qortal')).not.toBeInTheDocument();
+
+    const dismiss = screen.getAllByRole('button', { name: EMBED_DISMISS_NOTE });
+    expect(dismiss).toHaveLength(4);
+    dismiss.forEach((button) => fireEvent.click(button));
+    expect(onDismiss.mock.calls.map(([url]) => url)).toEqual([
+      film,
+      series,
+      playlist,
+      person,
+    ]);
   });
 
   it('says website when the rated link is a website', async () => {

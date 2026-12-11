@@ -6,6 +6,7 @@ import {
   parseAttachmentEmbed,
 } from './qdnAttachments';
 import { isEmbeddableVideoLink, isTorqPostLinkFor } from './quitterCompat';
+import { parseSubscreenLink } from './subscreenLinks';
 
 export type CommentMediaKind =
   | 'image'
@@ -104,6 +105,8 @@ function kindForUrl(url: string): CommentMediaKind | null {
   if (/^qortal:\/\/use-embed\/IMAGE\?/i.test(url)) return 'image';
   if (
     isEmbeddableVideoLink(url) ||
+    // A Subscreen title is a card now, but still something to watch.
+    parseSubscreenLink(url) !== null ||
     /^qortal:\/\/use-embed\/VIDEO\?/i.test(url)
   ) {
     return 'video';

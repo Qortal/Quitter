@@ -160,7 +160,7 @@ describe('NewPostInput post link paste', () => {
       editor.textContent = link;
       fireEvent.input(editor);
 
-      expect(await screen.findByText(/Channel of/)).toBeInTheDocument();
+      expect(await screen.findByTestId('qtube-channel-card')).toBeInTheDocument();
       await waitFor(() => {
         expect(editor.textContent || '').not.toContain('qortal://');
       });
@@ -168,7 +168,7 @@ describe('NewPostInput post link paste', () => {
       fireEvent.click(screen.getByRole('button', { name: EMBED_DISMISS_NOTE }));
 
       await waitFor(() => {
-        expect(screen.queryByText(/Channel of/)).not.toBeInTheDocument();
+        expect(screen.queryByTestId('qtube-channel-card')).not.toBeInTheDocument();
       });
       expect(editor.textContent).toContain(link);
 
@@ -192,7 +192,7 @@ describe('NewPostInput post link paste', () => {
     editor.textContent = `Watch this\n\n${link}`;
     fireEvent.input(editor);
 
-    expect(await screen.findByText(/Channel of/)).toBeInTheDocument();
+    expect(await screen.findByTestId('qtube-channel-card')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Post' }));
 
     await waitFor(() => {

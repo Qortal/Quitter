@@ -30,6 +30,7 @@ import {
 } from 'react';
 import { useAtom, useAtomValue, useStore } from 'jotai';
 import { SuperLikeNotificationQuote } from './superlikes/SuperLikeNotificationQuote';
+import { CommentAboutLine } from './tqc1/CommentAboutLine';
 import { SUPER_GOLD } from './superlikes/superLikeStyle';
 import { useGlobal } from 'qapp-core';
 import {
@@ -703,6 +704,10 @@ export function NotificationsPage({
                           <SuperLikeNotificationQuote
                             notification={notification}
                           />
+                        ) : null}
+                        {notification.type === 'reply' ||
+                        notification.type === 'mention' ? (
+                          <CommentAboutLine notification={notification} />
                         ) : null}
                         <NotificationTime>
                           {formatNotificationTimestamp(notification.timestamp)}

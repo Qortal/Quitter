@@ -31,6 +31,7 @@ import {
   type Tqc1Row,
 } from './tqc1';
 import { fetchThreadRows, fetchTqc1Body, peekThreadRows } from './tqc1Qdn';
+import { isQTubeSubject } from './qtubeShareLinks';
 
 declare const qortalRequest: (
   params: Record<string, unknown>
@@ -56,6 +57,10 @@ interface Placement {
   node: Tqc1Node;
   /** What a comment in another app's thread is about, as a link. */
   itemLink?: string;
+  /** A Q-Tube video it is about: shown with it, as a post's video is. */
+  itemVideo?: { name: string; identifier: string };
+  /** What it is about, in words, for a Q-Tube item. */
+  about?: string;
 }
 
 const MAX_KEPT = 5000;
@@ -248,7 +253,8 @@ function registeredName(name: string): Promise<string> {
 /** `DOCUMENT:{name}\n{identifier}`: the Torq post a thread is about. */
 function postOfSubject(subject: string | null): ConversationPost | null {
   const match = /^DOCUMENT:([^\n]+)\n(\S+)$/.exec(subject || '');
-  if (!match) return null;
+  // A Q-Tube video is a document too, but not a post.
+  if (!match || isQTubeSubject(subject)) return null;
   const identifier = match[2];
   // The subject keeps the name in lower case; a post seen already has it as written.
   const known = conversations.get(identifier);
@@ -327,7 +333,9 @@ async function locate(id: Tqc1Id, identifier: string) {
     : ((await subjectFromRows(rows, id.S)) ??
       (await subjectFromRecord(id.S, rows)));
   let root = known ?? postOfSubject(subject);
-  if (!root) return subject ? onItsOwn(id, identifier, rows, subject) : null;
+  if (!root) {
+    return subject ? await onItsOwn(id, identifier, rows, subject) : null;
+  }
   if (!conversations.has(root.identifier)) {
     root = {
       name: await registeredName(root.name),
@@ -388,19 +396,31 @@ function subjectLink(subject: string): string | undefined {
  * A comment in another app's thread, such as on your video, opened from an
  * alert: shown on its own, with what it is about under it.
  */
-function onItsOwn(
+async function onItsOwn(
   id: Tqc1Id,
   identifier: string,
   rows: Tqc1Row[],
   subject: string
-): Placement | null {
+): Promise<Placement | null> {
   const node = buildTree(rows, id.S).byC.get(id.C);
   if (!node || node.identifier !== identifier) return null;
+  // Q-Tube's items show as their cards, a video with its player.
+  const qtube = isQTubeSubject(subject)
+    ? await import('./qtubeSubjects')
+        .then(async (module) => {
+          const item = await module.qtubeSubjectItem(subject);
+          return item ? { item, about: module.qtubeSubjectLabel(item) } : null;
+        })
+        .catch(() => null)
+    : null;
+  const item = qtube?.item;
   const placement: Placement = {
     parent: null,
     parentService: 'DOCUMENT',
     node,
-    itemLink: subjectLink(subject),
+    itemLink: item?.link ?? subjectLink(subject),
+    ...(item?.video ? { itemVideo: item.video } : {}),
+    ...(qtube ? { about: qtube.about } : {}),
   };
   keep(placements, identifier, placement);
   return placement;
@@ -433,7 +453,7 @@ function mediaLinks(media: Tqc1Media[] | undefined, author: string): string[] {
 }
 
 function replyPost(place: Placement, body: Tqc1Body | null) {
-  const { node, parent, parentService, itemLink } = place;
+  const { node, parent, parentService, itemLink, itemVideo } = place;
   let text = String(body?.text ?? node.text ?? '').trim();
   // Only the start of a long text is in the description.
   if (!body && node.needsBody && !node.hasMedia && text) text = `${text}…`;
@@ -445,6 +465,18 @@ function replyPost(place: Placement, body: Tqc1Body | null) {
     text: [text, ...links].filter(Boolean).join('\n\n'),
     timestamp: node.created,
     name: node.name,
+    ...(itemVideo
+      ? {
+          videos: [
+            {
+              name: itemVideo.name,
+              identifier: itemVideo.identifier,
+              service: 'DOCUMENT',
+              display: 'card' as const,
+            },
+          ],
+        }
+      : {}),
     ...(parent
       ? {
           location: {
@@ -503,6 +535,25 @@ export async function fetchTqc1ReplyPublish(ref: {
     };
   } catch {
     return { hasResource: null, resource: null, error: null };
+  }
+}
+
+/**
+ * What a comment is about, in words, when it is on one of Q-Tube's items:
+ * "On “Project Hail Mary” on Q-Tube". Null for a comment on a Torq post.
+ */
+export async function tqc1CommentAbout(ref: {
+  name: string;
+  identifier: string;
+}): Promise<string | null> {
+  const id = parseCommentIdentifier(ref.identifier);
+  if (!id) return null;
+  try {
+    const place =
+      placements.get(ref.identifier) ?? (await locate(id, ref.identifier));
+    return place?.about ?? null;
+  } catch {
+    return null;
   }
 }
 

@@ -24,6 +24,8 @@ import CloseIcon from '@mui/icons-material/Close';
 import { useGlobal } from 'qapp-core';
 import { QortalAvatar } from '../QortalAvatar';
 import { LinkedText } from '../LinkedText';
+import { useNavigateIfRouted } from '../chain/cardHelpers';
+import { commentPieces } from '../../utils/commentPieces';
 import { ConfirmDialog } from '../ConfirmDialog';
 import { hubErrorText, isHubDecline } from '../../utils/hubDecline';
 import {
@@ -112,6 +114,8 @@ interface ItemContext {
   onReply: (target: ReplyTarget) => void;
   onEdit: (node: Tqc1Node, text: string) => Promise<void>;
   onDelete: (node: Tqc1Node) => void;
+  /** Opens a mentioned person's profile; null where there's nowhere to go. */
+  onProfile: ((name: string) => void) | null;
 }
 
 /** Comments of both kinds in one list, oldest first. */
@@ -206,6 +210,61 @@ function CommentText({ big, children }: { big: boolean; children: ReactNode }) {
     >
       {children}
     </Typography>
+  );
+}
+
+/**
+ * A comment's text: links live, and each person it mentions as `@Name`,
+ * which opens their profile. The text as published keeps `@{Name}`.
+ */
+function CommentBody({
+  text,
+  onProfile,
+}: {
+  text: string;
+  onProfile: ((name: string) => void) | null;
+}) {
+  return (
+    <>
+      {commentPieces(text).map((piece, index) =>
+        'mention' in piece ? (
+          <Box
+            key={index}
+            component={onProfile ? 'button' : 'span'}
+            type={onProfile ? 'button' : undefined}
+            data-testid="tqc1-mention"
+            onClick={
+              onProfile
+                ? (event: React.MouseEvent) => {
+                    event.stopPropagation();
+                    onProfile(piece.mention);
+                  }
+                : undefined
+            }
+            sx={{
+              background: 'none',
+              border: 0,
+              color: 'primary.main',
+              cursor: onProfile ? 'pointer' : 'text',
+              display: 'inline',
+              font: 'inherit',
+              fontWeight: 650,
+              p: 0,
+              '&:hover': onProfile ? { textDecoration: 'underline' } : {},
+              '&:focus-visible': {
+                borderRadius: '3px',
+                outline: '2px solid',
+                outlineColor: 'primary.main',
+              },
+            }}
+          >
+            {`@${piece.mention}`}
+          </Box>
+        ) : (
+          <LinkedText key={index} text={piece.text} />
+        )
+      )}
+    </>
   );
 }
 
@@ -312,7 +371,7 @@ function CommentItem({
   } else {
     content = (
       <CommentText big={node.onChain && !node.hasMedia}>
-        <LinkedText text={text} />
+        <CommentBody text={text} onProfile={ctx.onProfile} />
         {cut ? '…' : null}
       </CommentText>
     );
@@ -393,7 +452,7 @@ function OlderItem({
           />
           {text !== undefined ? (
             <CommentText big={false}>
-              <LinkedText text={text} />
+              <CommentBody text={text} onProfile={ctx.onProfile} />
             </CommentText>
           ) : (
             <Typography sx={{ color: 'text.secondary', fontSize: '0.9rem' }}>
@@ -428,6 +487,7 @@ export default function Tqc1CommentsPanel({
 }) {
   const { auth } = useGlobal();
   const myName = auth?.name || null;
+  const navigate = useNavigateIfRouted();
   const canHover = useMediaQuery('(hover: hover) and (pointer: fine)');
   const [thread, setThread] = useState<ThreadState | null>(null);
   const [older, setOlder] = useState<OlderState>(NO_OLDER);
@@ -630,8 +690,16 @@ export default function Tqc1CommentsPanel({
         }
       },
       onDelete: (node) => setConfirmDelete(node),
+      onProfile: navigate
+        ? (name) => {
+            onClose();
+            navigate(`/user/${encodeURIComponent(name)}`);
+          }
+        : null,
     }),
     [
+      navigate,
+      onClose,
       myName,
       owner,
       texts,

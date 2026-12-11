@@ -7,6 +7,7 @@ import {
   within,
 } from '@testing-library/react';
 import { ThemeProvider, createTheme } from '@mui/material/styles';
+import { MemoryRouter, Route, Routes, useParams } from 'react-router-dom';
 import { createTestStore, jotaiWrapper } from '../../test/jotaiTestHelpers';
 
 vi.mock('qapp-core', () => ({
@@ -131,6 +132,58 @@ function renderButton() {
     </Wrapper>
   );
 }
+
+function Profile() {
+  const { name } = useParams();
+  return <div data-testid="profile-page">{name}</div>;
+}
+
+describe('mentions in comments', () => {
+  it('shows @{Tester GO} as @Tester GO, opening that profile', async () => {
+    const S = await threadKey(target.subject);
+    rows = [
+      {
+        name: 'Alice',
+        identifier: commentIdentifier(S, '0', 'aaaaaaaaaaaa'),
+        service: 'COMMENT',
+        size: 120,
+        created: 2000,
+        metadata: {
+          description: buildDescription({ text: 'Thanks @{Tester GO} and @bob' }),
+        },
+      },
+    ];
+    const Wrapper = jotaiWrapper(createTestStore());
+    render(
+      <Wrapper>
+        <ThemeProvider theme={createTheme()}>
+          <MemoryRouter initialEntries={['/']}>
+            <Routes>
+              <Route path="/" element={<Tqc1CommentsButton target={target} />} />
+              <Route path="/user/:name" element={<Profile />} />
+            </Routes>
+          </MemoryRouter>
+        </ThemeProvider>
+      </Wrapper>
+    );
+    fireEvent.click(await screen.findByTestId('tqc1-comments-button'));
+    const panel = await screen.findByTestId('tqc1-comments-panel');
+    const comment = await within(panel).findByTestId('tqc1-comment');
+    await waitFor(() =>
+      expect(comment).toHaveTextContent('Thanks @Tester GO and @bob')
+    );
+    expect(comment).not.toHaveTextContent('{');
+    const mentions = within(comment).getAllByTestId('tqc1-mention');
+    expect(mentions.map((item) => item.textContent)).toEqual([
+      '@Tester GO',
+      '@bob',
+    ]);
+    fireEvent.click(mentions[0]);
+    expect(await screen.findByTestId('profile-page')).toHaveTextContent(
+      'Tester GO'
+    );
+  });
+});
 
 describe('comments on a linked Q-Tube video', () => {
   it("counts Torq Standard comments with Q-Tube's own", async () => {

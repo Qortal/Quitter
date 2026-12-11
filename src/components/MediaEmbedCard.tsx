@@ -157,7 +157,7 @@ const DESCRIPTION_LINES = 3;
  * The description, clamped to three lines. An expandable one that runs longer
  * offers Show more, and Show less once open.
  */
-function EmbedDescription({
+export function EmbedDescription({
   description,
   linkDescription,
   expandable,

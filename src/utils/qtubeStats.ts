@@ -35,7 +35,9 @@ declare const qortalRequest: (
 export const QTUBE_HASHED_LIKES_SINCE = 1759360823338;
 export const QTUBE_LEGACY_SUPER_LIKES_UNTIL = 1744041600000;
 export const QTUBE_SUPER_LIKE_MIN = 1;
-const SUPER_LIKE_WINDOW_MS = 3 * 60 * 1000;
+/** Q-Tube counts a SuperLike whose comment came within this of the payment. */
+export const QTUBE_SUPER_LIKE_WINDOW_MS = 3 * 60 * 1000;
+const SUPER_LIKE_WINDOW_MS = QTUBE_SUPER_LIKE_WINDOW_MS;
 const LIKE_ID_CHARS = 39;
 const HASH_CHARS = 20;
 const MAX_LIKES_READ = 150;
@@ -76,6 +78,7 @@ type SearchRow = {
   name?: string;
   identifier?: string;
   created?: number;
+  size?: number;
   metadata?: { description?: string } | null;
 };
 
@@ -158,9 +161,66 @@ export function readQTubeLikeType(body: unknown): 1 | -1 | 0 {
   return 0;
 }
 
+const SIGNATURE_RE = /^[1-9A-HJ-NP-Za-km-z]{40,100}$/;
+
 export function readSuperLikeSignature(description?: string): string | null {
   const match = description?.match(/sig:([1-9A-HJ-NP-Za-km-z]{40,100})/);
   return match ? match[1] : null;
+}
+
+/** A SuperLike comment's payment signature from its body, `transactionReference`. */
+export function readSuperLikeBodySignature(body: unknown): string | null {
+  let value = body;
+  if (typeof value === 'string') {
+    try {
+      value = JSON.parse(value);
+    } catch {
+      return null;
+    }
+  }
+  const reference = (value as { transactionReference?: unknown } | null)
+    ?.transactionReference;
+  return typeof reference === 'string' && SIGNATURE_RE.test(reference.trim())
+    ? reference.trim()
+    : null;
+}
+
+/** Smaller than this, a SuperLike comment can't hold a payment: it was deleted. */
+const SUPER_LIKE_MIN_BYTES = 64;
+const bodySignatures = new Map<string, Promise<string | null>>();
+
+/**
+ * A SuperLike row's payment signature: from its description, or, when the
+ * description hasn't reached the node, from its body.
+ */
+export async function superLikeRowSignature(row: {
+  name?: string;
+  identifier?: string;
+  size?: number;
+  metadata?: { description?: string } | null;
+}): Promise<string | null> {
+  const described = readSuperLikeSignature(row.metadata?.description);
+  if (described) return described;
+  if (row.metadata?.description) return null;
+  if (!row.name || !row.identifier) return null;
+  if (!(Number(row.size) > SUPER_LIKE_MIN_BYTES)) return null;
+  const key = `${row.name}\u0000${row.identifier}`;
+  let pending = bodySignatures.get(key);
+  if (!pending) {
+    pending = fetch(
+      `/arbitrary/BLOG_COMMENT/${encodeURIComponent(row.name)}/${encodeURIComponent(row.identifier)}`
+    )
+      .then(async (response) =>
+        response.ok ? readSuperLikeBodySignature(await response.text()) : null
+      )
+      .catch(() => null);
+    bodySignatures.set(key, pending);
+    // A failed read is tried again next time.
+    void pending.then((found) => {
+      if (!found) bodySignatures.delete(key);
+    });
+  }
+  return pending;
 }
 
 async function readLikeBody(
@@ -223,7 +283,7 @@ async function countLikes(
   };
 }
 
-async function ownerAddress(name: string): Promise<string | null> {
+export async function ownerAddress(name: string): Promise<string | null> {
   try {
     const response = await fetch(`/names/${encodeURIComponent(name)}`);
     if (!response.ok) return null;
@@ -234,7 +294,12 @@ async function ownerAddress(name: string): Promise<string | null> {
   }
 }
 
-async function superLikePayment(
+/**
+ * The QORT a SuperLike's payment sent, when it passes Q-Tube's checks: a
+ * PAYMENT, to the channel owner, at least 1 QORT, within 3 minutes of the
+ * comment. Null when it doesn't.
+ */
+export async function superLikePayment(
   signature: string,
   recipient: string | null,
   commentCreated?: number
@@ -288,17 +353,21 @@ async function countSuperLikes(
       })
     )
   );
+  const candidates = lists
+    .flat()
+    .filter(
+      (row): row is SearchRow & { identifier: string } =>
+        Boolean(row.identifier) &&
+        prefixes.some((p) => (row.identifier as string).startsWith(p))
+    );
+  const signatures = await mapPool(candidates, 6, superLikeRowSignature);
   const bySignature = new Map<string, SearchRow & { identifier: string }>();
-  for (const row of lists.flat()) {
-    const identifier = row.identifier;
-    if (!identifier || !prefixes.some((p) => identifier.startsWith(p))) {
-      continue;
-    }
-    const signature = readSuperLikeSignature(row.metadata?.description);
+  candidates.forEach((row, index) => {
+    const signature = signatures[index];
     if (signature && !bySignature.has(signature)) {
-      bySignature.set(signature, { ...row, identifier });
+      bySignature.set(signature, row);
     }
-  }
+  });
   if (bySignature.size === 0) {
     return { superLikes: 0, superLikeQort: 0, superLikers: [] };
   }
@@ -439,73 +508,132 @@ function randomId(length: number): string {
   return [...bytes].map((byte) => chars[byte % chars.length]).join('');
 }
 
+/** Which stage a SuperLike reached: paying first, then publishing. */
+export type QTubeSuperLikeStage = 'paying' | 'publishing';
+
+/** A payment made for a SuperLike whose comment isn't published yet. */
+export interface QTubeSuperLikePayment {
+  signature: string;
+  amount: number;
+  paidAt: number;
+}
+
+// Videos with a SuperLike still waiting for Hub. Pressing again while Hub
+// asks would pay twice, so a second send waits for the first to finish.
+const sendingQTubeSuperLikes = new Set<string>();
+
+function sendingKey(viewer: string, channel: string, identifier: string) {
+  return `${viewer.toLowerCase()}\u0000${channel.toLowerCase()}\u0000${identifier}`;
+}
+
 /**
  * Pay the channel owner, then publish the SuperLike comment Q-Tube looks
  * for. Q-Tube only counts it when the comment follows the payment within
  * three minutes. Returns the payment signature.
+ *
+ * `onPaid` gets the payment the moment Hub sends it, before the comment is
+ * asked for, so the caller can keep it: if the comment is declined or
+ * fails, `paid` finishes it later with the same payment and never pays
+ * again.
  */
-export async function sendQTubeSuperLike(params: {
-  viewer: string;
-  channel: string;
-  metadataIdentifier: string;
-  amount: number;
-  comment?: string;
-}): Promise<string> {
-  const { viewer, channel, metadataIdentifier, comment = '' } = params;
-  const amount = Math.floor(params.amount);
+export async function sendQTubeSuperLike(
+  params: {
+    viewer: string;
+    channel: string;
+    metadataIdentifier: string;
+    amount: number;
+    comment?: string;
+    /** A payment already made for this SuperLike: only the comment is published. */
+    paid?: QTubeSuperLikePayment | null;
+  },
+  hooks: {
+    onStage?: (stage: QTubeSuperLikeStage) => void;
+    onPaid?: (payment: QTubeSuperLikePayment) => void;
+  } = {}
+): Promise<string> {
+  const { viewer, channel, metadataIdentifier, comment = '', paid } = params;
   if (!viewer)
     throw new FriendlyError('Sign in with a Qortal name to SuperLike.');
-  if (!(amount >= QTUBE_SUPER_LIKE_MIN)) {
+  const key = sendingKey(viewer, channel, metadataIdentifier);
+  if (sendingQTubeSuperLikes.has(key)) {
     throw new FriendlyError(
-      `A SuperLike is at least ${QTUBE_SUPER_LIKE_MIN} QORT.`
+      'Your last SuperLike on this video is still waiting for Hub. Approve or decline it there first.'
     );
   }
-  const recipient = await ownerAddress(channel);
-  if (!recipient)
-    throw new FriendlyError(`Couldn't find ${channel}'s address.`);
-  const payment = await qortalRequest({
-    action: 'SEND_COIN',
-    coin: 'QORT',
-    recipient,
-    amount,
-  });
-  const result = (payment && typeof payment === 'object' ? payment : {}) as {
-    signature?: unknown;
-    error?: unknown;
-  };
-  const signature = result.signature;
-  if (typeof signature !== 'string' || !signature) {
-    throw new Error(
-      typeof result.error === 'string' && result.error
-        ? result.error
-        : 'The payment was not sent.'
+  sendingQTubeSuperLikes.add(key);
+  try {
+    let signature = paid?.signature;
+    if (!signature) {
+      const amount = Math.floor(params.amount);
+      if (!(amount >= QTUBE_SUPER_LIKE_MIN)) {
+        throw new FriendlyError(
+          `A SuperLike is at least ${QTUBE_SUPER_LIKE_MIN} QORT.`
+        );
+      }
+      const recipient = await ownerAddress(channel);
+      if (!recipient)
+        throw new FriendlyError(`Couldn't find ${channel}'s address.`);
+      hooks.onStage?.('paying');
+      const payment = await qortalRequest({
+        action: 'SEND_COIN',
+        coin: 'QORT',
+        recipient,
+        amount,
+      });
+      const result = (
+        payment && typeof payment === 'object' ? payment : {}
+      ) as {
+        signature?: unknown;
+        error?: unknown;
+      };
+      if (typeof result.signature !== 'string' || !result.signature) {
+        throw new Error(
+          typeof result.error === 'string' && result.error
+            ? result.error
+            : 'The payment was not sent.'
+        );
+      }
+      signature = result.signature;
+      // Kept before anything else can fail: the QORT has gone.
+      hooks.onPaid?.({ signature, amount, paidAt: Date.now() });
+    }
+    hooks.onStage?.('publishing');
+    const hash = await hashWordWithoutPublicSalt(
+      metadataIdentifier,
+      HASH_CHARS
     );
+    if (!hash) throw new Error('Could not name the SuperLike.');
+    const forChannel = `${channel}_${FOR_SUPER_LIKE}`;
+    await qortalRequest({
+      action: 'PUBLISH_QDN_RESOURCE',
+      name: viewer,
+      service: 'BLOG_COMMENT',
+      identifier: `${SUPER_LIKE_BASE}${hash}_${randomId(7)}`,
+      data64: await objectToBase64({
+        comment: comment.slice(0, 500),
+        transactionReference: signature,
+        notificationInformation: {
+          name: channel,
+          identifier: metadataIdentifier,
+          for: forChannel,
+        },
+        about: SUPER_LIKE_ABOUT,
+      }),
+      title: '',
+      description: `**sig:${signature};${FOR}:${forChannel};nm:${channel.slice(0, 20)}**`,
+      tag1: SUPER_LIKE_BASE,
+      filename: 'superlike_metadata.json',
+    });
+    forgetQTubeVideoStats(channel, metadataIdentifier);
+    return signature;
+  } finally {
+    sendingQTubeSuperLikes.delete(key);
   }
-  const hash = await hashWordWithoutPublicSalt(metadataIdentifier, HASH_CHARS);
-  if (!hash) throw new Error('Could not name the SuperLike.');
-  const forChannel = `${channel}_${FOR_SUPER_LIKE}`;
-  await qortalRequest({
-    action: 'PUBLISH_QDN_RESOURCE',
-    name: viewer,
-    service: 'BLOG_COMMENT',
-    identifier: `${SUPER_LIKE_BASE}${hash}_${randomId(7)}`,
-    data64: await objectToBase64({
-      comment: comment.slice(0, 500),
-      transactionReference: signature,
-      notificationInformation: {
-        name: channel,
-        identifier: metadataIdentifier,
-        for: forChannel,
-      },
-      about: SUPER_LIKE_ABOUT,
-    }),
-    title: '',
-    description: `**sig:${signature};${FOR}:${forChannel};nm:${channel.slice(0, 20)}**`,
-    tag1: SUPER_LIKE_BASE,
-    filename: 'superlike_metadata.json',
-  });
-  forgetQTubeVideoStats(channel, metadataIdentifier);
-  return signature;
+}
+
+/** Whether a paid SuperLike can still count on Q-Tube if published now. */
+export function qtubeSuperLikeStillCounts(paidAt: number, now = Date.now()) {
+  return now - paidAt < SUPER_LIKE_WINDOW_MS;
 }
 
 /** Hub rejects with `{ error, message }` objects as well as Errors. */

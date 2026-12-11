@@ -101,6 +101,23 @@ export function buildQTubeAppLink(ref: QTubeVideoRef): string {
   return `qortal://APP/Q-Tube/video/${encodeURIComponent(ref.name)}/${encodeURIComponent(ref.identifier)}`;
 }
 
+/**
+ * The link a pasted Q-Tube video is kept as, and opened with: an APP link
+ * exactly as written, with its `?t=` and the rest; any other form of the
+ * link rebuilt as one, keeping what came after its `?`.
+ */
+export function qtubeVideoAppLink(url: string, ref: QTubeVideoRef): string {
+  const trimmed = url.trim();
+  if (/^qortal:\/\/APP\/Q-?Tube\/video\//i.test(trimmed)) return trimmed;
+  const queryAt = trimmed.indexOf('?');
+  // A use-embed link's query names the video; it isn't a moment to keep.
+  const query =
+    queryAt === -1 || /^qortal:\/\/use-embed\/VIDEO\?/i.test(trimmed)
+      ? ''
+      : trimmed.slice(queryAt);
+  return `${buildQTubeAppLink(ref)}${query}`;
+}
+
 export function parseQTubeChannelLink(
   input: string | null | undefined
 ): QTubeChannelLink | null {
@@ -191,6 +208,21 @@ export function findQTubeLinks(
   }
 
   return found;
+}
+
+/** The link a post gives a video by, as written: `?t=` and all. */
+export function findQTubeVideoLink(
+  text: string,
+  video: { name?: string; identifier?: string }
+): string | undefined {
+  if (!video.name || !video.identifier) return undefined;
+  const id = video.identifier.replace(/_metadata$/, '');
+  const found = findQTubeLinks(text).find(
+    (item) =>
+      item.ref.name === video.name &&
+      item.ref.identifier.replace(/_metadata$/, '') === id
+  );
+  return found ? qtubeVideoAppLink(found.url, found.ref) : undefined;
 }
 
 export function removeUrlFromText(text: string, url: string): string {

@@ -3,7 +3,6 @@ import {
   parseQTubeChannelLink,
   parseQTubeLink,
 } from './qtubeLinks';
-import { parseSubscreenLink } from './subscreenLinks';
 import { parseSubwireArticleLink } from './subwireLinks';
 import { isGroupJoinLink } from './qortalGroupLinks';
 import { isQdnAttachmentLink } from './qdnAttachments';
@@ -33,7 +32,6 @@ export function isKnownRichEmbedLink(url: string): boolean {
   return (
     parseQTubeLink(url) !== null ||
     parseQTubeChannelLink(url) !== null ||
-    parseSubscreenLink(url) !== null ||
     parseSubwireArticleLink(url) !== null ||
     isGroupJoinLink(url) ||
     QORTAL_POST_RE.test(url) ||

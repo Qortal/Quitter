@@ -33,11 +33,6 @@ describe('qortalAppLinks', () => {
         'qortal://APP/Q-Tube/channel/Dane%20Wigington/videos'
       )
     ).toBeNull();
-    expect(
-      parseQortalAppOrWebsiteLink(
-        'qortal://APP/Subscreen/title/PLAYLIST/subscreen/subscreen_series_peakyblinders'
-      )
-    ).toBeNull();
     expect(parseQortalAppOrWebsiteLink('qortal://APP/Subscreen')).toEqual({
       url: 'qortal://APP/Subscreen',
       name: 'Subscreen',
@@ -99,18 +94,21 @@ describe('qortalAppLinks', () => {
       { url: 'qortal://APP/Torq', name: 'Torq', service: 'APP' },
       { url: 'qortal://WEBSITE/Qortal', name: 'Qortal', service: 'WEBSITE' },
     ]);
+    // A Subscreen title is a card of its own now, as Q-Tube's are.
     expect(
       findQortalAppOrWebsiteLinks(
         'Watch qortal://APP/Subscreen/title/PLAYLIST/subscreen/subscreen_series_peakyblinders tonight'
-      )
-    ).toEqual([]);
+      ).map((link) => link.url)
+    ).toEqual([
+      'qortal://APP/Subscreen/title/PLAYLIST/subscreen/subscreen_series_peakyblinders',
+    ]);
     expect(isQortalAppOrWebsiteLink('qortal://APP/Torq')).toBe(true);
     expect(isQortalAppOrWebsiteLink('qortal://APP/Subscreen')).toBe(true);
     expect(
       isQortalAppOrWebsiteLink(
         'qortal://APP/Subscreen/title/PLAYLIST/subscreen/subscreen_series_peakyblinders'
       )
-    ).toBe(false);
+    ).toBe(true);
     expect(
       isQortalAppOrWebsiteLink(
         'qortal://APP/Q-Tube/video/Alice/qtube_vid_hello_abc_metadata'

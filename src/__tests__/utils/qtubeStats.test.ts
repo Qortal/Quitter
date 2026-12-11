@@ -10,6 +10,7 @@ vi.mock('qapp-core', () => ({
 
 import {
   QTUBE_HASHED_LIKES_SINCE,
+  forgetQTubeVideoStats,
   formatQort,
   formatVideoDuration,
   loadQTubeSuperLikeMessage,
@@ -19,7 +20,9 @@ import {
   qtubeSuperLikePrefixes,
   readQTubeLikeType,
   readSuperLikeSignature,
+  qtubeSuperLikeStillCounts,
   sendQTubeSuperLike,
+  superLikeRowSignature,
 } from '../../utils/qtubeStats';
 
 const VIDEO = 'qtube_vid_qortal-meetup-feedback-video_OIc02X_metadata';
@@ -192,6 +195,81 @@ describe('loadQTubeVideoStats', () => {
     });
   });
 
+  it('counts a SuperLike whose description has not reached the node from its body', async () => {
+    const payment = {
+      type: 'PAYMENT',
+      recipient: 'QOwner',
+      amount: '3',
+      timestamp: created,
+    };
+    fetchMock.mockImplementation(async (url: string) => {
+      const json = (value: unknown) => ({
+        ok: true,
+        json: async () => value,
+        text: async () => JSON.stringify(value),
+      });
+      if (url.startsWith('/arbitrary/resources/search')) {
+        const params = new URLSearchParams(url.split('?')[1]);
+        if (params.get('service') === 'DOCUMENT') {
+          return json([{ identifier: VIDEO, created }]);
+        }
+        if (params.get('service') === 'CHAIN_COMMENT') return json([]);
+        return json([
+          // Made up: no metadata yet, but a body that holds the payment.
+          {
+            name: 'Quiet',
+            identifier: 'qtube_superlike_ggyhmFrFgwxipY1YMKUd_Quiet00',
+            created: created + 30_000,
+            size: 410,
+          },
+          // Too small to hold anything: a deleted one.
+          {
+            name: 'Gone',
+            identifier: 'qtube_superlike_ggyhmFrFgwxipY1YMKUd_Gone000',
+            created: created + 30_000,
+            size: 32,
+          },
+        ]);
+      }
+      if (url === '/arbitrary/BLOG_COMMENT/Quiet/qtube_superlike_ggyhmFrFgwxipY1YMKUd_Quiet00') {
+        return json({ comment: 'Nice', transactionReference: SIG_A });
+      }
+      if (url === '/names/jay') return json({ owner: 'QOwner' });
+      if (url === `/transactions/signature/${SIG_A}`) return json(payment);
+      return { ok: false, json: async () => null, text: async () => '' };
+    });
+
+    forgetQTubeVideoStats('jay', VIDEO);
+    const stats = await loadQTubeVideoStats('jay', VIDEO, 'Carol');
+    expect(stats.superLikes).toBe(1);
+    expect(stats.superLikeQort).toBe(3);
+    expect(stats.superLikers.map((item) => item.name)).toEqual(['Quiet']);
+    expect(fetchMock).not.toHaveBeenCalledWith(
+      expect.stringContaining('/arbitrary/BLOG_COMMENT/Gone/')
+    );
+  });
+
+  it('reads a row’s signature from its description before its body', async () => {
+    await expect(
+      superLikeRowSignature({
+        name: 'a',
+        identifier: 'qtube_superlike_x',
+        size: 400,
+        metadata: { description: `**sig:${SIG_B};FOR096:jay_qtube_sl;nm:jay**` },
+      })
+    ).resolves.toBe(SIG_B);
+    expect(fetchMock).not.toHaveBeenCalled();
+    // A description without a signature is not a SuperLike at all.
+    await expect(
+      superLikeRowSignature({
+        name: 'a',
+        identifier: 'qtube_superlike_y',
+        size: 400,
+        metadata: { description: 'hello' },
+      })
+    ).resolves.toBeNull();
+  });
+
   it('reads a SuperLike message once and keeps it', async () => {
     fetchMock.mockResolvedValue({
       ok: true,
@@ -297,6 +375,95 @@ describe('writing likes and SuperLikes', () => {
         for: 'jay_qtube_sl',
       },
     });
+  });
+
+  it('keeps the payment the moment it goes, and finishes with it without paying again', async () => {
+    fetchMock.mockResolvedValue({
+      ok: true,
+      json: async () => ({ owner: 'QOwner' }),
+    });
+    qortalRequest.mockImplementation(async (request: { action: string }) => {
+      if (request.action === 'SEND_COIN') return { signature: SIG_A };
+      throw new Error('User declined request');
+    });
+    const onPaid = vi.fn();
+    const stages: string[] = [];
+
+    await expect(
+      sendQTubeSuperLike(
+        {
+          viewer: 'Carol',
+          channel: 'jay',
+          metadataIdentifier: VIDEO,
+          amount: 5,
+          comment: 'Great talk',
+        },
+        { onPaid, onStage: (stage) => stages.push(stage) }
+      )
+    ).rejects.toThrow();
+    expect(stages).toEqual(['paying', 'publishing']);
+    expect(onPaid).toHaveBeenCalledTimes(1);
+    const paid = onPaid.mock.calls[0][0];
+    expect(paid).toMatchObject({ signature: SIG_A, amount: 5 });
+
+    // The next try only publishes, with the same signature.
+    qortalRequest.mockReset();
+    qortalRequest.mockResolvedValue(true);
+    await expect(
+      sendQTubeSuperLike({
+        viewer: 'Carol',
+        channel: 'jay',
+        metadataIdentifier: VIDEO,
+        amount: 50,
+        comment: 'Great talk',
+        paid,
+      })
+    ).resolves.toBe(SIG_A);
+    expect(qortalRequest).toHaveBeenCalledTimes(1);
+    expect(qortalRequest.mock.calls[0][0]).toMatchObject({
+      action: 'PUBLISH_QDN_RESOURCE',
+      description: `**sig:${SIG_A};FOR096:jay_qtube_sl;nm:jay**`,
+    });
+    expect(
+      qortalRequest.mock.calls.some(
+        ([request]) => (request as { action: string }).action === 'SEND_COIN'
+      )
+    ).toBe(false);
+  });
+
+  it('refuses a second SuperLike on a video while the first waits for Hub', async () => {
+    fetchMock.mockResolvedValue({
+      ok: true,
+      json: async () => ({ owner: 'QOwner' }),
+    });
+    let release: (value: unknown) => void = () => undefined;
+    qortalRequest.mockImplementation(
+      () => new Promise((resolve) => (release = resolve))
+    );
+    const first = sendQTubeSuperLike({
+      viewer: 'Carol',
+      channel: 'jay',
+      metadataIdentifier: VIDEO,
+      amount: 2,
+    });
+    await vi.waitFor(() => expect(qortalRequest).toHaveBeenCalledTimes(1));
+    await expect(
+      sendQTubeSuperLike({
+        viewer: 'Carol',
+        channel: 'jay',
+        metadataIdentifier: VIDEO,
+        amount: 2,
+      })
+    ).rejects.toThrow(/still waiting for Hub/);
+    expect(qortalRequest).toHaveBeenCalledTimes(1);
+    release({ error: 'Declined' });
+    await expect(first).rejects.toThrow();
+  });
+
+  it('says whether a payment can still count: 3 minutes', () => {
+    const paidAt = 1_000_000;
+    expect(qtubeSuperLikeStillCounts(paidAt, paidAt + 179_999)).toBe(true);
+    expect(qtubeSuperLikeStillCounts(paidAt, paidAt + 180_000)).toBe(false);
   });
 
   it('does not publish a SuperLike when the payment fails', async () => {

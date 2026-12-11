@@ -182,6 +182,7 @@ function TorqVideoPlayerContent({
   playWhenReady = false,
   onMinimize,
   embed = false,
+  startAt,
 }: {
   resource: { name: string; service: string; identifier: string };
   poster?: string;
@@ -194,6 +195,8 @@ function TorqVideoPlayerContent({
   onMinimize?: () => void;
   /** The Subscreen card frame. The fetch status has to fit inside it. */
   embed?: boolean;
+  /** Seconds to start at, as a link's `?t=` asks. Once per player. */
+  startAt?: number;
 }) {
   const gestureAt = useRef(0);
   const retries = useRef(0);
@@ -305,6 +308,50 @@ function TorqVideoPlayerContent({
       setMediaPlaying(false);
     };
   }, [playerNode, playerKey]);
+
+  // A link's moment: once the file says how long it is. The player then
+  // puts back where this video was last left, so a start at 0 seeks again.
+  const startDone = useRef(false);
+  useEffect(() => {
+    if (!playerNode || !startAt || startDone.current) return;
+    let video: HTMLVideoElement | null = null;
+    let seeked = false;
+    const seek = () => {
+      if (!video || startDone.current || video.readyState < 1) return;
+      if (Number.isFinite(video.duration) && startAt >= video.duration) {
+        startDone.current = true;
+        return;
+      }
+      video.currentTime = startAt;
+      seeked = true;
+    };
+    const onPlaying = () => {
+      if (!video || !seeked) return;
+      if (video.currentTime < 1) video.currentTime = startAt;
+      startDone.current = true;
+      detach();
+    };
+    const detach = () => {
+      video?.removeEventListener('loadedmetadata', seek);
+      video?.removeEventListener('playing', onPlaying);
+    };
+    const attach = () => {
+      const next = playerNode.querySelector('video');
+      if (!next || next === video) return;
+      detach();
+      video = next;
+      video.addEventListener('loadedmetadata', seek);
+      video.addEventListener('playing', onPlaying);
+      seek();
+    };
+    attach();
+    const observer = new MutationObserver(attach);
+    observer.observe(playerNode, { childList: true, subtree: true });
+    return () => {
+      observer.disconnect();
+      detach();
+    };
+  }, [playerNode, playerKey, startAt]);
 
   useEffect(() => {
     if (!playerNode || !touchPlayback) return;

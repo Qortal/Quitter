@@ -84,13 +84,12 @@ import { moveItem } from '../utils/mediaOrder';
 import {
   fetchPastedVideoMetadata,
   findPastedVideoLink,
-  pastedVideoLabel,
 } from '../utils/embeddableVideoLinks';
 import {
-  buildQTubeAppLink,
   findQTubeLinks,
   parseQTubeLink,
   qTubeAttachmentKey,
+  qtubeVideoAppLink,
   removeUrlFromText,
 } from '../utils/qtubeLinks';
 import { followedUsersAtom } from '../state/global/follows';
@@ -129,7 +128,8 @@ import {
   rememberComposerBlocks,
   type PostBlockKind,
 } from '../utils/postBlocks';
-import { SubscreenEmbed } from './SubscreenEmbed';
+import { QTubeTitleCard } from './qtube/QTubeTitleCard';
+import { subscreenTitleLink } from '../utils/qtubeShareLinks';
 import {
   findSubscreenLinks,
   parseSubscreenLink,
@@ -3077,29 +3077,22 @@ export function NewPostInput({
     if (attachedQTubeKeysRef.current.has(pendingKey)) return;
     if (dismissedVideoKeysRef.current.has(pendingKey)) return;
 
-    const label = pastedVideoLabel(found.source);
+    const label = 'Q-Tube video';
     attachingQTubeRef.current = true;
     setIsAttachingQTube(true);
 
     void (async () => {
       try {
         const metadataRef =
-          (await fetchPastedVideoMetadata(found)) ||
-          (found.source === 'qtube'
-            ? found.ref
-            : {
-                name: found.ref.name,
-                identifier: found.ref.identifier,
-                service: 'DOCUMENT' as const,
-              });
+          (await fetchPastedVideoMetadata(found)) || found.ref;
 
         if (mediaRef.current.some((item) => item.type === 'video')) {
           return;
         }
 
         attachedQTubeKeysRef.current.add(qTubeAttachmentKey(metadataRef));
-        const sourceUrl =
-          found.source === 'qtube' ? buildQTubeAppLink(found.ref) : found.url;
+        // Kept as pasted, ?t= and all: the post links and opens it so.
+        const sourceUrl = qtubeVideoAppLink(found.url, found.ref);
         const placeholder = new File([''], 'embedded-video.mp4', {
           type: 'video/mp4',
         });
@@ -4613,6 +4606,11 @@ export function NewPostInput({
                   metadataIdentifier={item.existingVideo?.identifier || ''}
                   metadata={metadata}
                   localVideoSrc={item.existingVideo ? undefined : item.preview}
+                  link={
+                    item.sourceUrl && parseQTubeLink(item.sourceUrl)
+                      ? item.sourceUrl
+                      : undefined
+                  }
                 />
               );
             })}
@@ -4629,22 +4627,19 @@ export function NewPostInput({
                     )
                   : null;
               const metadata = existingVideoMetadata?.metadata;
+              const titleLink = subscreenTitleLink(item.sourceUrl);
+              if (!titleLink) return null;
               return (
-                <SubscreenEmbed
+                <QTubeTitleCard
                   key={`subscreen-${item.sourceUrl}-${index}`}
-                  url={item.sourceUrl}
+                  link={titleLink}
                   onDismiss={() => handleRemoveMedia(index)}
                   playback={
-                    metadata
+                    metadata?.videoReference
                       ? {
                           resource: metadata.videoReference,
                           poster: metadata.videoImage,
                           filename: metadata.filename,
-                          title: metadata.title,
-                          description: metadata.fullDescription,
-                          duration: metadata.duration,
-                          category: metadata.category,
-                          subcategory: metadata.subcategory,
                         }
                       : undefined
                   }

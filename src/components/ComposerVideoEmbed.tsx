@@ -56,6 +56,7 @@ export function ComposerVideoEmbed({
   metadataIdentifier,
   metadata,
   localVideoSrc,
+  link,
 }: {
   display: VideoDisplayChoice;
   /** Only a public Q-Tube video can be a card; a group's stays the player. */
@@ -69,6 +70,8 @@ export function ComposerVideoEmbed({
   metadata: VideoMetadataDocument | null;
   /** A video being uploaded with the post, played from this device. */
   localVideoSrc?: string;
+  /** The Q-Tube link as pasted, `?t=` and all. */
+  link?: string;
 }) {
   const shown = canShowCard ? display : 'video';
   const removeLabel = localVideoSrc ? UPLOAD_REMOVE_LABEL : LINKED_REMOVE_LABEL;
@@ -155,6 +158,7 @@ export function ComposerVideoEmbed({
           localVideoSrc={localVideoSrc}
           onDismiss={onRemove}
           dismissLabel={removeLabel}
+          link={link}
         />
       ) : (
         <Box

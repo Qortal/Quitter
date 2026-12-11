@@ -34,6 +34,7 @@ import { EmojiPickerLoader, preloadEmojiPicker } from '../EmojiPickerLoader';
 import { useBottomSheetDrag } from '../../hooks/useBottomSheetDrag';
 import { useTextFieldMentions } from '../../hooks/useTextFieldMentions';
 import {
+  unfinishedStillCounts,
   useSendSuperLike,
   usableUnfinished,
   type SuperLikeStage,
@@ -46,6 +47,7 @@ import {
   SUPER_LIKE_MESSAGE_MAX,
   SUPER_LIKE_MIN,
   SUPER_LIKE_PRESETS,
+  SUPER_LIKE_WINDOW_MS,
 } from '../../utils/superLikes';
 import { suppressPostNavigation } from '../../utils/textSelection';
 import { plainMentionText } from '../../utils/plainMentions';
@@ -220,8 +222,9 @@ export function SuperLikeDialog({
   const { auth } = useGlobal();
   const viewer = auth?.name || '';
   const address = (auth as { address?: string } | null)?.address || '';
-  const { send, unfinishedByPost } = useSendSuperLike();
-  const unfinished = usableUnfinished(unfinishedByPost[target.postId]);
+  const { send, unfinishedByPost, forgetUnfinished } = useSendSuperLike();
+  const unfinished = usableUnfinished(unfinishedByPost[target.postId], viewer);
+  const late = unfinished ? !unfinishedStillCounts(unfinished) : false;
 
   const [emoji, setEmoji] = useState(DEFAULT_SUPER_LIKE_EMOJI);
   const [emojiKey, setEmojiKey] = useState(0);
@@ -397,8 +400,26 @@ export function SuperLikeDialog({
           }}
         >
           Your {formatSuperLikeQort(unfinished.amount)} QORT reached{' '}
-          {target.author}, but the SuperLike itself wasn’t published. Finish it
-          now so it shows on the {target.isReply ? 'reply' : 'post'}.
+          {target.author}, but the SuperLike itself wasn’t published.{' '}
+          {late
+            ? `A SuperLike only counts when it’s published within ${Math.round(SUPER_LIKE_WINDOW_MS / 60_000)} minutes of its payment, so this one won’t count any more. Finishing it still posts it with that payment; nothing is paid again.`
+            : `Finish it now so it shows on the ${target.isReply ? 'reply' : 'post'}.`}
+          {late ? (
+            <Box component="span" sx={{ display: 'block', mt: 0.75 }}>
+              <ButtonBase
+                onClick={() => forgetUnfinished(target.postId)}
+                disabled={sending}
+                sx={{
+                  color: 'text.secondary',
+                  fontSize: 12.5,
+                  fontWeight: 650,
+                  textDecoration: 'underline',
+                }}
+              >
+                Forget that payment and start a new SuperLike
+              </ButtonBase>
+            </Box>
+          ) : null}
         </Box>
       ) : null}
 

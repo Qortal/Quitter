@@ -133,8 +133,16 @@ import { PostAttachments } from './PostAttachments';
 import { QuotedPostMedia } from './QuotedPostMedia';
 import { AttachmentVideo } from './AttachmentVideo';
 import { InlinePostVideo } from './InlinePostVideo';
-import { SubscreenEmbed } from './SubscreenEmbed';
-import { subscreenCardForVideo } from '../utils/subscreenLinks';
+import { QTubeTitleCard } from './qtube/QTubeTitleCard';
+import {
+  subscreenCardForVideo,
+  subscreenVideoLinks,
+} from '../utils/subscreenLinks';
+import {
+  readQTubeStartTime,
+  subscreenTitleLink,
+} from '../utils/qtubeShareLinks';
+import { findQTubeVideoLink } from '../utils/qtubeLinks';
 import { QTubeVideoCard } from './QTubeVideoCard';
 import { backgroundVideoPostContext } from '../utils/backgroundVideos';
 import { POST_AVATAR_GUTTER } from '../utils/videoFrame';
@@ -1878,6 +1886,18 @@ export function Post({
     parentPost,
   ]);
 
+  const postBodyText = activeDecrypted?.text || post.data?.text || '';
+  const postPlainLinks = activeDecrypted?.plainLinks || post.data?.plainLinks;
+  const postVideos = activeDecrypted?.videos || post.data?.videos;
+  // An older post's Subscreen title, attached as its video: it shows with it.
+  const postVideoLinks = useMemo(
+    () =>
+      subscreenVideoLinks(postBodyText, postVideos, {
+        plainLinks: postPlainLinks,
+      }),
+    [postBodyText, postPlainLinks, postVideos]
+  );
+
   const hideLinkOptions = useMemo(
     () => ({
       postName: originalPostAuthor,
@@ -1894,8 +1914,10 @@ export function Post({
       hasEmbeddedAttachment: displayAttachments.length > 0,
       imageCount: imagesToDisplay?.length ?? 0,
       plainLinks: activeDecrypted?.plainLinks || post.data?.plainLinks,
+      videoLinks: postVideoLinks,
     }),
     [
+      postVideoLinks,
       activeDecrypted?.plainLinks,
       activeDecrypted?.poll,
       activeDecrypted?.videos,
@@ -1913,20 +1935,19 @@ export function Post({
     ]
   );
 
-  const postBodyText = activeDecrypted?.text || post.data?.text || '';
-  const postPlainLinks = activeDecrypted?.plainLinks || post.data?.plainLinks;
   const withQshareShares = displayAttachments.length === 0;
   const postCardUrls = useMemo(
     () =>
       cardEmbedUrls(postBodyText, {
         plainLinks: postPlainLinks,
         withQshareShares,
+        videoLinks: postVideoLinks,
       }).filter((url) => {
         // A Rev post's own Revs show in gold, not as cards too.
         const rev = revItems.length ? parseRevShareLink(url) : null;
         return !(rev && isRevPostRev(revItems, rev));
       }),
-    [postBodyText, postPlainLinks, revItems, withQshareShares]
+    [postBodyText, postPlainLinks, postVideoLinks, revItems, withQshareShares]
   );
   // The order the author put the cards, photos and the rest in, if saved.
   const postLayout = activeDecrypted?.layout || post.data?.layout;
@@ -2499,27 +2520,26 @@ export function Post({
                       videoCount: videoMedia.length,
                     }
                   );
-                  if (card) {
+                  const titleLink = card ? subscreenTitleLink(card.url) : null;
+                  if (titleLink) {
                     return (
-                      <SubscreenEmbed
-                        key={`subscreen-${card.url}`}
-                        url={card.url}
+                      <QTubeTitleCard
+                        key={`subscreen-${titleLink.url}`}
+                        link={titleLink}
                         playback={{
                           resource: reference,
                           poster: media.metadata?.videoImage,
                           filename: media.metadata?.filename,
-                          title,
-                          description: media.metadata?.fullDescription,
-                          duration: media.metadata?.duration,
-                          category: media.metadata?.category,
-                          subcategory: media.metadata?.subcategory,
                           encryption,
                           post: playbackPost,
                         }}
                       />
                     );
                   }
-                  if (media.display === 'card' && media.metadata) {
+                  if (
+                    (media.display === 'card' || card) &&
+                    media.metadata
+                  ) {
                     return (
                       <QTubeVideoCard
                         key={`qtube-${media.metadataName}-${media.metadataIdentifier}`}
@@ -2528,6 +2548,10 @@ export function Post({
                         metadata={media.metadata}
                         encryption={encryption}
                         post={playbackPost}
+                        link={findQTubeVideoLink(postBodyText, {
+                          name: media.metadataName,
+                          identifier: media.metadataIdentifier,
+                        })}
                       />
                     );
                   }
@@ -2540,6 +2564,12 @@ export function Post({
                       resource={reference}
                       post={playbackPost}
                       encryption={encryption}
+                      startAt={readQTubeStartTime(
+                        findQTubeVideoLink(postBodyText, {
+                          name: media.metadataName,
+                          identifier: media.metadataIdentifier,
+                        })
+                      )}
                     />
                   );
                 })}

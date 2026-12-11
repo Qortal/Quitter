@@ -120,7 +120,10 @@ import { useBlockedNames } from '../hooks/useBlockedNames';
 import { useInitializePrivateGroups } from '../hooks/useInitializePrivateGroups';
 import { useAtom, useAtomValue, useSetAtom, useStore } from 'jotai';
 import { useComposeSeed } from '../hooks/useComposeSeed';
-import { followedUsersAtom } from '../state/global/follows';
+import {
+  followActionsAtom,
+  followedUsersAtom,
+} from '../state/global/follows';
 import { backgroundVideosAtom } from '../state/global/backgroundVideos';
 import {
   rightPanelNotificationsEnabledAtom,
@@ -1743,6 +1746,22 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
       }
     }
   });
+
+  // Cards in posts (a Q-Tube channel) follow the same way.
+  const setFollowActions = useSetAtom(followActionsAtom);
+  const followViewer = auth?.name || '';
+  useEffect(() => {
+    setFollowActions(
+      followViewer
+        ? {
+            viewer: followViewer,
+            follow: handleFollow,
+            unfollow: handleUnfollow,
+          }
+        : null
+    );
+    return () => setFollowActions(null);
+  }, [followViewer, handleFollow, handleUnfollow, setFollowActions]);
 
   const handleInputFocusChange = useCallback((isFocused: boolean) => {
     setIsInputFocused(isFocused);

@@ -20,7 +20,12 @@ vi.mock('qapp-core', () => ({
 
 vi.mock('../../utils/postQdn', () => ({ publishReply }));
 
-import { useSendSuperLike } from '../../hooks/useSuperLikes';
+import {
+  unfinishedStillCounts,
+  usableUnfinished,
+  useSendSuperLike,
+} from '../../hooks/useSuperLikes';
+import { UNFINISHED_SUPER_LIKES_KEY } from '../../state/global/superLikes';
 import { createStore, jotaiWrapper } from '../../test/jotaiTestHelpers';
 import { optimisticRepliesAtom } from '../../state/global/optimisticReplies';
 import { resetSuperLikeCaches } from '../../utils/superLikes';
@@ -49,6 +54,7 @@ const actions = () =>
   qortalRequest.mock.calls.map(([request]) => request.action);
 
 beforeEach(() => {
+  localStorage.clear();
   resetSuperLikeCaches();
   publishReply.mockClear();
   publishReply.mockImplementation(async () => 'REPLY_ID');
@@ -130,6 +136,45 @@ describe('useSendSuperLike', () => {
     expect(actions()).toEqual(['SEND_COIN']);
     expect(publishReply).toHaveBeenCalledTimes(2);
     expect(result.current.unfinishedByPost.POST_0).toBeUndefined();
+  });
+
+  it('keeps the payment across a reload, and finishes with it even when late', async () => {
+    const first = setup();
+    publishReply.mockRejectedValueOnce(new Error('User declined request'));
+    await act(async () => {
+      await expect(first.result.current.send(input('Loved it'))).rejects.toThrow();
+    });
+    const kept = JSON.parse(localStorage.getItem(UNFINISHED_SUPER_LIKES_KEY) || '{}');
+    expect(kept.POST_0).toMatchObject({ signature: SIG, amount: 5, viewer: 'bob' });
+    first.unmount();
+
+    // Ten minutes later, in a new page: too late to count, still not paid again.
+    kept.POST_0.paidAt -= 10 * 60_000;
+    localStorage.setItem(UNFINISHED_SUPER_LIKES_KEY, JSON.stringify(kept));
+    const { result } = setup();
+    expect(result.current.unfinishedByPost.POST_0?.signature).toBe(SIG);
+    expect(unfinishedStillCounts(result.current.unfinishedByPost.POST_0!)).toBe(
+      false
+    );
+    await act(() => result.current.send({ ...input('Loved it'), amount: 50 }));
+    expect(actions()).toEqual(['SEND_COIN']);
+    expect(result.current.unfinishedByPost.POST_0).toBeUndefined();
+  });
+
+  it('keeps one name’s payment from another name signed in on this device', () => {
+    const paid = {
+      postId: 'POST_0',
+      author: 'dave',
+      signature: SIG,
+      amount: 5,
+      emoji: '🔥',
+      message: '',
+      paidAt: 1,
+      viewer: 'bob',
+    };
+    expect(usableUnfinished(paid, 'Bob')).toBe(paid);
+    expect(usableUnfinished(paid, 'carol')).toBeUndefined();
+    expect(usableUnfinished(undefined, 'bob')).toBeUndefined();
   });
 
   it('refuses a second send on the post while the first waits for Hub', async () => {

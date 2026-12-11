@@ -217,7 +217,7 @@ describe('Post Q-App embed', () => {
     const above = screen.getByText(/Above the card/);
     const under = screen.getByText(/Under the card/);
     const card = screen
-      .getByText(/Channel of/)
+      .getByTestId('qtube-channel-card')
       .closest('[data-qtube-channel-embed]');
     expect(card).toBeTruthy();
     expect(

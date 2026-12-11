@@ -6,6 +6,7 @@ import {
   parseSubscreenLink,
   subscreenCardForVideo,
   subscreenKindLabel,
+  subscreenVideoLinks,
 } from '../../utils/subscreenLinks';
 
 const qortalRequestMock = vi.fn();
@@ -170,6 +171,32 @@ describe('subscreen card matching', () => {
         { videoCount: 2 }
       )?.url
     ).toBe(direct);
+  });
+
+  it('keeps a title beside a Q-Tube link of its video as a card of its own', () => {
+    expect(
+      subscreenCardForVideo(
+        `Watch ${url} and qortal://APP/Q-Tube/video/Alice/qtube_vid_ep1_metadata`,
+        { name: 'Alice', identifier: 'qtube_vid_ep1_metadata' },
+        { videoCount: 1 }
+      )
+    ).toBeNull();
+  });
+
+  it('lists the Subscreen links an older post attached as its videos', () => {
+    const video = { name: 'Alice', identifier: 'qtube_vid_ep1_metadata' };
+    expect(subscreenVideoLinks(`Watch ${url}`, [video])).toEqual([url]);
+    // A Rev is never one.
+    expect(
+      subscreenVideoLinks(`Watch ${url}`, [{ ...video, source: 'rev' }])
+    ).toEqual([]);
+    // Written as plain text: a card of its own.
+    expect(
+      subscreenVideoLinks(`Watch ${url}`, [video], { plainLinks: [url] })
+    ).toEqual([]);
+    expect(subscreenVideoLinks('No links here', [video])).toEqual([]);
+    expect(subscreenVideoLinks(`Watch ${url}`, [])).toEqual([]);
+    expect(subscreenVideoLinks(`Watch ${url}`, null)).toEqual([]);
   });
 
   it('labels a movie and formats runtime', () => {

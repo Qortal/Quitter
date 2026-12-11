@@ -15,6 +15,11 @@ interface CardEmbedOptions {
   plainLinks?: string[];
   /** Show Q-Share share links as cards. See QortalAppEmbeds. */
   withQshareShares?: boolean;
+  /**
+   * Links an older post attached as its videos (a Subscreen title): they
+   * show with the video. See subscreenVideoLinks.
+   */
+  videoLinks?: string[];
 }
 
 /**
@@ -23,7 +28,7 @@ interface CardEmbedOptions {
  */
 export function cardEmbedUrls(
   source: string,
-  { plainLinks, withQshareShares = false }: CardEmbedOptions = {}
+  { plainLinks, withQshareShares = false, videoLinks }: CardEmbedOptions = {}
 ): string[] {
   const positions = new Map<string, number>();
   for (const match of source.matchAll(/qortal:\/\/[^\s<>"']+/gi)) {
@@ -43,7 +48,10 @@ export function cardEmbedUrls(
       ),
     ]
       .map((link) => link.url)
-      .filter((url) => !isPlainQortalLink(url, plainLinks))
+      .filter(
+        (url) =>
+          !isPlainQortalLink(url, plainLinks) && !videoLinks?.includes(url)
+      )
   );
   return [...urls].sort((a, b) => place(a) - place(b));
 }

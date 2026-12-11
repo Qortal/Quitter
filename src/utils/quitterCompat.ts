@@ -8,7 +8,7 @@ import {
   removeUrlFromText,
   decodeLinkPart,
 } from './qtubeLinks';
-import { findSubscreenLinks, parseSubscreenLink } from './subscreenLinks';
+import { findSubscreenLinks } from './subscreenLinks';
 import { isSubwireArticleLink } from './subwireLinks';
 import { isQortalAppOrWebsiteLink } from './qortalAppLinks';
 import { isPlainQortalLink } from './plainQortalLinks';
@@ -128,8 +128,20 @@ export function isTorqPostLinkFor(
   );
 }
 
+/**
+ * A link a post shows as its attached video: a Q-Tube video. Subscreen
+ * titles were attached as videos too up to Torq 2.0.1; they are cards now, and
+ * an older post's one comes back through `videoLinks` below.
+ */
 export function isEmbeddableVideoLink(url: string): boolean {
-  return parseQTubeLink(url) !== null || parseSubscreenLink(url) !== null;
+  return parseQTubeLink(url) !== null;
+}
+
+/** Whether a link is one of `links`, as written or with its trailing punctuation off. */
+function isOneOf(url: string, links: string[] | undefined): boolean {
+  if (!links?.length) return false;
+  const bare = stripTrailingPunctuation(url);
+  return links.some((link) => link === url || link === bare);
 }
 
 export function appendLinkIfMissing(text: string, url: string): string {
@@ -221,7 +233,13 @@ const EDITOR_HIDDEN_LINK_OPTIONS: HiddenCompatLinkOptions = {
 
 export function stripQuitterCompatLinks(
   text: string,
-  options: { name?: string; identifier?: string; plainLinks?: string[] } = {}
+  options: {
+    name?: string;
+    identifier?: string;
+    plainLinks?: string[];
+    /** Links the post's attached videos came from. See HiddenCompatLinkOptions. */
+    videoLinks?: string[];
+  } = {}
 ): string {
   let next = text;
   if (options.name && options.identifier) {
@@ -232,7 +250,10 @@ export function stripQuitterCompatLinks(
   }
   for (const { url } of [
     ...findQTubeLinks(next),
-    ...findSubscreenLinks(next),
+    // A Subscreen title is a card, unless an older post attached it as video.
+    ...findSubscreenLinks(next).filter((item) =>
+      isOneOf(item.url, options.videoLinks)
+    ),
     ...findLibraryGifEmbeds(next),
     ...findQdnImageEmbeds(next).map((embed) => ({ url: embed.link })),
     ...findAttachmentRefsInText(next),
@@ -246,6 +267,7 @@ export function stripQuitterCompatLinks(
     postName: options.name,
     postIdentifier: options.identifier,
     plainLinks: options.plainLinks,
+    videoLinks: options.videoLinks,
   });
 }
 
@@ -263,7 +285,12 @@ export function visibleRichPostText(
 /** Drop hidden embed URLs from editor HTML when opening a post to edit. */
 export function stripQuitterCompatRichText(
   html?: string | null,
-  options: { name?: string; identifier?: string; plainLinks?: string[] } = {}
+  options: {
+    name?: string;
+    identifier?: string;
+    plainLinks?: string[];
+    videoLinks?: string[];
+  } = {}
 ): string | undefined {
   if (!html) return undefined;
   const stripped = stripHiddenUrlsFromRichText(html, (url) =>
@@ -272,6 +299,7 @@ export function stripQuitterCompatRichText(
       postName: options.name,
       postIdentifier: options.identifier,
       plainLinks: options.plainLinks,
+      videoLinks: options.videoLinks,
     })
   );
   return stripped || undefined;
@@ -334,6 +362,12 @@ export type HiddenCompatLinkOptions = {
    * dropped them from the post on save.
    */
   keepCardEmbeds?: boolean;
+  /**
+   * Links the post's attached videos came from, such as a Subscreen title an
+   * older post attached as its video. They show with the video, never as
+   * cards of their own.
+   */
+  videoLinks?: string[];
 };
 
 const POST_URL_RE = /https?:\/\/[^\s<>"']+|qortal:\/\/[^\s<>"']+/gi;
@@ -351,10 +385,7 @@ export function shouldHideQuitterCompatLink(
     isChainLink(url) ||
     isSubwireArticleLink(url) ||
     isQTubeChannelLink(url) ||
-    // Subscreen links always render as their own card here. They used to reach
-    // this branch through isQortalAppOrWebsiteLink, which now skips them
-    // because isKnownRichEmbedLink claims them first.
-    parseSubscreenLink(url) !== null ||
+    // Q-Tube's and Subscreen's titles, playlists and people among them.
     isQortalAppOrWebsiteLink(url)
   ) {
     return true;
@@ -375,6 +406,9 @@ export function shouldHideQuitterCompatLink(
     return true;
   }
   if (options.hasEmbeddedVideo && isEmbeddableVideoLink(url)) {
+    return true;
+  }
+  if (isOneOf(url, options.videoLinks)) {
     return true;
   }
   if (parseTorqPostLink(url)) {
@@ -402,6 +436,7 @@ function isCardEmbedUrl(
 ): boolean {
   if (isPlainQortalLink(url, options.plainLinks)) return false;
   if (isEmbeddableVideoLink(url)) return false;
+  if (isOneOf(url, options.videoLinks)) return false;
   return (
     isGroupJoinLink(url) ||
     isChainLink(url) ||

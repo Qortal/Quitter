@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { afterEach, describe, it, expect, vi, beforeEach } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ThemeProvider, createTheme } from '@mui/material/styles';
 
@@ -40,6 +40,7 @@ vi.mock('../../hooks/useVideoMetadata', () => ({
 
 import { NewPostInput } from '../../components/NewPostInput';
 import { createTestStore, jotaiWrapper } from '../../test/jotaiTestHelpers';
+import { resetQTubeShareData } from '../../utils/qtubeShareData';
 
 const qortalRequestMock = vi.fn();
 
@@ -55,46 +56,67 @@ function renderComposer() {
 }
 
 describe('NewPostInput Subscreen paste', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    qortalRequestMock.mockResolvedValue({
-      videoReference: {
-        name: 'Alice',
-        identifier: 'qtube_vid_hello_abc',
-        service: 'VIDEO',
-      },
-      title: 'Hello from Subscreen',
-    });
-    (globalThis as unknown as { qortalRequest: typeof qortalRequestMock }).qortalRequest =
-      qortalRequestMock;
+  afterEach(() => {
+    vi.unstubAllGlobals();
   });
 
-  it('embeds a pasted Subscreen title link as a playable video attachment', async () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    resetQTubeShareData();
+    qortalRequestMock.mockResolvedValue(null);
+    (globalThis as unknown as { qortalRequest: typeof qortalRequestMock }).qortalRequest =
+      qortalRequestMock;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (url.startsWith('/arbitrary/resources/search')) {
+          // The title's document; no ratings.
+          const found = url.includes('subscreen_rating_')
+            ? []
+            : [{ name: 'Alice', identifier: 'qtube_vid_hello_abc_metadata', size: 500 }];
+          return new Response(JSON.stringify(found));
+        }
+        if (url.startsWith('/arbitrary/DOCUMENT/Alice/')) {
+          return new Response(
+            JSON.stringify({
+              title: 'Hello from Subscreen',
+              category: 1,
+              subcategory: 102,
+              duration: 5400,
+              videoReference: {
+                name: 'Alice',
+                identifier: 'qtube_vid_hello_abc',
+                service: 'VIDEO',
+              },
+            })
+          );
+        }
+        return new Response('[]');
+      })
+    );
+  });
+
+  it('shows a pasted Subscreen title as its card, not as the post’s video', async () => {
     renderComposer();
     const editor = screen.getByTestId('new-post-composer');
-    editor.textContent =
-      'Watch qortal://APP/Subscreen/title/DOCUMENT/Alice/qtube_vid_hello_abc_metadata';
+    const link =
+      'qortal://APP/Subscreen/title/DOCUMENT/Alice/qtube_vid_hello_abc_metadata';
+    editor.textContent = `Watch ${link}`;
     fireEvent.input(editor);
 
-    await waitFor(() => {
-      expect(qortalRequestMock).toHaveBeenCalledWith({
-        action: 'FETCH_QDN_RESOURCE',
-        name: 'Alice',
-        service: 'DOCUMENT',
-        identifier: 'qtube_vid_hello_abc_metadata',
-      });
-    });
-
-    await waitFor(() => {
-      expect(screen.getByTestId('subscreen-embed')).toBeInTheDocument();
-      expect(screen.getByText('Hello from Subscreen')).toBeInTheDocument();
-    });
-    expect(screen.queryByRole('button', { name: 'Watch now' })).toBeNull();
+    const card = await screen.findByTestId('qtube-film-card');
+    expect(await screen.findByText('Hello from Subscreen')).toBeInTheDocument();
+    expect(card).toHaveTextContent('Comedy');
+    expect(card).toHaveTextContent('1h 30m');
     expect(screen.getAllByTestId('subscreen-avatar').length).toBeGreaterThan(0);
     expect(
       screen.getByRole('button', { name: 'Watch in Subscreen' })
     ).toBeInTheDocument();
-    expect(showSuccess).toHaveBeenCalledWith('Subscreen video attached');
-    expect(editor.textContent).not.toContain('qortal://APP/Subscreen');
+    // Not attached as a video: nothing was fetched through Hub for it.
+    expect(showSuccess).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('composer-video')).toBeNull();
+    await waitFor(() => {
+      expect(editor.textContent).not.toContain('qortal://APP/Subscreen');
+    });
   });
 });

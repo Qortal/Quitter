@@ -191,16 +191,33 @@ export interface SendSuperLikeInput {
   message: string;
 }
 
-/** A paid SuperLike still waiting to be published, if it can still count. */
+/**
+ * A paid SuperLike still waiting to be published by this viewer. It stays
+ * until it is published or the viewer lets it go: even once too late to
+ * count, pressing SuperLike again must never pay again by itself.
+ */
 export function usableUnfinished(
   unfinished: UnfinishedSuperLike | undefined,
-  now = Date.now()
+  viewer?: string | null
 ): UnfinishedSuperLike | undefined {
   if (!unfinished) return undefined;
+  if (
+    viewer &&
+    unfinished.viewer &&
+    unfinished.viewer.toLowerCase() !== viewer.toLowerCase()
+  ) {
+    return undefined;
+  }
+  return unfinished;
+}
+
+/** Whether a SuperLike paid then still counts if published now. */
+export function unfinishedStillCounts(
+  unfinished: Pick<UnfinishedSuperLike, 'paidAt'>,
+  now = Date.now()
+): boolean {
   // Leave a minute for Hub's approval, so it lands inside the window.
-  return now - unfinished.paidAt < SUPER_LIKE_WINDOW_MS - 60_000
-    ? unfinished
-    : undefined;
+  return now - unfinished.paidAt < SUPER_LIKE_WINDOW_MS - 60_000;
 }
 
 // Posts with a SuperLike still waiting for Hub. The dialog can be closed
@@ -305,7 +322,10 @@ export function useSendSuperLike() {
         throw new FriendlyError("You can't SuperLike your own post.");
       }
 
-      const unfinished = usableUnfinished(unfinishedByPost[input.postId]);
+      const unfinished = usableUnfinished(
+        unfinishedByPost[input.postId],
+        viewer
+      );
       let signature = unfinished?.signature;
       let amount = unfinished?.amount ?? input.amount;
       if (!signature) {
@@ -323,6 +343,7 @@ export function useSendSuperLike() {
           emoji: input.emoji,
           message: input.message,
           paidAt: Date.now(),
+          viewer,
         };
         setUnfinished((current) => ({ ...current, [input.postId]: paid }));
       }
