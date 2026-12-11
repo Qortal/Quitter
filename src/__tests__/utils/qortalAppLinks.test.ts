@@ -102,6 +102,12 @@ describe('qortalAppLinks', () => {
     ).toEqual([
       'qortal://APP/Subscreen/title/PLAYLIST/subscreen/subscreen_series_peakyblinders',
     ]);
+    // A link at the end of a sentence keeps its card.
+    expect(
+      findQortalAppOrWebsiteLinks(
+        'Read the guide at qortal://APP/Torq/standard. Or try qortal://APP/Q-Mail, too.'
+      ).map((link) => link.url)
+    ).toEqual(['qortal://APP/Torq/standard', 'qortal://APP/Q-Mail']);
     expect(isQortalAppOrWebsiteLink('qortal://APP/Torq')).toBe(true);
     expect(isQortalAppOrWebsiteLink('qortal://APP/Subscreen')).toBe(true);
     expect(

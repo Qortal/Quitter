@@ -32,6 +32,39 @@ export function splitRichCardGaps(html: string | null | undefined): string[] {
   return String(html || '').split(CARD_GAP_MARK);
 }
 
+/** Letters and digits only, lower case: the words, whatever the markup. */
+function wordKey(text: string): string {
+  return text.replace(/[^\p{L}\p{N}]+/gu, '').toLowerCase();
+}
+
+function htmlWords(html: string): string {
+  return String(html || '')
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&amp;/g, '&');
+}
+
+/**
+ * Whether formatted text already holds a piece of a post's plain text. A
+ * post pasted whole keeps all its words in its formatted text, even those
+ * under a card the post box made from a link inside it, so that piece must
+ * not show a second time under the card. Compared on letters and digits
+ * alone, since list dashes and line breaks differ between the two.
+ */
+export function richTextHolds(html: string, plain: string): boolean {
+  const piece = wordKey(plain);
+  if (!piece) return true;
+  const rich = wordKey(htmlWords(html));
+  // A short piece could turn up anywhere: it must be how the text ends.
+  return piece.length >= 12
+    ? rich.includes(piece.slice(0, 60))
+    : rich.endsWith(piece);
+}
+
 const ALLOWED_TAGS = new Set([
   'B',
   'STRONG',

@@ -144,7 +144,7 @@ function cutToBytes(text: string, maxBytes: number) {
 }
 
 /** Cut at a whole character; step back to a space if one is near, so no word is cut in two. */
-function startOf(text: string, maxBytes: number) {
+export function startOf(text: string, maxBytes: number) {
   const { text: start, cut } = cutToBytes(text, maxBytes);
   if (!cut) return start;
   const space = start.search(/\s\S*$/);

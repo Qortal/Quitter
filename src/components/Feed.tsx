@@ -41,8 +41,16 @@ import {
   CircularProgress,
   ToggleButtonGroup,
   ToggleButton,
+  useMediaQuery,
 } from '@mui/material';
 import { LoaderState, renderFeedLoaderItem } from './LoaderState';
+import { FeedSearchField } from './feedSearch/FeedSearchField';
+import {
+  feedSearchTarget,
+  postMatchesWords,
+  postSearchListName,
+  postWordSearches,
+} from '../utils/postSearch';
 import {
   homeSnapshotReady,
   rememberHomeFilter,
@@ -102,10 +110,7 @@ import {
   privateGroupsAtom,
   subscriptionGroupIdsAtom,
 } from '../state/global/profile';
-import {
-  groupPostPrefix,
-  postingGroupIds,
-} from '../utils/privateGroups';
+import { groupPostPrefix, postingGroupIds } from '../utils/privateGroups';
 import {
   hiddenUsersAtom,
   homeTopBarAtom,
@@ -215,6 +220,9 @@ const BrandSlot = styled('div')({
 const FilterContainer = styled(Box)(({ theme }) => ({
   display: 'flex',
   justifyContent: 'center',
+  alignItems: 'center',
+  // Search on the left, Everything and Following beside it.
+  gap: theme.spacing(1.25),
   padding: theme.spacing(1.5, 2.5),
   borderBottom: `1px solid ${theme.palette.divider}`,
   background: headerFill(theme, 'chromeSoft'),
@@ -289,6 +297,24 @@ const StyledToggleButton = styled(ToggleButton)(({ theme }) => ({
       fontSize: '14px',
     },
   },
+}));
+
+/** Everything and Following. On a narrow row they step aside while searching. */
+const FilterToggleSlot = styled('div', {
+  shouldForwardProp: (prop) => prop !== '$hidden',
+})<{ $hidden: boolean }>(({ theme, $hidden }) => ({
+  display: 'flex',
+  flex: '0 0 auto',
+  maxWidth: $hidden ? 0 : 480,
+  // The row's gap goes with them.
+  marginLeft: $hidden ? theme.spacing(-1.25) : 0,
+  opacity: $hidden ? 0 : 1,
+  visibility: $hidden ? 'hidden' : 'visible',
+  overflow: 'hidden',
+  transition: $hidden
+    ? 'max-width 240ms cubic-bezier(0.2, 0.9, 0.25, 1), margin-left 240ms cubic-bezier(0.2, 0.9, 0.25, 1), opacity 120ms ease, visibility 0s linear 240ms'
+    : 'max-width 240ms cubic-bezier(0.2, 0.9, 0.25, 1), margin-left 240ms cubic-bezier(0.2, 0.9, 0.25, 1), opacity 200ms ease 60ms',
+  '@media (prefers-reduced-motion: reduce)': { transition: 'none' },
 }));
 
 const PostsContainer = styled('div')(({ theme }) => ({
@@ -458,6 +484,15 @@ export function Feed({
   activeRef.current = active;
   const phone = usePhoneLayout();
   const navigate = useNavigate();
+  // The search beside Everything and Following: words search posts in the
+  // feed's place; a #tag or @name opens its own page.
+  const [wordSearch, setWordSearch] = useState<{
+    query: string;
+    words: string[];
+  } | null>(null);
+  // A narrow row has room for the field or the feed buttons, not both.
+  const narrowFilter = useMediaQuery('(max-width: 599.95px)');
+  const [searchOpen, setSearchOpen] = useState(false);
 
   // Check if user is authenticated
   const isAuthenticated = !!auth?.name;
@@ -541,17 +576,9 @@ export function Feed({
 
   const feedBodyRef = useRef<HTMLDivElement>(null);
   const shownFilterRef = useRef(feedFilter);
-  useLayoutEffect(() => {
-    settleFeedSwipe();
-    if (shownFilterRef.current === feedFilter) return;
-    shownFilterRef.current = feedFilter;
-    const picked = feedChangedRef.current;
-    feedChangedRef.current = false;
-    if (!picked) return;
-    // It comes in from the side it was swiped or tapped from.
-    playTabEnter(feedBodyRef.current, feedFilter === 'following' ? 1 : -1);
-    // The other feed starts at its first post: from far down the page, the
-    // filter goes back up to just under the header.
+  // From far down the page, the filter goes back up to just under the
+  // header, so a new list starts at its first post.
+  const bringFilterUp = useCallback(() => {
     const filter = filterRef.current;
     if (!filter) return;
     const header = document.querySelector<HTMLElement>(
@@ -564,7 +591,41 @@ export function Feed({
         (header?.offsetHeight ?? 0)
     );
     if (scrollTop > filterTop) setPageScrollTop(Math.max(0, filterTop));
-  }, [feedFilter, settleFeedSwipe]);
+  }, []);
+  useLayoutEffect(() => {
+    settleFeedSwipe();
+    if (shownFilterRef.current === feedFilter) return;
+    shownFilterRef.current = feedFilter;
+    const picked = feedChangedRef.current;
+    feedChangedRef.current = false;
+    if (!picked) return;
+    // It comes in from the side it was swiped or tapped from.
+    playTabEnter(feedBodyRef.current, feedFilter === 'following' ? 1 : -1);
+    bringFilterUp();
+  }, [bringFilterUp, feedFilter, settleFeedSwipe]);
+
+  const runFeedSearch = useCallback(
+    (raw: string): string => {
+      const target = feedSearchTarget(raw);
+      if (!target) return raw;
+      if (target.kind === 'hashtag') {
+        onHashtagClick?.(target.tag);
+        return '';
+      }
+      if (target.kind === 'person') {
+        navigate(`/search/creators?q=${encodeURIComponent(target.name)}`);
+        return '';
+      }
+      setWordSearch({ query: target.query, words: target.words });
+      bringFilterUp();
+      return target.query;
+    },
+    [bringFilterUp, navigate, onHashtagClick]
+  );
+  const clearFeedSearch = useCallback(() => {
+    setWordSearch(null);
+    bringFilterUp();
+  }, [bringFilterUp]);
 
   const [searchPrefix, setSearchPrefix] = useState<string | null>(null);
   const [replySearchPrefix, setReplySearchPrefix] = useState<string | null>(
@@ -1091,6 +1152,64 @@ export function Feed({
     ]
   );
 
+  // A word search shows in the feed's place, from everyone or from the
+  // people followed, as the buttons beside it say.
+  const searchWordsKey = wordSearch?.words.join(' ') ?? '';
+  const wordSearches = useMemo(() => {
+    if (!searchWordsKey || !searchPrefix || !replySearchPrefix) return null;
+    return postWordSearches({
+      feed: feedFilter,
+      words: searchWordsKey.split(' '),
+      postPrefix: searchPrefix,
+      replyPrefix: replySearchPrefix,
+      followingNames,
+    });
+  }, [
+    feedFilter,
+    followingNames,
+    replySearchPrefix,
+    searchPrefix,
+    searchWordsKey,
+  ]);
+  const wordSearchSources = useMemo(
+    () =>
+      wordSearches?.slice(1).map((params, index) => ({
+        priority: index + 1,
+        params: params as QortalSearchParams,
+      })),
+    [wordSearches]
+  );
+  const searchListItem = useCallback(
+    (item: { qortalMetadata: QortalMetadata; data: unknown }, index: number) =>
+      // Search matched one word anywhere in the description: the post
+      // shows if its words hold all of them.
+      postMatchesWords(item.data, searchWordsKey.split(' '))
+        ? listItem(item, index)
+        : null,
+    [listItem, searchWordsKey]
+  );
+  const searchLoaderList = useCallback(
+    (status: LoaderListStatus) => (
+      <LoaderState
+        status={status}
+        emptyIcon="🔍"
+        emptyTitle={
+          followsNobody
+            ? "You're not following anyone yet"
+            : feedFilter === 'following'
+              ? 'No posts found from people you follow'
+              : 'No posts found'
+        }
+        emptyMessage={
+          followsNobody
+            ? 'Switch to Everything to search every post.'
+            : 'Search finds the words of posts and replies written since this update. Older posts turn up by their hashtags.'
+        }
+      />
+    ),
+    [feedFilter, followsNobody]
+  );
+
   // Don't render feed until follows are loaded and search prefix is built
   if (
     !feedSourcesReady ||
@@ -1130,7 +1249,7 @@ export function Feed({
             revs={Boolean(brandLead)}
             bare={bareTop}
             newPosts={{
-              names: hasNewDataItem ? newPostNames : NO_NAMES,
+              names: hasNewDataItem && !wordSearch ? newPostNames : NO_NAMES,
               onClick: () => {
                 showingNewPosts.current = false;
                 setHasNewDataItem(false);
@@ -1168,31 +1287,67 @@ export function Feed({
           </RenderBoundary>
         )}
         <FilterContainer ref={filterRef} data-testid="feed-filter">
-          <StyledToggleButtonGroup
-            value={feedFilter}
-            exclusive
-            onChange={(_, newFilter) => {
-              if (newFilter !== null) setFeedFilter(newFilter);
-            }}
-            aria-label="feed filter"
-          >
-            <StyledToggleButton value="all" aria-label="all posts">
-              <PublicIcon />
-              Everything
-            </StyledToggleButton>
-            <StyledToggleButton
-              value="following"
-              aria-label="following and subscriptions"
-              disabled={!isAuthenticated}
+          <FeedSearchField
+            activeQuery={wordSearch?.query ?? ''}
+            onSearch={runFeedSearch}
+            onClear={clearFeedSearch}
+            compact={narrowFilter}
+            onOpenChange={setSearchOpen}
+          />
+          <FilterToggleSlot $hidden={narrowFilter && searchOpen}>
+            <StyledToggleButtonGroup
+              value={feedFilter}
+              exclusive
+              onChange={(_, newFilter) => {
+                if (newFilter !== null) setFeedFilter(newFilter);
+              }}
+              aria-label="feed filter"
             >
-              <PeopleIcon />
-              {subscriptionsEnabled ? 'Following & Subs' : 'Following'}
-            </StyledToggleButton>
-          </StyledToggleButtonGroup>
+              <StyledToggleButton value="all" aria-label="all posts">
+                <PublicIcon />
+                Everything
+              </StyledToggleButton>
+              <StyledToggleButton
+                value="following"
+                aria-label="following and subscriptions"
+                disabled={!isAuthenticated}
+              >
+                <PeopleIcon />
+                {subscriptionsEnabled ? 'Following & Subs' : 'Following'}
+              </StyledToggleButton>
+            </StyledToggleButtonGroup>
+          </FilterToggleSlot>
         </FilterContainer>
         <PostsContainer ref={attachPosts} data-testid="feed-posts">
           <FeedPanelBody ref={feedBodyRef}>
-            {feedFilter === 'following' ? (
+            {wordSearch ? (
+              wordSearches?.length ? (
+                <ResourceListDisplay
+                  key={postSearchListName(feedFilter, wordSearch.words)}
+                  styles={{
+                    gap: 20,
+                  }}
+                  retryAttempts={3}
+                  listName={postSearchListName(feedFilter, wordSearch.words)}
+                  direction="VERTICAL"
+                  disableVirtualization
+                  disablePagination
+                  disableScrollTracker
+                  returnType="JSON"
+                  loaderList={searchLoaderList}
+                  entityParams={undefined}
+                  search={wordSearches[0] as QortalSearchParams}
+                  listItem={searchListItem}
+                  loaderItem={renderFeedLoaderItem}
+                  filterDuplicateIdentifiers={FEED_FILTER_DUPLICATES}
+                  secondaryDataSources={wordSearchSources}
+                  onResults={onListResults}
+                  ref={helperListMethodsRef}
+                />
+              ) : (
+                searchLoaderList(followingNames ? 'NO_RESULTS' : 'LOADING')
+              )
+            ) : feedFilter === 'following' ? (
               <>
                 <ResourceListDisplay
                   styles={{

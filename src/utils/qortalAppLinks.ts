@@ -86,7 +86,9 @@ export function findQortalAppOrWebsiteLinks(
   // can be the start of a longer one earlier in the post.
   for (const match of text.matchAll(APP_OR_SITE_FIND_RE)) {
     const url = stripTrailingPunctuation(match[0]);
-    const after = text[match.index + url.length];
+    // A full stop or comma after the link, as at the end of a sentence,
+    // still ends it: only what follows the whole match counts.
+    const after = text[match.index + match[0].length];
     if (after && !/\s/.test(after)) {
       continue;
     }

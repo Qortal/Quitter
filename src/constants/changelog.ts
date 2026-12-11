@@ -30,10 +30,10 @@ export function releaseSections(release: TorqRelease): TorqReleaseSection[] {
 export const TORQ_CHANGELOG: TorqRelease[] = [
   {
     version: '2.0.1',
-    date: '9 December 2026',
-    title: 'Private group posts, chain cards, and Q-App cards',
+    date: '10 December 2026',
+    title: 'Private group posts, post search, and chain cards',
     summary:
-      'Post privately to any closed group you’re in: the post, its attachments, its poll and its replies are encrypted so only members read them, and Discover gets a Groups tab. Link a Qortal transaction, trade or block in a post and it shows as a live card read from the chain, with Buy on names for sale and open trade offers, and votes on polls. Q-Mintership links show nominations and decisions with their scores, and links to Linqs, Bookie, Qortal World, Cooperate and QBounty get proper cards. Q-Tube, Subscreen and Q-Share cards get comments, and Settings has the Torq Standard, a guide for builders.',
+      'Post privately to any closed group you’re in: the post, its attachments, its poll and its replies are encrypted so only members read them, and Discover gets a Groups tab. Search posts by their words from the new search box on Home, with results as you type. Link a Qortal transaction, trade or block in a post and it shows as a live card read from the chain, with Buy on names for sale and open trade offers, and votes on polls. Q-Mintership links show nominations and decisions with their scores, and links to Linqs, Bookie, Qortal World, Cooperate and QBounty get proper cards. Q-Tube, Subscreen and Q-Share cards get comments, and Settings has the Torq Standard, a guide for builders.',
     sections: [
       {
         title: 'Private group posts',
@@ -46,6 +46,16 @@ export const TORQ_CHANGELOG: TorqRelease[] = [
           'Hashtags, mentions, file names, video titles and covers stay inside the encryption too, so nothing about a group post is public beyond who posted it and to which group.',
           'Someone outside the group sees that the post is for members only. If you joined a group after its encryption key was made, Torq says so as soon as you pick the group, and on its posts: a group admin needs to renew the key in Hub’s group chat.',
           'Torq and Hub tell you when someone replies to your group post.',
+        ],
+      },
+      {
+        title: 'Search posts',
+        notes: [
+          'Home has a search box beside Everything and Following. Type some words to see the posts and replies that hold them, newest first, from everyone or only from the people you follow. Results come in as you type, from three letters, or at once when you press Enter.',
+          'Type #tag and press Enter to open a hashtag, or @name to find a person.',
+          'On a phone it’s a round button beside Everything and Following that opens into the search box.',
+          'Every new post, reply and edit now saves the start of its text and its key words where search can find them. Posts from before this update turn up only by their hashtags, until they are edited.',
+          'Group posts are never searchable: nothing they say leaves the encryption.',
         ],
       },
       {
@@ -62,6 +72,13 @@ export const TORQ_CHANGELOG: TorqRelease[] = [
         title: 'Missed notifications',
         notes: [
           'Mentions and replies whose mark sat later in a post’s description never showed in notifications. Now they do: mentions in posts, replies, SuperLikes and Revs, mentions of your Q-Apps and websites, and replies to your posts and Revs.',
+        ],
+      },
+      {
+        title: 'Cards in long posts',
+        notes: [
+          'A Q-App or website link at the end of a sentence, just before a full stop or comma, now shows its card. Before, the link dropped out of the text and no card showed.',
+          'A long post with a card inside its text folds in one piece: Show more comes after the start of the text and the card follows, instead of Show more sitting in the middle of the post with the rest of the text under it.',
         ],
       },
       {

@@ -32,6 +32,7 @@ import {
   resolveCompatPublishedRichText,
 } from './quitterCompat';
 import { packHashtagKeywords } from './hashtagSearch';
+import { withSearchText } from './postSearch';
 import { mentionMarkers } from './mentionMarkers';
 import { playableVideoMimeType, videoPublishFile } from './videoPlayback';
 import {
@@ -1238,9 +1239,13 @@ export async function publishPost({
     }
     descriptionParts.push(...markers);
 
-    // Only add description if we have keywords or mention
-    if (descriptionParts.length > 0) {
-      postResource.description = descriptionParts.join(',');
+    // Then the start of the text, so word search finds the post. A group
+    // post's description stays bare: anyone can read it.
+    const description = groupId
+      ? descriptionParts.join(',')
+      : withSearchText(descriptionParts.join(','), text);
+    if (description) {
+      postResource.description = description;
     }
 
     resources.push(postResource);
@@ -1721,9 +1726,13 @@ export async function publishReply({
       descriptionParts.push(replyString);
     }
 
-    // Only add description if we have keywords, mention, or reply indicator
-    if (descriptionParts.length > 0) {
-      replyResource.description = descriptionParts.join(',');
+    // Then the start of the text, so word search finds the reply. A group
+    // reply's description stays bare: anyone can read it.
+    const description = groupId
+      ? descriptionParts.join(',')
+      : withSearchText(descriptionParts.join(','), text);
+    if (description) {
+      replyResource.description = description;
     }
 
     resources.push(replyResource);
@@ -2786,9 +2795,12 @@ export async function updatePost(
       data64: postBase64,
     };
 
-    // Only add description if we have keywords or mention
-    if (descriptionParts.length > 0) {
-      postResource.description = descriptionParts.join(',');
+    // The edited text replaces the old one in search too.
+    const description = privateEdit
+      ? descriptionParts.join(',')
+      : withSearchText(descriptionParts.join(','), newText);
+    if (description) {
+      postResource.description = description;
     }
 
     resources.push(postResource);

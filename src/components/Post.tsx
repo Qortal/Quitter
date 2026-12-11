@@ -208,7 +208,11 @@ import { publishedPollChoicesAtom } from '../state/global/polls';
 import { RichPostText } from './RichPostText';
 import { InlineAppChip, InlineMention } from './InlineMentions';
 import { appLinksAsNames, inlineAppLink } from '../utils/appMentions';
-import { hasRichFormatting, splitRichCardGaps } from '../utils/postRichText';
+import {
+  hasRichFormatting,
+  richTextHolds,
+  splitRichCardGaps,
+} from '../utils/postRichText';
 import {
   addHiddenUsers,
   isHiddenUser,
@@ -2185,6 +2189,10 @@ export function Post({
   const needsShowMore = hasRichPostText
     ? richCanCollapse && richTextTall
     : embedParts.before.length > COLLAPSE_TEXT_OVER;
+  // Folded, a post shows the start of its text and nothing written further
+  // down: text under its cards waits for Show more too, so Show more never
+  // sits in the middle of the post.
+  const textFolded = needsShowMore && !isExpanded;
   const hasLeadText = hasRichPostText
     ? visibleRichText.length > 0
     : embedParts.before.length > 0;
@@ -2207,6 +2215,7 @@ export function Post({
     ? splitRichCardGaps(postRichTextAfter)
     : [];
   const textUnderCard = (index: number) => {
+    if (textFolded) return null;
     const rich =
       richCardGaps[richCardGaps.length - (embedParts.under.length - index)];
     if (rich !== undefined) {
@@ -2215,7 +2224,10 @@ export function Post({
         : null;
     }
     const plain = embedParts.under[index];
-    return plain ? continuationText(continuationHtml(plain)) : null;
+    if (!plain) return null;
+    // Already in the formatted text above, as in a post pasted whole.
+    if (hasRichPostText && richTextHolds(postRichText, plain)) return null;
+    return continuationText(continuationHtml(plain));
   };
 
   // Fetch video metadata for new format videos
@@ -3230,7 +3242,14 @@ export function Post({
                 </Typography>
               ))}
 
-            {!postCardUrls.length && visibleAfterText
+            {!postCardUrls.length &&
+            visibleAfterText &&
+            !textFolded &&
+            !(
+              hasRichPostText &&
+              !hasRichAfterText &&
+              richTextHolds(postRichText, embedParts.after)
+            )
               ? continuationText(
                   hasRichAfterText
                     ? postRichTextAfter

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { ThemeProvider, createTheme } from '@mui/material/styles';
 
 const likeState = vi.hoisted(() => ({ count: 0, hasLiked: false }));
@@ -157,5 +157,35 @@ describe('text between a post’s cards', () => {
       container.querySelector('[data-qtube-channel-embed]') as Element,
       bold
     );
+  });
+
+  it('shows a post pasted whole once, with the card after its text', () => {
+    // The post box made a card of the link, but every word stayed in the
+    // formatted text, and the plain text still has the link inside it.
+    const { container } = renderPost({
+      text: `What’s new\n– Read the guide at ${APP}.\n– Comments now show under posts.`,
+      richText:
+        'What’s new<ul data-list="dash"><li>Read the guide at </li><li>Comments now show under posts.</li></ul>',
+    });
+
+    expect(screen.getAllByText(/Comments now show under posts/)).toHaveLength(
+      1
+    );
+    pageOrder(
+      container,
+      'Comments now show under posts.',
+      container.querySelector('[data-qortal-app-embed]') as Element
+    );
+  });
+
+  it('keeps the text under a card folded with the rest until Show more', () => {
+    const long = 'A long opening that goes on and on. '.repeat(14).trim();
+    renderPost({ text: `${long}\n\n${APP}\n\nWritten under the card` });
+
+    expect(screen.getByText('Show more')).toBeTruthy();
+    expect(screen.queryByText('Written under the card')).toBeNull();
+
+    fireEvent.click(screen.getByText('Show more'));
+    expect(screen.getByText('Written under the card')).toBeTruthy();
   });
 });
