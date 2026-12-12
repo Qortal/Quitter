@@ -232,7 +232,9 @@ function withSubtreeOptimistic(
 export function useReplies(
   postId: string,
   groupId?: number,
-  shouldFetch: boolean = true
+  shouldFetch: boolean = true,
+  /** The conversation the post carries: its replies are listed again with it. */
+  carried: string = ''
 ): UseRepliesResult {
   const [resources, setResources] = useState<ReplyResourceMeta[]>([]);
   const [directResources, setDirectResources] = useState<ReplyResourceMeta[]>(
@@ -254,7 +256,7 @@ export function useReplies(
     setHasCount(false);
     setResources([]);
     setDirectResources([]);
-  }, [postId, groupId]);
+  }, [postId, groupId, carried]);
 
   useEffect(() => {
     if (!shouldFetch || hasFetched) return;

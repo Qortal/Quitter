@@ -36,6 +36,8 @@ import {
   type UnfinishedSuperLike,
 } from '../state/global/superLikes';
 import { FriendlyError } from '../utils/friendlyError';
+import { loadQTubeSuperLikeMessage } from '../utils/qtubeStats';
+import { SUPER_LIKE_BASE } from '../constants/qdn';
 
 /** The identifier hash SuperLikes are named with (the one likes use). */
 export function useSuperLikeHash(): HashFn | null {
@@ -138,7 +140,11 @@ export function useSuperLikeMessages(
       if (record.message != null || record.identifier.startsWith('pending-')) {
         continue;
       }
-      loadSuperLikeMessage(record.name, record.identifier).then(
+      // A Q-Tube SuperLike, counted with a post that carries its video.
+      const load = record.identifier.startsWith(SUPER_LIKE_BASE)
+        ? loadQTubeSuperLikeMessage
+        : loadSuperLikeMessage;
+      load(record.name, record.identifier).then(
         (message) => {
           if (alive) {
             setLoaded((current) => ({

@@ -9,10 +9,7 @@ import type { VideoMetadataDocument } from '../hooks/useVideoMetadata';
 import { openQortalAppOrWebsite } from '../utils/qortalAppMetadata';
 import { buildQTubeAppLink } from '../utils/qtubeLinks';
 import { formatVideoDuration } from '../utils/qtubeStats';
-import {
-  formatStartTime,
-  readQTubeStartTime,
-} from '../utils/qtubeShareLinks';
+import { formatStartTime, readQTubeStartTime } from '../utils/qtubeShareLinks';
 import { readQTubeVideoDoc } from '../utils/qtubeShareData';
 import type {
   BackgroundVideoEncryption,
@@ -25,6 +22,7 @@ import {
   type Tqc1CommentsTarget,
 } from './tqc1/Tqc1CommentsButton';
 import { tqc1Subjects } from '../utils/tqc1';
+import { usePostThreadSubject } from '../hooks/usePostThread';
 import { QortalAvatar } from './QortalAvatar';
 import { QortalDisplayName } from './QortalDisplayName';
 import { QTUBE_RED, QTubeReactions } from './qtube/QTubeReactions';
@@ -147,6 +145,11 @@ function QTubeVideoCardBody({
       service: 'DOCUMENT',
     });
   const startAt = readQTubeStartTime(link);
+  // The post carries the video's conversation: its row shows the comments,
+  // likes and SuperLikes, so the card leaves them out.
+  const carried =
+    usePostThreadSubject() ===
+    tqc1Subjects.qdn('DOCUMENT', channel, metadataIdentifier);
 
   // Its comment thread: Torq Standard comments, with Q-Tube's own.
   const commentsTarget = useMemo<Tqc1CommentsTarget>(
@@ -154,7 +157,7 @@ function QTubeVideoCardBody({
       subject: tqc1Subjects.qdn('DOCUMENT', channel, metadataIdentifier),
       subjectPublisher: channel,
       title,
-      older: { app: 'Q-Tube', metadataIdentifier },
+      older: { app: 'Q-Tube', metadataIdentifier, channel },
     }),
     [channel, metadataIdentifier, title]
   );
@@ -240,13 +243,15 @@ function QTubeVideoCardBody({
                   active={visible}
                 />
               ) : null}
-              <QTubeReactions
-                channel={channel}
-                metadataIdentifier={metadataIdentifier}
-                title={title}
-                preview={preview}
-                visible={visible}
-              />
+              {carried ? null : (
+                <QTubeReactions
+                  channel={channel}
+                  metadataIdentifier={metadataIdentifier}
+                  title={title}
+                  preview={preview}
+                  visible={visible}
+                />
+              )}
             </Box>
             <Button
               aria-label="Watch on Q-Tube"

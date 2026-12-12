@@ -86,10 +86,31 @@ import { SuperLikeDialog } from './pageParts';
 import { superLikedCardRules } from './superlikes/superLikeStyle';
 import { SuperLikeReplyBadge } from './superlikes/SuperLikeReplyBadge';
 import {
+  groupSuperLikers,
   readSuperLikeReplyTag,
   superLikeMarkFor,
   superLikeMarks,
 } from '../utils/superLikes';
+import {
+  SuperLikeWhoDialog,
+  type SuperLikeWho,
+} from './superlikes/SuperLikeWhoDialog';
+import { QTubeSuperLikeDialog } from './QTubeSuperLikeDialog';
+import { WrittenInLabel } from './WrittenInLabel';
+import { PostThreadContext } from '../hooks/usePostThread';
+import { useQTubeVideoReactions } from '../hooks/useQTubeVideoReactions';
+import {
+  carriedQTubeVideo,
+  postConversation,
+} from '../utils/postConversation';
+import {
+  mergedLikeCount,
+  mergeLikers,
+  qtubeSuperLikeRecords,
+  QTUBE_SUPERLIKE_EMOJI,
+  readBroughtSuperLike,
+  writtenInApp,
+} from '../utils/carriedReactions';
 import { repostBusyAtom } from '../state/global/reposts';
 import { useUnrepost } from '../hooks/useUnrepost';
 import { useDidTurnOff } from './Vanish';
@@ -160,7 +181,11 @@ import {
   readRevPostItems,
 } from '../utils/revPost';
 import { parseRevShareLink } from '../utils/revShareLinks';
-import { isTqc1Reply, rememberConversationRoot } from '../utils/tqc1Replies';
+import {
+  isBroughtReply,
+  isTqc1Reply,
+  rememberConversationRoot,
+} from '../utils/tqc1Replies';
 import { RevPostBlock, RevPostRibbon } from './revs/RevPostBlock';
 import { isValidPoll, type PostPoll as PostPollData } from '../utils/polls';
 import {
@@ -917,17 +942,32 @@ export function Post({
   const menuOpen = Boolean(anchorEl);
   const blockMenuOpen = Boolean(blockMenuAnchorEl);
 
+  // A post can bring an item's conversation in (utils/postConversation): the
+  // item's comments are its replies, and a Q-Tube video's likes and
+  // SuperLikes count with its own.
+  const carriedConversation = useMemo(
+    () => (post.data?.repostMetadata ? null : postConversation(post.data)),
+    [post.data]
+  );
+  const carriedSubject = carriedConversation?.subject ?? '';
+  const carriedVideo = useMemo(
+    () => carriedQTubeVideo(carriedConversation),
+    [carriedConversation]
+  );
+
   // A post that starts a conversation: Torq Standard comments on it are its
   // replies too. Replies join their conversation as threads list them.
   if (
     !post.data?.groupId &&
     typeof post.data?.text === 'string' &&
     !post.data.location &&
-    !isTqc1Reply(post.qortalMetadata.identifier)
+    !isTqc1Reply(post.qortalMetadata.identifier) &&
+    !isBroughtReply(post.qortalMetadata.identifier)
   ) {
     rememberConversationRoot(
       post.qortalMetadata.name,
-      post.qortalMetadata.identifier
+      post.qortalMetadata.identifier,
+      carriedConversation
     );
   }
 
@@ -939,7 +979,8 @@ export function Post({
   } = useReplies(
     post.qortalMetadata.identifier,
     post.data?.groupId,
-    isVisible && replyCountOverride == null
+    isVisible && replyCountOverride == null,
+    carriedSubject
   );
   const rememberedReplies = useReplyCountSnapshot(
     post.qortalMetadata.identifier
@@ -961,7 +1002,8 @@ export function Post({
       isVisible,
       replyPeekOpen,
       shownReplyCount
-    )
+    ),
+    carriedSubject
   );
 
   // Decryption state for private group posts
@@ -1101,8 +1143,15 @@ export function Post({
   // Determine if this is a repost
   const isRepost = !!post.data?.repostMetadata;
 
-  // A Torq Standard comment, written in another app: changed there for now.
-  const isStandardComment = isTqc1Reply(post.qortalMetadata.identifier);
+  // A Torq Standard comment, or a Q-Tube one a post brought in: changed in
+  // the app it was written in.
+  const isStandardComment =
+    isTqc1Reply(post.qortalMetadata.identifier) ||
+    isBroughtReply(post.qortalMetadata.identifier);
+  const writtenIn = isStandardComment ? writtenInApp(post.data) : null;
+  const broughtSuperLike = isBroughtReply(post.qortalMetadata.identifier)
+    ? readBroughtSuperLike(post.data)
+    : null;
 
   // Check ownership: for reposts, check both qortalMetadata.name and reposterName
   const isOwnPost =
@@ -1154,10 +1203,36 @@ export function Post({
 
   // Get likes for this post (or the original post for reposts) (only when visible)
   const {
-    count: likeCount,
-    likers,
+    count: torqLikeCount,
+    likers: torqLikers,
     isLoading: isLoadingLikers,
   } = useLikes(likeIdentifier, isVisible);
+
+  // A post that carries a Q-Tube video: the heart likes the video on Q-Tube,
+  // and the video's likes and SuperLikes count with the post's.
+  const superLikeNextRef = useRef<SuperLikeWho | null>(null);
+  const [superLikeWhoOpen, setSuperLikeWhoOpen] = useState(false);
+  const qtube = useQTubeVideoReactions({
+    channel: carriedVideo?.channel ?? '',
+    metadataIdentifier: carriedVideo?.metadataIdentifier ?? '',
+    visible: isVisible && Boolean(carriedVideo),
+    onSuperLikeDone: (sent) => {
+      const next = superLikeNextRef.current;
+      superLikeNextRef.current = null;
+      // Both: the post's SuperLike follows the video's.
+      if (sent && next === 'both') {
+        setSuperLikeUsed(true);
+        setSuperLikeOpen(true);
+      }
+    },
+  });
+  const qtubeStats = carriedVideo ? qtube.stats : null;
+  const likers = useMemo(
+    () => mergeLikers(torqLikers, qtubeStats?.likers),
+    [qtubeStats?.likers, torqLikers]
+  );
+  const likeCount = mergedLikeCount(torqLikers, torqLikeCount, qtubeStats);
+  const likedHere = hasLiked || Boolean(qtubeStats?.viewerLiked);
 
   // SuperLikes are public, so a private group post has none.
   const superLikeAllowed = !post.data?.groupId && !post.data?.encryptedContent;
@@ -1166,7 +1241,31 @@ export function Post({
     originalPostAuthor,
     isVisible && superLikeAllowed
   );
-  const superLiked = superLikeAllowed && superLikes.supporters.length > 0;
+  const qtubeSuperLikes = useMemo(
+    () => qtubeSuperLikeRecords(qtubeStats, carriedVideo),
+    [carriedVideo, qtubeStats]
+  );
+  const supporters = useMemo(
+    () =>
+      qtubeSuperLikes.length
+        ? groupSuperLikers([
+            ...superLikes.supporters.flatMap((supporter) => supporter.superLikes),
+            ...qtubeSuperLikes,
+          ])
+        : superLikes.supporters,
+    [qtubeSuperLikes, superLikes.supporters]
+  );
+  const supportersTotal =
+    superLikes.total + (qtubeStats ? qtubeStats.superLikeQort : 0);
+  const viewerSuperLiked =
+    superLikes.viewerSuperLiked ||
+    Boolean(
+      auth?.name &&
+        qtubeSuperLikes.some(
+          (record) => record.name.toLowerCase() === auth.name!.toLowerCase()
+        )
+    );
+  const superLiked = superLikeAllowed && supporters.length > 0;
   const superLikeShine = useSuperLikeShine(likeIdentifier);
   // Replies that carry this post's SuperLikes show gold in its hover list.
   const superLikeReplyMarks = useMemo(
@@ -1220,7 +1319,7 @@ export function Post({
   const ownRepostPreview = auth?.name === originalPostAuthor && repostCount > 0;
   const receivedLikes =
     Boolean(auth?.name) && auth.name === originalPostAuthor && likeCount > 0;
-  const showLiked = hasLiked || receivedLikes;
+  const showLiked = likedHere || receivedLikes;
 
   // Disable reply button if no auth.name
   const cannotReply = !auth?.name;
@@ -1275,7 +1374,44 @@ export function Post({
     superLikeAllowed && Boolean(auth?.name) && !isOwnName && !cannotLike;
   // It appears once you like the post, and stays once you've SuperLiked it.
   const showSuperLikeButton =
-    canSuperLike && (hasLiked || superLikes.viewerSuperLiked);
+    canSuperLike && (likedHere || viewerSuperLiked);
+  // Someone else's video: the SuperLike can go to its creator, the poster,
+  // or both. Your own video, or theirs posted by them: one choice only.
+  const videoSuperLikeOk = Boolean(carriedVideo) && !qtube.ownVideo;
+  const startSuperLike = () => {
+    const openPostSuperLike = () => {
+      setSuperLikeUsed(true);
+      setSuperLikeOpen(true);
+    };
+    if (!videoSuperLikeOk || !carriedVideo) {
+      openPostSuperLike();
+    } else if (
+      carriedVideo.channel.toLowerCase() === originalPostAuthor.toLowerCase()
+    ) {
+      qtube.openSuperLike();
+    } else {
+      setSuperLikeWhoOpen(true);
+    }
+  };
+  const chooseSuperLike = (who: SuperLikeWho) => {
+    setSuperLikeWhoOpen(false);
+    if (who === 'post') {
+      setSuperLikeUsed(true);
+      setSuperLikeOpen(true);
+      return;
+    }
+    superLikeNextRef.current = who;
+    qtube.openSuperLike();
+  };
+  const pressLike = () => {
+    if (cannotLike) return;
+    // Liked on Torq before: that like is taken back. Otherwise the video's.
+    if (!hasLiked && qtubeStats && !qtube.likeBlocked) {
+      void qtube.toggleLike();
+      return;
+    }
+    onLike(likeIdentifier, hasLiked);
+  };
   const isFollowingAuthor = useIsFollowingFromList(originalPostAuthor);
   // Already following: the menu has nothing to offer, unfollowing lives on
   // the profile.
@@ -2603,6 +2739,7 @@ export function Post({
   };
 
   return (
+    <PostThreadContext.Provider value={carriedSubject || null}>
     <PostContainer
       ref={postRef}
       data-torq-post-card=""
@@ -2611,7 +2748,9 @@ export function Post({
       onPointerDown={handlePostPointerDown}
       onClick={handlePostClick}
       data-superliked={superLiked ? '' : undefined}
-      data-superlike-reply={superLikeReply ? '' : undefined}
+      data-superlike-reply={
+        superLikeReply || broughtSuperLike ? '' : undefined
+      }
       data-superlike-shine={superLiked && superLikeShine ? '' : undefined}
       data-rev-post={revItems.length ? '' : undefined}
       $inThread={isReplyInThread}
@@ -2707,6 +2846,7 @@ export function Post({
                 >
                   {formatTimestamp(post.qortalMetadata.created)}
                 </Typography>
+                {writtenIn ? <WrittenInLabel app={writtenIn} /> : null}
                 <EditHistoryButton
                   created={post.qortalMetadata.created}
                   updated={post.qortalMetadata.updated}
@@ -2910,6 +3050,7 @@ export function Post({
             >
               · {formatTimestamp(post.qortalMetadata.created)}
             </Typography>
+            {writtenIn ? <WrittenInLabel app={writtenIn} /> : null}
             <EditHistoryButton
               created={post.qortalMetadata.created}
               updated={post.qortalMetadata.updated}
@@ -3169,6 +3310,15 @@ export function Post({
               <SuperLikeReplyBadge
                 mark={superLikeReply}
                 recipient={superLikeParent?.name || ''}
+              />
+            ) : broughtSuperLike ? (
+              <SuperLikeReplyBadge
+                mark={{
+                  name: post.qortalMetadata.name,
+                  emoji: QTUBE_SUPERLIKE_EMOJI,
+                  amount: broughtSuperLike.amount,
+                }}
+                recipient={broughtSuperLike.to}
               />
             ) : null}
             {(hasLeadText || needsShowMore) &&
@@ -3448,9 +3598,7 @@ export function Post({
                   onClick={(e) => {
                     e.stopPropagation();
                     // For reposts, like the original post instead
-                    if (!cannotLike) {
-                      onLike(likeIdentifier, hasLiked);
-                    }
+                    pressLike();
                   }}
                   sx={
                     showLiked
@@ -3471,18 +3619,15 @@ export function Post({
                   <LikeHeart
                     liked={showLiked}
                     burst={hasLiked ? likeBurst : 0}
-                    pending={likePending}
+                    pending={likePending || qtube.liking}
                   />
                 </ActionButton>
               </LikedBy>
               {canSuperLike ? (
                 <SuperLikeButton
                   shown={showSuperLikeButton}
-                  active={superLikes.viewerSuperLiked}
-                  onClick={() => {
-                    setSuperLikeUsed(true);
-                    setSuperLikeOpen(true);
-                  }}
+                  active={viewerSuperLiked}
+                  onClick={startSuperLike}
                 />
               ) : null}
             </ActionGroup>
@@ -3509,8 +3654,8 @@ export function Post({
 
         {superLiked ? (
           <SuperLikers
-            supporters={superLikes.supporters}
-            total={superLikes.total}
+            supporters={supporters}
+            total={supportersTotal}
             onUserClick={onUserClick}
           />
         ) : null}
@@ -3532,6 +3677,27 @@ export function Post({
             onClose={() => setSuperLikeOpen(false)}
           />
         </Suspense>
+      ) : null}
+
+      {carriedVideo && canSuperLike ? (
+        <>
+          <SuperLikeWhoDialog
+            open={superLikeWhoOpen}
+            channel={carriedVideo.channel}
+            poster={originalPostAuthor}
+            onChoose={chooseSuperLike}
+            onClose={() => setSuperLikeWhoOpen(false)}
+          />
+          <QTubeSuperLikeDialog
+            {...qtube.superLikeDialog}
+            title={
+              videoMedia.find(
+                (media) =>
+                  media.metadataIdentifier === carriedVideo.metadataIdentifier
+              )?.metadata?.title || 'this video'
+            }
+          />
+        </>
       ) : null}
 
       <ImageViewer
@@ -3616,5 +3782,6 @@ export function Post({
         </Box>
       </Popover>
     </PostContainer>
+    </PostThreadContext.Provider>
   );
 }

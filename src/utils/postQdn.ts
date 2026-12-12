@@ -3,6 +3,7 @@ import {
   EnumCollisionStrength,
   QortalMetadata,
 } from 'qapp-core';
+import type { CarriedConversation } from './postConversation';
 import {
   ENTITY_POST,
   ENTITY_ROOT,
@@ -281,6 +282,11 @@ export interface PublishPostParams {
   layout?: string[];
   /** Your own Revs, making this a Rev post. Public posts only. */
   revs?: RevPostItem[];
+  /**
+   * An item's conversation the post brings in (utils/postConversation):
+   * its comments are the post's replies. Public posts only.
+   */
+  conversation?: CarriedConversation | null;
 }
 
 export interface PublishReplyParams {
@@ -824,6 +830,7 @@ export async function publishPost({
   plainLinks,
   layout,
   revs,
+  conversation,
 }: PublishPostParams): Promise<string> {
   try {
     if (!userName) {
@@ -1200,6 +1207,16 @@ export async function publishPost({
         ...(keptPlainLinks && { plainLinks: keptPlainLinks }),
         ...(layout?.length ? { layout } : {}),
         ...(revItems.length > 0 && { revs: revItems }),
+        ...(conversation?.subject
+          ? {
+              conversation: {
+                subject: conversation.subject,
+                ...(conversation.publisher
+                  ? { publisher: conversation.publisher }
+                  : {}),
+              },
+            }
+          : {}),
       };
     }
 

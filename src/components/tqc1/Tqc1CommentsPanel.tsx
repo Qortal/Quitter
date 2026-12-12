@@ -21,6 +21,7 @@ import {
 } from '@mui/material';
 import { alpha } from '@mui/material/styles';
 import CloseIcon from '@mui/icons-material/Close';
+import AutoAwesomeRoundedIcon from '@mui/icons-material/AutoAwesomeRounded';
 import { useGlobal } from 'qapp-core';
 import { QortalAvatar } from '../QortalAvatar';
 import { LinkedText } from '../LinkedText';
@@ -43,16 +44,27 @@ import {
   flattenTqc1,
   loadTqc1Thread,
   onTqc1ThreadChange,
+  otherAppOf,
   publishTqc1Comment,
   type Tqc1Parent,
 } from '../../utils/tqc1Qdn';
 import {
   fetchOlderTexts,
   flattenOlder,
+  flattenOlderThread,
   loadOlderComments,
+  NO_OLDER_THREAD,
+  superLikeTail,
   type OlderComment,
   type OlderCommentsSource,
 } from '../../utils/olderComments';
+import {
+  formatQort,
+  loadQTubeSuperLikeMessage,
+  loadQTubeVideoStats,
+  type QTubeSuperLike,
+} from '../../utils/qtubeStats';
+import { mapPool } from '../../utils/mapPool';
 import type { Tqc1CommentsTarget } from './Tqc1CommentsButton';
 
 /** Shown once per device, the first time a comment grows too long for the chain. */
@@ -83,7 +95,12 @@ const bodyKey = (node: { name: string; identifier: string }) =>
 
 type ReplyTarget =
   | { kind: 'tqc1'; node: Tqc1Node }
-  | { kind: 'older'; comment: OlderComment };
+  | { kind: 'older'; comment: OlderComment }
+  | { kind: 'superlike'; like: QTubeSuperLike };
+
+/** Q-Tube keeps a SuperLike's message in a BLOG_COMMENT: answers point at it. */
+const SUPER_LIKE_SERVICE = 'BLOG_COMMENT';
+const SUPER_LIKE_TEXT = { dark: '#E4B83F', light: '#9A6F00' };
 
 interface ThreadState {
   S: string;
@@ -95,13 +112,71 @@ interface ThreadState {
 }
 
 interface OlderState {
+  /** Top level: comments, and answers to a SuperLike that isn't shown. */
   comments: OlderComment[];
   /** Each older comment's key for answers to it, by `name|identifier`. */
   keys: Map<string, string>;
   count: number;
+  /** Older answers under each SuperLike shown, by its `name|identifier`. */
+  toSuperLikes: Map<string, OlderComment[]>;
 }
 
-const NO_OLDER: OlderState = { comments: [], keys: new Map(), count: 0 };
+const NO_OLDER: OlderState = {
+  comments: [],
+  keys: new Map(),
+  count: 0,
+  toSuperLikes: new Map(),
+};
+
+interface SuperLikeState {
+  /** The video's SuperLikes that passed Q-Tube's payment checks, newest first. */
+  likes: QTubeSuperLike[];
+  /** Each SuperLike's key for answers to it, by `name|identifier`. */
+  keys: Map<string, string>;
+}
+
+const NO_SUPER_LIKES: SuperLikeState = { likes: [], keys: new Map() };
+
+/** A video's SuperLikes, as Q-Tube shows them above its comments. */
+async function loadSuperLikes(
+  channel: string,
+  metadataIdentifier: string,
+  viewer: string
+): Promise<QTubeSuperLike[]> {
+  try {
+    // The card's own read, when it is fresh: the payments are checked once.
+    const stats = await loadQTubeVideoStats(
+      channel,
+      metadataIdentifier,
+      viewer
+    );
+    return stats.superLikers.filter((like) => like.identifier);
+  } catch {
+    return [];
+  }
+}
+
+/** Each SuperLike's message, '' for none; left out when it can't be read. */
+async function fetchSuperLikeMessages(
+  likes: QTubeSuperLike[]
+): Promise<Map<string, string>> {
+  const messages = await mapPool<QTubeSuperLike, string | null>(
+    likes,
+    4,
+    (like) =>
+      like.message !== undefined
+        ? Promise.resolve(like.message)
+        : loadQTubeSuperLikeMessage(like.name, like.identifier).catch(
+            () => null
+          )
+  );
+  const out = new Map<string, string>();
+  likes.forEach((like, index) => {
+    const message = messages[index];
+    if (message !== null) out.set(bodyKey(like), message);
+  });
+  return out;
+}
 
 interface ItemContext {
   myName: string | null;
@@ -111,6 +186,9 @@ interface ItemContext {
   olderTextsLoaded: boolean;
   olderKeys: Map<string, string>;
   foreignAnswers: Map<string, Tqc1Node[]>;
+  superLikeTexts: Map<string, string>;
+  superLikeKeys: Map<string, string>;
+  olderToSuperLikes: Map<string, OlderComment[]>;
   onReply: (target: ReplyTarget) => void;
   onEdit: (node: Tqc1Node, text: string) => Promise<void>;
   onDelete: (node: Tqc1Node) => void;
@@ -159,12 +237,16 @@ function CommentHeader({
   created,
   note,
   app,
+  badge,
 }: {
   name: string;
-  created: number;
+  /** Null when unknown: no time is shown. */
+  created: number | null;
   note?: string;
   /** The app an older comment was written in. */
   app?: string;
+  /** Shown after the time, such as a SuperLike's amount. */
+  badge?: ReactNode;
 }) {
   return (
     <Box sx={{ display: 'flex', gap: 0.75, alignItems: 'baseline' }}>
@@ -172,7 +254,7 @@ function CommentHeader({
         {name}
       </Typography>
       <Typography sx={{ color: 'text.secondary', fontSize: '0.8rem' }}>
-        {timeAgo(created)}
+        {created === null ? null : timeAgo(created)}
         {note}
       </Typography>
       {app ? (
@@ -193,6 +275,7 @@ function CommentHeader({
           {app}
         </Typography>
       ) : null}
+      {badge}
     </Box>
   );
 }
@@ -389,6 +472,7 @@ function CommentItem({
             name={node.name}
             created={node.created}
             note={`${node.updated && !node.deleted ? ' · edited' : ''}${pinned ? ' · pinned' : ''}`}
+            app={otherAppOf(node)}
           />
           {content}
           {node.deleted || editing ? null : (
@@ -477,6 +561,94 @@ function OlderItem({
   );
 }
 
+/**
+ * A SuperLike on a Q-Tube video, above the comments as in Q-Tube: who sent
+ * it, how much, their message, and the answers to it from both formats.
+ */
+function SuperLikeItem({
+  like,
+  ctx,
+}: {
+  like: QTubeSuperLike;
+  ctx: ItemContext;
+}) {
+  const key = bodyKey(like);
+  const message = ctx.superLikeTexts.get(key);
+  const answers =
+    ctx.foreignAnswers.get(ctx.superLikeKeys.get(key) ?? '') ?? [];
+  const olderAnswers = ctx.olderToSuperLikes.get(key) ?? [];
+  const amount = `${formatQort(like.amount)} QORT`;
+  return (
+    <Box
+      data-testid="qtube-superlike-comment"
+      sx={(theme) => ({
+        backgroundColor: alpha(
+          SUPER_LIKE_TEXT.dark,
+          theme.palette.mode === 'dark' ? 0.1 : 0.14
+        ),
+        borderRadius: 2,
+        mb: 1,
+        px: 1.25,
+      })}
+    >
+      <Box sx={{ display: 'flex', gap: 1.25, py: 1 }}>
+        <QortalAvatar
+          name={like.name}
+          lazy
+          sx={{ width: 32, height: 32, flexShrink: 0 }}
+        />
+        <Box sx={{ minWidth: 0, flex: 1 }}>
+          <CommentHeader
+            name={like.name}
+            created={like.created ?? null}
+            badge={
+              <Typography
+                component="span"
+                aria-label={`SuperLike of ${amount}`}
+                sx={(theme) => ({
+                  alignItems: 'center',
+                  alignSelf: 'center',
+                  color: SUPER_LIKE_TEXT[theme.palette.mode],
+                  display: 'inline-flex',
+                  flexShrink: 0,
+                  fontSize: 12,
+                  fontWeight: 800,
+                  gap: 0.4,
+                  whiteSpace: 'nowrap',
+                })}
+              >
+                <AutoAwesomeRoundedIcon sx={{ fontSize: 14 }} />
+                {amount}
+              </Typography>
+            }
+          />
+          {message ? (
+            <CommentText big={false}>
+              <CommentBody text={message} onProfile={ctx.onProfile} />
+            </CommentText>
+          ) : message === undefined ? (
+            <Typography sx={{ color: 'text.secondary', fontSize: '0.9rem' }}>
+              {ctx.olderTextsLoaded
+                ? "This message couldn't be loaded."
+                : 'Loading…'}
+            </Typography>
+          ) : null}
+          {ctx.myName ? (
+            <Box sx={{ display: 'flex', gap: 1.5, mt: 0.25 }}>
+              <ActionLink
+                onClick={() => ctx.onReply({ kind: 'superlike', like })}
+              >
+                Reply
+              </ActionLink>
+            </Box>
+          ) : null}
+        </Box>
+      </Box>
+      {renderComments(answers, olderAnswers, 1, ctx)}
+    </Box>
+  );
+}
+
 /** The thread of one item, with a box to comment. A sheet on phones, a dialog elsewhere. */
 export default function Tqc1CommentsPanel({
   target,
@@ -491,6 +663,10 @@ export default function Tqc1CommentsPanel({
   const canHover = useMediaQuery('(hover: hover) and (pointer: fine)');
   const [thread, setThread] = useState<ThreadState | null>(null);
   const [older, setOlder] = useState<OlderState>(NO_OLDER);
+  const [superLikes, setSuperLikes] = useState<SuperLikeState>(NO_SUPER_LIKES);
+  const [superLikeTexts, setSuperLikeTexts] = useState<Map<string, string>>(
+    new Map()
+  );
   const [texts, setTexts] = useState<Map<string, string>>(new Map());
   const [olderTexts, setOlderTexts] = useState<Map<string, string>>(new Map());
   const [olderTextsLoaded, setOlderTextsLoaded] = useState(false);
@@ -506,47 +682,75 @@ export default function Tqc1CommentsPanel({
   const owner = target.subjectPublisher ?? null;
   const olderApp = target.older?.app;
   const olderId = target.older?.metadataIdentifier;
+  const olderChannel = target.older?.channel;
 
   const load = useCallback(
     async (fresh: boolean) => {
       try {
         let olderState = NO_OLDER;
+        let likeState = NO_SUPER_LIKES;
         if (olderApp && olderId) {
           const source: OlderCommentsSource = {
             app: olderApp,
             metadataIdentifier: olderId,
           };
-          try {
-            const comments = await loadOlderComments(source, { fresh });
-            const flat = flattenOlder(comments);
-            const keys = new Map(
-              await Promise.all(
-                flat.map(
-                  async (comment) =>
-                    [
-                      bodyKey(comment),
-                      await foreignParentKey(
-                        comment.service,
-                        comment.name,
-                        comment.identifier
-                      ),
-                    ] as const
-                )
+          const [olderThread, likes] = await Promise.all([
+            // Missing older comments leave the rest to show.
+            loadOlderComments(source, { fresh }).catch(() => NO_OLDER_THREAD),
+            olderChannel
+              ? loadSuperLikes(olderChannel, olderId, myName || '')
+              : Promise.resolve([]),
+          ]);
+          const keyOf = async (item: {
+            service: string;
+            name: string;
+            identifier: string;
+          }) =>
+            [
+              bodyKey(item),
+              await foreignParentKey(item.service, item.name, item.identifier),
+            ] as const;
+          const flat = flattenOlderThread(olderThread);
+          const [keys, likeKeys] = await Promise.all([
+            Promise.all(flat.map(keyOf)).then((pairs) => new Map(pairs)),
+            Promise.all(
+              likes.map((like) =>
+                keyOf({ ...like, service: SUPER_LIKE_SERVICE })
               )
-            );
-            olderState = { comments, keys, count: flat.length };
-          } catch {
-            // The app's older comments are missing; the rest still shows.
+            ).then((pairs) => new Map(pairs)),
+          ]);
+          // Older answers go under their SuperLike; with none shown, at the top.
+          const likeByTail = new Map<string, string>();
+          for (const like of likes) {
+            const tail = superLikeTail(like.identifier);
+            if (!likeByTail.has(tail)) likeByTail.set(tail, bodyKey(like));
           }
+          const toSuperLikes = new Map<string, OlderComment[]>();
+          const loose: OlderComment[] = [];
+          for (const [tail, answers] of olderThread.toSuperLikes) {
+            const likeKey = likeByTail.get(tail);
+            if (likeKey) toSuperLikes.set(likeKey, answers);
+            else loose.push(...answers);
+          }
+          olderState = {
+            comments: [...olderThread.comments, ...loose],
+            keys,
+            count: flat.length,
+            toSuperLikes,
+          };
+          likeState = { likes, keys: likeKeys };
         }
+        const foreignParents = new Set([
+          ...olderState.keys.values(),
+          ...likeState.keys.values(),
+        ]);
         const { S, tree } = await loadTqc1Thread(target.subject, {
           owner,
           fresh,
-          foreignParents: olderState.keys.size
-            ? new Set(olderState.keys.values())
-            : null,
+          foreignParents: foreignParents.size ? foreignParents : null,
         });
         setOlder(olderState);
+        setSuperLikes(likeState);
         setThread({
           S,
           comments: tree.comments,
@@ -557,11 +761,15 @@ export default function Tqc1CommentsPanel({
         });
         setLoadError(false);
         const answers = [...tree.foreignAnswers.values()].flat();
-        const [bodies, before] = await Promise.all([
+        const [bodies, before, messages] = await Promise.all([
           fetchMissingBodies(
             flattenTqc1({ comments: [...tree.comments, ...answers] })
           ),
-          fetchOlderTexts(flattenOlder(olderState.comments)),
+          fetchOlderTexts([
+            ...flattenOlder(olderState.comments),
+            ...flattenOlder([...olderState.toSuperLikes.values()].flat()),
+          ]),
+          fetchSuperLikeMessages(likeState.likes),
         ]);
         if (bodies.size) {
           setTexts((previous) => {
@@ -571,12 +779,13 @@ export default function Tqc1CommentsPanel({
           });
         }
         setOlderTexts(before);
+        setSuperLikeTexts(messages);
         setOlderTextsLoaded(true);
       } catch {
         setLoadError(true);
       }
     },
-    [target.subject, owner, olderApp, olderId]
+    [target.subject, owner, olderApp, olderId, olderChannel, myName]
   );
 
   useEffect(() => {
@@ -593,7 +802,8 @@ export default function Tqc1CommentsPanel({
     });
   }, [target.subject, load]);
 
-  // An answer to an older comment names it in the body, so it fits less text.
+  // An answer to an older comment or a SuperLike names it in the body
+  // (section 14), so it fits less text.
   const foreignParent: Tqc1Body['parent'] =
     replyTo?.kind === 'older'
       ? {
@@ -601,7 +811,13 @@ export default function Tqc1CommentsPanel({
           name: replyTo.comment.name,
           identifier: replyTo.comment.identifier,
         }
-      : undefined;
+      : replyTo?.kind === 'superlike'
+        ? {
+            service: SUPER_LIKE_SERVICE,
+            name: replyTo.like.name,
+            identifier: replyTo.like.identifier,
+          }
+        : undefined;
   const onChain =
     text.trim() === '' ||
     bodyGoesOnChain(buildBody({ text, parent: foreignParent }));
@@ -652,6 +868,49 @@ export default function Tqc1CommentsPanel({
     }
   };
 
+  // Who a comment answers, so an edit keeps it (its ~r: and body.parent).
+  const parentOf = useCallback(
+    (node: Tqc1Node): Tqc1Parent | null => {
+      if (node.P === '0') return null;
+      const find = (list: Tqc1Node[]): Tqc1Node | null => {
+        for (const item of list) {
+          if (item.C === node.P) return item;
+          const inside = find(item.replies);
+          if (inside) return inside;
+        }
+        return null;
+      };
+      const comment =
+        find(thread?.comments ?? []) ??
+        find([...(thread?.foreignAnswers.values() ?? [])].flat());
+      if (comment) return { kind: 'comment', C: comment.C, name: comment.name };
+      const like = superLikes.likes.find(
+        (item) => superLikes.keys.get(bodyKey(item)) === node.P
+      );
+      if (like) {
+        return {
+          kind: 'foreign',
+          service: SUPER_LIKE_SERVICE,
+          name: like.name,
+          identifier: like.identifier,
+        };
+      }
+      const olderOne = flattenOlderThread({
+        comments: older.comments,
+        toSuperLikes: older.toSuperLikes,
+      }).find((item) => older.keys.get(bodyKey(item)) === node.P);
+      return olderOne
+        ? {
+            kind: 'foreign',
+            service: olderOne.service,
+            name: olderOne.name,
+            identifier: olderOne.identifier,
+          }
+        : null;
+    },
+    [thread, older, superLikes]
+  );
+
   const ctx: ItemContext = useMemo(
     () => ({
       myName,
@@ -661,6 +920,9 @@ export default function Tqc1CommentsPanel({
       olderTextsLoaded,
       olderKeys: older.keys,
       foreignAnswers: thread?.foreignAnswers ?? new Map(),
+      superLikeTexts,
+      superLikeKeys: superLikes.keys,
+      olderToSuperLikes: older.toSuperLikes,
       onReply: (reply) => {
         setReplyTo(reply);
         inputRef.current?.focus();
@@ -674,6 +936,7 @@ export default function Tqc1CommentsPanel({
             identifier: node.identifier,
             created: node.created,
             text: newText,
+            parent: parentOf(node),
             subjectPublisher: owner,
             tags: hashtagsOf(newText),
           });
@@ -706,8 +969,12 @@ export default function Tqc1CommentsPanel({
       olderTexts,
       olderTextsLoaded,
       older.keys,
+      older.toSuperLikes,
+      superLikeTexts,
+      superLikes.keys,
       thread?.foreignAnswers,
       target.subject,
+      parentOf,
     ]
   );
 
@@ -723,7 +990,9 @@ export default function Tqc1CommentsPanel({
       ? replyTo.node.name
       : replyTo?.kind === 'older'
         ? replyTo.comment.name
-        : null;
+        : replyTo?.kind === 'superlike'
+          ? `${replyTo.like.name}’s SuperLike`
+          : null;
 
   const header = (
     <Box
@@ -771,7 +1040,11 @@ export default function Tqc1CommentsPanel({
         <CircularProgress size={28} />
       </Box>
     );
-  } else if (!thread.comments.length && !older.comments.length) {
+  } else if (
+    !thread.comments.length &&
+    !older.comments.length &&
+    !superLikes.likes.length
+  ) {
     list = (
       <Typography sx={{ p: 3, color: 'text.secondary', textAlign: 'center' }}>
         No comments yet.
@@ -781,6 +1054,9 @@ export default function Tqc1CommentsPanel({
   } else {
     list = (
       <Box sx={{ px: 2, py: 1 }}>
+        {superLikes.likes.map((like) => (
+          <SuperLikeItem key={bodyKey(like)} like={like} ctx={ctx} />
+        ))}
         {pinnedNodes.map((node) => (
           <CommentItem
             key={`pinned-${bodyKey(node)}`}

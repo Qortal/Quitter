@@ -23,6 +23,7 @@ import {
   olderCommentText,
   qtubeCommentPrefix,
   resetOlderCommentsCache,
+  superLikeTail,
   threadQTubeRows,
 } from '../../utils/olderComments';
 
@@ -42,13 +43,15 @@ describe('Q-Tube comments', () => {
     ).resolves.toBe(P);
   });
 
-  it('puts answers under their comment and leaves out answers to SuperLikes', () => {
-    const top = threadQTubeRows(
+  it('puts answers under their comment and keeps answers to SuperLikes apart', () => {
+    const { comments: top, toSuperLikes } = threadQTubeRows(
       [
         { name: 'Mugician', identifier: `${P}base_w4g1L0M`, created: 1 },
         { name: 'igorcoin', identifier: `${P}base_0UTQrlA`, created: 2 },
         // An answer to a SuperLike: no comment ends in xfxqY6.
         { name: 'WINNER', identifier: `${P}reply_xfxqY6_A3tnylh`, created: 3 },
+        // An answer to that answer goes under it.
+        { name: 'Dan', identifier: `${P}reply_3tnylh_Qq1Ww2E`, created: 7 },
         { name: 'Bob', identifier: `${P}reply_UTQrlA_abcdefg`, created: 4 },
         // An answer to Bob's answer, which Q-Tube itself never shows.
         { name: 'Ann', identifier: `${P}reply_bcdefg_zzzzzzz`, created: 5 },
@@ -65,10 +68,20 @@ describe('Q-Tube comments', () => {
     expect(top[1].replies.map((c) => c.name)).toEqual(['Bob']);
     expect(top[1].replies[0].replies.map((c) => c.name)).toEqual(['Ann']);
     expect(flattenOlder(top)).toHaveLength(4);
+    expect([...toSuperLikes.keys()]).toEqual(['xfxqY6']);
+    const [answer] = toSuperLikes.get('xfxqY6') ?? [];
+    expect(answer.name).toBe('WINNER');
+    expect(answer.replies.map((c) => c.name)).toEqual(['Dan']);
+  });
+
+  it('names a SuperLike by its last 6 characters, as its answers do', () => {
+    expect(superLikeTail('qtube_superlike_PTe7ZRf2~3QqUuJDGnvG_AxfxqY6')).toBe(
+      'xfxqY6'
+    );
   });
 
   it('never puts an answer under a later comment', () => {
-    const top = threadQTubeRows(
+    const { comments: top, toSuperLikes } = threadQTubeRows(
       [
         { name: 'A', identifier: `${P}reply_bbbbbb_aaaaaa`, created: 1 },
         { name: 'B', identifier: `${P}reply_aaaaaa_bbbbbb`, created: 2 },
@@ -76,9 +89,10 @@ describe('Q-Tube comments', () => {
       P
     );
     expect(flattenOlder(top)).toHaveLength(0);
+    expect(toSuperLikes.size).toBe(0);
   });
 
-  it('counts a thread from one search', async () => {
+  it('counts a thread from one search, answers to SuperLikes too', async () => {
     const fetchMock = vi.fn(async (url: string) => {
       expect(url).toContain('service=BLOG_COMMENT');
       expect(url).toContain('prefix=true');
@@ -101,7 +115,7 @@ describe('Q-Tube comments', () => {
         metadataIdentifier:
           'qtube_vid_jason-crowe-mike-winner-presen_ts0H58_metadata',
       })
-    ).resolves.toBe(2);
+    ).resolves.toBe(3);
   });
 
   it('reads plain text and JSON bodies', async () => {

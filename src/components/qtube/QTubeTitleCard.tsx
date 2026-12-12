@@ -42,6 +42,7 @@ import {
   type QTubeVideoDoc,
 } from '../../utils/qtubeShareData';
 import { formatSubscreenRuntime } from '../../utils/subscreenLinks';
+import { usePostThreadSubject } from '../../hooks/usePostThread';
 import type {
   BackgroundVideoEncryption,
   BackgroundVideoPost,
@@ -228,6 +229,10 @@ export function QTubeTitleCard({
   const subjectText = subject?.subject || '';
   const subjectOwner = subject?.publisher ?? null;
   const filmId = link.kind === 'film' ? link.identifier : '';
+  // The post carries the film's conversation: its row shows the comments,
+  // likes and SuperLikes, so the card leaves them out.
+  const threadSubject = usePostThreadSubject();
+  const carried = Boolean(subjectText) && threadSubject === subjectText;
   const comments = useMemo<Tqc1CommentsTarget | null>(
     () =>
       subjectText
@@ -238,7 +243,12 @@ export function QTubeTitleCard({
             // A film is a Q-Tube video: its comments there count too.
             ...(filmId
               ? {
-                  older: { app: 'Q-Tube' as const, metadataIdentifier: filmId },
+                  older: {
+                    app: 'Q-Tube' as const,
+                    metadataIdentifier: filmId,
+                    // The film's publisher: its SuperLikes are paid to them.
+                    channel: subjectOwner ?? undefined,
+                  },
                 }
               : {}),
           }
@@ -320,7 +330,7 @@ export function QTubeTitleCard({
                   active={near}
                 />
               ) : null}
-              {link.kind === 'film' && shown?.status !== 'missing' ? (
+              {link.kind === 'film' && shown?.status !== 'missing' && !carried ? (
                 <QTubeReactions
                   channel={link.name}
                   metadataIdentifier={link.identifier}

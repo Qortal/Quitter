@@ -13,8 +13,11 @@ import {
   deleteTqc1Comment,
   editTqc1Comment,
   fetchMissingBodies,
+  fetchThreadRows,
   flattenTqc1,
+  invalidateTqc1Thread,
   loadTqc1Thread,
+  peekThreadRows,
   publishTqc1Comment,
   resetTqc1Cache,
   utf8ToBase64,
@@ -69,8 +72,9 @@ describe('publishing tqc1 comments', () => {
       `tqc1-${published.S}-subject`,
     ]);
     expect(resources[0].service).toBe('COMMENT');
+    // Torq names itself, so other apps can label the comment.
     expect(resources[0].description).toBe(
-      `~tqc1~~r:${await nameKey('Alice')}~\nFirst!`
+      `~tqc1~~a:Torq~~r:${await nameKey('Alice')}~\nFirst!`
     );
     expect(atob(resources[0].data64)).toBe('{"tqc":1,"text":"First!"}');
 
@@ -181,6 +185,25 @@ describe('publishing tqc1 comments', () => {
     ({ tree } = await loadTqc1Thread(POST, { fresh: true }));
     expect(tree.comments[0].deleted).toBe(true);
     expect(tree.count).toBe(0);
+  });
+});
+
+describe('the thread cache', () => {
+  it('keeps no rows from a search that started before the thread changed', async () => {
+    const S = await threadKey(POST);
+    let answer: (rows: Tqc1Row[]) => void = () => {};
+    request.mockImplementationOnce(
+      () => new Promise<Tqc1Row[]>((resolve) => (answer = resolve))
+    );
+    const old = fetchThreadRows(S, { fresh: true });
+    // A comment is posted while that search is out.
+    invalidateTqc1Thread(S);
+    answer([]);
+    await expect(old).resolves.toEqual([]);
+    expect(peekThreadRows(S)).toBeUndefined();
+    // The next search fills the cache as usual.
+    await fetchThreadRows(S);
+    expect(peekThreadRows(S)).toEqual([]);
   });
 });
 

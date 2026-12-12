@@ -11,6 +11,11 @@
  * Which conversation a post or reply belongs to is learnt as Torq lists them:
  * a first post is known from the feed or its page, and every reply listed
  * under a known post joins that post's conversation.
+ *
+ * A post can also carry an item's conversation (utils/postConversation): a
+ * video's, say. The item's thread is then listed under the post too, and for
+ * a Q-Tube video so are Q-Tube's older comments and its SuperLikes, each
+ * with its answers. Those are "brought" replies: BLOG_COMMENTs, read only.
  */
 import type { QortalMetadata } from 'qapp-core';
 import type { FetchedPublish } from './fetchPublishJson';
@@ -30,8 +35,22 @@ import {
   type Tqc1Node,
   type Tqc1Row,
 } from './tqc1';
-import { fetchThreadRows, fetchTqc1Body, peekThreadRows } from './tqc1Qdn';
+import {
+  fetchThreadRows,
+  fetchTqc1Body,
+  otherAppOf,
+  peekThreadRows,
+} from './tqc1Qdn';
 import { isQTubeSubject } from './qtubeShareLinks';
+import {
+  carriedQTubeVideo,
+  type CarriedConversation,
+  type CarriedQTubeVideo,
+} from './postConversation';
+// Q-Tube's own parts load only for a post that carries a video.
+import type { OlderComment, OlderThread } from './olderComments';
+import type { QTubeSuperLike } from './qtubeStats';
+import { COMMENT_BASE, SUPER_LIKE_BASE } from '../constants/qdn';
 
 declare const qortalRequest: (
   params: Record<string, unknown>
@@ -49,11 +68,16 @@ export interface Tqc1ReplyMeta {
   updated?: number;
 }
 
+type ParentService = 'DOCUMENT' | 'COMMENT' | 'BLOG_COMMENT';
+
 interface Placement {
-  /** None for a comment in another app's thread, shown on its own. */
+  /**
+   * None for a comment in another app's thread, shown on its own, and for
+   * one on an item a post carries: it goes under whichever post lists it.
+   */
   parent: ConversationPost | null;
-  /** COMMENT when the parent is a comment too. */
-  parentService: 'DOCUMENT' | 'COMMENT';
+  /** COMMENT when the parent is a comment too, BLOG_COMMENT for a brought one. */
+  parentService: ParentService;
   node: Tqc1Node;
   /** What a comment in another app's thread is about, as a link. */
   itemLink?: string;
@@ -79,6 +103,35 @@ const placements = new Map<string, Placement>();
 const threadKeys = new Map<string, string>();
 const threadPosts = new Map<string, ConversationPost>();
 
+/** The item's conversation a post carries, by the post's identifier. */
+interface CarriedThread {
+  subject: string;
+  publisher: string | null;
+  /** The item's thread key, once worked out. */
+  S: string | null;
+  qtube: CarriedQTubeVideo | null;
+}
+const carriedThreads = new Map<string, CarriedThread>();
+
+/** A Q-Tube comment or SuperLike listed as a reply, read only. */
+interface BroughtItem {
+  kind: 'older' | 'superlike';
+  name: string;
+  identifier: string;
+  created: number;
+  updated: number | null;
+  /** None at the top, under whichever post lists it. */
+  parent: ConversationPost | null;
+  parentService: ParentService;
+  /** A SuperLike's amount and message, and who it paid. */
+  amount?: number;
+  message?: string;
+  recipient?: string;
+}
+const broughtItems = new Map<string, BroughtItem>();
+/** foreignParentKey of each brought item, worked out once. */
+const broughtKeys = new Map<string, Promise<string>>();
+
 function keep<K, V>(map: Map<K, V>, key: K, value: V) {
   map.delete(key);
   map.set(key, value);
@@ -97,6 +150,20 @@ export const torqPostSubject = (post: ConversationPost) =>
 export const isTqc1Reply = (identifier: unknown) =>
   parseCommentIdentifier(identifier) !== null;
 
+/** A Q-Tube comment or SuperLike, as a post that carries its video lists it. */
+export const isBroughtReply = (identifier: unknown) =>
+  typeof identifier === 'string' &&
+  (identifier.startsWith(COMMENT_BASE) ||
+    identifier.startsWith(SUPER_LIKE_BASE));
+
+/** The QDN service of a reply Torq lists, from its identifier. */
+export const replyServiceOf = (identifier: unknown) =>
+  isTqc1Reply(identifier)
+    ? TQC1_SERVICE
+    : isBroughtReply(identifier)
+      ? 'BLOG_COMMENT'
+      : 'DOCUMENT';
+
 /** The thread key of a conversation, from its first post. */
 export async function conversationThreadKey(
   post: ConversationPost
@@ -114,10 +181,93 @@ export async function conversationThreadKey(
  * first post of an open conversation. Group posts are left out: their
  * replies are encrypted, which comments can't be.
  */
-export function rememberConversationRoot(name: string, identifier: string) {
+export function rememberConversationRoot(
+  name: string,
+  identifier: string,
+  /** What the post carries, from its body: undefined leaves it as known. */
+  carried?: CarriedConversation | null
+) {
   if (!name || !identifier) return;
+  // Another app's comment is never a first post here.
+  if (isBroughtReply(identifier)) return;
   keep(conversations, identifier, { name, identifier });
   keep(authors, identifier, name);
+  if (carried === undefined) return;
+  const before = carriedThreads.get(identifier);
+  const subject = carried?.subject?.trim();
+  if (!subject) {
+    if (before) carriedThreads.delete(identifier);
+    return;
+  }
+  if (before?.subject === subject) return;
+  const publisher = carried?.publisher?.trim() || null;
+  keep(carriedThreads, identifier, {
+    subject,
+    publisher,
+    S: null,
+    qtube: carriedQTubeVideo({ subject, publisher }),
+  });
+}
+
+/** The subject of the conversation a post carries, '' for none. */
+export const carriedSubjectOf = (identifier: string) =>
+  carriedThreads.get(identifier)?.subject ?? '';
+
+/** The conversation a post carries, as its body said; null for none. */
+export function carriedConversationOf(
+  identifier: string
+): (CarriedConversation & { qtube: CarriedQTubeVideo | null }) | null {
+  const carried = carriedThreads.get(identifier);
+  return carried
+    ? {
+        subject: carried.subject,
+        publisher: carried.publisher,
+        qtube: carried.qtube,
+      }
+    : null;
+}
+
+/**
+ * Where a reply written under this post or reply goes when it belongs in a
+ * carried item's thread, or null for an ordinary Torq reply.
+ */
+export function carriedReplyTarget(parentId: string): {
+  subject: string;
+  publisher: string | null;
+  /** Who the reply answers: the item's publisher for a reply to the post. */
+  parent:
+    | { kind: 'post'; poster: string }
+    | { kind: 'comment'; C: string; name: string }
+    | { kind: 'foreign'; service: string; name: string; identifier: string };
+} | null {
+  const root = conversations.get(parentId);
+  const carried = root ? carriedThreads.get(root.identifier) : undefined;
+  if (!root || !carried) return null;
+  const base = { subject: carried.subject, publisher: carried.publisher };
+  if (parentId === root.identifier) {
+    return { ...base, parent: { kind: 'post', poster: root.name } };
+  }
+  const brought = broughtItems.get(parentId);
+  if (brought) {
+    return {
+      ...base,
+      parent: {
+        kind: 'foreign',
+        service: 'BLOG_COMMENT',
+        name: brought.name,
+        identifier: brought.identifier,
+      },
+    };
+  }
+  const id = parseCommentIdentifier(parentId);
+  const placed = placements.get(parentId);
+  if (id && carried.S && id.S === carried.S && placed) {
+    return {
+      ...base,
+      parent: { kind: 'comment', C: id.C, name: placed.node.name },
+    };
+  }
+  return null;
 }
 
 /** Replies listed under a post join its conversation. */
@@ -146,6 +296,8 @@ export const knowsConversationOf = (identifier: string) =>
 export function hasNoTqc1Replies(identifier: string): boolean {
   const root = conversations.get(identifier);
   if (!root) return true;
+  // The item's thread and Q-Tube's comments come from their own searches.
+  if (carriedThreads.has(root.identifier)) return false;
   const S = threadKeys.get(root.identifier);
   const rows = S ? peekThreadRows(S) : undefined;
   return Boolean(
@@ -194,13 +346,36 @@ async function childrenOf(
 
 /**
  * The comments that answer this post or reply, as reply list rows, for a
- * post whose conversation is known. One search per conversation, shared.
+ * post whose conversation is known. One search per conversation, shared;
+ * a post that carries an item's conversation adds the item's.
  */
 export async function tqc1RepliesUnder(
   parentId: string
 ): Promise<Tqc1ReplyMeta[]> {
   const root = conversations.get(parentId);
   if (!root) return [];
+  const carried = carriedThreads.get(root.identifier);
+  // A comment of the item's own is answered in the item's thread only.
+  const ofItem =
+    broughtItems.has(parentId) ||
+    Boolean(
+      carried?.S && parseCommentIdentifier(parentId)?.S === carried.S
+    );
+  const [own, brought] = await Promise.all([
+    ofItem ? [] : ownRepliesUnder(parentId, root),
+    carried
+      ? carriedRepliesUnder(parentId, root, carried).catch(
+          () => [] as Tqc1ReplyMeta[]
+        )
+      : [],
+  ]);
+  return brought.length ? [...own, ...brought] : own;
+}
+
+async function ownRepliesUnder(
+  parentId: string,
+  root: ConversationPost
+): Promise<Tqc1ReplyMeta[]> {
   const S = await conversationThreadKey(root);
   const rows = await fetchThreadRows(S);
   if (!rows.some((row) => parseCommentIdentifier(row.identifier))) return [];
@@ -225,6 +400,221 @@ export async function tqc1RepliesUnder(
       created: node.created,
       ...(node.updated ? { updated: node.updated } : {}),
     });
+  }
+  return listed;
+}
+
+function broughtKey(name: string, identifier: string): Promise<string> {
+  const id = `${name.toLowerCase()}|${identifier}`;
+  let key = broughtKeys.get(id);
+  if (!key) {
+    key = foreignParentKey('BLOG_COMMENT', name, identifier);
+    keep(broughtKeys, id, key);
+  }
+  return key;
+}
+
+interface CarriedView {
+  S: string;
+  tree: ReturnType<typeof buildTree>;
+  older: OlderThread;
+  olderById: Map<string, OlderComment>;
+  superLikes: QTubeSuperLike[];
+  /** Each brought item's key, for answers written in tqc1. */
+  keyOf: Map<string, string>;
+}
+
+const NO_OLDER: OlderThread = { comments: [], toSuperLikes: new Map() };
+
+/** Q-Tube matches an answer to a SuperLike by its last 6 characters. */
+const superLikeTail = (identifier: string) => identifier.slice(-6);
+
+function flattenOlder(thread: OlderThread): OlderComment[] {
+  const out: OlderComment[] = [];
+  const walk = (list: OlderComment[]) => {
+    for (const comment of list) {
+      out.push(comment);
+      walk(comment.replies);
+    }
+  };
+  walk(thread.comments);
+  walk([...thread.toSuperLikes.values()].flat());
+  return out;
+}
+
+const qtubeParts = () =>
+  Promise.all([import('./olderComments'), import('./qtubeStats')]);
+
+/** The item's thread with, for a Q-Tube video, its own comments and SuperLikes. */
+async function carriedView(carried: CarriedThread): Promise<CarriedView> {
+  if (!carried.S) carried.S = await threadKey(carried.subject);
+  const S = carried.S;
+  const video = carried.qtube;
+  const parts = video ? await qtubeParts() : null;
+  const [rows, older, superLikes] = await Promise.all([
+    fetchThreadRows(S),
+    video && parts
+      ? parts[0]
+          .loadOlderComments({
+            app: 'Q-Tube',
+            metadataIdentifier: video.metadataIdentifier,
+            channel: video.channel,
+          })
+          .catch(() => NO_OLDER)
+      : NO_OLDER,
+    video && parts
+      ? parts[1]
+          .loadQTubeSuperLikers(video.channel, video.metadataIdentifier)
+          .then((likes) => likes.filter((like) => like.identifier))
+          .catch(() => [] as QTubeSuperLike[])
+      : ([] as QTubeSuperLike[]),
+  ]);
+  const olderItems = flattenOlder(older);
+  const items = [...olderItems, ...superLikes];
+  const keys = await Promise.all(
+    items.map((item) => broughtKey(item.name, item.identifier))
+  );
+  const keyOf = new Map(items.map((item, i) => [item.identifier, keys[i]]));
+  const tree = buildTree(rows, S, {
+    owner: carried.publisher,
+    foreignParents: new Set(keys),
+  });
+  return {
+    S,
+    tree,
+    older,
+    olderById: new Map(olderItems.map((item) => [item.identifier, item])),
+    superLikes,
+    keyOf,
+  };
+}
+
+const metaOf = (item: {
+  name: string;
+  identifier: string;
+  created: number;
+  updated?: number | null;
+}): Tqc1ReplyMeta => ({
+  name: item.name,
+  identifier: item.identifier,
+  created: item.created,
+  ...(item.updated ? { updated: item.updated } : {}),
+});
+
+/** A SuperLike's message, '' for none or one that can't be read. */
+const superLikeMessage = async (like: QTubeSuperLike) => {
+  if (like.message !== undefined) return like.message;
+  const [, stats] = await qtubeParts();
+  return stats
+    .loadQTubeSuperLikeMessage(like.name, like.identifier)
+    .catch(() => '');
+};
+
+/**
+ * The replies the carried item's conversation puts under this post or
+ * reply: its comments, and for a Q-Tube video its older comments and the
+ * SuperLikes with a message or an answer, each followed by its answers.
+ */
+async function carriedRepliesUnder(
+  parentId: string,
+  root: ConversationPost,
+  carried: CarriedThread
+): Promise<Tqc1ReplyMeta[]> {
+  const isRoot = parentId === root.identifier;
+  const id = parseCommentIdentifier(parentId);
+  const brought = broughtItems.get(parentId);
+  if (!isRoot && !brought && !id) return [];
+  if (!carried.S) carried.S = await threadKey(carried.subject);
+  // A comment in the post's own thread: nothing of the item's is under it.
+  if (id && id.S !== carried.S) return [];
+  const view = await carriedView(carried);
+  const node = id ? view.tree.byC.get(id.C) : undefined;
+  if (id && node?.identifier !== parentId) return [];
+  const parent: ConversationPost | null = isRoot
+    ? null
+    : { name: node?.name ?? brought?.name ?? '', identifier: parentId };
+  const listed: Tqc1ReplyMeta[] = [];
+
+  const placeComment = (comment: Tqc1Node, service: ParentService) => {
+    if (comment.deleted || comment.hiddenByOwner) return;
+    keep(placements, comment.identifier, {
+      parent,
+      parentService: service,
+      node: comment,
+    });
+    keep(conversations, comment.identifier, root);
+    keep(authors, comment.identifier, comment.name);
+    listed.push(metaOf(comment));
+  };
+  const placeOlder = (comment: OlderComment) => {
+    keep(broughtItems, comment.identifier, {
+      kind: 'older',
+      name: comment.name,
+      identifier: comment.identifier,
+      created: comment.created,
+      updated: comment.updated,
+      parent,
+      parentService: 'BLOG_COMMENT',
+    });
+    keep(conversations, comment.identifier, root);
+    keep(authors, comment.identifier, comment.name);
+    listed.push(metaOf(comment));
+  };
+
+  if (isRoot) {
+    for (const comment of view.tree.comments) placeComment(comment, 'DOCUMENT');
+    for (const comment of view.older.comments) placeOlder(comment);
+    const shownTails = new Set<string>();
+    const messages = await Promise.all(view.superLikes.map(superLikeMessage));
+    view.superLikes.forEach((like, index) => {
+      const tail = superLikeTail(like.identifier);
+      const key = view.keyOf.get(like.identifier);
+      const answered =
+        (view.older.toSuperLikes.get(tail)?.length ?? 0) > 0 ||
+        Boolean(key && view.tree.foreignAnswers.get(key)?.length);
+      const message = messages[index].trim();
+      // As in Torq, a SuperLike with nothing said and no answer shows with
+      // the post's SuperLikes only.
+      if (!message && !answered) return;
+      shownTails.add(tail);
+      const created = like.created ?? 0;
+      keep(broughtItems, like.identifier, {
+        kind: 'superlike',
+        name: like.name,
+        identifier: like.identifier,
+        created,
+        updated: null,
+        parent: null,
+        parentService: 'BLOG_COMMENT',
+        amount: like.amount,
+        message,
+        recipient: carried.qtube?.channel,
+      });
+      keep(conversations, like.identifier, root);
+      keep(authors, like.identifier, like.name);
+      listed.push(metaOf({ ...like, created }));
+    });
+    // Answers to a SuperLike that isn't shown stay in the conversation.
+    for (const [tail, answers] of view.older.toSuperLikes) {
+      if (!shownTails.has(tail)) answers.forEach(placeOlder);
+    }
+    return listed;
+  }
+
+  if (node) {
+    for (const answer of node.replies) placeComment(answer, 'COMMENT');
+    return listed;
+  }
+
+  if (!brought) return listed;
+  const olderAnswers =
+    brought.kind === 'older'
+      ? (view.olderById.get(parentId)?.replies ?? [])
+      : (view.older.toSuperLikes.get(superLikeTail(parentId)) ?? []);
+  olderAnswers.forEach(placeOlder);
+  const key = view.keyOf.get(parentId);
+  for (const answer of (key && view.tree.foreignAnswers.get(key)) || []) {
+    placeComment(answer, 'BLOG_COMMENT');
   }
   return listed;
 }
@@ -461,10 +851,13 @@ function replyPost(place: Placement, body: Tqc1Body | null) {
     ...mediaLinks(body?.media, node.name),
     ...(itemLink ? [itemLink] : []),
   ];
+  const app = otherAppOf(node);
   return {
     text: [text, ...links].filter(Boolean).join('\n\n'),
     timestamp: node.created,
     name: node.name,
+    // Written in another app: Torq says which.
+    ...(app ? { app } : {}),
     ...(itemVideo
       ? {
           videos: [
@@ -539,6 +932,73 @@ export async function fetchTqc1ReplyPublish(ref: {
 }
 
 /**
+ * A Q-Tube comment or SuperLike as a Torq reply, once a post that carries
+ * its video has listed it. Nothing for one opened any other way.
+ */
+export async function fetchBroughtReplyPublish(ref: {
+  name: string;
+  identifier: string;
+}): Promise<FetchedPublish> {
+  const item = broughtItems.get(ref.identifier);
+  if (!item || !sameName(item.name, ref.name)) return NOT_FOUND;
+  let text = item.message ?? '';
+  if (item.kind === 'older') {
+    const { fetchOlderTexts } = await import('./olderComments');
+    const texts = await fetchOlderTexts([
+      {
+        app: 'Q-Tube',
+        service: 'BLOG_COMMENT',
+        name: item.name,
+        identifier: item.identifier,
+        created: item.created,
+        updated: item.updated,
+        replies: [],
+      },
+    ]).catch(() => new Map<string, string>());
+    const found = texts.get(`${item.name}|${item.identifier}`);
+    // Nothing to show yet: the thread waits for it and asks again.
+    if (!found) return { hasResource: true, resource: null, error: null };
+    text = found;
+  }
+  return {
+    hasResource: true,
+    resource: {
+      qortalMetadata: {
+        name: item.name,
+        identifier: item.identifier,
+        service: 'BLOG_COMMENT',
+        created: item.created,
+        ...(item.updated ? { updated: item.updated } : {}),
+      } as unknown as QortalMetadata,
+      data: {
+        text,
+        timestamp: item.created,
+        name: item.name,
+        app: 'Q-Tube',
+        ...(item.kind === 'superlike'
+          ? {
+              qtubeSuperLike: {
+                amount: item.amount ?? 0,
+                to: item.recipient ?? '',
+              },
+            }
+          : {}),
+        ...(item.parent
+          ? {
+              location: {
+                name: item.parent.name,
+                identifier: item.parent.identifier,
+                service: item.parentService,
+              },
+            }
+          : {}),
+      },
+    },
+    error: null,
+  };
+}
+
+/**
  * What a comment is about, in words, when it is on one of Q-Tube's items:
  * "On “Project Hail Mary” on Q-Tube". Null for a comment on a Torq post.
  */
@@ -565,4 +1025,7 @@ export function resetTqc1Replies() {
   threadKeys.clear();
   threadPosts.clear();
   registeredNames.clear();
+  carriedThreads.clear();
+  broughtItems.clear();
+  broughtKeys.clear();
 }

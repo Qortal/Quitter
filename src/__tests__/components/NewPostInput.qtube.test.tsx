@@ -211,7 +211,7 @@ describe('NewPostInput Q-Tube paste', () => {
   it('shows a linked Q-Tube video as its card and publishes that, no questions', async () => {
     const onPost = await attach();
 
-    expect(screen.getByRole('button', { name: 'Video card' })).toHaveAttribute(
+    expect(screen.getByRole('button', { name: 'With comments & likes' })).toHaveAttribute(
       'aria-pressed',
       'true'
     );

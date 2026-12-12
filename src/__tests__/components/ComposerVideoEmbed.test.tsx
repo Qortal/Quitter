@@ -69,11 +69,15 @@ describe('ComposerVideoEmbed', () => {
     expect(card).not.toHaveTextContent('<p>');
     // Played from this device until it is published.
     expect(card.querySelector('video')).toHaveAttribute('src', 'blob:sea');
-    // Nothing to like yet, and nothing goes to the network for it.
+    // As in the post: its comments and likes go with the post's row, not
+    // the card, and nothing goes to the network for them.
     expect(
-      screen.getByRole('button', { name: /Like on Q-Tube, 0 likes/ })
-    ).toBeDisabled();
-    expect(screen.getByRole('button', { name: /SuperLike/ })).toBeDisabled();
+      screen.queryByRole('button', { name: /Like on Q-Tube/ })
+    ).toBeNull();
+    expect(screen.queryByTestId('tqc1-comments-button')).toBeNull();
+    expect(screen.getByTestId('composer-video-hint')).toHaveTextContent(
+      'Its comments, likes and SuperLikes come with your post'
+    );
     expect(
       screen.getByRole('button', { name: 'Watch on Q-Tube' })
     ).toBeDisabled();
@@ -90,7 +94,7 @@ describe('ComposerVideoEmbed', () => {
     renderUpload({ canShowCard: false });
 
     expect(screen.queryByTestId('qtube-video-card')).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Video card' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'With comments & likes' })).toBeNull();
     expect(screen.getByLabelText('By the sea')).toHaveAttribute(
       'src',
       'blob:sea'

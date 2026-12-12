@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  appToken,
   bodyGoesOnChain,
   buildBody,
   buildDescription,
@@ -164,6 +165,36 @@ describe('tqc1 descriptions', () => {
     expect(parsed.more).toBe(true);
   });
 
+  it('names the app a comment was written in, for its label', () => {
+    const description = buildDescription({
+      app: 'Torq',
+      answersKey: '435d51c8fc0d6319',
+      text: 'Great video!',
+    });
+    expect(description).toBe(
+      '~tqc1~~a:Torq~~r:435d51c8fc0d6319~\nGreat video!'
+    );
+    const parsed = parseDescription(description)!;
+    expect(parsed.app).toBe('Torq');
+    expect(parsed.answers).toBe('435d51c8fc0d6319');
+    expect(parsed.text).toBe('Great video!');
+    // Unsaid: no label.
+    expect(parseDescription('~tqc1~\nHi')!.app).toBeNull();
+    expect(
+      parseDescription(buildDescription({ app: 'Q-Tube', text: 'x' }))!.app
+    ).toBe('Q-Tube');
+  });
+
+  it('keeps an app name short and free of token marks', () => {
+    expect(appToken('  Q-Tube ')).toBe('Q-Tube');
+    expect(appToken('Bad~App\nName')).toBe('Bad App Name');
+    expect(appToken('')).toBeNull();
+    expect(appToken('x'.repeat(25))).toBeNull();
+    expect(buildDescription({ app: 'x'.repeat(25), text: 'hi' })).toBe(
+      '~tqc1~\nhi'
+    );
+  });
+
   it('reads tokens from the first line only', () => {
     const parsed = parseDescription('~tqc1~\nhello ~x~ world')!;
     expect(parsed.deleted).toBe(false);
@@ -301,6 +332,18 @@ describe('tqc1 threads', () => {
     // No metadata on this node yet: the body has to be read.
     expect(tree.comments[2].needsBody).toBe(true);
     expect(tree.comments[2].onChain).toBe(false);
+  });
+
+  it('keeps the app each comment says it was written in', () => {
+    const tree = buildTree(
+      [
+        row('Alice', '0', 'aaaaaaaaaaaa', 10, '~tqc1~~a:Q-Tube~\nfrom Q-Tube'),
+        row('Bob', '0', 'bbbbbbbbbbbb', 20, '~tqc1~\nunsaid'),
+      ],
+      S
+    );
+    expect(tree.comments.map((c) => c.app)).toEqual(['Q-Tube', null]);
+    expect(tree.comments[0].text).toBe('from Q-Tube');
   });
 
   it('lets the older of two comments keep a shared id, and lifts orphans', () => {

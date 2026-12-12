@@ -83,6 +83,7 @@ import {
   unfollowUser,
   type PostVideo,
 } from '../utils/postQdn';
+import { publishCarriedReply } from '../utils/carriedReplies';
 import { PostData } from './Post';
 import {
   createLibraryGifAttachment,
@@ -984,22 +985,32 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
         setIsPostModalHidden(true);
 
         try {
-          const identifier = await publishReply({
-            text: content.text,
-            richText: content.richText,
-            richTextAfter: content.richTextAfter,
-            media: content.media,
-            identifierOperations,
-            addNewResources: lists.addNewResources,
-            userName: auth.name,
-            replyToPostIdentifier: optimistic.parentId,
-            replyToPostName: replyingToPost.name,
-            publishMultipleResources,
-            groupId: replyingToPost.groupId, // Pass groupId for encrypted replies
-            poll: content.poll || undefined,
-            plainLinks: content.plainLinks,
-            layout: content.layout,
-          });
+          // In a conversation a post brought in: into the item's thread.
+          const carried = replyingToPost.groupId
+            ? null
+            : await publishCarriedReply({
+                parentId: optimistic.parentId,
+                userName: auth.name,
+                content: { ...content, quotedPost },
+              });
+          const identifier =
+            carried ??
+            (await publishReply({
+              text: content.text,
+              richText: content.richText,
+              richTextAfter: content.richTextAfter,
+              media: content.media,
+              identifierOperations,
+              addNewResources: lists.addNewResources,
+              userName: auth.name,
+              replyToPostIdentifier: optimistic.parentId,
+              replyToPostName: replyingToPost.name,
+              publishMultipleResources,
+              groupId: replyingToPost.groupId, // Pass groupId for encrypted replies
+              poll: content.poll || undefined,
+              plainLinks: content.plainLinks,
+              layout: content.layout,
+            }));
           setOptimisticReplies((list) =>
             confirmOptimisticReply(list, optimistic.id, identifier)
           );
@@ -1158,6 +1169,7 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
           plainLinks: content.plainLinks,
           layout: content.layout,
           revs: content.revs,
+          conversation: content.groupId ? null : content.conversation,
         });
 
         setIsPostModalOpen(false);
@@ -1331,22 +1343,32 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
       setOptimisticReplies((list) => addOptimisticReply(list, optimistic));
 
       try {
-        const identifier = await publishReply({
-          text: content.text,
-          richText: content.richText,
-          richTextAfter: content.richTextAfter,
-          media: content.media,
-          identifierOperations,
-          addNewResources: lists.addNewResources,
-          userName: auth.name,
-          replyToPostIdentifier: postId,
-          replyToPostName: postName,
-          publishMultipleResources,
-          groupId, // Pass groupId for encrypted replies
-          poll: content.poll || undefined,
-          plainLinks: content.plainLinks,
-          layout: content.layout,
-        });
+        // In a conversation a post brought in: into the item's thread.
+        const carried = groupId
+          ? null
+          : await publishCarriedReply({
+              parentId: postId,
+              userName: auth.name,
+              content,
+            });
+        const identifier =
+          carried ??
+          (await publishReply({
+            text: content.text,
+            richText: content.richText,
+            richTextAfter: content.richTextAfter,
+            media: content.media,
+            identifierOperations,
+            addNewResources: lists.addNewResources,
+            userName: auth.name,
+            replyToPostIdentifier: postId,
+            replyToPostName: postName,
+            publishMultipleResources,
+            groupId, // Pass groupId for encrypted replies
+            poll: content.poll || undefined,
+            plainLinks: content.plainLinks,
+            layout: content.layout,
+          }));
         setOptimisticReplies((list) =>
           confirmOptimisticReply(list, optimistic.id, identifier)
         );

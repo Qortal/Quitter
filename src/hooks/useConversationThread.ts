@@ -12,7 +12,7 @@ import {
   readCachedReplyChildren,
   replyEntityType,
 } from '../utils/listReplyChildren';
-import { isTqc1Reply } from '../utils/tqc1Replies';
+import { replyServiceOf } from '../utils/tqc1Replies';
 import { replyFetchConcurrency } from '../utils/qdnResourceSearch';
 import { peekCachedPublish } from '../utils/qdnMemoryCache';
 import {
@@ -195,7 +195,7 @@ function postFromMeta(
         meta.identifier ||
         published?.resource?.qortalMetadata?.identifier ||
         '',
-      service: isTqc1Reply(meta.identifier) ? 'COMMENT' : 'DOCUMENT',
+      service: replyServiceOf(meta.identifier),
       created:
         meta.created ||
         published?.resource?.qortalMetadata?.created ||
@@ -1078,7 +1078,7 @@ export function useConversationThread(
               qortalMetadata: {
                 name: meta.name,
                 identifier: meta.identifier,
-                service: isTqc1Reply(meta.identifier) ? 'COMMENT' : 'DOCUMENT',
+                service: replyServiceOf(meta.identifier),
                 created: meta.created || Date.now(),
                 updated: meta.updated,
               },

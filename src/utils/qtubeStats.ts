@@ -453,6 +453,25 @@ export function loadQTubeVideoStats(
   return stats;
 }
 
+/**
+ * A video's paid SuperLikes, from any fresh read of its stats (a card's,
+ * whoever was viewing), or a new read. Payments are checked once.
+ */
+export function loadQTubeSuperLikers(
+  channel: string,
+  metadataIdentifier: string
+): Promise<QTubeSuperLike[]> {
+  const prefix = `${channel}\u0000${metadataIdentifier}\u0000`;
+  for (const [key, hit] of statsCache) {
+    if (key.startsWith(prefix) && Date.now() - hit.at < STATS_TTL_MS) {
+      return hit.stats.then((stats) => stats.superLikers);
+    }
+  }
+  return loadQTubeVideoStats(channel, metadataIdentifier).then(
+    (stats) => stats.superLikers
+  );
+}
+
 const superLikeMessages = new Map<string, Promise<string>>();
 
 /** The message a SuperLike was sent with, or '' when there is none. */

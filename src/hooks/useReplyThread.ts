@@ -144,7 +144,9 @@ function replyNode(
 export function useReplyThread(
   postId: string,
   groupId?: number,
-  enabled: boolean = false
+  enabled: boolean = false,
+  /** The conversation the post carries: its replies are listed again with it. */
+  carried: string = ''
 ): UseReplyThreadResult {
   const [comments, setComments] = useState<ReplyPreview[]>([]);
   const [hasFetched, setHasFetched] = useState(false);
@@ -164,7 +166,7 @@ export function useReplyThread(
   useEffect(() => {
     setComments([]);
     setHasFetched(false);
-  }, [postId, groupId]);
+  }, [postId, groupId, carried]);
 
   useEffect(() => {
     if (!postId) return;

@@ -136,19 +136,23 @@ export async function fetchThreadRows(
   const request = (async () => {
     const result = await qortalRequest(threadSearch(S));
     const prefix = `${TQC1_PREFIX}${S}-`;
-    const rows = (Array.isArray(result) ? result : []).filter(
+    return (Array.isArray(result) ? result : []).filter(
       (row): row is Tqc1Row =>
         !!row &&
         typeof (row as Tqc1Row).name === 'string' &&
         typeof (row as Tqc1Row).identifier === 'string' &&
         (row as Tqc1Row).identifier.startsWith(prefix)
     );
-    threadCache.set(S, { rows, expires: Date.now() + THREAD_TTL_MS });
-    return rows;
   })();
   threadInflight.set(S, request);
   try {
-    return withPending(S, await request);
+    const rows = await request;
+    // A search that started before a post, an edit or a newer search keeps
+    // its rows to itself: the cache holds only the current one's.
+    if (threadInflight.get(S) === request) {
+      threadCache.set(S, { rows, expires: Date.now() + THREAD_TTL_MS });
+    }
+    return withPending(S, rows);
   } finally {
     if (threadInflight.get(S) === request) threadInflight.delete(S);
   }
@@ -273,10 +277,21 @@ export type Tqc1Parent =
   | { kind: 'comment'; C: string; name: string }
   | { kind: 'foreign'; service: string; name: string; identifier: string };
 
+/** The app Torq names itself as in the comments it writes (`~a:Torq~`). */
+export const TORQ_APP = 'Torq';
+
+/** The app a comment was written in, when it isn't Torq: shown as a label. */
+export const otherAppOf = (node: { app?: string | null }) =>
+  node.app && node.app.trim().toLowerCase() !== TORQ_APP.toLowerCase()
+    ? node.app.trim()
+    : undefined;
+
 export interface PublishTqc1Input {
   subject: string;
   myName: string;
   text: string;
+  /** The app it is written in; Torq unless said. */
+  app?: string | null;
   parent?: Tqc1Parent | null;
   /** The subject's publisher: answered when the comment is on the subject itself. */
   subjectPublisher?: string | null;
@@ -336,6 +351,7 @@ export async function publishTqc1Comment(
     (input.mentions || []).map((name) => nameKey(name))
   );
   const description = buildDescription({
+    app: input.app === undefined ? TORQ_APP : input.app,
     answersKey: await answeredKey(parent, input.subjectPublisher),
     mentionKeys,
     tags: input.tags,
@@ -407,6 +423,7 @@ export async function editTqc1Comment(input: {
   identifier: string;
   created: number;
   text: string;
+  app?: string | null;
   parent?: Tqc1Parent | null;
   subjectPublisher?: string | null;
   mentions?: string[];
@@ -421,6 +438,7 @@ export async function editTqc1Comment(input: {
   }
   const edited = Date.now();
   const description = buildDescription({
+    app: input.app === undefined ? TORQ_APP : input.app,
     answersKey: await answeredKey(input.parent, input.subjectPublisher),
     mentionKeys: await Promise.all(
       (input.mentions || []).map((name) => nameKey(name))

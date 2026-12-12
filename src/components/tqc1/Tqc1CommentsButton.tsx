@@ -1,7 +1,12 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, Suspense, useContext, useEffect, useState } from 'react';
 import { alpha, styled } from '@mui/material/styles';
 import ChatBubbleOutlineRoundedIcon from '@mui/icons-material/ChatBubbleOutlineRounded';
+import CheckRoundedIcon from '@mui/icons-material/CheckRounded';
 import { threadKey } from '../../utils/tqc1';
+import {
+  ComposerConversationContext,
+  usePostThreadSubject,
+} from '../../hooks/usePostThread';
 import { countTqc1Comments, onTqc1ThreadChange } from '../../utils/tqc1Qdn';
 import {
   countOlderComments,
@@ -97,6 +102,11 @@ const Pill = styled('button')<{ $accent?: string }>(({ theme, $accent }) => {
       outline: `2px solid ${theme.palette.primary.main}`,
       outlineOffset: 2,
     },
+    // The composer's switch, on: the conversation comes with the post.
+    "&[aria-pressed='true']": {
+      background: alpha(accent, theme.palette.mode === 'dark' ? 0.2 : 0.14),
+      borderColor: alpha(accent, 0.55),
+    },
   };
 });
 
@@ -115,8 +125,63 @@ export function Tqc1CommentsButton({
   /** False until the card is near the screen: counts nothing before. */
   active?: boolean;
 }) {
-  const count = useTqc1Count(active ? target : null);
+  // The post carries this thread: its own row shows the comments.
+  const carried = usePostThreadSubject() === target.subject;
+  // In the composer, the pill is the switch that brings them in.
+  const composer = useContext(ComposerConversationContext);
+  const count = useTqc1Count(active && !carried ? target : null);
   const [open, setOpen] = useState(false);
+  const shown = composer?.shown;
+  useEffect(() => shown?.(target.subject), [shown, target.subject]);
+  if (carried) return null;
+  if (composer) {
+    const on = composer.chosen === target.subject;
+    const counted =
+      count === null
+        ? 'Comments'
+        : `${count} ${count === 1 ? 'comment' : 'comments'}`;
+    return (
+      <Pill
+        type="button"
+        data-testid="tqc1-bring-conversation"
+        aria-pressed={on}
+        aria-label={
+          on
+            ? `${counted} come with your post. Leave them out`
+            : `Bring ${count === null ? 'the comments' : counted.toLowerCase()} into your post`
+        }
+        title={
+          on
+            ? 'Its comments, and replies to your post, are one conversation'
+            : 'Bring its conversation into your post'
+        }
+        $accent={accent}
+        onClick={(event) => {
+          event.stopPropagation();
+          composer.choose(
+            on
+              ? null
+              : {
+                  subject: target.subject,
+                  publisher: target.subjectPublisher ?? null,
+                }
+          );
+        }}
+      >
+        {on ? (
+          <CheckRoundedIcon
+            sx={{ color: accent || 'primary.main', fontSize: 15 }}
+          />
+        ) : (
+          <ChatBubbleOutlineRoundedIcon
+            sx={{ color: accent || 'primary.main', fontSize: 15 }}
+          />
+        )}
+        {count === null ? '…' : count}
+        <span>{on ? '· In your post' : '· Bring them in'}</span>
+      </Pill>
+    );
+  }
   const label =
     count === null
       ? 'comments'

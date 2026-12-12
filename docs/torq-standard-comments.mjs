@@ -10,6 +10,7 @@ export const DELETED_DATA64 = 'RA=='; // one byte, "D": Core lists it as size 32
 const MAX_MENTIONS = 3;
 const MAX_TAGS = 3;
 const MAX_TAG_BYTES = 24;
+const MAX_APP_BYTES = 24;
 
 async function sha256hex(text) {
   const buf = await crypto.subtle.digest('SHA-256', enc.encode(text));
@@ -178,8 +179,16 @@ export function pickKeywords(text, searchable, maxBytes) {
  * First line: tokens. Then a line break and the text. A text that doesn't fit keeps its first
  * 160 bytes or so, and the rest of the 240 bytes holds keywords from the remainder (~k:…~).
  */
-export function buildDescription({ answersKey, mentionKeys = [], tags = [], hasMedia = false, text = '' }) {
+/** An app's name as a token value: trimmed, no ~ or line breaks, at most 24 bytes. */
+export function appToken(raw) {
+  const app = String(raw ?? '').replace(/[~\r\n]+/g, ' ').trim();
+  return app && bytes(app) <= MAX_APP_BYTES ? app : null;
+}
+
+export function buildDescription({ app, answersKey, mentionKeys = [], tags = [], hasMedia = false, text = '' }) {
   const tokens = ['~tqc1~'];
+  const appName = appToken(app);
+  if (appName) tokens.push(`~a:${appName}~`);
   if (answersKey) tokens.push(`~r:${answersKey}~`);
   for (const key of mentionKeys.slice(0, MAX_MENTIONS)) tokens.push(`~@:${key}~`);
   for (const tag of tags.map(tagToken).filter(Boolean).slice(0, MAX_TAGS)) tokens.push(`~t:${tag}~`);
@@ -207,6 +216,7 @@ export function parseDescription(description) {
   const values = (prefix) =>
     tokens.filter((t) => t.startsWith(`~${prefix}`)).map((t) => t.slice(prefix.length + 1, -1));
   return {
+    app: values('a:')[0] || null,
     answers: values('r:')[0] || null,
     mentions: values('@:'),
     tags: values('t:'),

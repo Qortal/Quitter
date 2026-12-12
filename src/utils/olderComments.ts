@@ -12,7 +12,8 @@ import { searchCore, type SearchRow } from './qappData';
  * where K is 20 characters of an unsalted hash of the video's metadata
  * identifier. The body is plain text. Q-Tube shows one level; answers to
  * answers are placed under their comment here. Answers to a SuperLike use
- * the same names and are left out, as in Q-Tube's comments.
+ * the same names, with the last 6 characters of the SuperLike's identifier:
+ * they are kept apart, for the comment panel to show under their SuperLike.
  */
 
 /** Where an item's older comments are. */
@@ -20,6 +21,8 @@ export type OlderCommentsSource = {
   app: 'Q-Tube';
   /** The video's metadata DOCUMENT identifier. */
   metadataIdentifier: string;
+  /** Who published the video: its SuperLikes are paid to them. */
+  channel?: string;
 };
 
 export interface OlderComment {
@@ -38,9 +41,27 @@ const MAX_ROWS = 300;
 const ROWS_TTL_MS = 60 * 1000;
 const BODY_CONCURRENCY = 4;
 
+/** An item's older comments: a tree, and the answers to its SuperLikes. */
+export interface OlderThread {
+  comments: OlderComment[];
+  /**
+   * Answers to a SuperLike, by the last 6 characters of its identifier
+   * (superLikeTail), each with its own answers under it, oldest first.
+   */
+  toSuperLikes: Map<string, OlderComment[]>;
+}
+
+export const NO_OLDER_THREAD: OlderThread = {
+  comments: [],
+  toSuperLikes: new Map(),
+};
+
+/** How Q-Tube's answers name a SuperLike: its identifier's last 6 characters. */
+export const superLikeTail = (identifier: string) => identifier.slice(-6);
+
 const rowsCache = new Map<
   string,
-  { at: number; value: Promise<OlderComment[]> }
+  { at: number; value: Promise<OlderThread> }
 >();
 const textCache = new Map<string, Promise<string | null>>();
 
@@ -55,7 +76,7 @@ export async function qtubeCommentPrefix(
 export function threadQTubeRows(
   rows: SearchRow[],
   prefix: string
-): OlderComment[] {
+): OlderThread {
   const comments: OlderComment[] = rows
     .filter(
       (row) =>
@@ -87,6 +108,7 @@ export function threadQTubeRows(
     }
   }
   const top: OlderComment[] = [];
+  const toSuperLikes = new Map<string, OlderComment[]>();
   for (const comment of comments) {
     const match = /^reply_(.{6})_/.exec(
       comment.identifier.slice(prefix.length)
@@ -94,19 +116,23 @@ export function threadQTubeRows(
     const parent = match ? byTail.get(match[1]) : undefined;
     if (!match) {
       top.push(comment);
-    } else if (parent && (index.get(parent) ?? 0) < (index.get(comment) ?? 0)) {
+    } else if (!parent) {
+      // No comment ends that way: it answers a SuperLike, which shares the
+      // names. Q-Tube shows it with the SuperLike, never in the comments.
+      const list = toSuperLikes.get(match[1]) || [];
+      list.push(comment);
+      toSuperLikes.set(match[1], list);
+    } else if ((index.get(parent) ?? 0) < (index.get(comment) ?? 0)) {
       // Only under an earlier comment, so no answer can loop back.
       parent.replies.push(comment);
     }
-    // Other answers are to SuperLikes, which share the names: Q-Tube shows
-    // them with the SuperLike, never in the comments.
   }
-  return top;
+  return { comments: top, toSuperLikes };
 }
 
-async function loadQTube(metadataIdentifier: string): Promise<OlderComment[]> {
+async function loadQTube(metadataIdentifier: string): Promise<OlderThread> {
   const prefix = await qtubeCommentPrefix(metadataIdentifier);
-  if (!prefix) return [];
+  if (!prefix) return NO_OLDER_THREAD;
   const rows = await searchCore({
     service: 'BLOG_COMMENT',
     identifier: prefix,
@@ -123,7 +149,7 @@ async function loadQTube(metadataIdentifier: string): Promise<OlderComment[]> {
 export function loadOlderComments(
   source: OlderCommentsSource,
   options: { fresh?: boolean } = {}
-): Promise<OlderComment[]> {
+): Promise<OlderThread> {
   const key = `${source.app}\u0000${source.metadataIdentifier}`;
   const hit = rowsCache.get(key);
   if (!options.fresh && hit && Date.now() - hit.at < ROWS_TTL_MS) {
@@ -147,10 +173,17 @@ export function flattenOlder(comments: OlderComment[]): OlderComment[] {
   return out;
 }
 
+/** Every older comment, answers to SuperLikes included. */
+export const flattenOlderThread = (thread: OlderThread) => [
+  ...flattenOlder(thread.comments),
+  ...flattenOlder([...thread.toSuperLikes.values()].flat()),
+];
+
+/** Answers to SuperLikes count: the panel shows each one. */
 export async function countOlderComments(
   source: OlderCommentsSource
 ): Promise<number> {
-  return flattenOlder(await loadOlderComments(source)).length;
+  return flattenOlderThread(await loadOlderComments(source)).length;
 }
 
 /** Plain text, or the `comment`/`text` of a JSON body. */

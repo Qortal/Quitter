@@ -5,6 +5,7 @@ import {
   ToggleButton,
   ToggleButtonGroup,
   Tooltip,
+  Typography,
 } from '@mui/material';
 import CloseIcon from '@mui/icons-material/Close';
 import type { VideoMetadataDocument } from '../hooks/useVideoMetadata';
@@ -12,6 +13,8 @@ import type { VideoMetadata } from './VideoMetadataDialog';
 import { stripHtmlTags } from '../utils/postQdn';
 import { InlinePostVideo } from './InlinePostVideo';
 import { LocalVideo, QTubeVideoCard } from './QTubeVideoCard';
+import { PostThreadContext } from '../hooks/usePostThread';
+import { tqc1Subjects } from '../utils/tqc1';
 
 export type VideoDisplayChoice = 'card' | 'video';
 
@@ -127,9 +130,21 @@ export function ComposerVideoEmbed({
             },
           }}
         >
-          <ToggleButton value="card">Video card</ToggleButton>
+          <ToggleButton value="card">With comments &amp; likes</ToggleButton>
           <ToggleButton value="video">Just the video</ToggleButton>
         </ToggleButtonGroup>
+      ) : null}
+      {canShowCard ? (
+        <Typography
+          data-testid="composer-video-hint"
+          variant="body2"
+          color="text.secondary"
+          sx={{ fontSize: 13, mt: 0.5 }}
+        >
+          {shown === 'card'
+            ? 'Its comments, likes and SuperLikes come with your post, and replies here show on Q-Tube too.'
+            : 'The video plays in your post. Its comments stay on Q-Tube.'}
+        </Typography>
       ) : null}
       {!metadata ? (
         <Box
@@ -150,16 +165,21 @@ export function ComposerVideoEmbed({
           {removeButton}
         </Box>
       ) : shown === 'card' ? (
-        <QTubeVideoCard
-          preview
-          channel={channel}
-          metadataIdentifier={metadataIdentifier}
-          metadata={metadata}
-          localVideoSrc={localVideoSrc}
-          onDismiss={onRemove}
-          dismissLabel={removeLabel}
-          link={link}
-        />
+        // As in the post: its row shows the comments and likes, not the card.
+        <PostThreadContext.Provider
+          value={tqc1Subjects.qdn('DOCUMENT', channel, metadataIdentifier)}
+        >
+          <QTubeVideoCard
+            preview
+            channel={channel}
+            metadataIdentifier={metadataIdentifier}
+            metadata={metadata}
+            localVideoSrc={localVideoSrc}
+            onDismiss={onRemove}
+            dismissLabel={removeLabel}
+            link={link}
+          />
+        </PostThreadContext.Provider>
       ) : (
         <Box
           sx={{

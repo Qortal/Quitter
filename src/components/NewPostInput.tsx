@@ -118,6 +118,11 @@ import { QortalAvatar } from './QortalAvatar';
 import { NewRevPlus } from './revs/NewRevPlus';
 import { EmojiPickerLoader, preloadEmojiPicker } from './EmojiPickerLoader';
 import { CardEmbed, cardEmbedUrls } from './CardEmbeds';
+import {
+  ComposerConversationContext,
+  type ComposerConversationChoice,
+} from '../hooks/usePostThread';
+import type { CarriedConversation } from '../utils/postConversation';
 import { ComposerBlocks, type ComposerBlockItem } from './ComposerBlocks';
 import {
   arrangeComposerBlocks,
@@ -377,6 +382,8 @@ export interface PostContent {
   layout?: string[];
   /** Your own Revs, making this a Rev post. See utils/revPost. */
   revs?: RevPostItem[];
+  /** A card's conversation the post brings in. See utils/postConversation. */
+  conversation?: CarriedConversation | null;
 }
 
 const QTUBE_SHARE_KEY = 'torq-qtube-share-display';
@@ -1565,6 +1572,32 @@ export function NewPostInput({
   );
   // A group's videos are encrypted: never on Q-Tube, so never a card.
   const isGroupPost = visibility !== 'public' || Boolean(editingPostGroupId);
+  // A card's conversation the post brings in (utils/postConversation). Only
+  // a new public post can: its replies are the item's comments. A card with
+  // one says so while it is in the post.
+  const [carriedChoice, setCarriedChoice] =
+    useState<CarriedConversation | null>(null);
+  const shownThreadsRef = useRef(new Map<string, number>());
+  const showThread = useCallback((subject: string) => {
+    const shown = shownThreadsRef.current;
+    shown.set(subject, (shown.get(subject) ?? 0) + 1);
+    return () => {
+      const left = (shown.get(subject) ?? 1) - 1;
+      if (left > 0) shown.set(subject, left);
+      else shown.delete(subject);
+    };
+  }, []);
+  const conversationChoice = useMemo<ComposerConversationChoice | null>(
+    () =>
+      isReplying || isEditing || isGroupPost
+        ? null
+        : {
+            chosen: carriedChoice?.subject ?? null,
+            choose: setCarriedChoice,
+            shown: showThread,
+          },
+    [carriedChoice, isEditing, isGroupPost, isReplying, showThread]
+  );
 
   // The private groups this account may post to: any it is in, except a
   // creator's subscription group, where only the owner posts. Waits for the
@@ -2125,6 +2158,7 @@ export function NewPostInput({
   const emptyComposer = () => {
     // Nothing to undo back into: the post went out, or was thrown away.
     composerUndo.reset();
+    setCarriedChoice(null);
     // The fields read back as they were until they render empty. A composer
     // that closes before then (a reply's dialog does, once it is published)
     // must not keep that as its draft again.
@@ -2269,6 +2303,13 @@ export function NewPostInput({
           }),
           // An edited Rev post keeps its Revs as published.
           ...(hasRevs && !isEditing ? { revs: chosenRevs } : {}),
+          // A card whose conversation was chosen, still in the post.
+          ...(conversationChoice &&
+          carriedChoice &&
+          !selectedGroupId &&
+          shownThreadsRef.current.has(carriedChoice.subject)
+            ? { conversation: carriedChoice }
+            : {}),
         });
         // Clear the form only after successful post, with any other
         // composer open on the same draft
@@ -4338,11 +4379,13 @@ export function NewPostInput({
     const url = cardOfBlock(block);
     if (url !== null) {
       return (
-        <CardEmbed
-          url={url}
-          plainLinks={plainLinks}
-          onDismiss={keepEmbedAsLink}
-        />
+        <ComposerConversationContext.Provider value={conversationChoice}>
+          <CardEmbed
+            url={url}
+            plainLinks={plainLinks}
+            onDismiss={keepEmbedAsLink}
+          />
+        </ComposerConversationContext.Provider>
       );
     }
     switch (block as PostBlockKind) {

@@ -14,6 +14,7 @@ import {
 import { qdnSearchTtlMs } from './qdnMemoryCache';
 import type { QdnSearchLists } from './qappTypes';
 import {
+  carriedSubjectOf,
   hasNoTqc1Replies,
   knowsConversationOf,
   rememberReplyChildren,
@@ -196,6 +197,11 @@ type ReplyListEntry = {
   expires?: number;
   /** The parent's own search, which a feed-wide search does not replace. */
   own?: boolean;
+  /**
+   * The conversation the parent carried when the list was made: a post
+   * whose body turns out to carry one is listed again, with it.
+   */
+  carried: string;
 };
 
 const fullReplyLists = new Map<string, ReplyListEntry>();
@@ -204,9 +210,17 @@ function replyListKey(entityType: string, parentId: string) {
   return `${entityType}:${parentId}`;
 }
 
-function liveReplyList(key: string): ReplyListEntry | undefined {
+function liveReplyList(
+  entityType: string,
+  parentId: string
+): ReplyListEntry | undefined {
+  const key = replyListKey(entityType, parentId);
   const entry = fullReplyLists.get(key);
-  if (entry?.expires !== undefined && entry.expires <= Date.now()) {
+  if (
+    entry &&
+    ((entry.expires !== undefined && entry.expires <= Date.now()) ||
+      entry.carried !== carriedSubjectOf(parentId))
+  ) {
     fullReplyLists.delete(key);
     return undefined;
   }
@@ -227,8 +241,9 @@ export function primeReplyChildren(
 ) {
   if (!parentId) return;
   const key = replyListKey(entityType, parentId);
-  const existing = liveReplyList(key);
+  const existing = liveReplyList(entityType, parentId);
   if (existing?.own) return;
+  const carried = carriedSubjectOf(parentId);
   const value = keepNewest(sortReplyMetas(metas));
   if (entityType === ENTITY_REPLY) rememberReplyChildren(parentId, value);
   if (
@@ -237,7 +252,7 @@ export function primeReplyChildren(
     !hasNoTqc1Replies(parentId)
   ) {
     // Its comments join the list before anyone reads it.
-    const entry = { expires } as ReplyListEntry;
+    const entry = { expires, carried } as ReplyListEntry;
     entry.promise = withStandardReplies(parentId, value).then((merged) => {
       if (fullReplyLists.get(key) === entry) entry.value = merged;
       return merged;
@@ -245,7 +260,12 @@ export function primeReplyChildren(
     fullReplyLists.set(key, entry);
     return;
   }
-  fullReplyLists.set(key, { promise: Promise.resolve(value), value, expires });
+  fullReplyLists.set(key, {
+    promise: Promise.resolve(value),
+    value,
+    expires,
+    carried,
+  });
 }
 
 onQdnCacheReset(() => {
@@ -278,10 +298,13 @@ export function loadCachedReplyChildren(params: {
 }): Promise<ReplyResourceMeta[]> {
   const entityType = params.entityType || replyEntityType(params.groupId);
   const cacheKey = replyListKey(entityType, params.parentId);
-  const existing = liveReplyList(cacheKey);
+  const existing = liveReplyList(entityType, params.parentId);
   if (existing) return existing.promise;
 
-  const entry = { own: true } as ReplyListEntry;
+  const entry = {
+    own: true,
+    carried: carriedSubjectOf(params.parentId),
+  } as ReplyListEntry;
   Object.assign(entry, {
     promise: (async () => {
       const seen = new Set<string>();
@@ -343,14 +366,14 @@ export function readCachedReplyChildren(
   entityType: string,
   parentId: string
 ): ReplyResourceMeta[] | undefined {
-  return liveReplyList(replyListKey(entityType, parentId))?.value;
+  return liveReplyList(entityType, parentId)?.value;
 }
 
 export function pendingCachedReplyChildren(
   entityType: string,
   parentId: string
 ): Promise<ReplyResourceMeta[]> | undefined {
-  const entry = fullReplyLists.get(replyListKey(entityType, parentId));
+  const entry = liveReplyList(entityType, parentId);
   if (!entry || entry.value) return undefined;
   return entry.promise;
 }

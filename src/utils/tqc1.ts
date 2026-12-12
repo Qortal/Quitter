@@ -24,6 +24,7 @@ const DELETED_MAX_SIZE = 32;
 const MAX_MENTIONS = 3;
 const MAX_TAGS = 3;
 const MAX_TAG_BYTES = 24;
+const MAX_APP_BYTES = 24;
 
 async function sha256hex(text: string): Promise<string> {
   const buf = await crypto.subtle.digest('SHA-256', encoder.encode(text));
@@ -259,7 +260,17 @@ export function pickKeywords(
   return out.join(' ');
 }
 
+/** An app's name as a token value: trimmed, no '~' or line breaks, at most 24 bytes. */
+export function appToken(raw: unknown): string | null {
+  const app = String(raw ?? '')
+    .replace(/[~\r\n]+/g, ' ')
+    .trim();
+  return app && byteLength(app) <= MAX_APP_BYTES ? app : null;
+}
+
 export interface DescriptionInput {
+  /** The app it was written in, as its name is registered: shown as a label. */
+  app?: string | null;
   /** Name key of the person answered: the parent's author, or the subject's publisher. */
   answersKey?: string | null;
   mentionKeys?: string[];
@@ -274,6 +285,7 @@ export interface DescriptionInput {
  * keywords from the remainder (~k:…~).
  */
 export function buildDescription({
+  app,
   answersKey,
   mentionKeys = [],
   tags = [],
@@ -281,6 +293,8 @@ export function buildDescription({
   text = '',
 }: DescriptionInput): string {
   const tokens = ['~tqc1~'];
+  const appName = appToken(app);
+  if (appName) tokens.push(`~a:${appName}~`);
   if (answersKey) tokens.push(`~r:${answersKey}~`);
   for (const key of mentionKeys.slice(0, MAX_MENTIONS)) {
     tokens.push(`~@:${key}~`);
@@ -309,6 +323,8 @@ export function buildDescription({
 export const deletedDescription = () => '~tqc1~~x~';
 
 export interface ParsedDescription {
+  /** The app it was written in, when its writer said. */
+  app: string | null;
   answers: string | null;
   mentions: string[];
   tags: string[];
@@ -337,6 +353,7 @@ export function parseDescription(
       .filter((t) => t.startsWith(`~${prefix}`))
       .map((t) => t.slice(prefix.length + 1, -1));
   return {
+    app: values('a:')[0] || null,
     answers: values('r:')[0] || null,
     mentions: values('@:'),
     tags: values('t:'),
@@ -505,6 +522,8 @@ export interface Tqc1Node extends Tqc1Id {
   needsBody: boolean;
   hasMedia: boolean;
   hiddenByOwner: boolean;
+  /** The app it was written in, from its description: null when unsaid. */
+  app: string | null;
   replies: Tqc1Node[];
 }
 
@@ -569,6 +588,7 @@ export function buildTree(
       needsBody: !deleted && (!meta || meta.more || meta.hasMedia),
       hasMedia: Boolean(meta?.hasMedia),
       hiddenByOwner: false,
+      app: meta?.app ?? null,
       replies: [],
     };
     // The earliest comment owns its id.

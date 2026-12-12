@@ -98,7 +98,11 @@ import { createTestStore, jotaiWrapper } from '../../test/jotaiTestHelpers';
 import { bookmarksLoadedForAtom } from '../../state/global/bookmarks';
 import { Post, PostData } from '../../components/Post';
 
-function renderPost(data: PostData['data'], onClick = vi.fn()) {
+function renderPost(
+  data: PostData['data'],
+  onClick = vi.fn(),
+  meta: { identifier?: string; name?: string; service?: string } = {}
+) {
   vi.mocked(useGlobal).mockReturnValue(makeGlobalMock() as any);
   const store = createTestStore([[bookmarksLoadedForAtom, true]]);
   const Wrapper = jotaiWrapper(store);
@@ -114,6 +118,7 @@ function renderPost(data: PostData['data'], onClick = vi.fn()) {
       name: 'bob',
       service: 'DOCUMENT',
       created: 1,
+      ...meta,
     } as any,
   };
   return {
@@ -543,14 +548,20 @@ describe('Post attachments', () => {
     expect(
       screen.getByRole('button', { name: 'Watch on Q-Tube' })
     ).toBeInTheDocument();
+    // The post carries the video's conversation: the card leaves its pills
+    // to the post, whose heart counts the video's likes.
     await waitFor(() => {
-      expect(card).toHaveTextContent('12 likes');
+      expect(
+        screen.getByRole('button', { name: 'Liked by 12 people' })
+      ).toBeInTheDocument();
     });
-    expect(card).toHaveTextContent('2 SuperLikes · 25 QORT');
+    expect(
+      screen.queryByRole('button', { name: /on Q-Tube, 12 likes/ })
+    ).toBeNull();
+    expect(screen.queryByTestId('tqc1-comments-button')).toBeNull();
 
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Like on Q-Tube, 12 likes' })
-    );
+    // The heart likes the video on Q-Tube.
+    fireEvent.click(screen.getByRole('button', { name: 'Like' }));
     await waitFor(() => {
       expect(publishQTubeLike).toHaveBeenCalledWith(
         'alice',
@@ -558,9 +569,110 @@ describe('Post attachments', () => {
         true
       );
     });
+    expect(screen.getByRole('button', { name: 'Like' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    );
     expect(
-      screen.getByRole('button', { name: 'Unlike on Q-Tube, 13 likes' })
-    ).toHaveAttribute('aria-pressed', 'true');
+      screen.getByRole('button', { name: 'Liked by 13 people' })
+    ).toBeInTheDocument();
+  });
+
+  it('asks who gets a SuperLike on someone else’s video, then SuperLikes it on Q-Tube', async () => {
+    vi.mocked(useVideoMetadata).mockImplementation((videos) => ({
+      videosWithMetadata: (videos || []).map((video) => ({
+        videoUrl: '/video',
+        metadataIdentifier: video.identifier,
+        metadataName: video.name,
+        display: 'card' as const,
+        metadata: {
+          title: 'Lake Skating',
+          version: 1,
+          fullDescription: '',
+          htmlDescription: '',
+          videoReference: {
+            name: video.name,
+            identifier: 'qtube_vid_lake-skating_AoZr3UQL',
+            service: 'VIDEO',
+          },
+          category: 5,
+          videoType: 'mp4',
+          filename: 'lake.mp4',
+          fileSize: 10,
+          duration: 75,
+        },
+      })),
+      isLoading: false,
+    }));
+    renderPost({
+      text: 'Winter is coming',
+      timestamp: 1,
+      name: 'bob',
+      videos: [
+        {
+          name: 'Tribal',
+          identifier: 'qtube_vid_lake-skating_AoZr3UQL_metadata',
+          service: 'DOCUMENT',
+          display: 'card',
+        },
+      ],
+    });
+    await waitFor(() => {
+      expect(
+        screen.getByRole('button', { name: 'Liked by 12 people' })
+      ).toBeInTheDocument();
+    });
+    // The SuperLike appears once you like it, as on any post.
+    fireEvent.click(screen.getByRole('button', { name: 'Like' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'SuperLike' }));
+
+    expect(await screen.findByText('Who gets your SuperLike?')).toBeVisible();
+    expect(
+      screen.getByRole('button', { name: /bob, who posted it/ })
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Both/ })).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole('button', { name: /Tribal, who made the video/ })
+    );
+    expect(await screen.findByText('SuperLike on Q-Tube')).toBeVisible();
+    await waitFor(() => {
+      expect(screen.queryByText('Who gets your SuperLike?')).toBeNull();
+    });
+  }, 15000);
+
+  it('labels a Q-Tube comment shown as a reply, and its SuperLike', () => {
+    renderPost(
+      {
+        text: 'Great show',
+        timestamp: 1,
+        name: 'siddi',
+        app: 'Q-Tube',
+        qtubeSuperLike: { amount: 10, to: 'Tribal' },
+      } as PostData['data'],
+      vi.fn(),
+      {
+        identifier: 'qtube_superlike_hhhhhhhhhhhhhhhhhhhh_SLxxxx1',
+        name: 'siddi',
+        service: 'BLOG_COMMENT',
+      }
+    );
+    expect(screen.getAllByTestId('written-in-label')[0]).toHaveTextContent(
+      'Q-Tube'
+    );
+    expect(screen.getByTestId('superlike-reply-badge')).toHaveAttribute(
+      'aria-label',
+      'SuperLike ✨, 10 QORT to Tribal'
+    );
+  });
+
+  it('gives a Torq post no app label, whatever its body says', () => {
+    renderPost({
+      text: 'Mine',
+      timestamp: 1,
+      name: 'bob',
+      app: 'Q-Tube',
+    } as PostData['data']);
+    expect(screen.queryByTestId('written-in-label')).toBeNull();
   });
 
   it('shows only the player for a linked Q-Tube video without the card choice', () => {

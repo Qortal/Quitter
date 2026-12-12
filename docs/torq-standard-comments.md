@@ -130,6 +130,7 @@ The part at 3:10 is my favourite.
 | Token | Meaning |
 |---|---|
 | `~tqc1~` | Always first. |
+| `~a:{app}~` | The app it was written in, as its name is registered: `~a:Torq~`, `~a:Q-Tube~`. No `~` or line break, at most 24 bytes. Optional, but write it: other apps label your comments with it. |
 | `~r:{name key}~` | The person it answers: the author of the parent comment; for a comment on the subject, the subject's publisher (a QDN subject's name, or a `name:` subject). |
 | `~@:{name key}~` | Someone the text mentions. Up to three. |
 | `~t:{tag}~` | A hashtag: no `#`, lower case, no spaces or `~`, at most 24 bytes. Up to three. |
@@ -229,13 +230,18 @@ description hasn't reached your node, read its body.
    a `C`, the older keeps it. A comment goes under an older comment only, so
    two answers can't point at each other and vanish. A comment whose parent
    is missing (or newer) shows at the top level.
-6. Show the description's text, never its keywords. Fetch the body
+6. Show where a comment was written: a small label with the `~a:` app when
+   it is another app than yours (Torq shows "Q-Tube" on comments written in
+   Q-Tube, and Q-Tube "Torq" on Torq's). A comment without `~a:` gets no
+   label. Older-format comments (section 14) are labelled by the app whose
+   format they are in.
+7. Show the description's text, never its keywords. Fetch the body
    (`/arbitrary/COMMENT/{name}/{identifier}`) only for `~+~` or `~m~`, or for a
    row without a `~tqc1~` description (its metadata hasn't reached this node
    yet: 1–2% of recent small resources, 5–8% of bigger ones).
-7. A row with `updated` was edited.
-8. A row of 256 bytes or less is stored on the chain (section 9 uses this).
-9. Apply the publisher's record (section 10). `excludeblocked=true` already
+8. A row with `updated` was edited.
+9. A row of 256 bytes or less is stored on the chain (section 9 uses this).
+10. Apply the publisher's record (section 10). `excludeblocked=true` already
    leaves out the names the user blocked.
 
 ## 8. Writing, editing, deleting
@@ -358,7 +364,7 @@ the thread's subject record (section 6).
 |---|---|---|---|
 | Torq | post; a reply's thread is its first post's | `DOCUMENT:{name}`⏎`{post identifier}` | Torq and Quitter replies |
 | Torq | Rev | `DOCUMENT:{name}`⏎`{Rev identifier}` | Torq Rev replies |
-| Q-Tube | video | `DOCUMENT:{channel}`⏎`{qtube_vid_…_metadata}` | its BLOG_COMMENT comments, without answers to SuperLikes |
+| Q-Tube | video | `DOCUMENT:{channel}`⏎`{qtube_vid_…_metadata}` | its BLOG_COMMENT comments; its SuperLikes with their answers (section 14) |
 | Q-Tube and Subscreen | playlist, series or collection | `PLAYLIST:{name}`⏎`{identifier}` | none |
 | Q-Tube and Subscreen | a TV series put together from several publications | `app:subscreen:subscreen_series_{key}` (no publisher: nobody can hide or close its comments, and a top-level comment has no `~r:`) | none |
 | Subscreen | film, series | the resource that holds its details: `DOCUMENT:{name}`⏎`{…_metadata}`, or `PLAYLIST:{name}`⏎`{identifier}` | its BLOG_COMMENT comments, in Q-Tube's format but keyed by the title's `commentsId` |
@@ -374,6 +380,38 @@ the thread's subject record (section 6).
 Apps write only `tqc1`, never an older format: an app that shows an item's
 older comments reads them, and answers to them use section 14.
 
+**A whole conversation in a post.** Paste the link of anything above (a
+Q-Tube video, a Q-Share share, an article) into a post and choose to bring
+its conversation in: the post then carries the item's thread. Its body says
+which:
+
+```json
+"conversation": {
+  "subject": "DOCUMENT:stonecrow\nqtube_vid_…_metadata",
+  "publisher": "Stonecrow"
+}
+```
+
+Torq reads a Q-Tube video shown as its card (`"display": "card"`) the same
+way, as such posts were before the choice. Only a public first post carries
+a conversation; a reply is in its own post's already.
+
+Readers show the item's comments as the post's replies, its older comments
+from the table too, each in its place, next to the post's own replies. A
+reply written under the post is a `tqc1` comment in the item's thread, so
+the item's own app shows it as well:
+
+- to the post: `P = 0`, `~r:` the item's publisher, and `~@:` whoever posted
+  it (unless that is the publisher), so both hear of it (section 11);
+- to a comment: as section 8; to an older comment or a SuperLike: as
+  section 14.
+
+A reply with pictures, a video or a poll stays a reply of the post's own.
+Comments say which app wrote them (`~a:`, section 4); readers label those
+from other apps. Several posts can carry the same item: its comments show
+under each, so a comment at the top of the item's thread goes under
+whichever post lists it. Likes and SuperLikes: section 15.
+
 ## 14. Answering an older comment
 
 An app may show comments in its own older format next to `tqc1` comments of
@@ -383,9 +421,25 @@ characters of SHA-256 of that comment's QDN subject
 `{ "service", "name", "identifier" }` in `body.parent`. Readers that load the
 older comments compute the same key to find the answer's place.
 
+A Q-Tube SuperLike is answered the same way: its message is a BLOG_COMMENT
+(`qtube_superlike_…`), so `P` is the key of
+`BLOG_COMMENT:{sender, lower case}`⏎`{qtube_superlike_… identifier}`,
+`body.parent` names it, and `~r:` is the person who sent it. Apps that show
+the SuperLike show its answers under it, never as comments of their own;
+without it, an answer shows at the top level like any answer whose parent is
+missing. Q-Tube's older answers to a SuperLike, only to read, are
+`qc_v1_qtube_{K}_reply_{last 6 characters of the SuperLike's identifier}_{id}`,
+with the same `K` as the video's other older comments.
+
 ## 15. Likes
 
 Not in v1. Apps keep their own likes for now; Torq's work on any identifier.
+A post that carries a Q-Tube video's conversation (section 13) adds the
+video's likes and SuperLikes to its own, each person once: its like is a
+Q-Tube like of the video, written as Q-Tube writes it, and a SuperLike asks
+who it is for: the video's channel (a Q-Tube SuperLike), whoever posted it
+(one on the post), or both, one after the other.
+
 A later version will add reactions as `tqr1-{S}-{C}`, most likely in
 CHAIN_COMMENT (239 bytes at most, always on the chain), where Q-Tube already
 keeps its video likes.
@@ -406,6 +460,7 @@ keeps its video likes.
 | Older-comment key of DOCUMENT, `Simon James`, `MhNiRYdzkaP9dz-Tj2WBN-AAAAAAAAAAAAAA-BBBBBBBBBBBBBBB-v1` | `4d0cbd60e43a` |
 | Description of an answer to Simon James saying `Great video!`⏎`The part at 3:10 is my favourite.` | `~tqc1~~r:435d51c8fc0d6319~`⏎`Great video!`⏎`The part at 3:10 is my favourite.` (73 bytes) |
 | Its body | `{"tqc":1,"text":"Great video!\nThe part at 3:10 is my favourite."}`: 66 bytes, so on the chain |
+| The same description, written in Torq | `~tqc1~~a:Torq~~r:435d51c8fc0d6319~`⏎`Great video!`⏎`The part at 3:10 is my favourite.` (81 bytes) |
 | Subject record of the video above | `tqc1-b23a0cdd0c20a7ae-subject`, description `~tqc1~~s~`⏎`DOCUMENT:simon james`⏎`qtube_vid_example_abc123_metadata` (64 bytes), body 77 bytes |
 
 An example of a long text, an answer to Bob of 396 bytes that begins "Steps
@@ -432,6 +487,8 @@ An app follows this standard when it:
       bodies only when the description says so;
 - [ ] checks identifiers exactly, and a subject record against `S`;
 - [ ] treats `~x~` and resources of 32 bytes or less as deleted;
-- [ ] shows `text` as plain text, never as HTML, and never shows keywords.
+- [ ] shows `text` as plain text, never as HTML, and never shows keywords;
+- [ ] names itself with `~a:` in every description, and labels comments
+      written in other apps.
 
 Optional: the comment box (9), the publisher's record (10), alerts (11).

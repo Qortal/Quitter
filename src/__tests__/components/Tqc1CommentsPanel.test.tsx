@@ -40,11 +40,13 @@ import {
   buildDescription,
   commentIdentifier,
   foreignParentKey,
+  nameKey,
   threadKey,
   tqc1Subjects,
   type Tqc1Row,
 } from '../../utils/tqc1';
 import { resetTqc1Cache } from '../../utils/tqc1Qdn';
+import { qtubeSuperLikePrefixes } from '../../utils/qtubeStats';
 import {
   qtubeCommentPrefix,
   resetOlderCommentsCache,
@@ -66,9 +68,30 @@ const request = vi.fn(async (params: Record<string, unknown>) => {
 
 let qtubeRows: unknown[] = [];
 const qtubeTexts: Record<string, string> = {};
+/** Q-Tube's SuperLike comments, and the payments they name. */
+let superLikeRows: Array<{ identifier: string }> = [];
+let payments: Record<string, unknown> = {};
+const json = (value: unknown) => new Response(JSON.stringify(value));
 const fetchMock = vi.fn(async (url: string) => {
   if (url.startsWith('/arbitrary/resources/search')) {
-    return new Response(JSON.stringify(qtubeRows));
+    const params = new URL(url, 'http://node').searchParams;
+    const wanted = params.get('identifier') || '';
+    if (wanted.startsWith('qtube_superlike_')) {
+      return json(
+        superLikeRows.filter((row) => row.identifier.startsWith(wanted))
+      );
+    }
+    // Q-Tube's likes and the video's own document: none here.
+    if (params.get('service') !== 'BLOG_COMMENT') return json([]);
+    return json(qtubeRows);
+  }
+  if (url.startsWith('/names/')) {
+    const name = decodeURIComponent(url.slice('/names/'.length));
+    return json({ name, owner: `Q-owner-of-${name}` });
+  }
+  if (url.startsWith('/transactions/signature/')) {
+    const payment = payments[url.split('/').pop() || ''];
+    return payment ? json(payment) : new Response('', { status: 404 });
   }
   const identifier = decodeURIComponent(url.split('/').pop() || '');
   const text = qtubeTexts[identifier];
@@ -82,6 +105,8 @@ beforeEach(() => {
   resetOlderCommentsCache();
   rows = [];
   qtubeRows = [];
+  superLikeRows = [];
+  payments = {};
   request.mockClear();
   fetchMock.mockClear();
   localStorage.removeItem(CHAIN_TIP_KEY);
@@ -122,12 +147,12 @@ async function seedThread() {
   return { S, qtubeId };
 }
 
-function renderButton() {
+function renderButton(shown: Tqc1CommentsTarget = target) {
   const Wrapper = jotaiWrapper(createTestStore());
   return render(
     <Wrapper>
       <ThemeProvider theme={createTheme()}>
-        <Tqc1CommentsButton target={target} />
+        <Tqc1CommentsButton target={shown} />
       </ThemeProvider>
     </Wrapper>
   );
@@ -149,7 +174,9 @@ describe('mentions in comments', () => {
         size: 120,
         created: 2000,
         metadata: {
-          description: buildDescription({ text: 'Thanks @{Tester GO} and @bob' }),
+          description: buildDescription({
+            text: 'Thanks @{Tester GO} and @bob',
+          }),
         },
       },
     ];
@@ -159,7 +186,10 @@ describe('mentions in comments', () => {
         <ThemeProvider theme={createTheme()}>
           <MemoryRouter initialEntries={['/']}>
             <Routes>
-              <Route path="/" element={<Tqc1CommentsButton target={target} />} />
+              <Route
+                path="/"
+                element={<Tqc1CommentsButton target={target} />}
+              />
               <Route path="/user/:name" element={<Profile />} />
             </Routes>
           </MemoryRouter>
@@ -275,5 +305,194 @@ describe('comments on a linked Q-Tube video', () => {
     expect(input).toHaveAttribute('data-on-chain', 'false');
     expect(screen.getByTestId('tqc1-chain-tip')).toBeVisible();
     expect(localStorage.getItem(CHAIN_TIP_KEY)).toBe('1');
+  });
+});
+
+describe('SuperLikes in the comments of a Q-Tube video', () => {
+  const SIGNATURE = `${'A'.repeat(20)}${'2'.repeat(30)}`;
+
+  /**
+   * Alice's SuperLike on a video of WINNER's, WINNER's tqc1 answer and Bob's
+   * older one. Each test has a video of its own, so work another test left
+   * running can't fill this one's caches.
+   */
+  async function seedSuperLike(video: string, { paid = true } = {}) {
+    const shown: Tqc1CommentsTarget = {
+      subject: tqc1Subjects.qdn('DOCUMENT', 'WINNER', video),
+      subjectPublisher: 'WINNER',
+      title: 'A video with a SuperLike',
+      older: { app: 'Q-Tube', metadataIdentifier: video, channel: 'WINNER' },
+    };
+    const S = await threadKey(shown.subject);
+    const [likePrefix] = await qtubeSuperLikePrefixes(video);
+    const likeId = `${likePrefix}Ab1xYz9`;
+    const commentPrefix = (await qtubeCommentPrefix(video)) as string;
+    const olderAnswer = `${commentPrefix}reply_b1xYz9_Qw3rTy7`;
+    const likeKey = await foreignParentKey('BLOG_COMMENT', 'Alice', likeId);
+    const answersAlice = await nameKey('Alice');
+    superLikeRows = [
+      {
+        name: 'Alice',
+        identifier: likeId,
+        created: 5000,
+        size: 600,
+        metadata: {
+          description: `**sig:${SIGNATURE};FOR096:WINNER_qtube_sl;nm:WINNER**`,
+        },
+      } as { identifier: string },
+    ];
+    payments[SIGNATURE] = {
+      type: 'PAYMENT',
+      recipient: 'Q-owner-of-WINNER',
+      amount: paid ? '5' : '0.5',
+      timestamp: 4990,
+    };
+    qtubeTexts[likeId] = JSON.stringify({
+      comment: 'Love this film!',
+      transactionReference: SIGNATURE,
+    });
+    qtubeRows = [{ name: 'Bob', identifier: olderAnswer, created: 6000 }];
+    qtubeTexts[olderAnswer] = 'Older thanks';
+    rows = [
+      {
+        name: 'WINNER',
+        identifier: commentIdentifier(S, likeKey, 'dddddddddddd'),
+        service: 'COMMENT',
+        size: 120,
+        created: 7000,
+        metadata: {
+          description: buildDescription({
+            text: 'Thanks Alice!',
+            answersKey: answersAlice,
+          }),
+        },
+      },
+    ];
+    return { shown, S, likeId, likeKey };
+  }
+
+  it('shows each SuperLike with its answers under it, not at the top', async () => {
+    const { shown } = await seedSuperLike(
+      'qtube_vid_superlike-shown_aaa111_metadata'
+    );
+    renderButton(shown);
+    const button = await screen.findByTestId('tqc1-comments-button');
+    await waitFor(() => expect(button).toHaveTextContent('2'));
+    fireEvent.click(button);
+    const panel = await screen.findByTestId('tqc1-comments-panel');
+    const like = await within(panel).findByTestId('qtube-superlike-comment');
+    expect(within(like).getByText('Alice')).toBeVisible();
+    expect(within(like).getByLabelText('SuperLike of 5 QORT')).toBeVisible();
+    expect(await within(like).findByText('Love this film!')).toBeVisible();
+    // Both answers, the tqc1 one and Q-Tube's older one, sit inside it.
+    expect(within(like).getByText('Thanks Alice!')).toBeVisible();
+    expect(await within(like).findByText('Older thanks')).toBeVisible();
+    expect(within(panel).getAllByText('Thanks Alice!')).toHaveLength(1);
+    expect(within(panel).getAllByTestId('tqc1-comment')).toHaveLength(1);
+    expect(within(panel).getAllByTestId('older-comment')).toHaveLength(1);
+    expect(within(panel).getByText('Comments · 2')).toBeVisible();
+    expect(within(panel).queryByText(/No comments yet/)).toBeNull();
+  });
+
+  it('answers a SuperLike in tqc1, to the person who sent it', async () => {
+    const { shown, S, likeId, likeKey } = await seedSuperLike(
+      'qtube_vid_superlike-answered_bbb222_metadata'
+    );
+    renderButton(shown);
+    fireEvent.click(await screen.findByTestId('tqc1-comments-button'));
+    const like = await screen.findByTestId('qtube-superlike-comment');
+    // The SuperLike's own Reply comes first, before its answers'.
+    fireEvent.click(within(like).getAllByText('Reply')[0]);
+    expect(screen.getByText('Replying to Alice’s SuperLike')).toBeVisible();
+    fireEvent.change(screen.getByLabelText('Comment'), {
+      target: { value: 'Glad you liked it' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Post' }));
+    await waitFor(() =>
+      expect(
+        request.mock.calls.some(([p]) => String(p.action).startsWith('PUBLISH'))
+      ).toBe(true)
+    );
+    const call = request.mock.calls
+      .map(([p]) => p)
+      .find((p) => String(p.action).startsWith('PUBLISH')) as Record<
+      string,
+      unknown
+    >;
+    const resource = (
+      call.action === 'PUBLISH_MULTIPLE_QDN_RESOURCES'
+        ? (call.resources as Record<string, string>[])[0]
+        : call
+    ) as Record<string, string>;
+    expect(resource.identifier.startsWith(`tqc1-${S}-${likeKey}-`)).toBe(true);
+    expect(JSON.parse(atob(resource.data64))).toEqual({
+      tqc: 1,
+      text: 'Glad you liked it',
+      parent: { service: 'BLOG_COMMENT', name: 'Alice', identifier: likeId },
+    });
+    expect(resource.description).toContain(`~r:${await nameKey('Alice')}~`);
+  });
+
+  it('keeps an answer to a SuperLike its answer when it is edited', async () => {
+    const { shown, S, likeId, likeKey } = await seedSuperLike(
+      'qtube_vid_superlike-edited_ddd444_metadata'
+    );
+    // Bob's own answer this time, so he can edit it.
+    rows = [
+      {
+        name: 'Bob',
+        identifier: commentIdentifier(S, likeKey, 'eeeeeeeeeeee'),
+        service: 'COMMENT',
+        size: 120,
+        created: 7000,
+        metadata: {
+          description: buildDescription({
+            text: 'Thanks Alice!',
+            answersKey: await nameKey('Alice'),
+          }),
+        },
+      },
+    ];
+    renderButton(shown);
+    fireEvent.click(await screen.findByTestId('tqc1-comments-button'));
+    const like = await screen.findByTestId('qtube-superlike-comment');
+    await within(like).findByText('Thanks Alice!');
+    fireEvent.click(within(like).getByText('Edit'));
+    fireEvent.change(screen.getByLabelText('Edit comment'), {
+      target: { value: 'Thanks so much, Alice!' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() =>
+      expect(
+        request.mock.calls.some(([p]) => String(p.action).startsWith('PUBLISH'))
+      ).toBe(true)
+    );
+    const call = request.mock.calls
+      .map(([p]) => p)
+      .find((p) => String(p.action).startsWith('PUBLISH')) as Record<
+      string,
+      string
+    >;
+    expect(call.identifier).toBe(commentIdentifier(S, likeKey, 'eeeeeeeeeeee'));
+    expect(JSON.parse(atob(call.data64))).toMatchObject({
+      text: 'Thanks so much, Alice!',
+      parent: { service: 'BLOG_COMMENT', name: 'Alice', identifier: likeId },
+    });
+    expect(call.description).toContain(`~r:${await nameKey('Alice')}~`);
+  });
+
+  it('shows the answers at the top when their SuperLike is not there', async () => {
+    // Under 1 QORT: Q-Tube doesn't count it, so neither does Torq.
+    const { shown } = await seedSuperLike(
+      'qtube_vid_superlike-unpaid_ccc333_metadata',
+      { paid: false }
+    );
+    renderButton(shown);
+    fireEvent.click(await screen.findByTestId('tqc1-comments-button'));
+    const panel = await screen.findByTestId('tqc1-comments-panel');
+    expect(await within(panel).findByText('Thanks Alice!')).toBeVisible();
+    expect(await within(panel).findByText('Older thanks')).toBeVisible();
+    expect(within(panel).queryByTestId('qtube-superlike-comment')).toBeNull();
+    expect(within(panel).getByText('Comments · 2')).toBeVisible();
   });
 });
