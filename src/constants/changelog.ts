@@ -29,6 +29,63 @@ export function releaseSections(release: TorqRelease): TorqReleaseSection[] {
 
 export const TORQ_CHANGELOG: TorqRelease[] = [
   {
+    version: '2.0.2',
+    date: '12 December 2026',
+    title: 'Conversations in posts, Q-Tube cards, and undo',
+    summary:
+      'Share a Q-Tube video with its comments and likes, and your post arrives already full: the video’s comments and SuperLikes become your post’s replies, its likes and SuperLikes count with yours, and the replies written here join the video’s own comments. Other links whose cards have comments can bring their conversation in too. Q-Tube and Subscreen films, series, playlists, channels and people get cards of their own, a SuperLike never charges you twice, and the post box has its own undo and redo, with Ctrl+Enter to post.',
+    sections: [
+      {
+        title: 'Conversations in posts',
+        notes: [
+          'Paste a Q-Tube video link and keep With comments & likes: your post arrives already full. The video’s comments become your post’s replies, each in its place, and its SuperLikes with a message show among them in gold, with who sent them and how much.',
+          'The video’s likes and SuperLikes count with your post’s, each person once. The heart likes the video on Q-Tube, so your like counts in both places.',
+          'When someone else made the video, SuperLike asks who it’s for: the channel, whoever posted it, or both, one after the other, each with its own amount and message.',
+          'Replies written under the post join the video’s own comments, so Q-Tube shows them too. A reply with anything besides words, such as photos or a poll, stays with the post.',
+          'Comments written in Q-Tube carry a small Q-Tube label.',
+          'Pick Just the video to share only the player. Its comments stay on Q-Tube.',
+          'Other cards with comments can bring their conversation in the same way: Q-Tube and Subscreen films and series, Q-Tube playlists, and apps and websites that publish Torq Standard cards. While you write the post, tap Bring them in on the card.',
+        ],
+      },
+      {
+        title: 'Answers to SuperLikes',
+        notes: [
+          'The comments of a Q-Tube video or film show its SuperLikes at the top, in gold, with their answers under them, Q-Tube’s older answers too. Reply answers a SuperLike right there.',
+        ],
+      },
+      {
+        title: 'Q-Tube and Subscreen cards',
+        notes: [
+          'Q-Tube links to films, series, TV series, playlists, channels and people show as cards in the same family as the video card, in posts and while you write. Subscreen film and series links get the same cards, with Watch in Subscreen.',
+          'Cards keep their place while they load, and say when something has gone, keeping the button that opens it.',
+          'Watch on Q-Tube opens the link exactly as it was posted, start time and all, and the video starts there in Torq too.',
+          'Replies and mentions on a Q-Tube video, series, playlist or TV series say what they’re about in Notifications.',
+          'An @name in a Q-Tube comment shows as the name and opens that profile.',
+          'Older posts that shared a Subscreen film as a video still play, now inside its card.',
+        ],
+      },
+      {
+        title: 'SuperLikes paid once',
+        notes: [
+          'A SuperLike never charges you twice. Once its payment goes out, Torq keeps it, even across a reload, and only finishes that same SuperLike, however long Hub takes. This holds for SuperLikes on posts and on Q-Tube videos.',
+        ],
+      },
+      {
+        title: 'Undo in the post box',
+        notes: [
+          'Undo in the post box works again, one step at a time: a run of typing, a new line, a paste, bold or a list, an @name, or a link that became a card. Ctrl+Shift+Z or Ctrl+Y redoes (Cmd on a Mac).',
+          'Ctrl+Enter (Cmd+Enter on a Mac) posts.',
+        ],
+      },
+      {
+        title: 'Torq Standard',
+        notes: [
+          'The guide in Settings now covers bringing a whole conversation into a post, comments that say which app they were written in, and answers to SuperLikes.',
+        ],
+      },
+    ],
+  },
+  {
     version: '2.0.1',
     date: '10 December 2026',
     title: 'Private group posts, post search, and chain cards',

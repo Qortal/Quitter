@@ -1,6 +1,6 @@
 # Torq Standard: Comments v1 (draft)
 
-Status: draft, 2026-12-09. Service `COMMENT`, identifier prefix `tqc1-`.
+Status: draft, 2026-12-09, updated 2026-12-12. Service `COMMENT`, identifier prefix `tqc1-`.
 Reference code: [torq-standard-comments.mjs](torq-standard-comments.mjs).
 Part of the [Torq Standard](torq-standard.md), with
 [Embeds](torq-standard-embeds.md).

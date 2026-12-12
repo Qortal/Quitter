@@ -2,11 +2,11 @@
 
 Two small, open formats that let any Q-App or Qortal website work with Torq,
 and with each other, without code for one another. Draft v1 of
-9 December 2026.
+9 December 2026, updated 12 December 2026.
 
 | Part | What your users get |
 |---|---|
-| [Comments](torq-standard-comments.md) (`tqc1`) | One comment thread per item: a video, a post, an app, a transaction. Comments written in your app show in Torq, and comments written in Torq show in your app. |
+| [Comments](torq-standard-comments.md) (`tqc1`) | One comment thread per item: a video, a post, an app, a transaction. Comments written in your app show in Torq, and comments written in Torq show in your app. Paste an item's link into a Torq post and its whole conversation comes with it. |
 | [Embeds](torq-standard-embeds.md) (`tqe1`) | Links to your app or website show as cards in Torq posts: picture, title, text, and the item's comments. |
 
 Both are plain QDN resources: no server, no account, no key. Anything your
@@ -148,6 +148,10 @@ chain (section 9).
 - Under Torq posts: comments with a Torq post's subject show among its
   replies. Torq's own replies still use Torq's older format, and move to
   `tqc1` in a later version.
+- In a post that brought an item's conversation in (Comments, section 13):
+  the item's comments show as the post's replies, each labelled with the
+  app it was written in, and replies written under the post join the
+  item's thread, so your app shows them too.
 
 ## For agents
 
@@ -165,6 +169,8 @@ Rules that matter most:
   don't.
 - Send the description on every publish, edits and deletes included. Never
   set a title.
+- Name your app in every description with `~a:{your app}~`, as it is
+  registered, so other apps can label your comments.
 - Show comment text and card fields as plain text, never as HTML. Load
   pictures only from Qortal (`qortal://IMAGE|THUMBNAIL/…` or a small data
   URL), never from the web.
