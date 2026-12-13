@@ -442,12 +442,122 @@ export function scrollElementToViewportMiddle(node: HTMLElement): boolean {
   return Math.abs(next.top + next.height / 2 - viewportHeight / 2) < 48;
 }
 
-/** Scroll the page so `node` starts just under the post page's header. */
-export function placeBelowPageHeader(node: HTMLElement, gap = 8): void {
-  if (typeof window === 'undefined') return;
-  const delta = node.getBoundingClientRect().top - readingFrame().top - gap;
-  if (Math.abs(delta) < 1) return;
-  setPageScrollTop(Math.max(0, pageScrollTop() + delta));
+const OPENED_REPLY_PAUSE_MS = 600;
+const OPENED_REPLY_HOLD_MS = 5000;
+const OPENED_REPLY_GLOW_MS = 3200;
+
+/**
+ * How far to scroll so an opened reply sits a quarter of the way down the
+ * screen, with the end of what it answers showing above it. A reply taller
+ * than most of the screen starts just under the header instead.
+ */
+function openedReplyDelta(node: HTMLElement): number {
+  const frame = readingFrame();
+  const height = frame.bottom - frame.top;
+  const rect = node.getBoundingClientRect();
+  const target =
+    rect.height <= height * 0.7 ? frame.top + height * 0.25 : frame.top + 12;
+  return rect.top - target;
+}
+
+/**
+ * Show a reply opened under what it answers. The page starts at the first
+ * post, then after a moment glides down to the reply, which glows for a few
+ * seconds so the reader sees which one they opened. While the posts above it
+ * load, the reply keeps its place. The reader's own wheel, touch, key or
+ * click ends the moving at once; the glow still shows.
+ * `watch` is the box whose growth would push the reply down.
+ * Returns a function that stops it all and takes the glow off.
+ */
+export function presentOpenedReply(
+  node: HTMLElement,
+  watch: HTMLElement = node
+): () => void {
+  if (typeof window === 'undefined') return () => {};
+  let moving = true;
+  let holding = false;
+  let frameId = 0;
+  let glowTimer = 0;
+  const timers: number[] = [];
+  const inputs = ['wheel', 'touchstart', 'keydown', 'mousedown'] as const;
+
+  const nudge = () => {
+    const current = pageScrollTop();
+    const next = Math.max(0, current + openedReplyDelta(node));
+    if (Math.abs(next - current) >= 1) setPageScrollTop(next);
+  };
+  const observer =
+    typeof ResizeObserver === 'undefined'
+      ? null
+      : new ResizeObserver(() => {
+          if (moving && holding) nudge();
+        });
+
+  const glow = () => {
+    if (glowTimer) return;
+    node.setAttribute('data-reply-arrived', 'true');
+    glowTimer = window.setTimeout(() => {
+      node.removeAttribute('data-reply-arrived');
+    }, OPENED_REPLY_GLOW_MS);
+  };
+
+  const halt = () => {
+    if (!moving) return;
+    moving = false;
+    window.cancelAnimationFrame(frameId);
+    timers.forEach((timer) => window.clearTimeout(timer));
+    observer?.disconnect();
+    for (const type of inputs) window.removeEventListener(type, interrupt);
+  };
+  function interrupt() {
+    halt();
+    glow();
+  }
+
+  const hold = () => {
+    holding = true;
+    nudge();
+    glow();
+    timers.push(window.setTimeout(halt, OPENED_REPLY_HOLD_MS));
+  };
+
+  const glide = () => {
+    const start = pageScrollTop();
+    const distance = openedReplyDelta(node);
+    const reduce = window.matchMedia?.(
+      '(prefers-reduced-motion: reduce)'
+    )?.matches;
+    if (distance <= 4 || reduce) {
+      hold();
+      return;
+    }
+    const duration = Math.min(900, Math.max(450, 300 + distance * 0.4));
+    const began = performance.now();
+    const step = (now: number) => {
+      if (!moving) return;
+      const t = Math.min(1, (now - began) / duration);
+      // Aim at where the reply is now, in case a post above grew meanwhile.
+      const end = pageScrollTop() + openedReplyDelta(node);
+      setPageScrollTop(Math.max(0, start + (end - start) * easeOutCubic(t)));
+      if (t < 1) frameId = window.requestAnimationFrame(step);
+      else hold();
+    };
+    frameId = window.requestAnimationFrame(step);
+  };
+
+  observer?.observe(watch);
+  for (const type of inputs) {
+    window.addEventListener(type, interrupt, { passive: true });
+  }
+  // Already where it belongs (a short chain): glow now, no pause.
+  if (openedReplyDelta(node) <= 4) hold();
+  else timers.push(window.setTimeout(glide, OPENED_REPLY_PAUSE_MS));
+
+  return () => {
+    halt();
+    window.clearTimeout(glowTimer);
+    node.removeAttribute('data-reply-arrived');
+  };
 }
 
 /** Put every page scroller at `top`, including the Hub frame. */

@@ -15,7 +15,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import { pageScrollTop, placeBelowPageHeader } from '../utils/pageScroll';
+import { pageScrollTop, presentOpenedReply } from '../utils/pageScroll';
 import { useGlobal } from 'qapp-core';
 import { useRemovalPhase } from '../hooks/useRemovedSnapshot';
 import { LoaderItem } from './LoaderState';
@@ -335,46 +335,26 @@ export function PostPage({
     [focusId]
   );
 
-  // Opened from an alert, the reply and what it answers come into view; the
-  // posts before them are above. They stay put while the posts above load,
-  // for a few seconds or until the reader scrolls. The browser moves the
-  // page by itself as content above grows, so the reader's own input is
-  // what counts.
+  // A reply opens at the first post of its chain, then the page glides down
+  // to the reply and it glows, so the reader sees which one an alert meant.
+  // Only once per opened reply, and only on a page that opened at the top:
+  // one the browser scrolled back to (a reload, Back) stays where it is.
+  const heroBoxRef = useRef<HTMLDivElement>(null);
   const aboveRef = useRef<HTMLDivElement>(null);
-  const placingRef = useRef<{ postId: string; active: boolean } | null>(null);
+  const hasAncestors = ancestors.length > 0;
   useLayoutEffect(() => {
+    const main = heroBoxRef.current;
     const box = aboveRef.current;
-    if (!ancestors.length || explicitFocus || !box) return;
-    if (placingRef.current?.postId !== postId) {
-      // Only a page that opened at the top; one scrolled back to stays.
-      placingRef.current = { postId, active: pageScrollTop() <= 4 };
-    }
-    const placing = placingRef.current;
-    if (!placing.active) return;
-    const place = () => {
-      const parent = box.querySelector<HTMLElement>('[data-above-parent]');
-      if (parent) placeBelowPageHeader(parent);
-    };
-    place();
-    const observer =
-      typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(place);
-    observer?.observe(box);
-    const inputs = ['wheel', 'touchstart', 'keydown', 'mousedown'] as const;
-    const detach = () => {
-      observer?.disconnect();
-      window.clearTimeout(settled);
-      for (const type of inputs) window.removeEventListener(type, finish);
-    };
-    function finish() {
-      placing.active = false;
-      detach();
-    }
-    const settled = window.setTimeout(finish, 5000);
-    for (const type of inputs) {
-      window.addEventListener(type, finish, { passive: true });
-    }
-    return detach;
-  }, [ancestors.length, explicitFocus, foldedAbove, postId]);
+    if (!hasAncestors || explicitFocus || !main || !box) return;
+    if (pageScrollTop() > 4) return;
+    // The first card outside the chain is the reply; cards inside it (a
+    // quoted post) come after it.
+    const hero = Array.from(
+      main.querySelectorAll<HTMLElement>('[data-torq-post-card]')
+    ).find((card) => !box.contains(card));
+    if (!hero) return;
+    return presentOpenedReply(hero, main);
+  }, [explicitFocus, hasAncestors, postId]);
 
   // A group post's replies are encrypted to the group too.
   const groupId = heroPost?.data?.groupId;
@@ -443,7 +423,7 @@ export function PostPage({
 
       {/* Loading shows where it happens: ghost replies in the thread. */}
       <PageBody>
-        <MainPostContainer data-post-hero>
+        <MainPostContainer ref={heroBoxRef} data-post-hero>
           {heroPost && !heroRemoved && ancestors.length > 0 ? (
             <ConversationAbove ref={aboveRef} data-post-above>
               {ancestors.map((ancestor, index) => {
@@ -463,11 +443,7 @@ export function PostPage({
                           : `Show ${foldedAbove} more replies`}
                       </ShowEarlierButton>
                     ) : (
-                      <div
-                        data-above-parent={
-                          index === ancestors.length - 1 ? '' : undefined
-                        }
-                      >
+                      <div>
                         <PostWrapper
                           post={ancestor}
                           isReplyInThread

@@ -8,6 +8,7 @@ import {
   glideRevealIntoView,
   holdElementAboveKeyboard,
   placeElementAboveKeyboard,
+  presentOpenedReply,
   rememberFeedScroll,
   rememberedFeedScrollTop,
   resetKeyboardPlacement,
@@ -636,5 +637,120 @@ describe('glidePageToTop', () => {
     window.dispatchEvent(new Event('touchstart'));
     runFrames(40);
     expect(y).toBe(stoppedAt);
+  });
+});
+
+describe('presentOpenedReply', () => {
+  const rect = (top: number, height: number) =>
+    ({
+      top,
+      bottom: top + height,
+      height,
+      left: 0,
+      right: 0,
+      width: 0,
+      x: 0,
+      y: top,
+      toJSON() {
+        return {};
+      },
+    }) as DOMRect;
+
+  let frames: FrameRequestCallback[];
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    Object.defineProperty(window, 'innerHeight', {
+      configurable: true,
+      value: 800,
+    });
+    Object.defineProperty(window, 'innerWidth', {
+      configurable: true,
+      value: 1400,
+    });
+    frames = [];
+    document.documentElement.scrollTop = 0;
+    document.body.scrollTop = 0;
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+      frames.push(callback);
+      return frames.length;
+    });
+    vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  });
+
+  // The reply moves up the screen as the page scrolls down.
+  const at = (top: number, height: number) => () =>
+    rect(top - document.documentElement.scrollTop, height);
+
+  const runFrames = () => {
+    const start = performance.now();
+    for (let step = 1; step <= 80 && frames.length; step += 1) {
+      frames.shift()!(start + step * 20);
+    }
+  };
+
+  it('waits at the first post, glides down to the reply, then makes it glow', () => {
+    const reply = document.createElement('div');
+    reply.getBoundingClientRect = at(900, 200);
+    document.body.append(reply);
+    const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+
+    const stop = presentOpenedReply(reply);
+    vi.advanceTimersByTime(300);
+    expect(scrollTo).not.toHaveBeenCalled();
+    expect(reply.hasAttribute('data-reply-arrived')).toBe(false);
+
+    vi.advanceTimersByTime(400);
+    runFrames();
+
+    // The reply's top (900) ends a quarter down the 800px screen (200).
+    const targets = scrollTo.mock.calls.map((call) => call[1] as number);
+    expect(targets.length).toBeGreaterThan(3);
+    expect(targets[0]).toBeLessThan(targets[targets.length - 1]);
+    expect(targets[targets.length - 1]).toBeCloseTo(700, 0);
+    expect(reply.getAttribute('data-reply-arrived')).toBe('true');
+
+    vi.advanceTimersByTime(4000);
+    expect(reply.hasAttribute('data-reply-arrived')).toBe(false);
+    stop();
+    reply.remove();
+  });
+
+  it('glows at once without moving when the reply is already in place', () => {
+    const reply = document.createElement('div');
+    reply.getBoundingClientRect = at(150, 200);
+    document.body.append(reply);
+    const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+
+    const stop = presentOpenedReply(reply);
+    expect(reply.getAttribute('data-reply-arrived')).toBe('true');
+    vi.advanceTimersByTime(1000);
+    runFrames();
+    expect(scrollTo).not.toHaveBeenCalled();
+    stop();
+    reply.remove();
+  });
+
+  it('stops moving when the reader scrolls, and still glows', () => {
+    const reply = document.createElement('div');
+    reply.getBoundingClientRect = at(900, 200);
+    document.body.append(reply);
+    const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+
+    const stop = presentOpenedReply(reply);
+    window.dispatchEvent(new Event('wheel'));
+    vi.advanceTimersByTime(1000);
+    runFrames();
+
+    expect(scrollTo).not.toHaveBeenCalled();
+    expect(reply.getAttribute('data-reply-arrived')).toBe('true');
+    stop();
+    expect(reply.hasAttribute('data-reply-arrived')).toBe(false);
+    reply.remove();
   });
 });
