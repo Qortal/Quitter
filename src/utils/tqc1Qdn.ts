@@ -16,6 +16,7 @@ import {
   newCommentId,
   parseBody,
   parseCommentIdentifier,
+  parseDescription,
   subjectIdentifier,
   threadKey,
   threadSearch,
@@ -486,15 +487,101 @@ export async function editTqc1Comment(input: {
   return row;
 }
 
+/**
+ * New words for a comment already on QDN, all else kept as its writer left
+ * it: the app it was written in, who it answers and who it names, where it
+ * goes, its pictures and anything else in its body. So a comment written in
+ * Q-Tube keeps its Q-Tube label when it is edited in Torq.
+ */
+export async function editTqc1CommentText(input: {
+  myName: string;
+  identifier: string;
+  text: string;
+  /** Names the new words mention; added to those it named already. */
+  mentions?: string[];
+  /** Hashtags of the new words; none keeps the old ones. */
+  tags?: string[];
+  publish?: (request: Record<string, unknown>) => Promise<unknown>;
+}): Promise<Tqc1Row> {
+  const id = parseCommentIdentifier(input.identifier);
+  if (!id) throw new Error('Not a tqc1 comment');
+  const rows = await fetchThreadRows(id.S, { fresh: true });
+  const row = rows.find(
+    (candidate) =>
+      candidate.identifier === input.identifier &&
+      candidate.name.toLowerCase() === input.myName.toLowerCase()
+  );
+  const old = parseDescription(row?.metadata?.description);
+  if (!row || !old || old.deleted) {
+    throw new Error('That comment could not be found.');
+  }
+  // Its body says where it goes and holds its pictures: never guess them.
+  const body = await fetchTqc1Body(row.name, row.identifier);
+  if (!body) throw new Error('That comment could not be read. Try again.');
+  const {
+    tqc: _tqc,
+    text: _text,
+    parent,
+    media,
+    edited: _edited,
+    ...extras
+  } = body;
+  const newKeys = await Promise.all(
+    (input.mentions || []).map((name) => nameKey(name))
+  );
+  const mentionKeys = [...new Set([...old.mentions, ...newKeys])];
+  const edited = Date.now();
+  const description = buildDescription({
+    app: old.app,
+    answersKey: old.answers,
+    mentionKeys,
+    tags: input.tags?.length ? input.tags : old.tags,
+    hasMedia: Boolean(media?.length),
+    text: input.text,
+  });
+  const newBody = buildBody({
+    text: input.text,
+    parent,
+    media,
+    edited,
+    extras,
+  });
+  await sendPublish(
+    [
+      {
+        service: TQC1_SERVICE,
+        name: row.name,
+        identifier: row.identifier,
+        data64: utf8ToBase64(newBody),
+        description,
+      },
+    ],
+    input.publish
+  );
+  const updated: Tqc1Row = {
+    ...row,
+    size: listedSize(encoder.encode(newBody).length),
+    updated: edited,
+    metadata: { ...row.metadata, description },
+  };
+  rememberPending(id.S, updated);
+  return updated;
+}
+
 /** Publishes one byte over the comment, the way Qortal apps delete. */
 export async function deleteTqc1Comment(input: {
-  subject: string;
+  /** Its thread's subject; the identifier names the thread when left out. */
+  subject?: string;
   myName: string;
   identifier: string;
   created: number;
   publish?: (request: Record<string, unknown>) => Promise<unknown>;
 }): Promise<void> {
-  const S = await threadKey(input.subject);
+  const S =
+    input.subject !== undefined
+      ? await threadKey(input.subject)
+      : parseCommentIdentifier(input.identifier)?.S;
+  if (!S) throw new Error('Not a tqc1 comment');
   await sendPublish(
     [
       {

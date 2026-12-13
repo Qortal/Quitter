@@ -61,8 +61,13 @@ const target: Tqc1CommentsTarget = {
 };
 
 let rows: Tqc1Row[] = [];
+/** Comment bodies by `name|identifier`, for a fetch. */
+let bodies: Record<string, unknown> = {};
 const request = vi.fn(async (params: Record<string, unknown>) => {
   if (params.action === 'SEARCH_QDN_RESOURCES') return rows;
+  if (params.action === 'FETCH_QDN_RESOURCE') {
+    return bodies[`${params.name}|${params.identifier}`] ?? true;
+  }
   return true;
 });
 
@@ -104,6 +109,7 @@ beforeEach(() => {
   resetTqc1Cache();
   resetOlderCommentsCache();
   rows = [];
+  bodies = {};
   qtubeRows = [];
   superLikeRows = [];
   payments = {};
@@ -453,6 +459,11 @@ describe('SuperLikes in the comments of a Q-Tube video', () => {
         },
       },
     ];
+    bodies[`Bob|${commentIdentifier(S, likeKey, 'eeeeeeeeeeee')}`] = {
+      tqc: 1,
+      text: 'Thanks Alice!',
+      parent: { service: 'BLOG_COMMENT', name: 'Alice', identifier: likeId },
+    };
     renderButton(shown);
     fireEvent.click(await screen.findByTestId('tqc1-comments-button'));
     const like = await screen.findByTestId('qtube-superlike-comment');

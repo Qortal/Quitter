@@ -39,7 +39,7 @@ import {
 } from '../../utils/tqc1';
 import {
   deleteTqc1Comment,
-  editTqc1Comment,
+  editTqc1CommentText,
   fetchMissingBodies,
   flattenTqc1,
   loadTqc1Thread,
@@ -868,49 +868,6 @@ export default function Tqc1CommentsPanel({
     }
   };
 
-  // Who a comment answers, so an edit keeps it (its ~r: and body.parent).
-  const parentOf = useCallback(
-    (node: Tqc1Node): Tqc1Parent | null => {
-      if (node.P === '0') return null;
-      const find = (list: Tqc1Node[]): Tqc1Node | null => {
-        for (const item of list) {
-          if (item.C === node.P) return item;
-          const inside = find(item.replies);
-          if (inside) return inside;
-        }
-        return null;
-      };
-      const comment =
-        find(thread?.comments ?? []) ??
-        find([...(thread?.foreignAnswers.values() ?? [])].flat());
-      if (comment) return { kind: 'comment', C: comment.C, name: comment.name };
-      const like = superLikes.likes.find(
-        (item) => superLikes.keys.get(bodyKey(item)) === node.P
-      );
-      if (like) {
-        return {
-          kind: 'foreign',
-          service: SUPER_LIKE_SERVICE,
-          name: like.name,
-          identifier: like.identifier,
-        };
-      }
-      const olderOne = flattenOlderThread({
-        comments: older.comments,
-        toSuperLikes: older.toSuperLikes,
-      }).find((item) => older.keys.get(bodyKey(item)) === node.P);
-      return olderOne
-        ? {
-            kind: 'foreign',
-            service: olderOne.service,
-            name: olderOne.name,
-            identifier: olderOne.identifier,
-          }
-        : null;
-    },
-    [thread, older, superLikes]
-  );
-
   const ctx: ItemContext = useMemo(
     () => ({
       myName,
@@ -930,14 +887,12 @@ export default function Tqc1CommentsPanel({
       onEdit: async (node, newText) => {
         if (!myName) return;
         try {
-          await editTqc1Comment({
-            subject: target.subject,
+          // Only the words change: its app label, pictures and who it
+          // answers stay as written.
+          await editTqc1CommentText({
             myName,
             identifier: node.identifier,
-            created: node.created,
             text: newText,
-            parent: parentOf(node),
-            subjectPublisher: owner,
             tags: hashtagsOf(newText),
           });
           setTexts((previous) => {
@@ -973,8 +928,6 @@ export default function Tqc1CommentsPanel({
       superLikeTexts,
       superLikes.keys,
       thread?.foreignAnswers,
-      target.subject,
-      parentOf,
     ]
   );
 

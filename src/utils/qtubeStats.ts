@@ -502,6 +502,18 @@ export function loadQTubeSuperLikeMessage(
   return message;
 }
 
+/** A SuperLike's message as it was just edited here. */
+export function rememberQTubeSuperLikeMessage(
+  name: string,
+  identifier: string,
+  message: string
+) {
+  superLikeMessages.set(
+    `${name}\u0000${identifier}`,
+    Promise.resolve(message.trim())
+  );
+}
+
 /** Like, or take the like back, the way Q-Tube does: republish the vote. */
 export async function publishQTubeLike(
   viewer: string,

@@ -71,12 +71,24 @@ import {
   Suspense,
   type ReactNode,
 } from 'react';
-import { useAtom, useAtomValue } from 'jotai';
+import { useAtom, useAtomValue, useSetAtom } from 'jotai';
 import {
   applyOptimisticEdit,
   optimisticEditKeyFor,
   optimisticEditsAtom,
+  saveOptimisticEdit,
 } from '../utils/optimisticEdit';
+import { StandardReplyEditor } from './tqc1/StandardReplyEditor';
+import {
+  canDeleteStandardReply,
+  deleteStandardReply,
+} from '../utils/editStandardReply';
+import {
+  rememberRemoved,
+  removedResourcesAtom,
+} from '../state/global/removedContent';
+import { hubErrorText, isHubDecline } from '../utils/hubDecline';
+import { ConfirmDialog } from './ConfirmDialog';
 import { likeBurstAtom } from '../state/global/likes';
 import { useAtomEntries, useAtomEntry } from '../hooks/useAtomEntry';
 import { useSuperLikes, useSuperLikeShine } from '../hooks/useSuperLikes';
@@ -1296,6 +1308,65 @@ export function Post({
           post.qortalMetadata.name
         )
       : null;
+  // Your own comment or SuperLike message from another app's thread is
+  // edited in place: only its words change.
+  const canEditStandardReply =
+    isStandardComment && !isRepost && auth?.name === post.qortalMetadata.name;
+  const [editingStandardReply, setEditingStandardReply] = useState(false);
+  const setOptimisticEdits = useSetAtom(optimisticEditsAtom);
+  const finishStandardReplyEdit = (
+    saved: { text: string; before: string } | null
+  ) => {
+    setEditingStandardReply(false);
+    if (!saved) return;
+    // The links Torq shows after a comment's words (its pictures, what it
+    // is about) stay after the new words.
+    const shown = String(post.data?.text ?? '');
+    const after = shown.startsWith(saved.before)
+      ? shown.slice(saved.before.length)
+      : '';
+    setOptimisticEdits((edits) =>
+      saveOptimisticEdit(
+        edits,
+        post.qortalMetadata.name,
+        post.qortalMetadata.identifier,
+        { ...post.data, text: `${saved.text}${after}` }
+      )
+    );
+    showSuccess(
+      broughtSuperLike ? 'SuperLike message updated' : 'Reply updated'
+    );
+  };
+  const canDeleteOwnStandardReply =
+    canEditStandardReply &&
+    canDeleteStandardReply(post.qortalMetadata.identifier);
+  const [confirmStandardDelete, setConfirmStandardDelete] = useState(false);
+  const setRemovedResources = useSetAtom(removedResourcesAtom);
+  const deleteOwnStandardReply = () => {
+    setConfirmStandardDelete(false);
+    const { name, identifier, created } = post.qortalMetadata;
+    const removed = { name, identifier };
+    setRemovedResources((current) => rememberRemoved(current, removed));
+    deleteStandardReply({
+      myName: name,
+      identifier,
+      created: created ?? 0,
+    }).then(
+      () => showSuccess('Reply deleted'),
+      (error) => {
+        // It stays when Hub declines or the delete fails.
+        setRemovedResources((current) =>
+          current.filter(
+            (entry) =>
+              !(entry.name === name && entry.identifier === identifier)
+          )
+        );
+        if (!isHubDecline(error)) {
+          showError(hubErrorText(error) || "Couldn't delete it. Try again.");
+        }
+      }
+    );
+  };
   const [superLikeOpen, setSuperLikeOpen] = useState(false);
   // The sheet mounts on first use and stays, so it can animate closed.
   const [superLikeUsed, setSuperLikeUsed] = useState(false);
@@ -3114,6 +3185,35 @@ export function Post({
                     </ListItemText>
                   </MenuItem>
                 ) : null}
+                {canEditStandardReply ? (
+                  <MenuItem
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      handleMenuClose();
+                      setEditingStandardReply(true);
+                    }}
+                  >
+                    <ListItemIcon>
+                      <EditIcon fontSize="small" />
+                    </ListItemIcon>
+                    <ListItemText>Edit</ListItemText>
+                  </MenuItem>
+                ) : null}
+                {canDeleteOwnStandardReply ? (
+                  <MenuItem
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      handleMenuClose();
+                      setConfirmStandardDelete(true);
+                    }}
+                    sx={{ color: 'error.main' }}
+                  >
+                    <ListItemIcon>
+                      <DeleteIcon fontSize="small" color="error" />
+                    </ListItemIcon>
+                    <ListItemText>Delete</ListItemText>
+                  </MenuItem>
+                ) : null}
                 {!isRepost && !isStandardComment && (
                   <MenuItem onClick={handleEdit}>
                     <ListItemIcon>
@@ -3321,7 +3421,33 @@ export function Post({
                 recipient={broughtSuperLike.to}
               />
             ) : null}
-            {(hasLeadText || needsShowMore) &&
+            {canDeleteOwnStandardReply ? (
+              // The dialog's clicks would reach the card and open the post.
+              <span
+                style={{ display: 'contents' }}
+                onClick={(event) => event.stopPropagation()}
+              >
+                <ConfirmDialog
+                  open={confirmStandardDelete}
+                  title="Delete this reply?"
+                  message="It is removed from the conversation in every app, Q-Tube too. Answers to it stay."
+                  confirmText="Delete"
+                  initialFocus="cancel"
+                  onCancel={() => setConfirmStandardDelete(false)}
+                  onConfirm={deleteOwnStandardReply}
+                />
+              </span>
+            ) : null}
+            {editingStandardReply ? (
+              <StandardReplyEditor
+                name={post.qortalMetadata.name}
+                identifier={post.qortalMetadata.identifier}
+                superLike={Boolean(broughtSuperLike)}
+                onDone={finishStandardReplyEdit}
+              />
+            ) : null}
+            {!editingStandardReply &&
+              (hasLeadText || needsShowMore) &&
               (hasRichPostText ? (
                 <Box
                   sx={{

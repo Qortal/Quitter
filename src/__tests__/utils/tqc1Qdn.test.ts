@@ -12,6 +12,7 @@ import {
 import {
   deleteTqc1Comment,
   editTqc1Comment,
+  editTqc1CommentText,
   fetchMissingBodies,
   fetchThreadRows,
   flattenTqc1,
@@ -185,6 +186,103 @@ describe('publishing tqc1 comments', () => {
     ({ tree } = await loadTqc1Thread(POST, { fresh: true }));
     expect(tree.comments[0].deleted).toBe(true);
     expect(tree.count).toBe(0);
+  });
+});
+
+describe('editing only the words of a comment', () => {
+  it('keeps the app, who it answers, its pictures and where it goes', async () => {
+    const S = await threadKey(POST);
+    const identifier = commentIdentifier(S, '0', 'qqqqqqqqqqqq');
+    const answers = await nameKey('Alice');
+    const named = await nameKey('Carol');
+    searchRows = [
+      {
+        name: 'Bob',
+        identifier,
+        created: Date.now() - 100_000,
+        size: 300,
+        metadata: {
+          description: `~tqc1~~a:Q-Tube~~r:${answers}~~@:${named}~~m~\nold words`,
+        },
+      },
+    ];
+    const parent = { service: 'BLOG_COMMENT', name: 'Dan', identifier: 'qc_x' };
+    const media = [{ service: 'IMAGE', identifier: 'pic', name: 'Bob' }];
+    bodies[`Bob|${identifier}`] = {
+      tqc: 1,
+      text: 'old words',
+      parent,
+      media,
+      extra: 'kept',
+    };
+
+    await editTqc1CommentText({
+      myName: 'bob',
+      identifier,
+      text: 'new words for @Eve',
+      mentions: ['Eve'],
+    });
+
+    const [call] = publishes();
+    expect(call.service).toBe('COMMENT');
+    expect(call.name).toBe('Bob');
+    expect(call.identifier).toBe(identifier);
+    const description = parseDescription(call.description)!;
+    expect(description.app).toBe('Q-Tube');
+    expect(description.answers).toBe(answers);
+    expect(description.mentions).toEqual([named, await nameKey('Eve')]);
+    expect(description.hasMedia).toBe(true);
+    expect(description.text).toBe('new words for @Eve');
+    const body = JSON.parse(atob(String(call.data64)));
+    expect(body).toMatchObject({
+      tqc: 1,
+      text: 'new words for @Eve',
+      parent,
+      media,
+      extra: 'kept',
+    });
+    expect(typeof body.edited).toBe('number');
+
+    const { tree } = await loadTqc1Thread(POST, { fresh: true });
+    expect(tree.comments[0].text).toBe('new words for @Eve');
+    expect(tree.comments[0].app).toBe('Q-Tube');
+  });
+
+  it('publishes nothing when the body cannot be read', async () => {
+    const S = await threadKey(POST);
+    const identifier = commentIdentifier(S, '0', 'rrrrrrrrrrrr');
+    searchRows = [
+      {
+        name: 'Bob',
+        identifier,
+        created: 1,
+        size: 64,
+        metadata: { description: '~tqc1~\nold' },
+      },
+    ];
+    await expect(
+      editTqc1CommentText({ myName: 'Bob', identifier, text: 'new' })
+    ).rejects.toThrow('could not be read');
+    expect(publishes()).toEqual([]);
+  });
+
+  it('edits only your own comment', async () => {
+    const S = await threadKey(POST);
+    const identifier = commentIdentifier(S, '0', 'tttttttttttt');
+    searchRows = [
+      {
+        name: 'Alice',
+        identifier,
+        created: 1,
+        size: 64,
+        metadata: { description: '~tqc1~\nhers' },
+      },
+    ];
+    bodies[`Alice|${identifier}`] = { tqc: 1, text: 'hers' };
+    await expect(
+      editTqc1CommentText({ myName: 'Bob', identifier, text: 'mine now' })
+    ).rejects.toThrow('could not be found');
+    expect(publishes()).toEqual([]);
   });
 });
 

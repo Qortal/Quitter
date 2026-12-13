@@ -999,6 +999,33 @@ export async function fetchBroughtReplyPublish(ref: {
 }
 
 /**
+ * A reply edited here shows its new words the next time it is read, before
+ * search lists the change.
+ */
+export function rememberEditedReply(identifier: string, text: string) {
+  const brought = broughtItems.get(identifier);
+  if (brought) {
+    if (brought.kind === 'superlike') brought.message = text;
+    brought.updated = Date.now();
+  }
+  const placed = placements.get(identifier);
+  if (placed) {
+    placed.node = {
+      ...placed.node,
+      text,
+      needsBody: false,
+      updated: Date.now(),
+    };
+  }
+}
+
+/** A comment deleted here is gone the next time it is read. */
+export function rememberDeletedReply(identifier: string) {
+  const placed = placements.get(identifier);
+  if (placed) placed.node = { ...placed.node, deleted: true };
+}
+
+/**
  * What a comment is about, in words, when it is on one of Q-Tube's items:
  * "On “Project Hail Mary” on Q-Tube". Null for a comment on a Torq post.
  */
