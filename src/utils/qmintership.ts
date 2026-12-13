@@ -519,12 +519,31 @@ function readRows(value: unknown): QdnRow[] {
     .filter((row) => row.name && row.identifier);
 }
 
-async function searchJson(identifier: string, limit = 100): Promise<QdnRow[]> {
-  return readRows(
-    await getJson(
-      `/arbitrary/resources/searchsimple?service=JSON&identifier=${encodeURIComponent(identifier)}&prefix=true&limit=${limit}&reverse=true`
-    )
-  );
+const SEARCH_PAGE = 100;
+/** Q-Mintership reads up to 5 pages of a key too. */
+const SEARCH_PAGES = 5;
+
+/**
+ * JSON rows whose identifier starts with this, newest first. With a limit,
+ * just the newest that many; without one, every row (up to 500), so a busy
+ * vote or comment thread counts in full.
+ */
+async function searchJson(
+  identifier: string,
+  limit?: number
+): Promise<QdnRow[]> {
+  const page = (size: number, offset: number) =>
+    getJson(
+      `/arbitrary/resources/searchsimple?service=JSON&identifier=${encodeURIComponent(identifier)}&prefix=true&limit=${size}&offset=${offset}&reverse=true`
+    );
+  if (limit !== undefined) return readRows(await page(limit, 0));
+  const rows: QdnRow[] = [];
+  for (let index = 0; index < SEARCH_PAGES; index += 1) {
+    const raw = await page(SEARCH_PAGE, index * SEARCH_PAGE);
+    rows.push(...readRows(raw));
+    if (!Array.isArray(raw) || raw.length < SEARCH_PAGE) break;
+  }
+  return rows;
 }
 
 const inviteHistories = chainCache<Record<string, unknown>[]>();

@@ -19,6 +19,8 @@ declare const qortalRequest: (params: {
 }) => Promise<unknown>;
 
 const RATING_BASE = 'subscreen_rating_';
+const RATING_PAGE = 100;
+const RATING_PAGES = 5;
 
 type Lists = QdnSearchLists;
 
@@ -46,6 +48,16 @@ function readText(value: unknown): string {
   return typeof value === 'string' ? value : '';
 }
 
+/** The trailing ` score:N[ cleared]` part Subscreen writes, so the title before it never matches. */
+function ratingTail(description: string): string {
+  const at = description.lastIndexOf(' score:');
+  return at >= 0 ? description.slice(at + 1) : description;
+}
+
+/**
+ * A rater's score from a search hit: 1-10, 0 for a withdrawn rating (score 0
+ * or `cleared`, as Subscreen writes it), null when the hit doesn't say.
+ */
 function scoreFromHit(hit: unknown): { publisher: string; score: number } | null {
   if (!hit || typeof hit !== 'object') return null;
   const row = hit as {
@@ -58,8 +70,12 @@ function scoreFromHit(hit: unknown): { publisher: string; score: number } | null
   const publisher = readText(row.name).trim();
   if (!publisher) return null;
   const description = readText(row.metadata?.description) || readText(row.description);
+  const tail = ratingTail(description);
+  if (/^score:0(?![\d.])|\bcleared\s*$/i.test(tail)) {
+    return { publisher, score: 0 };
+  }
   const title = readText(row.metadata?.title) || readText(row.title);
-  const described = description.match(/score:(\d+(?:\.\d+)?)/i);
+  const described = tail.match(/^score:(\d+(?:\.\d+)?)/i);
   const titled = title.match(/rating\s+(\d+(?:\.\d+)?)\s*\/\s*10/i);
   const raw = Number(described?.[1] ?? titled?.[1]);
   if (!Number.isFinite(raw) || raw < 1 || raw > 10) return null;
@@ -71,7 +87,8 @@ export function summarizeSubscreenRatings(
   identifier: string,
   currentUser?: string | null
 ): SubscreenRatingSummary {
-  const scores = new Map<string, number>();
+  // One score per rater, the newest; null once they withdrew it.
+  const scores = new Map<string, number | null>();
   for (const hit of hits) {
     const row = hit as { identifier?: unknown };
     if (readText(row.identifier).trim() && readText(row.identifier) !== identifier) {
@@ -80,13 +97,13 @@ export function summarizeSubscreenRatings(
     const parsed = scoreFromHit(hit);
     if (!parsed) continue;
     const key = parsed.publisher.toLowerCase();
-    if (!scores.has(key)) scores.set(key, parsed.score);
+    if (!scores.has(key)) scores.set(key, parsed.score || null);
   }
-  const values = [...scores.values()];
+  const values = [...scores.values()].filter((score) => score !== null);
   const count = values.length;
   const average = count ? values.reduce((sum, score) => sum + score, 0) / count : 0;
   const userKey = currentUser?.trim().toLowerCase();
-  const userScore = userKey ? scores.get(userKey) : undefined;
+  const userScore = (userKey && scores.get(userKey)) || undefined;
   return { average, count, userScore };
 }
 
@@ -104,6 +121,7 @@ async function scoreFromDocument(
     });
     const data = readQdnJson(response);
     const score = Number(data?.score);
+    if (data?.score !== undefined && score === 0) return 0;
     if (!Number.isFinite(score) || score < 1 || score > 10) return null;
     return score;
   } catch {
@@ -119,16 +137,25 @@ export async function loadSubscreenRating(
 ): Promise<SubscreenRatingSummary> {
   const identifier = subscreenRatingIdentifier(ref);
   if (!lists) return { average: 0, count: 0 };
-  const params: QdnSearchParams = {
-    service: 'DOCUMENT',
-    identifier,
-    prefix: false,
-    limit: 100,
-    mode: 'LATEST',
-    reverse: true,
-    includeMetadata: true,
-  };
-  const hits = await searchQdnResources(lists, params, { fresh: options?.fresh });
+  // Every rater, not just the newest 100: up to 5 pages, as Subscreen reads.
+  const hits: unknown[] = [];
+  for (let page = 0; page < RATING_PAGES; page += 1) {
+    const params: QdnSearchParams = {
+      service: 'DOCUMENT',
+      identifier,
+      prefix: false,
+      limit: RATING_PAGE,
+      offset: page * RATING_PAGE,
+      mode: 'LATEST',
+      reverse: true,
+      includeMetadata: true,
+    };
+    const rows = await searchQdnResources(lists, params, {
+      fresh: options?.fresh,
+    });
+    hits.push(...rows);
+    if (rows.length < RATING_PAGE) break;
+  }
   const enriched = await Promise.all(
     hits.map(async (hit) => {
       if (scoreFromHit(hit)) return hit;
@@ -137,7 +164,7 @@ export async function loadSubscreenRating(
       const id = readText(row.identifier).trim() || identifier;
       if (!name) return hit;
       const score = await scoreFromDocument(name, id);
-      if (!score) return hit;
+      if (score === null) return hit;
       return {
         ...(hit && typeof hit === 'object' ? hit : {}),
         description: `score:${score}`,

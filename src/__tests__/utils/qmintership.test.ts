@@ -32,6 +32,8 @@ type World = {
   member: boolean;
   pending: object[];
   approvals: object[];
+  /** Extra comments on the nominee, past the first page of 100. */
+  extraComments: number;
 };
 
 let world: World;
@@ -157,10 +159,17 @@ function route(url: string) {
       ]);
     }
     if (id === `qmp-comment-${NOMINEE}-`) {
-      return reply(200, [
+      const all = [
         row('Cy', `qmp-comment-${NOMINEE}-aaaaaa`, world.published + 5000),
         row('Dee', `qmp-comment-${NOMINEE}-bbbbbb`, world.published + 6000),
-      ]);
+        ...Array.from({ length: world.extraComments }, (_, index) =>
+          row('Eve', `qmp-comment-${NOMINEE}-x${index}`, world.published + 7000)
+        ),
+      ];
+      const params = new URLSearchParams(search[1]);
+      const offset = Number(params.get('offset') || 0);
+      const limit = Number(params.get('limit') || 100);
+      return reply(200, all.slice(offset, offset + limit));
     }
     return reply(200, []);
   }
@@ -177,6 +186,7 @@ beforeEach(() => {
     member: false,
     pending: [],
     approvals: [],
+    extraComments: 0,
   };
   vi.stubGlobal(
     'fetch',
@@ -250,6 +260,12 @@ describe('loadNomination', () => {
       invite: null,
     });
     expect(info?.endsAt).toBe(world.published + 10_080 * MS_PER_BLOCK);
+  });
+
+  it('counts every comment, past the first page of 100', async () => {
+    world.extraComments = 150;
+    const info = await loadNomination(NOMINEE);
+    expect(info?.comments).toBe(152);
   });
 
   it('counts the Minter Admins’ latest answers once the invite is in', async () => {
