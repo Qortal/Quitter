@@ -117,6 +117,59 @@ describe('normalizeRevDocument', () => {
     expect(rev?.durationMs).toBe(42_000);
   });
 
+  it('reads a Quick Rev from Q-Tube as a Rev of its own, so it can be edited', () => {
+    // As Q-Tube's Quick Rev writes it: one video with a caption.
+    const id = 'MhNiRYdzkaP9dz-03RRBX-XrFXaYetyErMdF-a1B2c3D4e5F6g7H-v1';
+    const quick = {
+      version: 1,
+      name: 'alice',
+      createdAt: 1_797_000_000_000,
+      media: {
+        type: 'video',
+        service: 'VIDEO',
+        identifier: `${id}_m`,
+        mimeType: 'video/mp4',
+        width: 1080,
+        height: 1920,
+        durationMs: 15_000,
+      },
+      poster: {
+        service: 'IMAGE',
+        identifier: `${id}_p`,
+        width: 360,
+        height: 640,
+      },
+      frame: { x: 0, y: 0, scale: 1, rotation: 0 },
+      durationMs: 15_000,
+      layers: [
+        {
+          id: 'tmabc1',
+          z: 1,
+          x: 540,
+          y: 1380,
+          scale: 1,
+          rotation: 0,
+          type: 'text',
+          text: 'From Q-Tube #revs',
+          style: 'classic',
+          color: '#ffffff',
+          background: 'soft',
+          align: 'center',
+          size: 64,
+        },
+      ],
+      mentions: [],
+    };
+    const rev = normalizeRevDocument(quick, 'alice', id);
+    expect(rev?.media).toMatchObject({ type: 'video', durationMs: 15_000 });
+    expect(rev?.poster.identifier).toBe(`${id}_p`);
+    expect(rev?.layers).toHaveLength(1);
+    expect(rev?.layers[0]).toMatchObject({
+      type: 'text',
+      text: 'From Q-Tube #revs',
+    });
+  });
+
   it('refuses a document that is not a Rev this version understands', () => {
     expect(normalizeRevDocument(null)).toBeNull();
     expect(normalizeRevDocument('rev')).toBeNull();

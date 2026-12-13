@@ -66,6 +66,7 @@ import {
 } from '../../utils/qtubeStats';
 import { mapPool } from '../../utils/mapPool';
 import type { Tqc1CommentsTarget } from './Tqc1CommentsButton';
+import { StandardReplyEditor } from './StandardReplyEditor';
 
 /** Shown once per device, the first time a comment grows too long for the chain. */
 export const CHAIN_TIP_KEY = 'torq_tqc1_chain_tip_seen';
@@ -92,6 +93,9 @@ function hashtagsOf(text: string): string[] {
 const stop = (event: SyntheticEvent) => event.stopPropagation();
 const bodyKey = (node: { name: string; identifier: string }) =>
   `${node.name}|${node.identifier}`;
+
+const isMine = (myName: string | null, name: string) =>
+  !!myName && myName.toLowerCase() === name.toLowerCase();
 
 type ReplyTarget =
   | { kind: 'tqc1'; node: Tqc1Node }
@@ -189,6 +193,9 @@ interface ItemContext {
   superLikeTexts: Map<string, string>;
   superLikeKeys: Map<string, string>;
   olderToSuperLikes: Map<string, OlderComment[]>;
+  /** New words of your Q-Tube comments and SuperLike messages edited here. */
+  edited: Map<string, string>;
+  onWordsEdited: (key: string, text: string) => void;
   onReply: (target: ReplyTarget) => void;
   onEdit: (node: Tqc1Node, text: string) => Promise<void>;
   onDelete: (node: Tqc1Node) => void;
@@ -392,8 +399,7 @@ function CommentItem({
   const fullText = ctx.texts.get(bodyKey(node));
   const text = fullText ?? node.text ?? '';
   const cut = fullText === undefined && node.needsBody;
-  const mine =
-    !!ctx.myName && ctx.myName.toLowerCase() === node.name.toLowerCase();
+  const mine = isMine(ctx.myName, node.name);
   let content: ReactNode;
   if (node.deleted) {
     content = (
@@ -516,9 +522,12 @@ function OlderItem({
   depth: number;
   ctx: ItemContext;
 }) {
+  const [editing, setEditing] = useState(false);
   const key = bodyKey(comment);
-  const text = ctx.olderTexts.get(key);
+  const edited = ctx.edited.get(key);
+  const text = edited ?? ctx.olderTexts.get(key);
   const answers = ctx.foreignAnswers.get(ctx.olderKeys.get(key) ?? '') ?? [];
+  const mine = isMine(ctx.myName, comment.name);
   return (
     <Box data-testid="older-comment" sx={indentSx(depth)}>
       <Box sx={{ display: 'flex', gap: 1.25, py: 1 }}>
@@ -531,10 +540,20 @@ function OlderItem({
           <CommentHeader
             name={comment.name}
             created={comment.created}
-            note={comment.updated ? ' · edited' : ''}
+            note={comment.updated || edited !== undefined ? ' · edited' : ''}
             app={comment.app}
           />
-          {text !== undefined ? (
+          {editing ? (
+            // Q-Tube can't delete these, but it reads new words.
+            <StandardReplyEditor
+              name={comment.name}
+              identifier={comment.identifier}
+              onDone={(saved) => {
+                setEditing(false);
+                if (saved) ctx.onWordsEdited(key, saved.text);
+              }}
+            />
+          ) : text !== undefined ? (
             <CommentText big={false}>
               <CommentBody text={text} onProfile={ctx.onProfile} />
             </CommentText>
@@ -545,13 +564,16 @@ function OlderItem({
                 : 'Loading…'}
             </Typography>
           )}
-          {ctx.myName ? (
+          {ctx.myName && !editing ? (
             <Box sx={{ display: 'flex', gap: 1.5, mt: 0.25 }}>
               <ActionLink
                 onClick={() => ctx.onReply({ kind: 'older', comment })}
               >
                 Reply
               </ActionLink>
+              {mine && text !== undefined ? (
+                <ActionLink onClick={() => setEditing(true)}>Edit</ActionLink>
+              ) : null}
             </Box>
           ) : null}
         </Box>
@@ -572,8 +594,10 @@ function SuperLikeItem({
   like: QTubeSuperLike;
   ctx: ItemContext;
 }) {
+  const [editing, setEditing] = useState(false);
   const key = bodyKey(like);
-  const message = ctx.superLikeTexts.get(key);
+  const message = ctx.edited.get(key) ?? ctx.superLikeTexts.get(key);
+  const mine = isMine(ctx.myName, like.name);
   const answers =
     ctx.foreignAnswers.get(ctx.superLikeKeys.get(key) ?? '') ?? [];
   const olderAnswers = ctx.olderToSuperLikes.get(key) ?? [];
@@ -622,7 +646,18 @@ function SuperLikeItem({
               </Typography>
             }
           />
-          {message ? (
+          {editing ? (
+            // Only the message changes: the payment it names stays.
+            <StandardReplyEditor
+              name={like.name}
+              identifier={like.identifier}
+              superLike
+              onDone={(saved) => {
+                setEditing(false);
+                if (saved) ctx.onWordsEdited(key, saved.text);
+              }}
+            />
+          ) : message ? (
             <CommentText big={false}>
               <CommentBody text={message} onProfile={ctx.onProfile} />
             </CommentText>
@@ -633,13 +668,16 @@ function SuperLikeItem({
                 : 'Loading…'}
             </Typography>
           ) : null}
-          {ctx.myName ? (
+          {ctx.myName && !editing ? (
             <Box sx={{ display: 'flex', gap: 1.5, mt: 0.25 }}>
               <ActionLink
                 onClick={() => ctx.onReply({ kind: 'superlike', like })}
               >
                 Reply
               </ActionLink>
+              {mine && message !== undefined ? (
+                <ActionLink onClick={() => setEditing(true)}>Edit</ActionLink>
+              ) : null}
             </Box>
           ) : null}
         </Box>
@@ -670,6 +708,8 @@ export default function Tqc1CommentsPanel({
   const [texts, setTexts] = useState<Map<string, string>>(new Map());
   const [olderTexts, setOlderTexts] = useState<Map<string, string>>(new Map());
   const [olderTextsLoaded, setOlderTextsLoaded] = useState(false);
+  // Kept over reloads: the node may still serve the words from before.
+  const [edited, setEdited] = useState<Map<string, string>>(new Map());
   const [loadError, setLoadError] = useState(false);
   const [text, setText] = useState('');
   const [replyTo, setReplyTo] = useState<ReplyTarget | null>(null);
@@ -880,6 +920,9 @@ export default function Tqc1CommentsPanel({
       superLikeTexts,
       superLikeKeys: superLikes.keys,
       olderToSuperLikes: older.toSuperLikes,
+      edited,
+      onWordsEdited: (key, newText) =>
+        setEdited((previous) => new Map(previous).set(key, newText)),
       onReply: (reply) => {
         setReplyTo(reply);
         inputRef.current?.focus();
@@ -928,6 +971,7 @@ export default function Tqc1CommentsPanel({
       superLikeTexts,
       superLikes.keys,
       thread?.foreignAnswers,
+      edited,
     ]
   );
 

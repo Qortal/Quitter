@@ -468,7 +468,9 @@ describe('SuperLikes in the comments of a Q-Tube video', () => {
     fireEvent.click(await screen.findByTestId('tqc1-comments-button'));
     const like = await screen.findByTestId('qtube-superlike-comment');
     await within(like).findByText('Thanks Alice!');
-    fireEvent.click(within(like).getByText('Edit'));
+    // Bob's older answer has its own Edit: this is the tqc1 one's.
+    const answer = within(like).getByTestId('tqc1-comment');
+    fireEvent.click(within(answer).getByText('Edit'));
     fireEvent.change(screen.getByLabelText('Edit comment'), {
       target: { value: 'Thanks so much, Alice!' },
     });
@@ -490,6 +492,107 @@ describe('SuperLikes in the comments of a Q-Tube video', () => {
       parent: { service: 'BLOG_COMMENT', name: 'Alice', identifier: likeId },
     });
     expect(call.description).toContain(`~r:${await nameKey('Alice')}~`);
+  });
+
+  it("edits the viewer's own SuperLike message, keeping its payment", async () => {
+    const { shown, likeId } = await seedSuperLike(
+      'qtube_vid_superlike-own_eee555_metadata'
+    );
+    // Bob sent this one.
+    superLikeRows = superLikeRows.map((row) => ({ ...row, name: 'Bob' }));
+    renderButton(shown);
+    fireEvent.click(await screen.findByTestId('tqc1-comments-button'));
+    const like = await screen.findByTestId('qtube-superlike-comment');
+    await within(like).findByText('Love this film!');
+    fireEvent.click(within(like).getAllByText('Edit')[0]);
+    const box = await screen.findByLabelText('Edit SuperLike message');
+    await waitFor(() => expect(box).toHaveValue('Love this film!'));
+    fireEvent.change(box, { target: { value: 'Still my favourite film' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() =>
+      expect(
+        request.mock.calls.some(([p]) => p.action === 'PUBLISH_QDN_RESOURCE')
+      ).toBe(true)
+    );
+    const call = request.mock.calls
+      .map(([p]) => p)
+      .find((p) => p.action === 'PUBLISH_QDN_RESOURCE') as Record<
+      string,
+      string
+    >;
+    expect(call).toMatchObject({
+      name: 'Bob',
+      service: 'BLOG_COMMENT',
+      identifier: likeId,
+      description: `**sig:${SIGNATURE};FOR096:WINNER_qtube_sl;nm:WINNER**`,
+      filename: 'superlike_metadata.json',
+    });
+    expect(JSON.parse(atob(call.data64))).toEqual({
+      comment: 'Still my favourite film',
+      transactionReference: SIGNATURE,
+    });
+    expect(
+      await within(like).findByText('Still my favourite film')
+    ).toBeVisible();
+    expect(within(like).queryByText('Love this film!')).toBeNull();
+  });
+
+  it("edits the viewer's own older Q-Tube comment as Q-Tube reads it", async () => {
+    const { shown } = await seedSuperLike(
+      'qtube_vid_superlike-older-own_fff666_metadata'
+    );
+    renderButton(shown);
+    fireEvent.click(await screen.findByTestId('tqc1-comments-button'));
+    // Alice's SuperLike isn't Bob's: only his older answer has Edit.
+    const older = await screen.findByTestId('older-comment');
+    await within(older).findByText('Older thanks');
+    expect(within(older).getAllByText('Edit')).toHaveLength(1);
+    fireEvent.click(within(older).getByText('Edit'));
+    const box = await screen.findByLabelText('Edit reply');
+    await waitFor(() => expect(box).toHaveValue('Older thanks'));
+    // Q-Tube keeps comments to 200 characters.
+    expect(box).toHaveAttribute('maxlength', '200');
+    fireEvent.change(box, { target: { value: 'Older thanks, again' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() =>
+      expect(
+        request.mock.calls.some(([p]) => p.action === 'PUBLISH_QDN_RESOURCE')
+      ).toBe(true)
+    );
+    const call = request.mock.calls
+      .map(([p]) => p)
+      .find((p) => p.action === 'PUBLISH_QDN_RESOURCE') as Record<
+      string,
+      string
+    >;
+    const olderId = (qtubeRows[0] as { identifier: string }).identifier;
+    expect(call).toMatchObject({
+      name: 'Bob',
+      service: 'BLOG_COMMENT',
+      identifier: olderId,
+    });
+    expect(atob(call.data64)).toBe('Older thanks, again');
+    expect(await within(older).findByText('Older thanks, again')).toBeVisible();
+    expect(within(older).getByText(/· edited/)).toBeVisible();
+    // Q-Tube has no way to delete these.
+    expect(within(older).queryByText('Delete')).toBeNull();
+  });
+
+  it("gives other people's SuperLikes and older comments no Edit", async () => {
+    const { shown } = await seedSuperLike(
+      'qtube_vid_superlike-others_ggg777_metadata'
+    );
+    qtubeRows = qtubeRows.map((row) => ({
+      ...(row as object),
+      name: 'Carol',
+    }));
+    renderButton(shown);
+    fireEvent.click(await screen.findByTestId('tqc1-comments-button'));
+    const like = await screen.findByTestId('qtube-superlike-comment');
+    await within(like).findByText('Love this film!');
+    await within(like).findByText('Older thanks');
+    expect(within(like).queryByText('Edit')).toBeNull();
+    expect(within(like).getAllByText('Reply').length).toBeGreaterThan(0);
   });
 
   it('shows the answers at the top when their SuperLike is not there', async () => {
