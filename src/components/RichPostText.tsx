@@ -2,7 +2,10 @@ import { memo, useMemo, type MouseEvent, type ReactNode } from 'react';
 import { styled } from '@mui/system';
 import { InlineAppChip, InlineMention } from './InlineMentions';
 import { inlineAppLink } from '../utils/appMentions';
-import { stripHiddenUrlsFromRichText } from '../utils/postRichText';
+import {
+  orderedListStart,
+  stripHiddenUrlsFromRichText,
+} from '../utils/postRichText';
 
 const INLINE_RE =
   /(^|[\s])(@\{[^}]+\}|@[a-zA-Z0-9_\u2800-]+|#\w+)|(https?:\/\/[^\s]+|qortal:\/\/[^\s]+)/g;
@@ -192,7 +195,14 @@ function renderNode(
       </ul>
     );
   }
-  if (tag === 'ol') return <ol key={key}>{children}</ol>;
+  if (tag === 'ol') {
+    const start = orderedListStart(el);
+    return (
+      <ol key={key} start={start !== 1 ? start : undefined}>
+        {children}
+      </ol>
+    );
+  }
   if (tag === 'p') return <p key={key}>{children}</p>;
   return <span key={key}>{children}</span>;
 }

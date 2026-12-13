@@ -5,6 +5,7 @@ import {
   insertPostRichHtmlAtCursor,
   markdownToPostRichText,
 } from '../../utils/markdownToPostRichText';
+import { richTextToPlainText } from '../../utils/postRichText';
 
 describe('markdownToPostRichText', () => {
   it('converts bold, italic, and underline markers', () => {
@@ -35,6 +36,26 @@ describe('markdownToPostRichText', () => {
   it('turns numbered lines into an ordered list', () => {
     expect(markdownToPostRichText('1. First\n2. Second')).toBe(
       '<ol><li>First</li><li>Second</li></ol>'
+    );
+  });
+
+  it('keeps plain lines apart next to a list', () => {
+    const html = markdownToPostRichText('Steps:\nRead this\n\n1. Go');
+    expect(html).toBe('Steps:<br>Read this<br><br><ol><li>Go</li></ol>');
+    expect(richTextToPlainText(html)).toBe('Steps:\nRead this\n\n1. Go');
+  });
+
+  it('keeps each number when blank lines split a numbered list', () => {
+    const html = markdownToPostRichText(
+      '1. Get a map, for example see\nhttps://example.com/\n\n2. Find the owner.\n\n3. Sort them.'
+    );
+    expect(html).toBe(
+      '<ol><li>Get a map, for example see</li></ol>https://example.com/<br><br>' +
+        '<ol start="2"><li>Find the owner.</li></ol><br>' +
+        '<ol start="3"><li>Sort them.</li></ol>'
+    );
+    expect(richTextToPlainText(html)).toBe(
+      '1. Get a map, for example see\nhttps://example.com/\n\n2. Find the owner.\n\n3. Sort them.'
     );
   });
 

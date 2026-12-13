@@ -232,6 +232,10 @@ function sanitizeUncached(source: string): string {
       const list = el.getAttribute('data-list');
       next.setAttribute('data-list', list === 'dash' ? 'dash' : 'disc');
     }
+    if (tag === 'OL') {
+      const start = orderedListStart(el);
+      if (start !== 1) next.setAttribute('start', String(start));
+    }
     while (el.firstChild) {
       next.appendChild(el.firstChild);
     }
@@ -250,8 +254,19 @@ export function hasRichFormatting(html: string): boolean {
   return /<(b|i|u|ul|ol|li|strong|em)\b/i.test(clean);
 }
 
+/**
+ * The number an ordered list counts from. Pasted lists split by blank lines
+ * become one list per item, so each must keep its own first number.
+ */
+export function orderedListStart(el: Element): number {
+  const raw = (el.getAttribute('start') || '').trim();
+  if (!/^\d+$/.test(raw)) return 1;
+  const value = Number(raw);
+  return value <= 1_000_000 ? value : 1;
+}
+
 function listPrefix(el: Element, index: number): string {
-  if (el.tagName === 'OL') return `${index + 1}. `;
+  if (el.tagName === 'OL') return `${orderedListStart(el) + index}. `;
   return el.getAttribute('data-list') === 'dash' ? '– ' : '• ';
 }
 
@@ -438,6 +453,7 @@ export function unwrapListItemAtCaret(root: HTMLElement): boolean {
   const splitList =
     following.length > 0 ? (list.cloneNode(false) as Element) : null;
   if (splitList) {
+    splitList.removeAttribute('start');
     following.forEach((item) => splitList.appendChild(item));
     list.parentNode?.insertBefore(splitList, list.nextSibling);
   }

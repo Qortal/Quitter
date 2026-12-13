@@ -96,6 +96,9 @@ export function extractClipboardHtml(html: string): string {
 export function markdownToPostRichText(input: string): string {
   const lines = String(input || '').replace(/\r\n/g, '\n').split('\n');
   const blocks: string[] = [];
+  // A text line ends with its own break, so the next line starts below it
+  // and a blank line after it still shows as a gap.
+  const pushLine = (html: string) => blocks.push(`${html}<br>`);
   let index = 0;
 
   while (index < lines.length) {
@@ -115,7 +118,7 @@ export function markdownToPostRichText(input: string): string {
         index += 1;
       }
       if (index < lines.length) index += 1;
-      if (code.length) blocks.push(code.join('<br>'));
+      if (code.length) pushLine(code.join('<br>'));
       continue;
     }
 
@@ -127,20 +130,22 @@ export function markdownToPostRichText(input: string): string {
 
     const heading = line.match(/^\s*#{1,6}\s+(.+)$/);
     if (heading) {
-      blocks.push(`<b>${inlineMarkdown(heading[1])}</b>`);
+      pushLine(`<b>${inlineMarkdown(heading[1])}</b>`);
       index += 1;
       continue;
     }
 
     if (/^\s*>\s?/.test(line)) {
-      blocks.push(inlineMarkdown(line.replace(/^\s*>\s?/, '')));
+      pushLine(inlineMarkdown(line.replace(/^\s*>\s?/, '')));
       index += 1;
       continue;
     }
 
     if (isOrderedListLine(line)) {
       const { items, next } = collectList(lines, index, isOrderedListLine);
-      blocks.push(`<ol>${items.join('')}</ol>`);
+      const first = Number(line.match(/^\s*(\d+)\./)?.[1] ?? 1);
+      const start = first !== 1 ? ` start="${first}"` : '';
+      blocks.push(`<ol${start}>${items.join('')}</ol>`);
       index = next;
       continue;
     }
@@ -159,7 +164,7 @@ export function markdownToPostRichText(input: string): string {
       continue;
     }
 
-    blocks.push(inlineMarkdown(line));
+    pushLine(inlineMarkdown(line));
     index += 1;
   }
 

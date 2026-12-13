@@ -20,6 +20,15 @@ import {
 } from '../../utils/postRichText';
 
 describe('sanitizePostRichText', () => {
+  it('keeps a numbered list start and drops a bad one', () => {
+    expect(sanitizePostRichText('<ol start="4"><li>A</li></ol>')).toBe(
+      '<ol start="4"><li>A</li></ol>'
+    );
+    expect(
+      sanitizePostRichText('<ol start="x" onclick="y"><li>A</li></ol>')
+    ).toBe('<ol><li>A</li></ol>');
+  });
+
   it('keeps simple formatting and drops scripts', () => {
     expect(
       sanitizePostRichText(
