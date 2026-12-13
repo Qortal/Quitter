@@ -127,6 +127,12 @@ interface BroughtItem {
   amount?: number;
   message?: string;
   recipient?: string;
+  /**
+   * The video it is on, for the first of a chain opened from an alert with
+   * no post around it: shown with it, as a comment on its own shows it.
+   */
+  itemLink?: string;
+  itemVideo?: { name: string; identifier: string };
 }
 const broughtItems = new Map<string, BroughtItem>();
 /** foreignParentKey of each brought item, worked out once. */
@@ -782,9 +788,16 @@ function subjectLink(subject: string): string | undefined {
   return app ? `qortal://APP/${encodeURIComponent(app[1])}` : undefined;
 }
 
+/** Where a comment opened on its own goes: under what it answers. */
+interface Above {
+  parent: ConversationPost;
+  parentService: ParentService;
+}
+
 /**
  * A comment in another app's thread, such as on your video, opened from an
- * alert: shown on its own, with what it is about under it.
+ * alert: shown under what it answers, up to the first comment, with what it
+ * is about at the top. One that answers nobody shows on its own.
  */
 async function onItsOwn(
   id: Tqc1Id,
@@ -792,7 +805,8 @@ async function onItsOwn(
   rows: Tqc1Row[],
   subject: string
 ): Promise<Placement | null> {
-  const node = buildTree(rows, id.S).byC.get(id.C);
+  const tree = buildTree(rows, id.S);
+  const node = tree.byC.get(id.C);
   if (!node || node.identifier !== identifier) return null;
   // Q-Tube's items show as their cards, a video with its player.
   const qtube = isQTubeSubject(subject)
@@ -804,16 +818,165 @@ async function onItsOwn(
         .catch(() => null)
     : null;
   const item = qtube?.item;
-  const placement: Placement = {
-    parent: null,
-    parentService: 'DOCUMENT',
-    node,
-    itemLink: item?.link ?? subjectLink(subject),
-    ...(item?.video ? { itemVideo: item.video } : {}),
-    ...(qtube ? { about: qtube.about } : {}),
-  };
+  const itemLink = item?.link ?? subjectLink(subject);
+  const above = await aboveOnItsOwn(node, tree, item?.video, itemLink);
+  const placement: Placement = above
+    ? { ...above, node }
+    : {
+        parent: null,
+        parentService: 'DOCUMENT',
+        node,
+        itemLink,
+        ...(item?.video ? { itemVideo: item.video } : {}),
+      };
+  if (qtube) placement.about = qtube.about;
   keep(placements, identifier, placement);
   return placement;
+}
+
+/**
+ * A comment or SuperLike at the top of a post's carried conversation is
+ * listed under the post without a parent of its own: any post that carries
+ * its item lists it. Read on its own, as when an alert opens an answer to
+ * it, it names the post Torq last saw list it, so the chain goes on up.
+ */
+function listingPost(identifier: string): ConversationPost | null {
+  const post = conversations.get(identifier);
+  if (!post || post.identifier === identifier) return null;
+  return carriedThreads.has(post.identifier) ? post : null;
+}
+
+/**
+ * What a comment on its own answers: an earlier comment in its thread, or,
+ * on a Q-Tube video, one of Q-Tube's own comments or SuperLikes. Null when
+ * it answers the item, or what it answers can't be found.
+ */
+async function aboveOnItsOwn(
+  node: Tqc1Node,
+  tree: ReturnType<typeof buildTree>,
+  video: { name: string; identifier: string } | undefined,
+  itemLink: string | undefined
+): Promise<Above | null> {
+  if (node.P === '0') return null;
+  const parent = tree.byC.get(node.P);
+  // buildTree puts a comment under its parent only when the parent came first.
+  if (parent?.replies.includes(node)) {
+    if (parent.deleted) return null;
+    return {
+      parent: { name: parent.name, identifier: parent.identifier },
+      parentService: 'COMMENT',
+    };
+  }
+  if (!video) return null;
+  const brought = await broughtOnItsOwn(node.P, video, itemLink).catch(
+    () => null
+  );
+  return brought ? { parent: brought, parentService: 'BLOG_COMMENT' } : null;
+}
+
+/**
+ * The Q-Tube comment or SuperLike on this video whose key is `key`, kept as
+ * a brought reply with the ones above it, so it opens as a reply would. The
+ * first of them shows the video.
+ */
+async function broughtOnItsOwn(
+  key: string,
+  video: { name: string; identifier: string },
+  itemLink: string | undefined
+): Promise<ConversationPost | null> {
+  const [older, stats] = await qtubeParts();
+  const [thread, superLikes] = await Promise.all([
+    older
+      .loadOlderComments({
+        app: 'Q-Tube',
+        metadataIdentifier: video.identifier,
+        channel: video.name,
+      })
+      .catch(() => NO_OLDER),
+    stats
+      .loadQTubeSuperLikers(video.name, video.identifier)
+      .then((likes) => likes.filter((like) => like.identifier))
+      .catch(() => [] as QTubeSuperLike[]),
+  ]);
+
+  // Each item and what it answers, as Q-Tube nests them.
+  const above = new Map<string, OlderComment | QTubeSuperLike | null>();
+  const olderById = new Map<string, OlderComment>();
+  const walk = (
+    list: OlderComment[],
+    parent: OlderComment | QTubeSuperLike | null
+  ) => {
+    for (const comment of list) {
+      olderById.set(comment.identifier, comment);
+      above.set(comment.identifier, parent);
+      walk(comment.replies, comment);
+    }
+  };
+  walk(thread.comments, null);
+  for (const [tail, answers] of thread.toSuperLikes) {
+    const like = superLikes.find(
+      (entry) => superLikeTail(entry.identifier) === tail
+    );
+    walk(answers, like ?? null);
+  }
+  const likeById = new Map(superLikes.map((like) => [like.identifier, like]));
+
+  const items = [...olderById.values(), ...superLikes];
+  const keys = await Promise.all(
+    items.map((entry) => broughtKey(entry.name, entry.identifier))
+  );
+  const found = items[keys.indexOf(key)];
+  if (!found) return null;
+
+  // Up from the one answered to the first, each under the one above it.
+  const chain: Array<OlderComment | QTubeSuperLike> = [];
+  const seen = new Set<string>();
+  for (
+    let at: OlderComment | QTubeSuperLike | null | undefined = found;
+    at && !seen.has(at.identifier);
+    at = above.get(at.identifier)
+  ) {
+    seen.add(at.identifier);
+    chain.push(at);
+  }
+  for (let index = 0; index < chain.length; index += 1) {
+    const entry = chain[index];
+    const up = chain[index + 1];
+    // One a post's listing placed already stays where that put it.
+    if (broughtItems.has(entry.identifier)) continue;
+    const first = !up;
+    const like = likeById.get(entry.identifier);
+    const parent = up ? { name: up.name, identifier: up.identifier } : null;
+    const shown = first ? { itemLink, itemVideo: video } : {};
+    if (like) {
+      keep(broughtItems, like.identifier, {
+        kind: 'superlike',
+        name: like.name,
+        identifier: like.identifier,
+        created: like.created ?? 0,
+        updated: null,
+        parent,
+        parentService: 'BLOG_COMMENT',
+        amount: like.amount,
+        message: (await superLikeMessage(like)).trim(),
+        recipient: video.name,
+        ...shown,
+      });
+    } else {
+      const comment = entry as OlderComment;
+      keep(broughtItems, comment.identifier, {
+        kind: 'older',
+        name: comment.name,
+        identifier: comment.identifier,
+        created: comment.created,
+        updated: comment.updated,
+        parent,
+        parentService: 'BLOG_COMMENT',
+        ...shown,
+      });
+    }
+  }
+  return { name: found.name, identifier: found.identifier };
 }
 
 /** A comment's pictures and files, as links Torq shows in a post. */
@@ -843,7 +1006,10 @@ function mediaLinks(media: Tqc1Media[] | undefined, author: string): string[] {
 }
 
 function replyPost(place: Placement, body: Tqc1Body | null) {
-  const { node, parent, parentService, itemLink, itemVideo } = place;
+  const { node, itemLink, itemVideo } = place;
+  const listedBy = place.parent ? null : listingPost(node.identifier);
+  const parent = place.parent ?? listedBy;
+  const parentService = listedBy ? 'DOCUMENT' : place.parentService;
   let text = String(body?.text ?? node.text ?? '').trim();
   // Only the start of a long text is in the description.
   if (!body && node.needsBody && !node.hasMedia && text) text = `${text}…`;
@@ -941,6 +1107,7 @@ export async function fetchBroughtReplyPublish(ref: {
 }): Promise<FetchedPublish> {
   const item = broughtItems.get(ref.identifier);
   if (!item || !sameName(item.name, ref.name)) return NOT_FOUND;
+  const listedBy = item.parent ? null : listingPost(item.identifier);
   let text = item.message ?? '';
   if (item.kind === 'older') {
     const { fetchOlderTexts } = await import('./olderComments');
@@ -971,10 +1138,22 @@ export async function fetchBroughtReplyPublish(ref: {
         ...(item.updated ? { updated: item.updated } : {}),
       } as unknown as QortalMetadata,
       data: {
-        text,
+        text: [text, item.itemLink].filter(Boolean).join('\n\n'),
         timestamp: item.created,
         name: item.name,
         app: 'Q-Tube',
+        ...(item.itemVideo
+          ? {
+              videos: [
+                {
+                  name: item.itemVideo.name,
+                  identifier: item.itemVideo.identifier,
+                  service: 'DOCUMENT',
+                  display: 'card' as const,
+                },
+              ],
+            }
+          : {}),
         ...(item.kind === 'superlike'
           ? {
               qtubeSuperLike: {
@@ -991,7 +1170,15 @@ export async function fetchBroughtReplyPublish(ref: {
                 service: item.parentService,
               },
             }
-          : {}),
+          : listedBy
+            ? {
+                location: {
+                  name: listedBy.name,
+                  identifier: listedBy.identifier,
+                  service: 'DOCUMENT',
+                },
+              }
+            : {}),
       },
     },
     error: null,

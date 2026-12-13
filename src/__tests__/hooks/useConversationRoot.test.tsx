@@ -83,6 +83,10 @@ describe('useConversationRoot', () => {
     expect(result.current.opened?.qortalMetadata.identifier).toBe('REPLY_A');
     expect(result.current.opened?.data.text).toBe('A reply');
     expect(result.current.expandParentIds).toEqual(['POST_1']);
+    // What the reply answers, for the page to show above it.
+    expect(
+      result.current.ancestors.map((post) => post.qortalMetadata.identifier)
+    ).toEqual(['POST_1']);
   });
 
   it('shows a reply that was already loaded for a notification without fetching again', async () => {

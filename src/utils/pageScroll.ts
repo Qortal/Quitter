@@ -442,6 +442,14 @@ export function scrollElementToViewportMiddle(node: HTMLElement): boolean {
   return Math.abs(next.top + next.height / 2 - viewportHeight / 2) < 48;
 }
 
+/** Scroll the page so `node` starts just under the post page's header. */
+export function placeBelowPageHeader(node: HTMLElement, gap = 8): void {
+  if (typeof window === 'undefined') return;
+  const delta = node.getBoundingClientRect().top - readingFrame().top - gap;
+  if (Math.abs(delta) < 1) return;
+  setPageScrollTop(Math.max(0, pageScrollTop() + delta));
+}
+
 /** Put every page scroller at `top`, including the Hub frame. */
 export function setPageScrollTop(top: number): void {
   if (typeof window === 'undefined') return;

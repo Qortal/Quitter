@@ -222,12 +222,14 @@ describe('a post that carries a Q-Tube video’s conversation', () => {
     await tqc1RepliesUnder(dave);
 
     const top = await fetchTqc1ReplyPublish({ name: 'dave', identifier: dave });
-    // Under whichever post lists it: no parent of its own.
+    // Listed under any post that carries the video; read on its own, it
+    // names the post that listed it, so a reply's page can go up to it.
     expect(top.resource?.data).toEqual({
       text: 'Love this one',
       timestamp: 1400,
       name: 'dave',
       app: 'Q-Tube',
+      location: { name: POSTER, identifier: POST, service: 'DOCUMENT' },
     });
     const answer = await fetchTqc1ReplyPublish({ name: 'erin', identifier: erin });
     expect(answer.resource?.data).toMatchObject({
@@ -268,6 +270,7 @@ describe('a post that carries a Q-Tube video’s conversation', () => {
       timestamp: 1000,
       name: 'bob',
       app: 'Q-Tube',
+      location: { name: POSTER, identifier: POST, service: 'DOCUMENT' },
     });
     const answer = await fetchBroughtReplyPublish({
       name: 'carol',
@@ -287,6 +290,7 @@ describe('a post that carries a Q-Tube video’s conversation', () => {
       name: 'siddi',
       app: 'Q-Tube',
       qtubeSuperLike: { amount: 10, to: CHANNEL },
+      location: { name: POSTER, identifier: POST, service: 'DOCUMENT' },
     });
     // Someone else's name on it: not this comment.
     expect(

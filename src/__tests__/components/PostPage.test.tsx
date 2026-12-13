@@ -14,6 +14,11 @@ vi.mock('qapp-core', () => ({
 const rootState = vi.hoisted(() => ({
   failed: false,
   retry: (() => {}) as () => void,
+  /** What the opened reply answers, first post first. */
+  ancestors: [] as Array<{
+    data: { text: string; timestamp: number; name: string };
+    qortalMetadata: { identifier: string; name: string; service: string };
+  }>,
 }));
 
 vi.mock('../../hooks/useConversationRoot', () => ({
@@ -22,6 +27,7 @@ vi.mock('../../hooks/useConversationRoot', () => ({
       return {
         opened: null,
         root: null,
+        ancestors: [],
         rootId: postId,
         rootName: postName,
         focusId: null,
@@ -59,6 +65,7 @@ vi.mock('../../hooks/useConversationRoot', () => ({
     return {
       opened: postId === 'POST_1' ? root : reply,
       root,
+      ancestors: postId === 'POST_1' ? [] : rootState.ancestors,
       rootId: 'POST_1',
       rootName: 'alice',
       focusId: postId === 'POST_1' ? null : 'REPLY_A',
@@ -121,6 +128,7 @@ vi.mock('../../components/PostWrapper', () => ({
     post,
     onClick,
     onReply,
+    parentShownAbove,
   }: {
     post: {
       data: { text: string };
@@ -128,8 +136,12 @@ vi.mock('../../components/PostWrapper', () => ({
     };
     onClick?: (postId: string, postName: string) => void;
     onReply?: (postId: string, postName: string) => void;
+    parentShownAbove?: boolean;
   }) => (
-    <div>
+    <div
+      data-testid={`post-${post.qortalMetadata.identifier}`}
+      data-parent-above={parentShownAbove ? '' : undefined}
+    >
       {post.data.text}
       <button
         type="button"
@@ -170,6 +182,7 @@ describe('PostPage conversation', () => {
     threadState.branches = {};
     threadState.isLoadingRoot = false;
     rootState.failed = false;
+    rootState.ancestors = [];
   });
 
   it('offers to try again when the post could not be fetched', async () => {
@@ -264,6 +277,72 @@ describe('PostPage conversation', () => {
 
     await user.click(screen.getByRole('button', { name: 'Open parent post' }));
     expect(onPostClick).toHaveBeenCalledWith('PARENT_1', 'simon', undefined);
+  });
+
+  it('shows what the reply answers above it, from the first post down', async () => {
+    const post = (identifier: string, name: string, text: string) => ({
+      data: { text, timestamp: 1, name },
+      qortalMetadata: { identifier, name, service: 'DOCUMENT' },
+    });
+    rootState.ancestors = [
+      post('POST_1', 'alice', 'Root post body'),
+      post('MID_1', 'carol', 'Middle reply'),
+    ];
+    const onPostClick = vi.fn();
+    const user = userEvent.setup();
+    const { container } = render(
+      <Provider store={createStore()}>
+        <ThemeProvider theme={createTheme()}>
+          <PostPage postId="REPLY_A" postName="bob" onPostClick={onPostClick} />
+        </ThemeProvider>
+      </Provider>
+    );
+
+    const order = [...container.querySelectorAll('[data-testid^="post-"]')].map(
+      (node) => node.getAttribute('data-testid')
+    );
+    expect(order).toEqual(['post-POST_1', 'post-MID_1', 'post-REPLY_A']);
+    // The reply's own quoted parent would say it twice.
+    expect(screen.getByTestId('post-REPLY_A')).toHaveAttribute(
+      'data-parent-above'
+    );
+    expect(screen.getByTestId('post-POST_1')).not.toHaveAttribute(
+      'data-parent-above'
+    );
+    // The replies under it are still the opened reply's.
+    expect(screen.getByText('thread-root:REPLY_A')).toBeInTheDocument();
+
+    const [openRoot] = screen.getAllByRole('button', {
+      name: 'Open this post',
+    });
+    await user.click(openRoot);
+    expect(onPostClick).toHaveBeenCalledWith('POST_1', 'alice');
+  });
+
+  it('folds the middle of a long chain until asked', async () => {
+    const post = (identifier: string) => ({
+      data: { text: `${identifier} body`, timestamp: 1, name: 'n' },
+      qortalMetadata: { identifier, name: 'n', service: 'DOCUMENT' },
+    });
+    rootState.ancestors = ['A', 'B', 'C', 'D', 'E'].map(post);
+    const user = userEvent.setup();
+    render(
+      <Provider store={createStore()}>
+        <ThemeProvider theme={createTheme()}>
+          <PostPage postId="REPLY_A" postName="bob" />
+        </ThemeProvider>
+      </Provider>
+    );
+
+    expect(screen.getByText('A body')).toBeInTheDocument();
+    expect(screen.getByText('E body')).toBeInTheDocument();
+    expect(screen.queryByText('C body')).toBeNull();
+    await user.click(
+      screen.getByRole('button', { name: 'Show 3 more replies' })
+    );
+    for (const id of ['B', 'C', 'D']) {
+      expect(screen.getByText(`${id} body`)).toBeInTheDocument();
+    }
   });
 
   it('keeps the page readable while the first replies load', () => {

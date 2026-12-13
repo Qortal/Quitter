@@ -61,6 +61,8 @@ interface PostWrapperProps {
   onUnfollow?: (userName: string) => void;
   isPinned?: boolean;
   isReplyInThread?: boolean;
+  /** The post page shows what this answers above it. */
+  parentShownAbove?: boolean;
   repliesBelow?: boolean;
   showThreadReplyTo?: boolean;
   threadDepth?: number;

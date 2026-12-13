@@ -864,6 +864,8 @@ interface PostProps {
   onUnfollow?: (userName: string) => void;
   isPinned?: boolean;
   isReplyInThread?: boolean; // When true, hide the quoted parent card in a conversation
+  /** The post page shows what this answers above it: no quoted parent card. */
+  parentShownAbove?: boolean;
   /** Replies are already listed under this card, so hover should not repeat them. */
   repliesBelow?: boolean;
   showThreadReplyTo?: boolean;
@@ -908,6 +910,7 @@ export function Post({
   onFollow,
   isPinned = false,
   isReplyInThread = false,
+  parentShownAbove = false,
   repliesBelow = false,
   threadDepth,
   threadTint,
@@ -3013,7 +3016,10 @@ export function Post({
             </Typography>
           </ReplyingToIndicator>
         )}
-        {!isReplyInThread && post.data?.location && isLoadingParent && (
+        {!isReplyInThread &&
+          !parentShownAbove &&
+          post.data?.location &&
+          isLoadingParent && (
           <ParentPostSkeleton>
             <Skeleton
               variant="circular"
@@ -3028,7 +3034,10 @@ export function Post({
             </ParentPostContent>
           </ParentPostSkeleton>
         )}
-        {!isReplyInThread && post.data?.location && parentPost && (
+        {!isReplyInThread &&
+          !parentShownAbove &&
+          post.data?.location &&
+          parentPost && (
           <ParentPostContainer
             data-testid="parent-post"
             data-post-control=""

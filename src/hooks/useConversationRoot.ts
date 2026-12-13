@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { PostData } from '../components/Post';
 import { useCachedFetchPublish } from './useCachedFetchPublish';
 import { includingHiddenPublishers } from '../utils/hiddenFeed';
@@ -57,6 +57,8 @@ export interface UseConversationRootResult {
   /** The post the URL asked for, even after ancestors resolve. */
   opened: PostData | null;
   root: PostData | null;
+  /** What the opened post answers, from the first post down to its parent. */
+  ancestors: PostData[];
   rootId: string;
   rootName: string;
   focusId: string | null;
@@ -65,6 +67,18 @@ export interface UseConversationRootResult {
   hasResource: boolean | null;
   /** Load the post again after a failed fetch. */
   retry: () => void;
+}
+
+function ancestorsOf(
+  postId: string,
+  ancestry: ReplyAncestry | null
+): PostData[] {
+  if (!ancestry || !postId) return [];
+  const at = ancestry.chain.findIndex((node) => node.identifier === postId);
+  if (at <= 0) return [];
+  return ancestry.chain
+    .slice(0, at)
+    .map((node) => ancestryToPost(node) as unknown as PostData);
 }
 
 function openedPostFrom(
@@ -210,6 +224,10 @@ export function useConversationRoot(
   const root = ancestry
     ? (ancestryToPost(ancestry.root) as unknown as PostData)
     : null;
+  const ancestors = useMemo(
+    () => ancestorsOf(postId, ancestry),
+    [ancestry, postId]
+  );
   // Its Torq Standard comments are replies in this conversation.
   const rootData = root?.data as
     | { location?: unknown; groupId?: unknown }
@@ -230,6 +248,7 @@ export function useConversationRoot(
   return {
     opened,
     root,
+    ancestors,
     rootId: root?.qortalMetadata.identifier || postId,
     rootName: root?.qortalMetadata.name || postName,
     focusId: ancestry?.focusId || null,

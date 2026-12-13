@@ -6,7 +6,16 @@ import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import { PostData } from './Post';
 import { PostWrapper } from './PostWrapper';
 import { NewPostInput, PostContent } from './NewPostInput';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { pageScrollTop, placeBelowPageHeader } from '../utils/pageScroll';
 import { useGlobal } from 'qapp-core';
 import { useRemovalPhase } from '../hooks/useRemovedSnapshot';
 import { LoaderItem } from './LoaderState';
@@ -88,6 +97,34 @@ const MainPostContainer = styled('div')(({ theme }) => ({
     padding: theme.spacing(1.5, 1, 0),
   },
 }));
+
+/** What the opened reply answers, from the first post down, above it. */
+const ConversationAbove = styled('div')({
+  display: 'flex',
+  flexDirection: 'column',
+});
+
+/** The line from one post to the reply under it. */
+const ThreadLine = styled('div')(({ theme }) => ({
+  width: 2,
+  height: 14,
+  marginLeft: 44,
+  borderRadius: 1,
+  backgroundColor: theme.palette.divider,
+  '@media (max-width: 1000px)': {
+    marginLeft: 26,
+  },
+}));
+
+const ShowEarlierButton = styled(Button)(({ theme }) => ({
+  alignSelf: 'flex-start',
+  marginLeft: theme.spacing(3),
+  textTransform: 'none',
+  fontWeight: 600,
+}));
+
+/** Posts above the reply before the middle ones fold away. */
+const MAX_SHOWN_ABOVE = 3;
 
 const ReplyInputContainer = styled('div')(({ theme }) => ({
   padding: theme.spacing(2),
@@ -270,6 +307,22 @@ export function PostPage({
     setFocusOverride(replyId);
   }, []);
 
+  // A long chain shows its first post and the reply's parent; the ones
+  // between open on a tap.
+  const [allAboveFor, setAllAboveFor] = useState<string | null>(null);
+  const ancestors = conversation.ancestors;
+  const foldedAbove =
+    allAboveFor !== postId && ancestors.length > MAX_SHOWN_ABOVE
+      ? ancestors.length - 2
+      : 0;
+  const openAncestor = useCallback(
+    (clickedId?: string, clickedName?: string) => {
+      const name = clickedName?.trim() || '';
+      if (clickedId && name) onPostClick(clickedId, name);
+    },
+    [onPostClick]
+  );
+
   const heroPost = conversation.opened;
   const heroId = heroPost?.qortalMetadata.identifier || postId;
   const heroName = heroPost?.qortalMetadata.name || postName;
@@ -281,6 +334,48 @@ export function PostPage({
     () => (focusId ? expandParentsForPreview(focusId) : []),
     [focusId]
   );
+
+  // Opened from an alert, the reply and what it answers come into view; the
+  // posts before them are above. They stay put while the posts above load,
+  // for a few seconds or until the reader scrolls. The browser moves the
+  // page by itself as content above grows, so the reader's own input is
+  // what counts.
+  const aboveRef = useRef<HTMLDivElement>(null);
+  const placingRef = useRef<{ postId: string; active: boolean } | null>(null);
+  useLayoutEffect(() => {
+    const box = aboveRef.current;
+    if (!ancestors.length || explicitFocus || !box) return;
+    if (placingRef.current?.postId !== postId) {
+      // Only a page that opened at the top; one scrolled back to stays.
+      placingRef.current = { postId, active: pageScrollTop() <= 4 };
+    }
+    const placing = placingRef.current;
+    if (!placing.active) return;
+    const place = () => {
+      const parent = box.querySelector<HTMLElement>('[data-above-parent]');
+      if (parent) placeBelowPageHeader(parent);
+    };
+    place();
+    const observer =
+      typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(place);
+    observer?.observe(box);
+    const inputs = ['wheel', 'touchstart', 'keydown', 'mousedown'] as const;
+    const detach = () => {
+      observer?.disconnect();
+      window.clearTimeout(settled);
+      for (const type of inputs) window.removeEventListener(type, finish);
+    };
+    function finish() {
+      placing.active = false;
+      detach();
+    }
+    const settled = window.setTimeout(finish, 5000);
+    for (const type of inputs) {
+      window.addEventListener(type, finish, { passive: true });
+    }
+    return detach;
+  }, [ancestors.length, explicitFocus, foldedAbove, postId]);
+
   // A group post's replies are encrypted to the group too.
   const groupId = heroPost?.data?.groupId;
   const ownNames = useOwnNames();
@@ -349,9 +444,58 @@ export function PostPage({
       {/* Loading shows where it happens: ghost replies in the thread. */}
       <PageBody>
         <MainPostContainer data-post-hero>
+          {heroPost && !heroRemoved && ancestors.length > 0 ? (
+            <ConversationAbove ref={aboveRef} data-post-above>
+              {ancestors.map((ancestor, index) => {
+                const folded =
+                  foldedAbove > 0 && index > 0 && index < ancestors.length - 1;
+                if (folded && index > 1) return null;
+                return (
+                  <Fragment key={ancestor.qortalMetadata.identifier}>
+                    {index > 0 ? <ThreadLine /> : null}
+                    {folded ? (
+                      <ShowEarlierButton
+                        size="small"
+                        onClick={() => setAllAboveFor(postId)}
+                      >
+                        {foldedAbove === 1
+                          ? 'Show 1 more reply'
+                          : `Show ${foldedAbove} more replies`}
+                      </ShowEarlierButton>
+                    ) : (
+                      <div
+                        data-above-parent={
+                          index === ancestors.length - 1 ? '' : undefined
+                        }
+                      >
+                        <PostWrapper
+                          post={ancestor}
+                          isReplyInThread
+                          onLike={onLike}
+                          onRetweet={onRetweet}
+                          onReply={onReply}
+                          onShare={onShare}
+                          onEdit={onEdit}
+                          onDelete={onDelete}
+                          onClick={openAncestor}
+                          onUserClick={onUserClick}
+                          onHashtagClick={onHashtagClick}
+                          onFollow={onFollow}
+                          onUnfollow={onUnfollow}
+                          wide
+                        />
+                      </div>
+                    )}
+                  </Fragment>
+                );
+              })}
+              <ThreadLine />
+            </ConversationAbove>
+          ) : null}
           {heroPost && !heroRemoved ? (
             <PostWrapper
               post={heroPost}
+              parentShownAbove={ancestors.length > 0}
               ignoreContentFilter
               onLike={onLike}
               onRetweet={onRetweet}
