@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Avatar, Box } from '@mui/material';
+import { Avatar, Box, Tooltip } from '@mui/material';
 import { qortalAvatarViewerSources } from '../utils/mentionSearch';
 import {
   rememberLoadedAvatar,
@@ -50,6 +50,33 @@ export function SubwireAvatar({ size = 24 }: { size?: number }) {
     >
       S
     </Avatar>
+  );
+}
+
+/**
+ * Sits next to the "SubWire" source label when a link names one of SubWire's
+ * test copies, so readers know Open goes to the copy, not the live app.
+ */
+export function SubwireTestLabel({ app }: { app: string }) {
+  return (
+    <Tooltip arrow placement="top" title={`Opens SubWire's test copy, ${app}`}>
+      <Box
+        component="span"
+        data-testid="subwire-test-label"
+        sx={{
+          border: '1px solid',
+          borderColor: 'divider',
+          borderRadius: '4px',
+          color: 'text.secondary',
+          fontSize: 10.5,
+          fontWeight: 700,
+          lineHeight: '16px',
+          px: 0.6,
+        }}
+      >
+        test
+      </Box>
+    </Tooltip>
   );
 }
 

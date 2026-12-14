@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   findQortalAppOrWebsiteLinks,
+  isKnownRichEmbedLink,
   isQortalAppOrWebsiteLink,
   openableQortalLink,
   parseQortalAppOrWebsiteLink,
@@ -54,6 +55,30 @@ describe('qortalAppLinks', () => {
     expect(
       parseQortalAppOrWebsiteLink('qortal://use-group/action-join/groupid-1143')
     ).toBeNull();
+  });
+
+  it("shows SubWire's test copy's articles as SubWire cards, not app cards", () => {
+    const article =
+      'qortal://APP/GsB/article/Alice/7l1NGsWiY0SgPb-FJVWQM-T60ZadsfPsbLTh-a1-v1';
+    expect(isKnownRichEmbedLink(article)).toBe(true);
+    expect(parseQortalAppOrWebsiteLink(article)).toBeNull();
+    expect(
+      parseQortalAppOrWebsiteLink(article.replace('/article/', '/publication/'))
+    ).toBeNull();
+
+    // The copy itself, its writers and its other content stay app links.
+    for (const url of [
+      'qortal://APP/GsB',
+      'qortal://APP/GsB/author/Alice',
+      'qortal://APP/GsB/article/Alice/notes-1',
+    ]) {
+      expect(isKnownRichEmbedLink(url)).toBe(false);
+      expect(parseQortalAppOrWebsiteLink(url)).toEqual({
+        url,
+        name: 'GsB',
+        service: 'APP',
+      });
+    }
   });
 
   it('reads a bare qortal://Name link as that name’s website, like Hub', () => {

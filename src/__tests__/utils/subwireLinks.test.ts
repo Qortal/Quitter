@@ -19,6 +19,7 @@ describe('parseSubwireArticleLink', () => {
       name: 'JonahQ',
       identifier: '7l1NGsWiY0SgPb-eEGFM7-T60ZadsfPsbLTh-53qmcEK52mrIPme-v1',
       url: publicationLink,
+      app: 'SubWire',
     });
   });
 
@@ -31,7 +32,23 @@ describe('parseSubwireArticleLink', () => {
       name: 'Simon James',
       identifier: 'article-id-1',
       url: 'qortal://APP/SubWire/article/Simon%20James/article-id-1',
+      app: 'SubWire',
     });
+  });
+
+  it('keeps the app name a live link uses, in any case', () => {
+    const link =
+      'qortal://use-embed/APP/subwire/article/Alice/7l1NGsWiY0SgPb-FJVWQM-a1';
+    expect(parseSubwireArticleLink(link)).toEqual({
+      name: 'Alice',
+      identifier: '7l1NGsWiY0SgPb-FJVWQM-a1',
+      url: link,
+      app: 'subwire',
+    });
+    // Only the test copies need SubWire's identifier prefix.
+    expect(
+      parseSubwireArticleLink('qortal://APP/SubWire/article/Alice/notes')?.app
+    ).toBe('SubWire');
   });
 
   it('ignores author profile links', () => {
@@ -41,11 +58,86 @@ describe('parseSubwireArticleLink', () => {
   });
 });
 
+describe("links from SubWire's test copy", () => {
+  const identifier = '7l1NGsWiY0SgPb-FJVWQM-T60ZadsfPsbLTh-AbCdEfGhIjKlMnO-v1';
+
+  it.each([
+    `qortal://APP/GsB/article/Alice/${identifier}`,
+    `qortal://APP/GsB/publication/Alice/${identifier}`,
+    `qortal://use-embed/APP/GsB/article/Alice/${identifier}`,
+    `qortal://use-embed/APP/GsB/publication/Alice/${identifier}`,
+    `qortal://app/gsb/ARTICLE/Alice/${identifier}`,
+    `QORTAL://APP/GSB/Publication/Alice/${identifier}`,
+  ])('parses %s with the link kept as written', (link) => {
+    const parsed = parseSubwireArticleLink(link);
+    expect(parsed).toEqual({
+      name: 'Alice',
+      identifier,
+      url: link,
+      app: link.match(/APP\/([^/]+)/i)![1],
+    });
+    expect(parsed!.app.toLowerCase()).toBe('gsb');
+  });
+
+  it('keeps a comment link as its article, with the link as written', () => {
+    const link = `qortal://APP/GsB/article/Simon%20James/${identifier}?comment=abc123`;
+    expect(parseSubwireArticleLink(link)).toEqual({
+      name: 'Simon James',
+      identifier,
+      url: link,
+      app: 'GsB',
+    });
+  });
+
+  it('leaves other content under the copy’s name alone', () => {
+    expect(
+      parseSubwireArticleLink('qortal://APP/GsB/article/Alice/notes-1')
+    ).toBeNull();
+    // The prefix is case-sensitive, like every QDN identifier.
+    expect(
+      parseSubwireArticleLink(
+        `qortal://APP/GsB/article/Alice/${identifier.toLowerCase()}`
+      )
+    ).toBeNull();
+    expect(parseSubwireArticleLink('qortal://APP/GsB')).toBeNull();
+    expect(parseSubwireArticleLink('qortal://APP/GsB/author/Alice')).toBeNull();
+    expect(
+      parseSubwireArticleLink(`qortal://APP/GsBx/article/Alice/${identifier}`)
+    ).toBeNull();
+  });
+});
+
 describe('findSubwireArticleLinks', () => {
   it('finds a complete publication link in surrounding text', () => {
     const found = findSubwireArticleLinks(`Read this ${publicationLink} later`);
     expect(found).toHaveLength(1);
     expect(found[0].name).toBe('JonahQ');
+  });
+
+  it("finds a link from SubWire's test copy in text", () => {
+    const link =
+      'qortal://APP/GsB/article/Bob/7l1NGsWiY0SgPb-FJVWQM-T60ZadsfPsbLTh-b2-v1';
+    const found = findSubwireArticleLinks(`Testing this: ${link} today`);
+    expect(found).toEqual([
+      {
+        name: 'Bob',
+        identifier: '7l1NGsWiY0SgPb-FJVWQM-T60ZadsfPsbLTh-b2-v1',
+        url: link,
+        app: 'GsB',
+      },
+    ]);
+    expect(
+      findSubwireArticleLinks('See qortal://APP/GsB/article/Bob/notes-1')
+    ).toEqual([]);
+  });
+
+  it('shows one card for an article linked through both apps', () => {
+    const id = '7l1NGsWiY0SgPb-FJVWQM-T60ZadsfPsbLTh-b2-v1';
+    const found = findSubwireArticleLinks(
+      `qortal://APP/GsB/article/Bob/${id} and qortal://APP/SubWire/article/Bob/${id}`
+    );
+    expect(found).toHaveLength(1);
+    expect(found[0].app).toBe('GsB');
   });
 });
 

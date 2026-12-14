@@ -12,12 +12,17 @@ import RefreshRoundedIcon from '@mui/icons-material/RefreshRounded';
 import {
   fetchSubwireArticle,
   findSubwireArticleLinks,
+  isSubwireTestCopy,
   openSubwireArticle,
   type SubwireArticlePreview,
   type SubwireArticleRef,
 } from '../utils/subwireLinks';
 import { SubwireArticleReader } from './SubwireArticleReader';
-import { OpenInSubwireLabel, SubwireAvatar } from './SubwireAvatar';
+import {
+  OpenInSubwireLabel,
+  SubwireAvatar,
+  SubwireTestLabel,
+} from './SubwireAvatar';
 import { isPlainQortalLink } from '../utils/plainQortalLinks';
 import { EmbedDismissButton } from './EmbedDismissButton';
 import { embedFill } from '../styles/theme/theme';
@@ -89,7 +94,7 @@ function ArticleShell({
   );
 }
 
-function SubWireHeader() {
+function SubWireHeader({ app }: { app: string }) {
   return (
     <Box
       sx={{
@@ -105,6 +110,7 @@ function SubWireHeader() {
       >
         SubWire
       </Typography>
+      {isSubwireTestCopy(app) ? <SubwireTestLabel app={app} /> : null}
     </Box>
   );
 }
@@ -189,7 +195,7 @@ function ArticleCard({
     return (
       <ArticleShell minHeight={180} onDismiss={onDismiss}>
         <Box sx={{ p: 1.6 }}>
-          <SubWireHeader />
+          <SubWireHeader app={article.app} />
           <Typography sx={{ fontSize: 14, fontWeight: 750, mt: 1.4 }}>
             {state === 'missing' ? 'Article not found' : 'Preview unavailable'}
           </Typography>
@@ -249,7 +255,7 @@ function ArticleCard({
   return (
     <ArticleShell onDismiss={onDismiss}>
       <Box sx={{ p: 1.6 }}>
-        <SubWireHeader />
+        <SubWireHeader app={article.app} />
         <Box
           sx={{
             display: 'grid',

@@ -27,6 +27,7 @@ import { usePhoneLayout } from '../hooks/usePhoneLayout';
 import { useDialogSwipeBack } from '../hooks/useSwipeBack';
 import {
   fetchSubwireArticleBody,
+  isSubwireTestCopy,
   openSubwireArticle,
   resolveSubwireArticleMedia,
   type SubwireArticleBody,
@@ -36,7 +37,11 @@ import {
 } from '../utils/subwireLinks';
 import type { PostAttachment } from '../utils/qdnAttachments';
 import { openContentLink } from '../utils/openContentLink';
-import { OpenInSubwireLabel, SubwireAvatar } from './SubwireAvatar';
+import {
+  OpenInSubwireLabel,
+  SubwireAvatar,
+  SubwireTestLabel,
+} from './SubwireAvatar';
 
 const InlinePostVideo = lazy(() =>
   import('./InlinePostVideo').then((module) => ({
@@ -480,6 +485,9 @@ export function SubwireArticleReader({
           <Typography component="span" sx={{ fontSize: 16, fontWeight: 750 }}>
             SubWire
           </Typography>
+          {article && isSubwireTestCopy(article.app) ? (
+            <SubwireTestLabel app={article.app} />
+          ) : null}
         </Box>
         <IconButton
           aria-label="Close article"

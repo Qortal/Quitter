@@ -19,7 +19,10 @@ declare const qortalRequest: (params: {
 export interface SubwireArticleRef {
   name: string;
   identifier: string;
+  /** The link as written: Open goes there, to the app the link names. */
   url: string;
+  /** The link's app part, decoded: SubWire, or a test copy's name. */
+  app: string;
 }
 
 export interface SubwireArticlePreview {
@@ -68,10 +71,38 @@ export interface SubwireArticleBody {
   groupId?: number;
 }
 
-const SUBWIRE_APP_RE =
-  /qortal:\/\/(?:use-embed\/)?APP\/SubWire\/(?:publication|article)\/([^/\s?#]+)\/([^/\s?#]+)/i;
-const SUBWIRE_LINK_RE =
-  /qortal:\/\/(?:use-embed\/)?APP\/SubWire\/(?:publication|article)\/[^\s]+/gi;
+/**
+ * SubWire, then the names it is published under to test a new version
+ * (GsB is Simon's test copy). A copy reads and writes the same data as
+ * SubWire; only its links name the copy.
+ */
+export const SUBWIRE_APP_NAMES = ['SubWire', 'GsB'];
+
+/**
+ * h('subwire') with SubWire's salt, plus '-': the start of every SubWire
+ * article identifier, public or group. A test copy's name can publish other
+ * things, so its links become SubWire cards only with such an identifier.
+ */
+const SUBWIRE_ARTICLE_ID_PREFIX = '7l1NGsWiY0SgPb-';
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+const SUBWIRE_APPS = SUBWIRE_APP_NAMES.map(escapeRegExp).join('|');
+const SUBWIRE_APP_RE = new RegExp(
+  `qortal:\\/\\/(?:use-embed\\/)?APP\\/(${SUBWIRE_APPS})\\/(?:publication|article)\\/([^/\\s?#]+)\\/([^/\\s?#]+)`,
+  'i'
+);
+const SUBWIRE_LINK_RE = new RegExp(
+  `qortal:\\/\\/(?:use-embed\\/)?APP\\/(${SUBWIRE_APPS})\\/(?:publication|article)\\/[^\\s]+`,
+  'gi'
+);
+
+/** True when a link's app is one of SubWire's test copies, not SubWire. */
+export function isSubwireTestCopy(app: string): boolean {
+  return app.toLowerCase() !== 'subwire';
+}
 
 const PREVIEW_TTL_MS = 5 * 60 * 1000;
 const previewCache = new Map<
@@ -112,12 +143,19 @@ export function parseSubwireArticleLink(
   if (!match) {
     return null;
   }
-  const name = decodeLinkPart(match[1]).trim();
-  const identifier = decodeLinkPart(match[2]).trim();
+  const app = decodeLinkPart(match[1]).trim();
+  const name = decodeLinkPart(match[2]).trim();
+  const identifier = decodeLinkPart(match[3]).trim();
   if (!name || !identifier) {
     return null;
   }
-  return { name, identifier, url };
+  if (
+    isSubwireTestCopy(app) &&
+    !identifier.startsWith(SUBWIRE_ARTICLE_ID_PREFIX)
+  ) {
+    return null;
+  }
+  return { name, identifier, url, app };
 }
 
 export function findSubwireArticleLinks(text: string): SubwireArticleRef[] {

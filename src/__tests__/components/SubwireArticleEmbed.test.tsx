@@ -273,6 +273,59 @@ describe('SubwireArticleEmbeds', () => {
     });
   });
 
+  it("marks a link from SubWire's test copy and opens the copy", async () => {
+    const testCopyLink =
+      'qortal://APP/GsB/article/Alice/7l1NGsWiY0SgPb-eEGFM7-T60ZadsfPsbLTh-53qmcEK52mrIPme-v1';
+    renderEmbeds(`Testing ${testCopyLink}`);
+    await waitFor(() => {
+      expect(screen.getByText('Why Qortal Matters')).toBeInTheDocument();
+    });
+    expect(screen.getByText('SubWire')).toBeInTheDocument();
+    expect(screen.getByTestId('subwire-test-label')).toHaveTextContent('test');
+    expect(qortalRequestMock).toHaveBeenCalledWith({
+      action: 'FETCH_QDN_RESOURCE',
+      name: 'Alice',
+      service: 'DOCUMENT',
+      identifier: '7l1NGsWiY0SgPb-eEGFM7-T60ZadsfPsbLTh-53qmcEK52mrIPme-v1',
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open in Subwire' }));
+    await waitFor(() => {
+      expect(qortalRequestMock).toHaveBeenCalledWith({
+        action: 'OPEN_NEW_TAB',
+        qortalLink: testCopyLink,
+      });
+    });
+
+    // The reader carries the label too.
+    fireEvent.click(screen.getByRole('button', { name: 'Read article' }));
+    expect(
+      await screen.findByText('Hello from the article.')
+    ).toBeInTheDocument();
+    expect(screen.getAllByTestId('subwire-test-label')).toHaveLength(2);
+  });
+
+  it("marks a test copy's link when its article can't be found", async () => {
+    qortalRequestMock.mockResolvedValue(null);
+    renderEmbeds(
+      'qortal://APP/GsB/publication/Bob/7l1NGsWiY0SgPb-eEGFM7-T60ZadsfPsbLTh-b2-v1'
+    );
+    expect(await screen.findByText('Article not found')).toBeInTheDocument();
+    expect(screen.getByTestId('subwire-test-label')).toBeInTheDocument();
+  });
+
+  it('shows no test label on a link to SubWire itself', async () => {
+    renderEmbeds(`Read ${publicationLink}`);
+    await waitFor(() => {
+      expect(screen.getByText('Why Qortal Matters')).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Read article' }));
+    expect(
+      await screen.findByText('Hello from the article.')
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId('subwire-test-label')).toBeNull();
+  });
+
   it('plays episode video and audio inside the reader', async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
