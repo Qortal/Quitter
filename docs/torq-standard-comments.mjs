@@ -11,6 +11,10 @@ const MAX_MENTIONS = 3;
 const MAX_TAGS = 3;
 const MAX_TAG_BYTES = 24;
 const MAX_APP_BYTES = 24;
+const TIP_DECIMALS = 8;
+export const TIP_SIG_START = 16; // how many characters of the payment's signature a tip token carries
+const TIP_TOKEN = /^~tip:(\d+(?:\.\d{1,8})?):([1-9A-HJ-NP-Za-km-z]{16})~$/;
+const TIP_SIGNATURE = /^[1-9A-HJ-NP-Za-km-z]{40,100}$/; // base58
 
 async function sha256hex(text) {
   const buf = await crypto.subtle.digest('SHA-256', enc.encode(text));
@@ -175,23 +179,73 @@ export function pickKeywords(text, searchable, maxBytes) {
   return out.join(' ');
 }
 
-/**
- * First line: tokens. Then a line break and the text. A text that doesn't fit keeps its first
- * 160 bytes or so, and the rest of the 240 bytes holds keywords from the remainder (~k:…~).
- */
 /** An app's name as a token value: trimmed, no ~ or line breaks, at most 24 bytes. */
 export function appToken(raw) {
   const app = String(raw ?? '').replace(/[~\r\n]+/g, ' ').trim();
   return app && bytes(app) <= MAX_APP_BYTES ? app : null;
 }
 
-export function buildDescription({ app, answersKey, mentionKeys = [], tags = [], hasMedia = false, text = '' }) {
+// Tips (section 18): QORT the writer sent the subject's publisher. Readers check the payment on
+// the chain against the body's full signature before they show the amount.
+
+/** QORT as plain decimal text: up to 8 decimals, no exponent, no trailing zeros (5, 0.5, 12.25). */
+export const tipAmountText = (amount) => amount.toFixed(TIP_DECIMALS).replace(/\.?0+$/, '');
+
+/** An amount in 1e-8 QORT units, so two amounts compare exactly. */
+const qortUnits = (amount) => Math.round(Number(amount) * 10 ** TIP_DECIMALS);
+
+/**
+ * `~tip:{amount}:{F}~` from { amountText, signature }, F being the signature's first 16
+ * characters (the full signature or just its start will do). null when the token wouldn't parse.
+ */
+export function tipToken(tip) {
+  const token = `~tip:${tip.amountText}:${tip.signature.slice(0, TIP_SIG_START)}~`;
+  return parseTipToken(token) ? token : null;
+}
+
+/** One token as { amountText, sigStart }, or null. The amount must be above 0. */
+export function parseTipToken(token) {
+  const m = TIP_TOKEN.exec(token);
+  if (!m || !(Number(m[1]) > 0)) return null;
+  return { amountText: m[1], sigStart: m[2] };
+}
+
+/** The parsed body's tip field when it is a whole one: a base58 signature and an amount above 0. */
+export function readBodyTip(body) {
+  const tip = body?.tip;
+  if (!tip || typeof tip !== 'object') return null;
+  const { signature, amount } = tip;
+  if (typeof signature !== 'string' || !TIP_SIGNATURE.test(signature)) return null;
+  if (typeof amount !== 'number' || !Number.isFinite(amount) || amount <= 0) return null;
+  return { signature, amount };
+}
+
+/** Whether a description's tip and a body's tip name the same payment: F starts it, same amount. */
+export const tipsAgree = (token, bodyTip) =>
+  bodyTip.signature.startsWith(token.sigStart) && qortUnits(token.amountText) === qortUnits(bodyTip.amount);
+
+/**
+ * First line: tokens. Then a line break and the text. A text that doesn't fit keeps its first
+ * 160 bytes or so, and the rest of the 240 bytes holds keywords from the remainder (~k:…~).
+ * A tip's token goes before ~m~, ~+~ and ~k:, so a long text keeps it in the head.
+ */
+export function buildDescription({
+  app,
+  answersKey,
+  mentionKeys = [],
+  tags = [],
+  hasMedia = false,
+  tip = null,
+  text = '',
+}) {
   const tokens = ['~tqc1~'];
   const appName = appToken(app);
   if (appName) tokens.push(`~a:${appName}~`);
   if (answersKey) tokens.push(`~r:${answersKey}~`);
   for (const key of mentionKeys.slice(0, MAX_MENTIONS)) tokens.push(`~@:${key}~`);
   for (const tag of tags.map(tagToken).filter(Boolean).slice(0, MAX_TAGS)) tokens.push(`~t:${tag}~`);
+  const tipped = tip ? tipToken(tip) : null;
+  if (tipped) tokens.push(tipped);
   if (hasMedia) tokens.push('~m~');
   const body = String(text ?? '').trim();
   const head = tokens.join('');
@@ -228,6 +282,8 @@ export function parseDescription(description) {
     hidden: values('h:'),
     pinned: values('pin:'),
     locked: tokens.includes('~lock~'),
+    // ~tip: doesn't start with ~t:, so it is never read as a hashtag. The first one that parses counts.
+    tip: tokens.filter((t) => t.startsWith('~tip:')).map(parseTipToken).find(Boolean) ?? null,
     text: nl === -1 ? '' : value.slice(nl + 1),
   };
 }
@@ -314,7 +370,9 @@ export function buildTree(rows, S, { owner = null, foreignParents = null } = {})
       deleted,
       onChain: (row.size ?? Infinity) <= 256,
       text: deleted ? '' : meta?.text ?? null,
-      needsBody: !deleted && (!meta || meta.more || meta.hasMedia),
+      // A tip is checked against the body's full signature, so its body is fetched too.
+      needsBody: !deleted && (!meta || meta.more || meta.hasMedia || Boolean(meta.tip)),
+      tip: deleted ? null : meta?.tip ?? null, // claimed only, until the body and the chain agree
       replies: [],
     };
     if (!byC.has(id.C)) byC.set(id.C, node); // the earliest comment owns its id

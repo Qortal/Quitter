@@ -1,6 +1,6 @@
 # Torq Standard: Comments v1 (draft)
 
-Status: draft, 2026-12-09, updated 2026-12-12. Service `COMMENT`, identifier prefix `tqc1-`.
+Status: draft, 2026-12-09, updated 2026-12-14. Service `COMMENT`, identifier prefix `tqc1-`.
 Reference code: [torq-standard-comments.mjs](torq-standard-comments.mjs).
 Part of the [Torq Standard](torq-standard.md), with
 [Embeds](torq-standard-embeds.md).
@@ -134,6 +134,7 @@ The part at 3:10 is my favourite.
 | `~r:{name key}~` | The person it answers: the author of the parent comment; for a comment on the subject, the subject's publisher (a QDN subject's name, or a `name:` subject). |
 | `~@:{name key}~` | Someone the text mentions. Up to three. |
 | `~t:{tag}~` | A hashtag: no `#`, lower case, no spaces or `~`, at most 24 bytes. Up to three. |
+| `~tip:{amount}:{F}~` | The comment carries a tip (section 18): QORT as plain decimal text, then the first 16 characters of the payment's signature. Fetch the body. |
 | `~m~` | The body has pictures, video or files. |
 | `~+~` | The text goes on in the body. |
 | `~k:{words}~` | Keywords from the part of the text the description leaves out. Never shown. |
@@ -174,6 +175,7 @@ The resource itself is a small JSON file:
 | `parent` | Only when `P` is a comment in an older format (section 14): `{ "service", "name", "identifier" }`. |
 | `media` | Optional: `[{ "service": "IMAGE", "identifier": "tqc1-…-i1" }]`. Pictures, videos and files are resources of their own, under the commenter's name unless the entry has a `name`, with the comment's identifier plus `-i1`, `-v1`, `-f1` and so on, published in the same `PUBLISH_MULTIPLE_QDN_RESOURCES` request. Never base64 inside the body. Entries may add `mimeType`, `width`, `height`. |
 | `edited` | Optional: the time of the last edit, in ms. |
+| `tip` | Optional: `{ "signature", "amount" }`, the payment the comment carries (section 18). |
 | Anything else | An app's own extras, under its own key, such as `"torq": { … }`. Other apps ignore them, so `text` must make sense alone. |
 
 **Keep it small.** Core stores any single file of 239 bytes or less inside
@@ -236,7 +238,8 @@ description hasn't reached your node, read its body.
    label. Older-format comments (section 14) are labelled by the app whose
    format they are in.
 7. Show the description's text, never its keywords. Fetch the body
-   (`/arbitrary/COMMENT/{name}/{identifier}`) only for `~+~` or `~m~`, or for a
+   (`/arbitrary/COMMENT/{name}/{identifier}`) only for `~+~`, `~m~` or
+   `~tip:` (the tip's full signature is in the body, section 18), or for a
    row without a `~tqc1~` description (its metadata hasn't reached this node
    yet: 1–2% of recent small resources, 5–8% of bigger ones).
 8. A row with `updated` was edited.
@@ -273,7 +276,8 @@ await qortalRequest({ action: 'PUBLISH_MULTIPLE_QDN_RESOURCES', resources });
 ```
 
 - **Edit:** publish the same identifier again with the new body (`edited`
-  set) and the new description.
+  set) and the new description. Keep the `~tip:` token and the `tip` field as
+  they were.
 - **Delete:** publish the same identifier with `data64: 'RA=='` (one byte) and
   the description `~tqc1~~x~`. Core lists it as size 32. QDN can't take a
   resource back, so this is how Qortal apps delete.
@@ -370,7 +374,7 @@ the thread's subject record (section 6).
 | Subscreen | film, series | the resource that holds its details: `DOCUMENT:{name}`⏎`{…_metadata}`, or `PLAYLIST:{name}`⏎`{identifier}` | its BLOG_COMMENT comments, in Q-Tube's format but keyed by the title's `commentsId` |
 | Q-Share, q-support | share, issue | `DOCUMENT:{name}`⏎`{its _metadata identifier}` | their BLOG_COMMENT comments |
 | q-fund | crowdfund | `DOCUMENT:{name}`⏎`{crowdfund identifier}` | its BLOG_COMMENT comments |
-| SubWire | article | `DOCUMENT:{name}`⏎`{article identifier}` | none |
+| SubWire | article | `DOCUMENT:{name}`⏎`{article identifier}`. Tips (section 18); SubWire also writes its own tip record for the same payment. | none |
 | Qortal Hub, Torq Q-App cards | app, website, widget | `APP:{name}`, `WEBSITE:{name}`, a widget with its identifier | Hub's reviews share the key |
 | Q-Mintership | nomination | `app:q-mintership:{nominee address}`, to agree with its developer | Q-Mintership 4 comments |
 | Torq chain cards | transaction, trade, block | `tx:{signature}`, `address:{AT address}`, `block:{height}` | none |
@@ -450,6 +454,7 @@ keeps its video likes.
 |---|---|
 | `S` of `DOCUMENT:simon james`⏎`qtube_vid_example_abc123_metadata` | `b23a0cdd0c20a7ae` |
 | `S` of `DOCUMENT:simon james`⏎`MhNiRYdzkaP9dz-kX47dT-XrFXaYetyErMdF-AbCdEfGhIjKlMnO-v1` | `863a17ae1dd14cac` |
+| `S` of `DOCUMENT:simon james`⏎`7l1NGsWiY0SgPb-FJVWQM-T60ZadsfPsbLTh-AbCdEfGhIjKlMnO-v1` (a SubWire article) | `13e0162893117490` |
 | `S` of `APP:torq` (Hub: `qhub_review_v1_APP_c15fec2b66a28b75`) | `c15fec2b66a28b75` |
 | `S` of `tx:3tQ7exampleSignatureBase58` | `2944ae96c8ab58bd` |
 | `S` of `address:QhKg9DUiJViD1Z5aVb9tzmatVvezUTa7pu` | `965e5c417a19d543` |
@@ -462,6 +467,8 @@ keeps its video likes.
 | Its body | `{"tqc":1,"text":"Great video!\nThe part at 3:10 is my favourite."}`: 66 bytes, so on the chain |
 | The same description, written in Torq | `~tqc1~~a:Torq~~r:435d51c8fc0d6319~`⏎`Great video!`⏎`The part at 3:10 is my favourite.` (81 bytes) |
 | Subject record of the video above | `tqc1-b23a0cdd0c20a7ae-subject`, description `~tqc1~~s~`⏎`DOCUMENT:simon james`⏎`qtube_vid_example_abc123_metadata` (64 bytes), body 77 bytes |
+| Description of a comment written in SubWire on the SubWire article above, saying `Thanks for this one!` and tipping Simon James 5 QORT with the payment `5HzeBMBKyC4jWPv9zwKUfG6y2MWiAnQ6vTxMQDBzVgCd4Uoy4LBsnezkD5v9jyih4v9nduu4c4cKhm3r6aCzzG1C` | `~tqc1~~a:SubWire~~r:435d51c8fc0d6319~~tip:5:5HzeBMBKyC4jWPv9~`⏎`Thanks for this one!` (82 bytes) |
+| Its body | `{"tqc":1,"text":"Thanks for this one!","tip":{"signature":"5HzeBMBKyC4jWPv9zwKUfG6y2MWiAnQ6vTxMQDBzVgCd4Uoy4LBsnezkD5v9jyih4v9nduu4c4cKhm3r6aCzzG1C","amount":5}}`: 161 bytes, so on the chain |
 
 An example of a long text, an answer to Bob of 396 bytes that begins "Steps
 to create an entity relationship diagram", gives this description with the
@@ -491,4 +498,50 @@ An app follows this standard when it:
 - [ ] names itself with `~a:` in every description, and labels comments
       written in other apps.
 
-Optional: the comment box (9), the publisher's record (10), alerts (11).
+Optional: the comment box (9), the publisher's record (10), alerts (11),
+tips (18).
+
+## 18. Tips (optional)
+
+A comment can carry a tip: QORT its writer sent the subject's publisher. The
+words stand alone; readers show the tip next to them once the payment checks
+out on chain.
+
+- **Only for a subject with a publisher:** a QDN subject (its name) or a
+  `name:` subject. A tip can be at any level of the thread, and it always goes
+  to the subject's publisher, never to the author of the parent comment.
+- **Pay first** (`SEND_COIN`, QORT, to the address that owns the publisher's
+  name). Then publish the comment with:
+  - the token `~tip:{amount}:{F}~` after `~a:`, `~r:`, `~@:` and `~t:` and
+    before `~m~`, `~+~` and `~k:`, where amount is QORT with at most 8
+    decimals, no exponent and no trailing zeros (`5`, `0.5`, `12.25`), and F
+    is the first 16 characters of the payment's signature;
+  - the body field `"tip": {"signature": "…", "amount": 5}`.
+- **A tip counts when** the body's signature starts with F, both amounts are
+  equal (to 1e-8 QORT), the commenter isn't the publisher, and the
+  transaction is a PAYMENT that is in a block:
+  - from the address that owns the commenter's name;
+  - to the address that owns the publisher's name, a different address;
+  - of exactly that amount;
+  - made at most 24 hours before and 10 minutes after the comment's
+    `created`.
+- **One payment counts once,** where it was first claimed. Find every comment
+  that names it with
+  `service=COMMENT&identifier=tqc1-&description=:{F}~&mode=ALL&includemetadata=true`,
+  without `prefix`. A claim in another thread counts when that thread has a
+  subject record (it names the publisher). The earliest claim that checks out
+  decides which subject the payment belongs to. Apps that also keep their own
+  record of a tip (SubWire's tip documents, found by `~sig{signature}~`) take
+  those claims into account too, and count a comment and a record with the
+  same signature as one tip.
+- **Before the check**, show the amount as unchecked, and never add unchecked
+  tips to totals. If the payment or the body can't be found within 30 minutes
+  of the comment's `created`, or the check fails, show the comment without the
+  tip.
+- **Edits keep the token and the field** as they were. A tip can't be added,
+  changed or removed later. Deleting the comment removes the tip from the
+  thread; the payment itself stays on the chain.
+- **Order:** tips don't change the order of a thread.
+- **Size:** the token takes 23 bytes plus the amount's text. The field adds
+  about 121 bytes to the body, so a tipped comment stays on the chain up to
+  about 98 bytes of text (about 75 once edited).
