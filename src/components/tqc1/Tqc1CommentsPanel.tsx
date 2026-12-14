@@ -4,6 +4,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ReactNode,
   type SyntheticEvent,
 } from 'react';
@@ -22,6 +23,7 @@ import {
 import { alpha } from '@mui/material/styles';
 import CloseIcon from '@mui/icons-material/Close';
 import AutoAwesomeRoundedIcon from '@mui/icons-material/AutoAwesomeRounded';
+import VolunteerActivismIcon from '@mui/icons-material/VolunteerActivism';
 import { useGlobal } from 'qapp-core';
 import { QortalAvatar } from '../QortalAvatar';
 import { LinkedText } from '../LinkedText';
@@ -35,6 +37,7 @@ import {
   foreignParentKey,
   subjectPublisher,
   threadKey,
+  tqc1Subjects,
   type Tqc1Body,
   type Tqc1Node,
 } from '../../utils/tqc1';
@@ -43,10 +46,15 @@ import {
   editTqc1CommentText,
   fetchMissingBodies,
   flattenTqc1,
+  listsSubjectRecord,
   loadTqc1Thread,
   onTqc1ThreadChange,
   otherAppOf,
+  owedTqc1SubjectRecord,
+  publishOwedTqc1SubjectRecord,
   publishTqc1Comment,
+  settleOwedTqc1SubjectRecord,
+  type OwedTqc1SubjectRecord,
   type Tqc1Parent,
 } from '../../utils/tqc1Qdn';
 import {
@@ -71,10 +79,22 @@ import {
   MISSING_PAYMENT_GIVE_UP_MS,
   type CommentTip,
 } from '../../utils/tqc1Tips';
+import { ownerAddress } from '../../utils/chainPayments';
+import {
+  getOwnSubwireTips,
+  onlySubjectWaits,
+  retrySubwireTips,
+  sendSubwireTip,
+  settleOwnSubwireTips,
+  subscribeOwnSubwireTips,
+  subwireTipErrorMessage,
+  type OwnSubwireTip,
+} from '../../utils/subwireTips';
 import { useSubwireHash } from '../../hooks/useSubwireHash';
 import type { Tqc1CommentsTarget } from './Tqc1CommentsButton';
 import { StandardReplyEditor } from './StandardReplyEditor';
-import { TipBadge } from './TipBadge';
+import { SubwireTipSheet } from './SubwireTipSheet';
+import { TipBadge, type TipBadgeState } from './TipBadge';
 import { formatTipQort, TIP_TINT_ALPHA } from './tipStyle';
 
 /** Shown once per device, the first time a comment grows too long for the chain. */
@@ -84,6 +104,11 @@ const MAX_TAGS = 3;
 /** How often tips still being checked are checked again. */
 const TIP_RECHECK_MS = 60_000;
 const NO_TIPS = new Map<string, CommentTip>();
+const NO_OWN_TIPS: OwnSubwireTip[] = [];
+/** The retry that sends only a thread's subject record. */
+const FINISH = 'finish';
+/** A comment to focus that doesn't show this long after is left alone. */
+const FOCUS_WAIT_MS = 10_000;
 
 function timeAgo(ms: number, now = Date.now()): string {
   const seconds = Math.max(0, (now - ms) / 1000);
@@ -108,6 +133,29 @@ const bodyKey = (node: { name: string; identifier: string }) =>
 
 const isMine = (myName: string | null, name: string) =>
   !!myName && myName.toLowerCase() === name.toLowerCase();
+
+/** A tipped comment by name and id, to find your own tips' comments. */
+const ownTipKey = (name: string, C: string) => `${name.toLowerCase()}|${C}`;
+
+/** Your own tips on one article, kept up to date as they are published. */
+function useOwnSubwireTips(article: string | null): OwnSubwireTip[] {
+  return useSyncExternalStore(subscribeOwnSubwireTips, () =>
+    article ? getOwnSubwireTips(article) : NO_OWN_TIPS
+  );
+}
+
+/**
+ * What to say when a tip's retry fails, beyond what its row says: nothing
+ * for a decline, or for a record or comment the row still offers.
+ */
+function tipFailureNotice(error: unknown): string | null {
+  const code = error instanceof Error ? error.message : '';
+  return code === 'tip-expired' ||
+    code === 'payment-not-found' ||
+    code === 'subject-unpublished'
+    ? subwireTipErrorMessage(error)
+    : null;
+}
 
 type ReplyTarget =
   | { kind: 'tqc1'; node: Tqc1Node }
@@ -202,6 +250,8 @@ interface ItemContext {
   commentTips: Map<string, CommentTip>;
   /** Who the thread's tips go to: the subject's publisher. */
   tipPublisher: string | null;
+  /** The comments your own tips from here came with (ownTipKey). */
+  ownTipKeys: Set<string>;
   olderTexts: Map<string, string>;
   olderTextsLoaded: boolean;
   olderKeys: Map<string, string>;
@@ -417,10 +467,22 @@ function CommentItem({
   const cut = fullText === undefined && node.needsBody;
   const mine = isMine(ctx.myName, node.name);
   const tip = node.deleted ? undefined : ctx.commentTips.get(node.identifier);
+  // Your own tip from here shows at once, until its check says ok.
+  const ownTip =
+    !node.deleted &&
+    node.tip &&
+    tip?.state !== 'ok' &&
+    ctx.ownTipKeys.has(ownTipKey(node.name, node.C))
+      ? node.tip
+      : null;
   const folded = node.hiddenByOwner && !showHidden;
   // A tip shows once the owner's fold is opened: their choice stands.
-  const shownTip = folded ? undefined : tip;
-  const tinted = shownTip?.state === 'ok';
+  const shownTip: { amount: number; state: TipBadgeState } | undefined = folded
+    ? undefined
+    : ownTip
+      ? { amount: Number(ownTip.amountText), state: 'own' }
+      : tip;
+  const tinted = shownTip?.state === 'ok' || shownTip?.state === 'own';
   let content: ReactNode;
   if (node.deleted) {
     content = (
@@ -432,7 +494,9 @@ function CommentItem({
     content = (
       <Typography sx={{ color: 'text.secondary', fontSize: '0.9rem' }}>
         Hidden by {ctx.owner || 'the publisher'}
-        {tip?.state === 'ok' ? ` · ${formatTipQort(tip.amount)} QORT tip` : ''}.{' '}
+        {tip?.state === 'ok'
+          ? ` · ${formatTipQort(tip.amount)} QORT tip`
+          : ''}.{' '}
         <ButtonBase
           onClick={() => setShowHidden(true)}
           sx={{ color: 'primary.main', fontSize: 'inherit' }}
@@ -488,7 +552,13 @@ function CommentItem({
     );
   }
   return (
-    <Box data-testid="tqc1-comment" sx={indentSx(depth)}>
+    <Box
+      data-testid="tqc1-comment"
+      // Focus can move here once a comment that waited is published.
+      data-comment-c={node.C}
+      tabIndex={-1}
+      sx={{ ...indentSx(depth), '&:focus': { outline: 'none' } }}
+    >
       <Box
         data-tipped={tinted ? 'true' : undefined}
         sx={(theme) => ({
@@ -557,6 +627,78 @@ function CommentItem({
         </Box>
       </Box>
       {pinned ? null : renderComments(node.replies, [], depth + 1, ctx)}
+    </Box>
+  );
+}
+
+/**
+ * Your own tip whose record or comment didn't go out: a dashed row at the
+ * top of the comments, to the payer only, with what is left to publish.
+ * Its button stays while it runs, so focus isn't lost.
+ */
+function OwnTipRow({
+  tip,
+  busy,
+  onRetry,
+}: {
+  tip: OwnSubwireTip;
+  busy: boolean;
+  onRetry: () => void;
+}) {
+  const words =
+    tip.tipComment && !tip.tipComment.published ? tip.tipComment.text : null;
+  // Others see a tip once its record or its comment is out.
+  const unseen = !tip.recordPublished && !tip.tipComment?.published;
+  return (
+    <Box
+      data-testid="subwire-own-tip"
+      sx={(theme) => ({
+        backgroundColor: alpha(theme.palette.primary.main, TIP_TINT_ALPHA),
+        border: '1.5px dashed',
+        borderColor: alpha(theme.palette.primary.main, 0.55),
+        borderRadius: 2,
+        display: 'flex',
+        gap: 1.25,
+        mb: 1,
+        px: 1.25,
+        py: 1,
+      })}
+    >
+      <QortalAvatar
+        name={tip.name}
+        lazy
+        sx={{ width: 32, height: 32, flexShrink: 0 }}
+      />
+      <Box sx={{ minWidth: 0, flex: 1 }}>
+        <CommentHeader
+          name={tip.name}
+          created={tip.since}
+          note={unseen ? ' · Not shown to others yet' : undefined}
+          badge={<TipBadge amount={tip.amount} state="own" />}
+        />
+        {words ? (
+          <CommentText big={false}>
+            <CommentBody text={words} onProfile={null} />
+          </CommentText>
+        ) : null}
+        <Typography sx={{ color: 'text.secondary', fontSize: 13, mt: 0.25 }}>
+          {words
+            ? "Your tip was sent. Your comment isn't published yet."
+            : "Your tip was sent, but it isn't shown on the article yet."}
+        </Typography>
+        <Button
+          size="small"
+          variant="outlined"
+          aria-disabled={busy || undefined}
+          onClick={busy ? undefined : onRetry}
+          startIcon={
+            busy ? <CircularProgress size={14} color="inherit" /> : undefined
+          }
+          sx={{ mt: 0.75 }}
+        >
+          {words ? 'Publish' : 'Try again'}
+        </Button>
+      </Box>
     </Box>
   );
 }
@@ -786,6 +928,43 @@ export default function Tqc1CommentsPanel({
   const olderApp = target.older?.app;
   const olderId = target.older?.metadataIdentifier;
   const olderChannel = target.older?.channel;
+  const myAddress = auth?.address || null;
+  // A SubWire article whose author can be tipped, with words, from here.
+  // Its thread must be this one, or the tip's words would land elsewhere.
+  const tipTarget =
+    target.tip &&
+    tqc1Subjects.qdn('DOCUMENT', target.tip.author, target.tip.article) ===
+      target.subject
+      ? target.tip
+      : null;
+  const tipArticle = tipTarget?.article ?? null;
+  const tipAuthor = tipTarget?.author ?? null;
+  const ownTips = useOwnSubwireTips(tipArticle);
+  const [authorAddress, setAuthorAddress] = useState<{
+    author: string;
+    address: string | null;
+  } | null>(null);
+  const tipAddress =
+    authorAddress && authorAddress.author === tipAuthor
+      ? authorAddress.address
+      : null;
+  const [tipSheetOpen, setTipSheetOpen] = useState(false);
+  const [tipSending, setTipSending] = useState(false);
+  const [tipSheetError, setTipSheetError] = useState<string | null>(null);
+  /** What the last retry or Finish came to, under the composer. */
+  const [tipNotice, setTipNotice] = useState<{
+    text: string;
+    error: boolean;
+  } | null>(null);
+  /** The tip whose retry runs (its key), or FINISH. */
+  const [retrying, setRetrying] = useState<string | null>(null);
+  const [focusC, setFocusC] = useState<string | null>(null);
+  const [owed, setOwed] = useState<OwedTqc1SubjectRecord | null>(null);
+  /** Whether the thread has its subject record, as of its last search. */
+  const [hasSubjectRecord, setHasSubjectRecord] = useState<boolean | null>(
+    null
+  );
+  const contentRef = useRef<HTMLDivElement | null>(null);
 
   /** Checks the tips a thread's comments carry, against the chain. */
   const checkTips = useCallback(async () => {
@@ -869,11 +1048,24 @@ export default function Tqc1CommentsPanel({
           ...olderState.keys.values(),
           ...likeState.keys.values(),
         ]);
-        const { S, tree } = await loadTqc1Thread(target.subject, {
+        const { S, rows, tree } = await loadTqc1Thread(target.subject, {
           owner,
           fresh,
           foreignParents: foreignParents.size ? foreignParents : null,
         });
+        // What this device still owes the thread, settled from the rows
+        // just read: no request of its own.
+        void listsSubjectRecord(S, rows)
+          .then(setHasSubjectRecord)
+          .catch(() => setHasSubjectRecord(null));
+        void settleOwedTqc1SubjectRecord(S, rows)
+          .then(() => setOwed(owedTqc1SubjectRecord(S)))
+          .catch(() => undefined);
+        if (tipArticle && tipAuthor) {
+          void settleOwnSubwireTips(tipArticle, tipAuthor, rows).catch(
+            () => undefined
+          );
+        }
         setOlder(olderState);
         setSuperLikes(likeState);
         setThread({
@@ -920,7 +1112,17 @@ export default function Tqc1CommentsPanel({
         setLoadError(true);
       }
     },
-    [target.subject, owner, olderApp, olderId, olderChannel, myName, checkTips]
+    [
+      target.subject,
+      owner,
+      olderApp,
+      olderId,
+      olderChannel,
+      myName,
+      checkTips,
+      tipArticle,
+      tipAuthor,
+    ]
   );
 
   useEffect(() => {
@@ -966,6 +1168,33 @@ export default function Tqc1CommentsPanel({
     }, TIP_RECHECK_MS);
     return () => window.clearTimeout(timer);
   }, [commentTips, checkTips]);
+
+  // The author's address: without one there is no one to tip.
+  useEffect(() => {
+    if (!tipAuthor) return undefined;
+    let alive = true;
+    void ownerAddress(tipAuthor).then((address) => {
+      if (alive) setAuthorAddress({ author: tipAuthor, address });
+    });
+    return () => {
+      alive = false;
+    };
+  }, [tipAuthor]);
+
+  // Focus moves to a comment that waited, once it shows.
+  useEffect(() => {
+    if (!focusC) return undefined;
+    const element = contentRef.current?.querySelector<HTMLElement>(
+      `[data-comment-c="${focusC}"]`
+    );
+    if (element) {
+      element.focus();
+      setFocusC(null);
+      return undefined;
+    }
+    const timer = window.setTimeout(() => setFocusC(null), FOCUS_WAIT_MS);
+    return () => window.clearTimeout(timer);
+  }, [focusC, thread]);
 
   useEffect(() => {
     let S: string | null = null;
@@ -1021,7 +1250,7 @@ export default function Tqc1CommentsPanel({
       parent = { kind: 'foreign', ...foreignParent };
     }
     try {
-      await publishTqc1Comment({
+      const published = await publishTqc1Comment({
         subject: target.subject,
         myName,
         text,
@@ -1032,6 +1261,8 @@ export default function Tqc1CommentsPanel({
       setText('');
       setReplyTo(null);
       setTip(false);
+      // Out without its thread's subject record: Finish offers it.
+      setOwed(owedTqc1SubjectRecord(published.S));
     } catch (error) {
       if (!isHubDecline(error)) {
         setSendError(
@@ -1043,6 +1274,137 @@ export default function Tqc1CommentsPanel({
     }
   };
 
+  // The payer's own tips: rows for what didn't go out, and Finish for a
+  // subject record left over.
+  const payerTips = myAddress
+    ? ownTips.filter((own) => own.sender === myAddress)
+    : NO_OWN_TIPS;
+  const rowTips = payerTips.filter(
+    (own) =>
+      (own.status === 'unrecorded' || retrying === own.key) &&
+      !onlySubjectWaits(own) &&
+      (!own.recordPublished || own.tipComment?.published === false)
+  );
+  const subjectTips = payerTips.filter(
+    (own) => own.status === 'unrecorded' && onlySubjectWaits(own)
+  );
+  const owesHere =
+    !!owed && !!myName && owed.name.toLowerCase() === myName.toLowerCase();
+  const showFinish = subjectTips.length > 0 || owesHere || retrying === FINISH;
+  const ownTipKeys = useMemo(
+    () =>
+      new Set(
+        ownTips.flatMap((own) =>
+          own.tipComment ? [ownTipKey(own.name, own.tipComment.C)] : []
+        )
+      ),
+    [ownTips]
+  );
+  const canTip =
+    !!tipTarget &&
+    !!myName &&
+    !!myAddress &&
+    !!hash &&
+    !!thread &&
+    !thread.locked &&
+    !replyTo &&
+    !!tipAddress &&
+    tipAddress !== myAddress &&
+    tipTarget.author.toLowerCase() !== myName.toLowerCase();
+
+  /** Pays the author, then publishes the tip's record and its words. */
+  const sendTip = async (amount: number, words: string) => {
+    if (!tipTarget || !myName || !myAddress || !hash || tipSending) return;
+    setTipSending(true);
+    setTipSheetError(null);
+    setTipNotice(null);
+    let paid = false;
+    try {
+      await sendSubwireTip({
+        name: myName,
+        sender: myAddress,
+        article: tipTarget.article,
+        author: tipTarget.author,
+        amount,
+        text: words,
+        hash,
+        onPaid: () => {
+          paid = true;
+          // The words are the tip's now: the composer starts again.
+          setText('');
+          setTip(false);
+          setTipSheetOpen(false);
+          setTipSending(false);
+        },
+      });
+    } catch (error) {
+      if (!paid) {
+        if (!isHubDecline(error)) {
+          setTipSheetError(hubErrorText(error) || 'The tip was not sent.');
+        }
+      } else {
+        const notice = tipFailureNotice(error);
+        if (notice) setTipNotice({ text: notice, error: true });
+      }
+    } finally {
+      if (!paid) setTipSending(false);
+    }
+  };
+
+  /** Publishes what one of your tips still lacks. Never pays again. */
+  const retryTip = async (own: OwnSubwireTip) => {
+    if (retrying || !hash) return;
+    setRetrying(own.key);
+    setTipNotice(null);
+    try {
+      await retrySubwireTips([own], 'publish', hash);
+    } catch (error) {
+      const notice = tipFailureNotice(error);
+      if (notice) setTipNotice({ text: notice, error: true });
+    } finally {
+      setRetrying(null);
+      // The comment went out, whatever failed with it: focus goes there.
+      const latest = getOwnSubwireTips(own.article).find(
+        (item) => item.key === own.key
+      );
+      if (own.tipComment && !own.tipComment.published) {
+        if (latest?.tipComment?.published) setFocusC(own.tipComment.C);
+      }
+    }
+  };
+
+  /** Sends the thread's subject record your comment went without. */
+  const finish = async () => {
+    if (retrying || !thread || !myName) return;
+    setRetrying(FINISH);
+    setTipNotice(null);
+    const C = subjectTips[0]?.tipComment?.C ?? (owesHere ? owed?.C : null);
+    let tipsDone = false;
+    try {
+      if (subjectTips.length && hash) {
+        await retrySubwireTips(subjectTips, 'subject', hash);
+      }
+      tipsDone = true;
+      if (owesHere) await publishOwedTqc1SubjectRecord(thread.S, myName);
+      setTipNotice({ text: 'Your comment is fully published.', error: false });
+      if (C) setFocusC(C);
+    } catch (error) {
+      if (!tipsDone) {
+        setTipNotice({ text: subwireTipErrorMessage(error), error: true });
+      } else if (!isHubDecline(error)) {
+        setTipNotice({
+          text:
+            hubErrorText(error) ||
+            "Your comment is published, but other apps can't tell yet what it is on. Try again later.",
+          error: true,
+        });
+      }
+    } finally {
+      setRetrying(null);
+      setOwed(owedTqc1SubjectRecord(thread.S));
+    }
+  };
+
   const ctx: ItemContext = useMemo(
     () => ({
       myName,
@@ -1050,6 +1412,7 @@ export default function Tqc1CommentsPanel({
       texts,
       commentTips,
       tipPublisher,
+      ownTipKeys,
       olderTexts,
       olderTextsLoaded,
       olderKeys: older.keys,
@@ -1104,6 +1467,7 @@ export default function Tqc1CommentsPanel({
       texts,
       commentTips,
       tipPublisher,
+      ownTipKeys,
       olderTexts,
       olderTextsLoaded,
       older.keys,
@@ -1267,6 +1631,19 @@ export default function Tqc1CommentsPanel({
             },
           }}
         />
+        {canTip ? (
+          <Button
+            variant="outlined"
+            startIcon={<VolunteerActivismIcon />}
+            onClick={() => {
+              setTipSheetError(null);
+              setTipSheetOpen(true);
+            }}
+            sx={{ flexShrink: 0 }}
+          >
+            Tip
+          </Button>
+        ) : null}
         <Button
           variant="contained"
           disabled={!text.trim() || busy}
@@ -1300,8 +1677,59 @@ export default function Tqc1CommentsPanel({
     </Box>
   );
 
+  const finishing = retrying === FINISH;
+  const footer =
+    showFinish || tipNotice ? (
+      <Box sx={{ px: 2, pb: 1.25 }}>
+        {showFinish ? (
+          <ButtonBase
+            data-testid="tqc1-finish-publishing"
+            aria-disabled={finishing || undefined}
+            onClick={finishing ? undefined : () => void finish()}
+            sx={{
+              color: 'text.secondary',
+              fontSize: 13,
+              fontWeight: 600,
+              gap: 0.75,
+              textDecoration: 'underline',
+              '&:hover': { color: 'primary.main' },
+            }}
+          >
+            Finish publishing my comment
+            {finishing ? <CircularProgress size={12} color="inherit" /> : null}
+          </ButtonBase>
+        ) : null}
+        {tipNotice ? (
+          <Typography
+            role="status"
+            sx={{
+              color: tipNotice.error ? 'error.main' : 'text.secondary',
+              fontSize: 13,
+              mt: showFinish ? 0.5 : 0,
+            }}
+          >
+            {tipNotice.text}
+          </Typography>
+        ) : null}
+      </Box>
+    ) : null;
+
+  const ownRows = rowTips.length ? (
+    <Box sx={{ px: 2, pt: 1 }}>
+      {rowTips.map((own) => (
+        <OwnTipRow
+          key={own.key}
+          tip={own}
+          busy={retrying === own.key}
+          onRetry={() => void retryTip(own)}
+        />
+      ))}
+    </Box>
+  ) : null;
+
   const content = (
     <Box
+      ref={contentRef}
       data-testid="tqc1-comments-panel"
       onClick={stop}
       onPointerDown={stop}
@@ -1316,8 +1744,24 @@ export default function Tqc1CommentsPanel({
       }}
     >
       {header}
-      <Box sx={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>{list}</Box>
+      <Box sx={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
+        {ownRows}
+        {list}
+      </Box>
       {composer}
+      {footer}
+      {tipSheetOpen && tipTarget && myAddress ? (
+        <SubwireTipSheet
+          author={tipTarget.author}
+          address={myAddress}
+          words={text}
+          hasSubjectRecord={hasSubjectRecord}
+          sending={tipSending}
+          error={tipSheetError}
+          onCancel={() => setTipSheetOpen(false)}
+          onSend={(amount, words) => void sendTip(amount, words)}
+        />
+      ) : null}
       <ConfirmDialog
         open={confirmDelete !== null}
         title="Delete this comment?"
@@ -1334,11 +1778,16 @@ export default function Tqc1CommentsPanel({
             myName,
             identifier: node.identifier,
             created: node.created,
-          }).catch((error) => {
-            if (!isHubDecline(error)) {
-              setSendError(hubErrorText(error) || 'It was not deleted.');
-            }
-          });
+          })
+            .then(() => {
+              // A deleted comment owes its thread no subject record.
+              if (thread) setOwed(owedTqc1SubjectRecord(thread.S));
+            })
+            .catch((error) => {
+              if (!isHubDecline(error)) {
+                setSendError(hubErrorText(error) || 'It was not deleted.');
+              }
+            });
         }}
       />
     </Box>

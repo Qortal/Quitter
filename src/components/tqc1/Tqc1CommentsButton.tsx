@@ -25,6 +25,12 @@ export interface Tqc1CommentsTarget {
   title?: string;
   /** Comments its own app wrote before the standard, shown with the rest. */
   older?: OlderCommentsSource | null;
+  /**
+   * A SubWire article whose author the viewer can tip from its comments,
+   * with words as a tipped comment, as SubWire does. author: the article's
+   * publisher as published.
+   */
+  tip?: { app: 'subwire'; article: string; author: string } | null;
 }
 
 /**

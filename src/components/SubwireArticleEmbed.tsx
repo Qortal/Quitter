@@ -9,6 +9,7 @@ import {
 } from '@mui/material';
 import OpenInNewRoundedIcon from '@mui/icons-material/OpenInNewRounded';
 import RefreshRoundedIcon from '@mui/icons-material/RefreshRounded';
+import { useGlobal } from 'qapp-core';
 import {
   fetchSubwireArticle,
   findSubwireArticleLinks,
@@ -148,6 +149,9 @@ function ArticleCard({
   // when it unlocks here: comments are public.
   const title = preview?.title ?? '';
   const isPublic = state === 'ready' && preview?.groupId === null;
+  // Its author can be tipped from the comments, unless the viewer is them.
+  const viewer = useGlobal()?.auth?.name ?? '';
+  const author = preview?.author || article.name;
   const comments = useMemo<Tqc1CommentsTarget | null>(
     () =>
       isPublic
@@ -159,9 +163,13 @@ function ArticleCard({
             ),
             subjectPublisher: article.name,
             title,
+            tip:
+              author.toLowerCase() === viewer.toLowerCase()
+                ? null
+                : { app: 'subwire', article: article.identifier, author },
           }
         : null,
-    [article.identifier, article.name, isPublic, title]
+    [article.identifier, article.name, author, isPublic, title, viewer]
   );
 
   const load = useCallback(

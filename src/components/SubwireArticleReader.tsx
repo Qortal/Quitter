@@ -472,6 +472,9 @@ export function SubwireArticleReader({
   const bodyName = body?.name ?? '';
   const bodyIdentifier = body?.identifier ?? '';
   const bodyTitle = body?.title ?? '';
+  // Its author can be tipped from the comments, unless the viewer is them.
+  const viewer = useGlobal()?.auth?.name ?? '';
+  const author = body?.author || bodyName;
   const comments = useMemo<Tqc1CommentsTarget | null>(
     () =>
       isPublic
@@ -479,9 +482,13 @@ export function SubwireArticleReader({
             subject: tqc1Subjects.qdn('DOCUMENT', bodyName, bodyIdentifier),
             subjectPublisher: bodyName,
             title: bodyTitle,
+            tip:
+              author.toLowerCase() === viewer.toLowerCase()
+                ? null
+                : { app: 'subwire', article: bodyIdentifier, author },
           }
         : null,
-    [bodyIdentifier, bodyName, bodyTitle, isPublic]
+    [author, bodyIdentifier, bodyName, bodyTitle, isPublic, viewer]
   );
 
   const openOutside = useCallback(() => {

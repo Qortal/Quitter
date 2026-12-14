@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   buildDescription,
+  buildSubjectRecord,
   commentIdentifier,
   foreignParentKey,
   nameKey,
@@ -17,11 +18,19 @@ import {
   fetchThreadRows,
   fetchTqc1BodyIfThere,
   flattenTqc1,
+  addTqc1Pending,
   invalidateTqc1Thread,
+  listsSubjectRecord,
   loadTqc1Thread,
+  markTqc1Pending,
+  owedTqc1SubjectRecord,
   peekThreadRows,
+  prepareTqc1Comment,
+  publishOwedTqc1SubjectRecord,
   publishTqc1Comment,
   resetTqc1Cache,
+  sendResourcesReportingFailures,
+  settleOwedTqc1SubjectRecord,
   utf8ToBase64,
 } from '../../utils/tqc1Qdn';
 
@@ -33,10 +42,17 @@ const POST = tqc1Subjects.qdn(
 
 let searchRows: Tqc1Row[] = [];
 let bodies: Record<string, unknown> = {};
+/** Hub's answers to the next publishes, in turn; true once they run out. */
+let publishAnswers: unknown[] = [];
 const request = vi.fn(async (params: Record<string, unknown>) => {
   if (params.action === 'SEARCH_QDN_RESOURCES') return searchRows;
   if (params.action === 'FETCH_QDN_RESOURCE') {
     return bodies[`${params.name}|${params.identifier}`];
+  }
+  if (String(params.action).startsWith('PUBLISH') && publishAnswers.length) {
+    const answer = publishAnswers.shift();
+    if (answer instanceof Error) throw answer;
+    return answer;
   }
   return true;
 });
@@ -45,6 +61,7 @@ beforeEach(() => {
   resetTqc1Cache();
   searchRows = [];
   bodies = {};
+  publishAnswers = [];
   request.mockClear();
   (globalThis as unknown as { qortalRequest: unknown }).qortalRequest = request;
 });
@@ -798,5 +815,287 @@ describe("the publisher's record body", () => {
     expect(tree.locked).toBe(true);
     expect(tree.comments[0].hiddenByOwner).toBe(false);
     expect(fetches()).toHaveLength(1);
+  });
+});
+
+describe("Hub's answer to a comment and its subject record", () => {
+  /** Hub published all but the resources with these identifiers. */
+  const failing = (...identifiers: string[]) => ({
+    message: 'Some resources could not be published',
+    error: {
+      unsuccessfulPublishes: identifiers.map((identifier) => ({
+        identifier,
+        service: 'COMMENT',
+        name: 'BOB',
+        reason: 'Failed',
+      })),
+    },
+  });
+
+  const subjectRow = (name: string, subject = POST): Tqc1Row => {
+    const record = buildSubjectRecord(subject, 'x');
+    return {
+      name,
+      identifier: `tqc1-${S0}-subject`,
+      service: 'COMMENT',
+      size: 80,
+      created: Date.now(),
+      metadata: { description: record.description },
+    };
+  };
+  let S0 = '';
+
+  beforeEach(async () => {
+    S0 = await threadKey(POST);
+  });
+
+  it('keeps a comment whose subject record failed, and owes the record', async () => {
+    publishAnswers = [failing(`tqc1-${S0}-subject`)];
+    const published = await publishTqc1Comment({
+      subject: POST,
+      myName: 'Bob',
+      text: 'First!',
+      subjectPublisher: 'Alice',
+    });
+    const { tree, rows } = await loadTqc1Thread(POST, { fresh: true });
+    expect(tree.comments.map((c) => c.text)).toEqual(['First!']);
+    // The failed row isn't shown as sent.
+    expect(rows.map((row) => row.identifier)).toEqual([published.identifier]);
+    expect(await listsSubjectRecord(S0, rows)).toBe(false);
+    expect(owedTqc1SubjectRecord(S0)).toMatchObject({
+      name: 'Bob',
+      subject: POST,
+      C: published.C,
+    });
+    // Kept across a reload.
+    resetTqc1Cache({ keepStorage: true });
+    expect(owedTqc1SubjectRecord(S0)?.C).toBe(published.C);
+  });
+
+  it('fails only when the comment itself failed', async () => {
+    publishAnswers = [
+      {
+        error: {
+          unsuccessfulPublishes: [
+            { identifier: 'placeholder', reason: 'Failed' },
+          ],
+        },
+      },
+    ];
+    // Failures that match nothing sent: the whole request failed.
+    await expect(
+      publishTqc1Comment({ subject: POST, myName: 'Bob', text: 'Hi' })
+    ).rejects.toBeTruthy();
+    expect(owedTqc1SubjectRecord(S0)).toBeNull();
+    expect((await loadTqc1Thread(POST, { fresh: true })).tree.comments).toEqual(
+      []
+    );
+  });
+
+  it('matches failures by service, name and identifier, or by identifier alone', async () => {
+    const resources = [
+      { service: 'COMMENT', name: 'Bob', identifier: 'tqc1-a' },
+      { service: 'COMMENT', name: 'Bob', identifier: 'tqc1-b' },
+    ];
+    publishAnswers = [
+      {
+        error: {
+          unsuccessfulPublishes: [
+            { identifier: 'tqc1-a', service: 'COMMENT', name: 'bob' },
+          ],
+        },
+      },
+      { error: { unsuccessfulPublishes: [{ identifier: 'tqc1-b' }] } },
+      {
+        error: {
+          unsuccessfulPublishes: [
+            { identifier: 'tqc1-a', service: 'COMMENT', name: 'Alice' },
+          ],
+        },
+      },
+      { error: 'Something went wrong' },
+    ];
+    expect((await sendResourcesReportingFailures(resources)).failed).toEqual([
+      resources[0],
+    ]);
+    expect((await sendResourcesReportingFailures(resources)).failed).toEqual([
+      resources[1],
+    ]);
+    await expect(
+      sendResourcesReportingFailures(resources)
+    ).rejects.toBeTruthy();
+    await expect(
+      sendResourcesReportingFailures(resources)
+    ).rejects.toBeTruthy();
+  });
+
+  it('finishes with the subject record alone, after a fresh search finds none', async () => {
+    publishAnswers = [failing(`tqc1-${S0}-subject`)];
+    const published = await publishTqc1Comment({
+      subject: POST,
+      myName: 'Bob',
+      text: 'First!',
+    });
+    request.mockClear();
+    // Another name can't finish it.
+    expect(await publishOwedTqc1SubjectRecord(S0, 'Alice')).toBeNull();
+
+    expect(await publishOwedTqc1SubjectRecord(S0, 'Bob')).toBe('published');
+    // One fresh search, then the record alone.
+    expect(
+      request.mock.calls.filter(([p]) => p.action === 'SEARCH_QDN_RESOURCES')
+    ).toHaveLength(1);
+    expect(publishes()).toEqual([
+      expect.objectContaining({
+        action: 'PUBLISH_QDN_RESOURCE',
+        service: 'COMMENT',
+        name: 'Bob',
+        identifier: `tqc1-${S0}-subject`,
+      }),
+    ]);
+    expect(owedTqc1SubjectRecord(S0)).toBeNull();
+    // Hub published it here: it counts before search lists it.
+    const { rows } = await loadTqc1Thread(POST, { fresh: true });
+    expect(await listsSubjectRecord(S0, rows)).toBe(true);
+    expect(rows.map((row) => row.identifier)).toContain(published.identifier);
+  });
+
+  it("ends the owed record when any name's valid record is listed", async () => {
+    publishAnswers = [failing(`tqc1-${S0}-subject`)];
+    await publishTqc1Comment({ subject: POST, myName: 'Bob', text: 'Hi' });
+    searchRows = [subjectRow('Alice')];
+    const rows = await fetchThreadRows(S0, { fresh: true });
+    expect(await settleOwedTqc1SubjectRecord(S0, rows)).toBe('listed');
+    expect(owedTqc1SubjectRecord(S0)).toBeNull();
+  });
+
+  it('keeps it when the listed record names another subject', async () => {
+    publishAnswers = [failing(`tqc1-${S0}-subject`)];
+    await publishTqc1Comment({ subject: POST, myName: 'Bob', text: 'Hi' });
+    const other = tqc1Subjects.qdn(
+      'DOCUMENT',
+      'Alice',
+      'ZZZZRYdzkaP9dz-kX47dT-XrFXaYetyErMdF-AbCdEfGhIjKlMnO-v1'
+    );
+    searchRows = [subjectRow('Alice', other)];
+    const rows = await fetchThreadRows(S0, { fresh: true });
+    expect(await settleOwedTqc1SubjectRecord(S0, rows)).toBeNull();
+    expect(owedTqc1SubjectRecord(S0)).not.toBeNull();
+    // Finish still sends one.
+    expect(await publishOwedTqc1SubjectRecord(S0, 'Bob')).toBe('published');
+  });
+
+  it('ends the owed record once the comment is deleted', async () => {
+    publishAnswers = [failing(`tqc1-${S0}-subject`)];
+    const published = await publishTqc1Comment({
+      subject: POST,
+      myName: 'Bob',
+      text: 'Hi',
+    });
+    await deleteTqc1Comment({
+      subject: POST,
+      myName: 'Bob',
+      identifier: published.identifier,
+      created: published.row.created ?? Date.now(),
+    });
+    expect(owedTqc1SubjectRecord(S0)).toBeNull();
+  });
+
+  it('ends it after a day', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(1_765_000_000_000);
+      publishAnswers = [failing(`tqc1-${S0}-subject`)];
+      await publishTqc1Comment({ subject: POST, myName: 'Bob', text: 'Hi' });
+      expect(owedTqc1SubjectRecord(S0)).not.toBeNull();
+      vi.setSystemTime(1_765_000_000_000 + 24 * 60 * 60_000);
+      expect(owedTqc1SubjectRecord(S0)).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe('pending rows and the subject record check', () => {
+  let S0 = '';
+  const record = () => {
+    const built = buildSubjectRecord(POST, S0);
+    return {
+      name: 'Bob',
+      identifier: built.identifier,
+      service: 'COMMENT',
+      size: 80,
+      created: Date.now(),
+      metadata: { description: built.description },
+    } as Tqc1Row;
+  };
+
+  beforeEach(async () => {
+    S0 = await threadKey(POST);
+  });
+
+  it("doesn't count a subject record this page is still sending", async () => {
+    addTqc1Pending(S0, [record()], 'sending');
+    let rows = await fetchThreadRows(S0, { fresh: true });
+    expect(rows).toHaveLength(1);
+    expect(await listsSubjectRecord(S0, rows)).toBe(false);
+    markTqc1Pending(S0, record().identifier, 'syncing');
+    rows = await fetchThreadRows(S0, { fresh: true });
+    expect(await listsSubjectRecord(S0, rows)).toBe(true);
+  });
+
+  it('counts one a reload brought back before Hub answered only once search lists it', async () => {
+    addTqc1Pending(S0, [record()], 'sending');
+    resetTqc1Cache({ keepStorage: true });
+    let rows = await fetchThreadRows(S0, { fresh: true });
+    // Shown as before the reload, not counted.
+    expect(rows.map((row) => row.identifier)).toEqual([record().identifier]);
+    expect(await listsSubjectRecord(S0, rows)).toBe(false);
+    searchRows = [record()];
+    rows = await fetchThreadRows(S0, { fresh: true });
+    expect(await listsSubjectRecord(S0, rows)).toBe(true);
+  });
+
+  it('counts one saved as published at once after a reload', async () => {
+    addTqc1Pending(S0, [record()], 'syncing');
+    resetTqc1Cache({ keepStorage: true });
+    const rows = await fetchThreadRows(S0, { fresh: true });
+    expect(await listsSubjectRecord(S0, rows)).toBe(true);
+  });
+
+  it('lets a listed row decide over a pending copy of it', async () => {
+    // Search lists a valid record; an edit to it, with other text, is on
+    // its way.
+    searchRows = [{ ...record(), created: 1 }];
+    const broken = {
+      ...record(),
+      created: 1,
+      updated: Date.now(),
+      metadata: { description: '~tqc1~~s~\nsomething else' },
+    };
+    addTqc1Pending(S0, [broken], 'sending');
+    const rows = await fetchThreadRows(S0, { fresh: true });
+    expect(rows[0].metadata?.description).toBe(broken.metadata.description);
+    expect(await listsSubjectRecord(S0, rows)).toBe(true);
+  });
+
+  it('gives the same resources for the same input', async () => {
+    const input = {
+      subject: POST,
+      myName: 'Bob',
+      text: 'Same words',
+      subjectPublisher: 'Alice',
+      C: 'abcdefabcdef',
+      hasSubjectRecord: false,
+    };
+    const first = await prepareTqc1Comment(input);
+    const second = await prepareTqc1Comment(input);
+    expect(second.resources).toEqual(first.resources);
+    expect(first.resources.map((r) => r.identifier)).toEqual([
+      commentIdentifier(S0, '0', 'abcdefabcdef'),
+      `tqc1-${S0}-subject`,
+    ]);
+    // Nothing is sent by preparing.
+    expect(publishes()).toEqual([]);
   });
 });

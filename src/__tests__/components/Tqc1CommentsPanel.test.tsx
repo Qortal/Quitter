@@ -10,6 +10,14 @@ import { ThemeProvider, createTheme } from '@mui/material/styles';
 import { MemoryRouter, Route, Routes, useParams } from 'react-router-dom';
 import { createTestStore, jotaiWrapper } from '../../test/jotaiTestHelpers';
 
+/** Who is signed in; a test can change it. */
+const viewer = vi.hoisted(() => ({
+  auth: { name: 'Bob', address: 'Q-owner-of-Bob' } as {
+    name?: string;
+    address?: string;
+  },
+}));
+
 vi.mock('qapp-core', () => {
   // SubWire's hash, faked: the same value always gives the same text.
   const identifierOperations = {
@@ -17,7 +25,7 @@ vi.mock('qapp-core', () => {
   };
   return {
     EnumCollisionStrength: { HIGH: 'HIGH' },
-    useGlobal: () => ({ auth: { name: 'Bob' }, identifierOperations }),
+    useGlobal: () => ({ auth: viewer.auth, identifierOperations }),
     // The unsalted hash Q-Tube names its comments with.
     hashWordWithoutPublicSalt: async (word: string, length: number) => {
       const digest = await crypto.subtle.digest(
@@ -55,6 +63,7 @@ import {
 import { resetTqc1Cache } from '../../utils/tqc1Qdn';
 import { resetChainPaymentCaches } from '../../utils/chainPayments';
 import { resetTqc1TipCaches } from '../../utils/tqc1Tips';
+import { resetSubwireTipStore } from '../../utils/subwireTips';
 import { qtubeSuperLikePrefixes } from '../../utils/qtubeStats';
 import {
   qtubeCommentPrefix,
@@ -74,12 +83,25 @@ let rows: Tqc1Row[] = [];
 let documentRows: Tqc1Row[] = [];
 /** Comment bodies by `name|identifier`, for a fetch. */
 let bodies: Record<string, unknown> = {};
+/** Hub's answers to the next publishes, in turn; true once they run out. */
+let publishAnswers: unknown[] = [];
 const request = vi.fn(async (params: Record<string, unknown>) => {
   if (params.action === 'SEARCH_QDN_RESOURCES') {
     return params.service === 'DOCUMENT' ? documentRows : rows;
   }
   if (params.action === 'FETCH_QDN_RESOURCE') {
     return bodies[`${params.name}|${params.identifier}`] ?? true;
+  }
+  if (params.action === 'SEND_COIN') {
+    return {
+      signature:
+        '4PaidByBobXn7pK2rT9wYbZcDuEgHjKmNpQrStUvWxYz123456789abcdefghijkmnopqrstuvwxyzABCDEFGH',
+    };
+  }
+  if (String(params.action).startsWith('PUBLISH') && publishAnswers.length) {
+    const answer = publishAnswers.shift();
+    if (answer instanceof Error) throw answer;
+    return answer;
   }
   return true;
 });
@@ -89,6 +111,10 @@ const qtubeTexts: Record<string, string> = {};
 /** Q-Tube's SuperLike comments, and the payments they name. */
 let superLikeRows: Array<{ identifier: string }> = [];
 let payments: Record<string, unknown> = {};
+/** The viewer's balance in QORT; null: it can't be read. */
+let balance: number | null = 100;
+/** Names that have no owner address. */
+let unowned: string[] = [];
 const json = (value: unknown) => new Response(JSON.stringify(value));
 const fetchMock = vi.fn(async (url: string) => {
   if (url.startsWith('/arbitrary/resources/search')) {
@@ -105,7 +131,13 @@ const fetchMock = vi.fn(async (url: string) => {
   }
   if (url.startsWith('/names/')) {
     const name = decodeURIComponent(url.slice('/names/'.length));
+    if (unowned.includes(name)) return new Response('', { status: 404 });
     return json({ name, owner: `Q-owner-of-${name}` });
+  }
+  if (url.startsWith('/addresses/balance/')) {
+    return balance === null
+      ? new Response('', { status: 500 })
+      : new Response(String(balance));
   }
   if (url.startsWith('/transactions/signature/')) {
     const payment = payments[url.split('/').pop() || ''];
@@ -127,6 +159,10 @@ beforeEach(() => {
   qtubeRows = [];
   superLikeRows = [];
   payments = {};
+  publishAnswers = [];
+  balance = 100;
+  unowned = [];
+  viewer.auth = { name: 'Bob', address: 'Q-owner-of-Bob' };
   request.mockClear();
   fetchMock.mockClear();
   localStorage.removeItem(CHAIN_TIP_KEY);
@@ -799,5 +835,287 @@ describe('tips on comments', () => {
         /Your tip stays on the article\. The comment can't be brought back\./
       )
     ).toBeVisible();
+  });
+});
+
+describe('tipping a SubWire article from its comments', () => {
+  const AUTHOR = 'Simon James';
+  let article = 0;
+
+  beforeEach(() => {
+    resetChainPaymentCaches();
+    resetTqc1TipCaches();
+    resetSubwireTipStore();
+  });
+
+  /** A public SubWire article's comments, its author tippable. */
+  function articleTarget(author = AUTHOR): Tqc1CommentsTarget {
+    article += 1;
+    const identifier = `7l1NGsWiY0SgPb-FJVWQM-T60ZadsfPsbLTh-Tipping${article}-v1`;
+    return {
+      subject: tqc1Subjects.qdn('DOCUMENT', author, identifier),
+      subjectPublisher: author,
+      title: 'An article',
+      tip: { app: 'subwire', article: identifier, author },
+    };
+  }
+
+  async function openEmpty(shown: Tqc1CommentsTarget) {
+    renderButton(shown);
+    fireEvent.click(await screen.findByTestId('tqc1-comments-button'));
+    const panel = await screen.findByTestId('tqc1-comments-panel');
+    await within(panel).findByText(/No comments yet\./);
+    return panel;
+  }
+
+  /** Lets the author's address lookup finish before looking for no button. */
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
+
+  const tipButton = (panel: HTMLElement) =>
+    within(panel).queryByRole('button', { name: 'Tip' });
+
+  it('puts Tip left of Post in the composer of an open thread', async () => {
+    const panel = await openEmpty(articleTarget());
+    const tip = await within(panel).findByRole('button', { name: 'Tip' });
+    const post = within(panel).getByRole('button', { name: 'Post' });
+    expect(
+      tip.compareDocumentPosition(post) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+  });
+
+  it('shows no Tip without a SubWire article to tip', async () => {
+    const shown = articleTarget();
+    const panel = await openEmpty({ ...shown, tip: null });
+    await settle();
+    expect(tipButton(panel)).toBeNull();
+  });
+
+  it('shows no Tip when the thread is not the article’s', async () => {
+    const shown = articleTarget();
+    const other = articleTarget();
+    const panel = await openEmpty({ ...shown, tip: other.tip });
+    await settle();
+    expect(tipButton(panel)).toBeNull();
+  });
+
+  it('shows no Tip to a viewer without a name', async () => {
+    viewer.auth = { address: 'Q-owner-of-Bob' };
+    const panel = await openEmpty(articleTarget());
+    await settle();
+    expect(
+      within(panel).getByText('Sign in to Qortal to comment.')
+    ).toBeVisible();
+    expect(tipButton(panel)).toBeNull();
+  });
+
+  it('shows no Tip on your own article', async () => {
+    const panel = await openEmpty(articleTarget('Bob'));
+    await settle();
+    expect(tipButton(panel)).toBeNull();
+  });
+
+  it('shows no Tip when the author has no address', async () => {
+    unowned = [AUTHOR];
+    const panel = await openEmpty(articleTarget());
+    await settle();
+    expect(tipButton(panel)).toBeNull();
+  });
+
+  it('shows no Tip in a closed thread', async () => {
+    const shown = articleTarget();
+    const S = await threadKey(shown.subject);
+    rows = [
+      {
+        name: AUTHOR,
+        identifier: `tqc1-${S}-owner`,
+        service: 'COMMENT',
+        size: 64,
+        created: 1,
+        metadata: { description: '~tqc1~~lock~' },
+      },
+    ];
+    renderButton(shown);
+    fireEvent.click(await screen.findByTestId('tqc1-comments-button'));
+    const panel = await screen.findByTestId('tqc1-comments-panel');
+    await within(panel).findByText('Comments are closed.');
+    await settle();
+    expect(tipButton(panel)).toBeNull();
+  });
+
+  it('hides Tip while replying', async () => {
+    const shown = articleTarget();
+    const S = await threadKey(shown.subject);
+    rows = [
+      {
+        name: 'Alice',
+        identifier: commentIdentifier(S, '0', 'aaaaaaaaaaaa'),
+        service: 'COMMENT',
+        size: 120,
+        created: 2000,
+        metadata: { description: buildDescription({ text: 'Nice piece' }) },
+      },
+    ];
+    renderButton(shown);
+    fireEvent.click(await screen.findByTestId('tqc1-comments-button'));
+    const panel = await screen.findByTestId('tqc1-comments-panel');
+    await within(panel).findByText('Nice piece');
+    await within(panel).findByRole('button', { name: 'Tip' });
+    fireEvent.click(within(panel).getByText('Reply'));
+    expect(tipButton(panel)).toBeNull();
+  });
+
+  it('allows Send only when the balance covers the tip and its fees', async () => {
+    // A tip with words in a thread with no subject record: the payment,
+    // the record, the comment and the subject record each cost 0.01.
+    balance = 6;
+    const panel = await openEmpty(articleTarget());
+    fireEvent.change(within(panel).getByRole('textbox', { name: 'Comment' }), {
+      target: { value: 'Great read' },
+    });
+    fireEvent.click(await within(panel).findByRole('button', { name: 'Tip' }));
+    const sheet = await screen.findByTestId('subwire-tip-sheet');
+    await within(sheet).findByText('You have 6 QORT');
+    expect(
+      within(sheet).getByRole('textbox', { name: 'Words with your tip' })
+    ).toHaveValue('Great read');
+    const send = within(sheet).getByRole('button', { name: 'Send' });
+    const amount = within(sheet).getByRole('textbox', { name: 'Tip amount' });
+
+    fireEvent.click(within(sheet).getByRole('button', { name: '5 QORT' }));
+    expect(send).toBeEnabled();
+    fireEvent.click(within(sheet).getByRole('button', { name: '10 QORT' }));
+    expect(send).toBeDisabled();
+    fireEvent.change(amount, { target: { value: '5.96' } });
+    expect(send).toBeEnabled();
+    fireEvent.change(amount, { target: { value: '5.97' } });
+    expect(send).toBeDisabled();
+    // Without words, the tip is its record alone.
+    fireEvent.change(
+      within(sheet).getByRole('textbox', { name: 'Words with your tip' }),
+      { target: { value: '' } }
+    );
+    fireEvent.change(amount, { target: { value: '5.98' } });
+    expect(send).toBeEnabled();
+    fireEvent.change(amount, { target: { value: '0.000000001' } });
+    expect(send).toBeDisabled();
+  });
+
+  it('allows no Send while the balance is unknown', async () => {
+    balance = null;
+    const panel = await openEmpty(articleTarget());
+    fireEvent.click(await within(panel).findByRole('button', { name: 'Tip' }));
+    const sheet = await screen.findByTestId('subwire-tip-sheet');
+    await within(sheet).findByText("Your balance couldn't be read.");
+    expect(within(sheet).getByRole('button', { name: 'Send' })).toBeDisabled();
+  });
+
+  it('changes nothing on Cancel', async () => {
+    const panel = await openEmpty(articleTarget());
+    const box = within(panel).getByRole('textbox', { name: 'Comment' });
+    fireEvent.change(box, { target: { value: 'Keep me' } });
+    fireEvent.click(await within(panel).findByRole('button', { name: 'Tip' }));
+    const sheet = await screen.findByTestId('subwire-tip-sheet');
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() =>
+      expect(screen.queryByTestId('subwire-tip-sheet')).toBeNull()
+    );
+    expect(box).toHaveValue('Keep me');
+    expect(
+      request.mock.calls.filter(([p]) => p.action === 'SEND_COIN')
+    ).toHaveLength(0);
+  });
+
+  it('pays, publishes the tip with its words and shows it as yours at once', async () => {
+    const panel = await openEmpty(articleTarget());
+    const box = within(panel).getByRole('textbox', { name: 'Comment' });
+    fireEvent.change(box, { target: { value: 'Great read' } });
+    fireEvent.click(await within(panel).findByRole('button', { name: 'Tip' }));
+    const sheet = await screen.findByTestId('subwire-tip-sheet');
+    await within(sheet).findByText('You have 100 QORT');
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Send' }));
+
+    await within(panel).findByText('Great read', {
+      selector: '[data-testid="tqc1-comment"] *',
+    });
+    expect(box).toHaveValue('');
+    expect(screen.queryByTestId('subwire-tip-sheet')).toBeNull();
+    const actions = request.mock.calls
+      .map(([p]) => p.action)
+      .filter((action) => action !== 'SEARCH_QDN_RESOURCES');
+    expect(actions.slice(0, 2)).toEqual([
+      'SEND_COIN',
+      'PUBLISH_MULTIPLE_QDN_RESOURCES',
+    ]);
+    const badge = within(panel).getByTestId('tqc1-tip-badge');
+    expect(badge).toHaveAttribute('data-tip-state', 'own');
+  });
+
+  it('offers Publish for words that did not go out, without paying again', async () => {
+    publishAnswers = [new Error('User declined request')];
+    const panel = await openEmpty(articleTarget());
+    fireEvent.change(within(panel).getByRole('textbox', { name: 'Comment' }), {
+      target: { value: 'Great read' },
+    });
+    fireEvent.click(await within(panel).findByRole('button', { name: 'Tip' }));
+    const sheet = await screen.findByTestId('subwire-tip-sheet');
+    await within(sheet).findByText('You have 100 QORT');
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Send' }));
+
+    const row = await within(panel).findByTestId('subwire-own-tip');
+    expect(
+      within(row).getByText(
+        "Your tip was sent. Your comment isn't published yet."
+      )
+    ).toBeVisible();
+    expect(within(row).getByText(/Not shown to others yet/)).toBeVisible();
+    fireEvent.click(within(row).getByRole('button', { name: 'Publish' }));
+
+    await waitFor(() =>
+      expect(within(panel).queryByTestId('subwire-own-tip')).toBeNull()
+    );
+    const calls = request.mock.calls.map(([p]) => p.action);
+    expect(calls.filter((action) => action === 'SEND_COIN')).toHaveLength(1);
+    expect(
+      calls.filter((action) => action === 'PUBLISH_MULTIPLE_QDN_RESOURCES')
+    ).toHaveLength(2);
+  });
+
+  it('finishes a comment whose subject record did not go out', async () => {
+    const shown = articleTarget();
+    const S = await threadKey(shown.subject);
+    publishAnswers = [
+      {
+        message: 'Some resources could not be published',
+        error: {
+          unsuccessfulPublishes: [
+            {
+              identifier: `tqc1-${S}-subject`,
+              service: 'COMMENT',
+              name: 'Bob',
+              reason: 'Failed',
+            },
+          ],
+        },
+      },
+    ];
+    const panel = await openEmpty(shown);
+    fireEvent.change(within(panel).getByRole('textbox', { name: 'Comment' }), {
+      target: { value: 'Plain words' },
+    });
+    fireEvent.click(within(panel).getByRole('button', { name: 'Post' }));
+    // No error: the comment is out.
+    expect(await within(panel).findByText('Plain words')).toBeVisible();
+    const finish = await within(panel).findByTestId('tqc1-finish-publishing');
+    fireEvent.click(finish);
+    await within(panel).findByText('Your comment is fully published.');
+    const publishes = request.mock.calls
+      .map(([p]) => p)
+      .filter((p) => String(p.action).startsWith('PUBLISH'));
+    expect(publishes[1]).toMatchObject({
+      action: 'PUBLISH_QDN_RESOURCE',
+      identifier: `tqc1-${S}-subject`,
+      name: 'Bob',
+    });
+    expect(within(panel).queryByTestId('tqc1-finish-publishing')).toBeNull();
   });
 });
