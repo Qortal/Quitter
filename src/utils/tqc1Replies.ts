@@ -23,10 +23,13 @@ import {
   buildTree,
   foreignParentKey,
   parseCommentIdentifier,
+  readBodyTip,
   subjectFromRecordBody,
   subjectFromRows,
   subjectIdentifier,
+  subjectPublisher,
   threadKey,
+  tipsAgree,
   tqc1Subjects,
   TQC1_SERVICE,
   type Tqc1Body,
@@ -79,6 +82,8 @@ interface Placement {
   /** COMMENT when the parent is a comment too, BLOG_COMMENT for a brought one. */
   parentService: ParentService;
   node: Tqc1Node;
+  /** Who the thread's tips go to: its subject's publisher, when it has one. */
+  publisher: string | null;
   /** What a comment in another app's thread is about, as a link. */
   itemLink?: string;
   /** A Q-Tube video it is about: shown with it, as a post's video is. */
@@ -397,7 +402,12 @@ async function ownRepliesUnder(
   for (const node of nodes) {
     // The post's author hid it, or its author deleted it.
     if (node.deleted || node.hiddenByOwner) continue;
-    keep(placements, node.identifier, { parent, parentService, node });
+    keep(placements, node.identifier, {
+      parent,
+      parentService,
+      node,
+      publisher: root.name,
+    });
     keep(conversations, node.identifier, root);
     keep(authors, node.identifier, node.name);
     listed.push({
@@ -547,6 +557,7 @@ async function carriedRepliesUnder(
       parent,
       parentService: service,
       node: comment,
+      publisher: carried.publisher ?? subjectPublisher(carried.subject),
     });
     keep(conversations, comment.identifier, root);
     keep(authors, comment.identifier, comment.name);
@@ -767,6 +778,7 @@ async function locate(id: Tqc1Id, identifier: string) {
     parent: root,
     parentService: 'DOCUMENT',
     node,
+    publisher: root.name,
   };
   keep(placements, identifier, placement);
   keep(conversations, identifier, root);
@@ -820,12 +832,14 @@ async function onItsOwn(
   const item = qtube?.item;
   const itemLink = item?.link ?? subjectLink(subject);
   const above = await aboveOnItsOwn(node, tree, item?.video, itemLink);
+  const publisher = subjectPublisher(subject);
   const placement: Placement = above
-    ? { ...above, node }
+    ? { ...above, node, publisher }
     : {
         parent: null,
         parentService: 'DOCUMENT',
         node,
+        publisher,
         itemLink,
         ...(item?.video ? { itemVideo: item.video } : {}),
       };
@@ -1018,12 +1032,19 @@ function replyPost(place: Placement, body: Tqc1Body | null) {
     ...(itemLink ? [itemLink] : []),
   ];
   const app = otherAppOf(node);
+  // A tip the comment carries, for the post to check on chain (useCommentTip).
+  const bodyTip = readBodyTip(body);
+  const tip =
+    bodyTip && node.tip && place.publisher && tipsAgree(node.tip, bodyTip)
+      ? { ...bodyTip, publisher: place.publisher }
+      : null;
   return {
     text: [text, ...links].filter(Boolean).join('\n\n'),
     timestamp: node.created,
     name: node.name,
     // Written in another app: Torq says which.
     ...(app ? { app } : {}),
+    ...(tip ? { tip } : {}),
     ...(itemVideo
       ? {
           videos: [

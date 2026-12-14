@@ -10,22 +10,29 @@ import { ThemeProvider, createTheme } from '@mui/material/styles';
 import { MemoryRouter, Route, Routes, useParams } from 'react-router-dom';
 import { createTestStore, jotaiWrapper } from '../../test/jotaiTestHelpers';
 
-vi.mock('qapp-core', () => ({
-  useGlobal: () => ({ auth: { name: 'Bob' } }),
-  // The unsalted hash Q-Tube names its comments with.
-  hashWordWithoutPublicSalt: async (word: string, length: number) => {
-    const digest = await crypto.subtle.digest(
-      'SHA-256',
-      new TextEncoder().encode(word)
-    );
-    return btoa(String.fromCharCode(...new Uint8Array(digest)))
-      .replace(/\+/g, '.')
-      .replace(/\//g, '~')
-      .replace(/_/g, '!')
-      .replace(/=+$/, '')
-      .slice(0, length);
-  },
-}));
+vi.mock('qapp-core', () => {
+  // SubWire's hash, faked: the same value always gives the same text.
+  const identifierOperations = {
+    hashString: async (value: string) => `h${value.length}${value.slice(-6)}`,
+  };
+  return {
+    EnumCollisionStrength: { HIGH: 'HIGH' },
+    useGlobal: () => ({ auth: { name: 'Bob' }, identifierOperations }),
+    // The unsalted hash Q-Tube names its comments with.
+    hashWordWithoutPublicSalt: async (word: string, length: number) => {
+      const digest = await crypto.subtle.digest(
+        'SHA-256',
+        new TextEncoder().encode(word)
+      );
+      return btoa(String.fromCharCode(...new Uint8Array(digest)))
+        .replace(/\+/g, '.')
+        .replace(/\//g, '~')
+        .replace(/_/g, '!')
+        .replace(/=+$/, '')
+        .slice(0, length);
+    },
+  };
+});
 
 vi.mock('../../components/QortalAvatar', () => ({
   QortalAvatar: () => <span />,
@@ -46,6 +53,8 @@ import {
   type Tqc1Row,
 } from '../../utils/tqc1';
 import { resetTqc1Cache } from '../../utils/tqc1Qdn';
+import { resetChainPaymentCaches } from '../../utils/chainPayments';
+import { resetTqc1TipCaches } from '../../utils/tqc1Tips';
 import { qtubeSuperLikePrefixes } from '../../utils/qtubeStats';
 import {
   qtubeCommentPrefix,
@@ -61,10 +70,14 @@ const target: Tqc1CommentsTarget = {
 };
 
 let rows: Tqc1Row[] = [];
+/** SubWire's tip records (DOCUMENT searches). */
+let documentRows: Tqc1Row[] = [];
 /** Comment bodies by `name|identifier`, for a fetch. */
 let bodies: Record<string, unknown> = {};
 const request = vi.fn(async (params: Record<string, unknown>) => {
-  if (params.action === 'SEARCH_QDN_RESOURCES') return rows;
+  if (params.action === 'SEARCH_QDN_RESOURCES') {
+    return params.service === 'DOCUMENT' ? documentRows : rows;
+  }
   if (params.action === 'FETCH_QDN_RESOURCE') {
     return bodies[`${params.name}|${params.identifier}`] ?? true;
   }
@@ -109,6 +122,7 @@ beforeEach(() => {
   resetTqc1Cache();
   resetOlderCommentsCache();
   rows = [];
+  documentRows = [];
   bodies = {};
   qtubeRows = [];
   superLikeRows = [];
@@ -608,5 +622,182 @@ describe('SuperLikes in the comments of a Q-Tube video', () => {
     expect(await within(panel).findByText('Older thanks')).toBeVisible();
     expect(within(panel).queryByTestId('qtube-superlike-comment')).toBeNull();
     expect(within(panel).getByText('Comments · 2')).toBeVisible();
+  });
+});
+
+describe('tips on comments', () => {
+  const SIGNATURE =
+    '5HzeBMBKyC4jWPv9zwKUfG6y2MWiAnQ6vTxMQDBzVgCd4Uoy4LBsnezkD5v9jyih4v9nduu4c4cKhm3r6aCzzG1C';
+  const AUTHOR = 'Simon James';
+  let article = 0;
+
+  beforeEach(() => {
+    resetChainPaymentCaches();
+    resetTqc1TipCaches();
+  });
+
+  /** A SubWire article's thread (one per test) with one tipped comment. */
+  async function seedTip({
+    name = 'Alice',
+    paid = {},
+    hiddenByAuthor = false,
+  }: {
+    name?: string;
+    paid?: Record<string, unknown> | null;
+    hiddenByAuthor?: boolean;
+  } = {}) {
+    article += 1;
+    const identifier = `7l1NGsWiY0SgPb-FJVWQM-T60ZadsfPsbLTh-TipTest${article}-v1`;
+    const subject = tqc1Subjects.qdn('DOCUMENT', AUTHOR, identifier);
+    const S = await threadKey(subject);
+    const created = Date.now() - 60_000;
+    const comment = commentIdentifier(S, '0', 'tttttttttttt');
+    rows = [
+      {
+        name,
+        identifier: comment,
+        service: 'COMMENT',
+        size: 200,
+        created,
+        metadata: {
+          description: buildDescription({
+            app: 'SubWire',
+            answersKey: await nameKey(AUTHOR),
+            tip: { amountText: '5', signature: SIGNATURE },
+            text: 'Thanks for this one!',
+          }),
+        },
+      },
+      ...(hiddenByAuthor
+        ? [
+            {
+              name: AUTHOR,
+              identifier: `tqc1-${S}-owner`,
+              service: 'COMMENT',
+              size: 64,
+              created: 1,
+              metadata: { description: '~tqc1~~h:tttttttttttt~' },
+            },
+          ]
+        : []),
+    ];
+    bodies[`${name}|${comment}`] = {
+      tqc: 1,
+      text: 'Thanks for this one!',
+      tip: { signature: SIGNATURE, amount: 5 },
+    };
+    if (paid) {
+      payments[SIGNATURE] = {
+        type: 'PAYMENT',
+        signature: SIGNATURE,
+        creatorAddress: `Q-owner-of-${name}`,
+        recipient: `Q-owner-of-${AUTHOR}`,
+        amount: '5',
+        timestamp: created - 30_000,
+        blockHeight: 1_900_000,
+        ...paid,
+      };
+    }
+    return {
+      identifier,
+      target: { subject, subjectPublisher: AUTHOR, title: 'An article' },
+    };
+  }
+
+  async function openPanel(shown: Tqc1CommentsTarget) {
+    renderButton(shown);
+    fireEvent.click(await screen.findByTestId('tqc1-comments-button'));
+    const panel = await screen.findByTestId('tqc1-comments-panel');
+    await within(panel).findByText('Thanks for this one!');
+    return panel;
+  }
+
+  const paymentAsked = () =>
+    fetchMock.mock.calls.some(([url]) =>
+      String(url).startsWith('/transactions/signature/')
+    );
+
+  it('shows the badge and tints the comment when the tip checks out', async () => {
+    const { target: shown } = await seedTip();
+    const panel = await openPanel(shown);
+    const badge = await within(panel).findByTestId('tqc1-tip-badge');
+    await waitFor(() => expect(badge).toHaveAttribute('data-tip-state', 'ok'));
+    expect(badge).toHaveAccessibleName('Tipped 5 QORT');
+    expect(badge).toHaveTextContent('5 QORT');
+    expect(panel.querySelector('[data-tipped="true"]')).not.toBeNull();
+  });
+
+  it('shows a muted badge, without the tint, while the payment is not in a block', async () => {
+    const { target: shown } = await seedTip({
+      paid: { blockHeight: undefined },
+    });
+    const panel = await openPanel(shown);
+    const badge = await within(panel).findByTestId('tqc1-tip-badge');
+    expect(badge).toHaveAttribute('data-tip-state', 'checking');
+    expect(badge).toHaveAccessibleName('Tip of 5 QORT, checking the payment');
+    expect(panel.querySelector('[data-tipped]')).toBeNull();
+  });
+
+  it('shows a plain comment when the payment does not check out', async () => {
+    const { target: shown } = await seedTip({
+      paid: { recipient: 'Q-someone-else' },
+    });
+    const panel = await openPanel(shown);
+    await waitFor(() => expect(paymentAsked()).toBe(true));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(within(panel).queryByTestId('tqc1-tip-badge')).toBeNull();
+    expect(panel.querySelector('[data-tipped]')).toBeNull();
+  });
+
+  it('names the tip in the fold of a comment the author hid', async () => {
+    const { target: shown } = await seedTip({ hiddenByAuthor: true });
+    renderButton(shown);
+    fireEvent.click(await screen.findByTestId('tqc1-comments-button'));
+    const panel = await screen.findByTestId('tqc1-comments-panel');
+    expect(
+      await within(panel).findByText(/Hidden by Simon James · 5 QORT tip\./)
+    ).toBeVisible();
+    expect(within(panel).queryByTestId('tqc1-tip-badge')).toBeNull();
+    fireEvent.click(within(panel).getByText('Show'));
+    expect(await within(panel).findByTestId('tqc1-tip-badge')).toBeVisible();
+  });
+
+  it('says the tip will no longer show when you delete your tipped comment', async () => {
+    const { target: shown } = await seedTip({ name: 'Bob' });
+    const panel = await openPanel(shown);
+    const badge = await within(panel).findByTestId('tqc1-tip-badge');
+    await waitFor(() => expect(badge).toHaveAttribute('data-tip-state', 'ok'));
+    fireEvent.click(within(panel).getByText('Delete'));
+    expect(
+      await screen.findByText(
+        /Your tip will no longer show with this comment\./
+      )
+    ).toBeVisible();
+  });
+
+  it('says the tip stays on the article when SubWire recorded it', async () => {
+    const { identifier, target: shown } = await seedTip({ name: 'Bob' });
+    const hash = (value: string) => `h${value.length}${value.slice(-6)}`;
+    documentRows = [
+      {
+        name: 'Bob',
+        identifier: `${hash('tip')}${hash(identifier)}AbCd1234`,
+        service: 'DOCUMENT',
+        size: 300,
+        created: Date.now() - 50_000,
+        metadata: {
+          description: `~sig${SIGNATURE}~,~p${identifier}~,~to${AUTHOR}~,~a5~`,
+        },
+      },
+    ];
+    const panel = await openPanel(shown);
+    const badge = await within(panel).findByTestId('tqc1-tip-badge');
+    await waitFor(() => expect(badge).toHaveAttribute('data-tip-state', 'ok'));
+    fireEvent.click(within(panel).getByText('Delete'));
+    expect(
+      await screen.findByText(
+        /Your tip stays on the article\. The comment can't be brought back\./
+      )
+    ).toBeVisible();
   });
 });

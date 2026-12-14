@@ -25,6 +25,11 @@ const MAX_MENTIONS = 3;
 const MAX_TAGS = 3;
 const MAX_TAG_BYTES = 24;
 const MAX_APP_BYTES = 24;
+const TIP_DECIMALS = 8;
+/** How many characters of the payment's signature a tip token carries. */
+export const TIP_SIG_START = 16;
+const TIP_TOKEN = /^~tip:(\d+(?:\.\d{1,8})?):([1-9A-HJ-NP-Za-km-z]{16})~$/;
+const TIP_SIGNATURE = /^[1-9A-HJ-NP-Za-km-z]{40,100}$/;
 
 async function sha256hex(text: string): Promise<string> {
   const buf = await crypto.subtle.digest('SHA-256', encoder.encode(text));
@@ -268,6 +273,90 @@ export function appToken(raw: unknown): string | null {
   return app && byteLength(app) <= MAX_APP_BYTES ? app : null;
 }
 
+// --- Tips --------------------------------------------------------------------
+// A comment can carry a tip: QORT its writer sent the subject's publisher
+// (the standard's section 18). Same code as SubWire's, so both read alike.
+
+/** QORT as plain decimal text: up to 8 decimals, no exponent, no trailing zeros. */
+export const tipAmountText = (amount: number): string =>
+  amount.toFixed(TIP_DECIMALS).replace(/\.?0+$/, '');
+
+/** An amount in 1e-8 QORT units, so two amounts compare exactly. */
+export const qortUnits = (amount: number | string): number =>
+  Math.round(Number(amount) * 10 ** TIP_DECIMALS);
+
+/** A tip as a comment's description carries it. */
+export interface DescriptionTip {
+  amountText: string;
+  /** The payment's signature, or at least its first 16 characters. */
+  signature: string;
+}
+
+/** A tip as read from a description: the amount and the signature's start. */
+export interface ParsedTip {
+  amountText: string;
+  sigStart: string;
+}
+
+/** The tip a comment's body carries. */
+export interface BodyTip {
+  signature: string;
+  amount: number;
+}
+
+/** `~tip:{amount}:{first 16 characters of the signature}~`. */
+export function tipToken(tip: DescriptionTip): string | null {
+  const token = `~tip:${tip.amountText}:${tip.signature.slice(0, TIP_SIG_START)}~`;
+  return parseTipToken(token) ? token : null;
+}
+
+export function parseTipToken(token: string): ParsedTip | null {
+  const m = TIP_TOKEN.exec(token);
+  if (!m || !(Number(m[1]) > 0)) return null;
+  return { amountText: m[1], sigStart: m[2] };
+}
+
+/** The body's tip field when it is a whole one: a signature and an amount above 0. */
+export function readBodyTip(body: unknown): BodyTip | null {
+  const tip = (body as { tip?: unknown } | null)?.tip as
+    | { signature?: unknown; amount?: unknown }
+    | null
+    | undefined;
+  if (!tip || typeof tip !== 'object') return null;
+  const { signature, amount } = tip;
+  if (typeof signature !== 'string' || !TIP_SIGNATURE.test(signature)) {
+    return null;
+  }
+  if (typeof amount !== 'number' || !Number.isFinite(amount) || amount <= 0) {
+    return null;
+  }
+  return { signature, amount };
+}
+
+/** Whether a description's token and a body's field describe the same tip. */
+export function tipsAgree(token: ParsedTip, body: BodyTip): boolean {
+  return (
+    body.signature.startsWith(token.sigStart) &&
+    qortUnits(token.amountText) === qortUnits(body.amount)
+  );
+}
+
+/** The body field of a tip: the full signature and the amount in QORT. */
+export const bodyTipField = (tip: BodyTip) => ({
+  tip: { signature: tip.signature, amount: tip.amount },
+});
+
+/**
+ * Who a subject's tips go to: a QDN subject's name, or a `name:` subject's
+ * name. Transactions, blocks, addresses, groups and app subjects carry no tips.
+ */
+export function subjectPublisher(subject: string): string | null {
+  const line = String(subject ?? '').split('\n')[0];
+  if (line.startsWith('name:')) return line.slice(5).trim() || null;
+  const match = /^[A-Z0-9_]+:(.+)$/.exec(line);
+  return match ? match[1].trim() || null : null;
+}
+
 export interface DescriptionInput {
   /** The app it was written in, as its name is registered: shown as a label. */
   app?: string | null;
@@ -276,6 +365,8 @@ export interface DescriptionInput {
   mentionKeys?: string[];
   tags?: string[];
   hasMedia?: boolean;
+  /** A tip the comment carries: kept in the head, before `~m~` and `~+~`. */
+  tip?: DescriptionTip | null;
   text?: string;
 }
 
@@ -290,6 +381,7 @@ export function buildDescription({
   mentionKeys = [],
   tags = [],
   hasMedia = false,
+  tip = null,
   text = '',
 }: DescriptionInput): string {
   const tokens = ['~tqc1~'];
@@ -301,6 +393,8 @@ export function buildDescription({
   }
   const tagTokens = tags.map(tagToken).filter((t): t is string => !!t);
   for (const tag of tagTokens.slice(0, MAX_TAGS)) tokens.push(`~t:${tag}~`);
+  const tipped = tip ? tipToken(tip) : null;
+  if (tipped) tokens.push(tipped);
   if (hasMedia) tokens.push('~m~');
   const body = String(text ?? '').trim();
   const head = tokens.join('');
@@ -336,6 +430,8 @@ export interface ParsedDescription {
   hidden: string[];
   pinned: string[];
   locked: boolean;
+  /** The first tip token, if any. */
+  tip: ParsedTip | null;
   text: string;
 }
 
@@ -365,6 +461,11 @@ export function parseDescription(
     hidden: values('h:'),
     pinned: values('pin:'),
     locked: tokens.includes('~lock~'),
+    tip:
+      tokens
+        .filter((t) => t.startsWith('~tip:'))
+        .map(parseTipToken)
+        .find((t) => !!t) ?? null,
     text: nl === -1 ? '' : value.slice(nl + 1),
   };
 }
@@ -524,6 +625,8 @@ export interface Tqc1Node extends Tqc1Id {
   hiddenByOwner: boolean;
   /** The app it was written in, from its description: null when unsaid. */
   app: string | null;
+  /** The tip its description claims; checked against its body and the chain. */
+  tip: ParsedTip | null;
   replies: Tqc1Node[];
 }
 
@@ -585,10 +688,13 @@ export function buildTree(
       deleted,
       onChain: size <= ON_CHAIN_MAX_LISTED_SIZE,
       text: deleted ? '' : (meta?.text ?? null),
-      needsBody: !deleted && (!meta || meta.more || meta.hasMedia),
+      // A tip is checked against the body's full signature.
+      needsBody:
+        !deleted && (!meta || meta.more || meta.hasMedia || !!meta.tip),
       hasMedia: Boolean(meta?.hasMedia),
       hiddenByOwner: false,
       app: meta?.app ?? null,
+      tip: deleted ? null : (meta?.tip ?? null),
       replies: [],
     };
     // The earliest comment owns its id.

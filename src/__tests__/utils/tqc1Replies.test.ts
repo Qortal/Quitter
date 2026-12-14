@@ -420,3 +420,74 @@ describe('tqc1Replies', () => {
     expect(read.hasResource).toBe(false);
   });
 });
+
+describe('tips on comments read as replies', () => {
+  const SIGNATURE =
+    '5HzeBMBKyC4jWPv9zwKUfG6y2MWiAnQ6vTxMQDBzVgCd4Uoy4LBsnezkD5v9jyih4v9nduu4c4cKhm3r6aCzzG1C';
+
+  it("hands on the tip it carries, paid to the first post's author", async () => {
+    const t = await thread();
+    const tipped = await t.row('bob', t.onPost, 2000, 'Nice post');
+    tipped.metadata = {
+      description: buildDescription({
+        answersKey: await nameKey('alice'),
+        tip: { amountText: '5', signature: SIGNATURE },
+        text: 'Nice post',
+      }),
+    };
+    rows = [tipped, await t.row('dan', t.answer, 2100, 'Me too', 'bob')];
+    bodies.set(
+      `bob|${t.onPost}`,
+      buildBody({
+        text: 'Nice post',
+        extras: { tip: { signature: SIGNATURE, amount: 5 } },
+      })
+    );
+    rememberConversationRoot('Alice', POST);
+    await tqc1RepliesUnder(POST);
+    await tqc1RepliesUnder(t.onPost);
+    const top = await fetchTqc1ReplyPublish({
+      name: 'bob',
+      identifier: t.onPost,
+    });
+    expect(top.resource?.data.tip).toEqual({
+      signature: SIGNATURE,
+      amount: 5,
+      publisher: 'Alice',
+    });
+    const plain = await fetchTqc1ReplyPublish({
+      name: 'dan',
+      identifier: t.answer,
+    });
+    expect(plain.resource?.data).not.toHaveProperty('tip');
+  });
+
+  it('hands on no tip when the body disagrees with the description', async () => {
+    const t = await thread();
+    rows = [
+      {
+        ...(await t.row('bob', t.onPost, 2000, 'Nice post')),
+        metadata: {
+          description: buildDescription({
+            tip: { amountText: '5', signature: SIGNATURE },
+            text: 'Nice post',
+          }),
+        },
+      },
+    ];
+    bodies.set(
+      `bob|${t.onPost}`,
+      buildBody({
+        text: 'Nice post',
+        extras: { tip: { signature: SIGNATURE, amount: 50 } },
+      })
+    );
+    rememberConversationRoot('Alice', POST);
+    await tqc1RepliesUnder(POST);
+    const top = await fetchTqc1ReplyPublish({
+      name: 'bob',
+      identifier: t.onPost,
+    });
+    expect(top.resource?.data).not.toHaveProperty('tip');
+  });
+});

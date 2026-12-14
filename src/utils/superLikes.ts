@@ -1,4 +1,13 @@
+import {
+  fetchPayment,
+  mapPool,
+  ownerAddress,
+  resetChainPaymentCaches,
+  type PaymentTx,
+} from './chainPayments';
 import { FriendlyError } from './friendlyError';
+
+export { ownerAddress };
 
 declare const qortalRequest: (
   params: Record<string, unknown>
@@ -39,36 +48,11 @@ const HASH_CHARS = 14;
 const RANDOM_CHARS = 8;
 const EMOJI_MAX = 16;
 const ROWS_PER_POST = 100;
-const OWNER_TTL_MS = 10 * 60 * 1000;
-/** A payment not found yet may still be on its way into a block. */
-const MISSING_PAYMENT_RETRY_MS = 60 * 1000;
 const POST_TTL_MS = 3 * 60 * 1000;
 const SIGNATURE = /^[1-9A-HJ-NP-Za-km-z]{40,100}$/;
 
 export type HashFn = (value: string) => Promise<string | null | undefined>;
 
-/** A few at a time. (Reply threads import this file, so it can't use theirs.) */
-async function mapPool<T, R>(
-  items: T[],
-  limit: number,
-  mapper: (item: T) => Promise<R>
-): Promise<R[]> {
-  const results = new Array<R>(items.length);
-  let next = 0;
-  const worker = async () => {
-    while (next < items.length) {
-      const index = next;
-      next += 1;
-      results[index] = await mapper(items[index]);
-    }
-  };
-  await Promise.all(
-    Array.from({ length: Math.min(limit, items.length) }, () => worker())
-  );
-  return results;
-}
-
-/** One SuperLike as its document describes it. */
 export interface SuperLikeRecord {
   /** Who sent it. */
   name: string;
@@ -199,58 +183,6 @@ export function parseSuperLikeRow(row: SuperLikeRow): SuperLikeRecord | null {
 }
 
 // --- Checking payments --------------------------------------------------------
-
-type PaymentTx = {
-  type?: string;
-  recipient?: string;
-  creatorAddress?: string;
-  amount?: string | number;
-  timestamp?: number;
-};
-
-const owners = new Map<
-  string,
-  { at: number; address: Promise<string | null> }
->();
-const payments = new Map<string, Promise<PaymentTx | null>>();
-
-async function fetchOwner(name: string): Promise<string | null> {
-  const response = await fetch(`/names/${encodeURIComponent(name)}`);
-  if (!response.ok) return null;
-  const data = (await response.json()) as { owner?: unknown };
-  return typeof data.owner === 'string' ? data.owner : null;
-}
-
-export function ownerAddress(name: string): Promise<string | null> {
-  const key = name.trim().toLowerCase();
-  const hit = owners.get(key);
-  if (hit && Date.now() - hit.at < OWNER_TTL_MS) return hit.address;
-  const address = fetchOwner(name).catch(() => null);
-  owners.set(key, { at: Date.now(), address });
-  void address.then((value) => {
-    if (!value && owners.get(key)?.address === address) owners.delete(key);
-  });
-  return address;
-}
-
-function fetchPayment(signature: string): Promise<PaymentTx | null> {
-  const hit = payments.get(signature);
-  if (hit) return hit;
-  const payment = (async () => {
-    const response = await fetch(`/transactions/signature/${signature}`);
-    if (!response.ok) return null;
-    return (await response.json()) as PaymentTx;
-  })().catch(() => null);
-  payments.set(signature, payment);
-  // A transaction is final once found. One not found yet is asked again later.
-  void payment.then((tx) => {
-    if (tx) return;
-    setTimeout(() => {
-      if (payments.get(signature) === payment) payments.delete(signature);
-    }, MISSING_PAYMENT_RETRY_MS);
-  });
-  return payment;
-}
 
 /** The QORT a SuperLike carried, or null when its payment doesn't check out. */
 export function paymentAmount(
@@ -462,8 +394,7 @@ export function loadPostSuperLikes(
 
 /** Tests only. */
 export function resetSuperLikeCaches() {
-  owners.clear();
-  payments.clear();
+  resetChainPaymentCaches();
   primed.clear();
   postLoads.clear();
   settled.clear();

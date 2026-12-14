@@ -33,6 +33,7 @@ import {
   bodyGoesOnChain,
   buildBody,
   foreignParentKey,
+  subjectPublisher,
   threadKey,
   type Tqc1Body,
   type Tqc1Node,
@@ -65,13 +66,24 @@ import {
   type QTubeSuperLike,
 } from '../../utils/qtubeStats';
 import { mapPool } from '../../utils/mapPool';
+import {
+  checkCommentTips,
+  MISSING_PAYMENT_GIVE_UP_MS,
+  type CommentTip,
+} from '../../utils/tqc1Tips';
+import { useSubwireHash } from '../../hooks/useSubwireHash';
 import type { Tqc1CommentsTarget } from './Tqc1CommentsButton';
 import { StandardReplyEditor } from './StandardReplyEditor';
+import { TipBadge } from './TipBadge';
+import { formatTipQort, TIP_TINT_ALPHA } from './tipStyle';
 
 /** Shown once per device, the first time a comment grows too long for the chain. */
 export const CHAIN_TIP_KEY = 'torq_tqc1_chain_tip_seen';
 const MAX_INDENT = 4;
 const MAX_TAGS = 3;
+/** How often tips still being checked are checked again. */
+const TIP_RECHECK_MS = 60_000;
+const NO_TIPS = new Map<string, CommentTip>();
 
 function timeAgo(ms: number, now = Date.now()): string {
   const seconds = Math.max(0, (now - ms) / 1000);
@@ -186,6 +198,10 @@ interface ItemContext {
   myName: string | null;
   owner: string | null;
   texts: Map<string, string>;
+  /** Tips that check out or are being checked, by comment identifier. */
+  commentTips: Map<string, CommentTip>;
+  /** Who the thread's tips go to: the subject's publisher. */
+  tipPublisher: string | null;
   olderTexts: Map<string, string>;
   olderTextsLoaded: boolean;
   olderKeys: Map<string, string>;
@@ -400,6 +416,11 @@ function CommentItem({
   const text = fullText ?? node.text ?? '';
   const cut = fullText === undefined && node.needsBody;
   const mine = isMine(ctx.myName, node.name);
+  const tip = node.deleted ? undefined : ctx.commentTips.get(node.identifier);
+  const folded = node.hiddenByOwner && !showHidden;
+  // A tip shows once the owner's fold is opened: their choice stands.
+  const shownTip = folded ? undefined : tip;
+  const tinted = shownTip?.state === 'ok';
   let content: ReactNode;
   if (node.deleted) {
     content = (
@@ -407,10 +428,11 @@ function CommentItem({
         Deleted
       </Typography>
     );
-  } else if (node.hiddenByOwner && !showHidden) {
+  } else if (folded) {
     content = (
       <Typography sx={{ color: 'text.secondary', fontSize: '0.9rem' }}>
-        Hidden by {ctx.owner || 'the publisher'}.{' '}
+        Hidden by {ctx.owner || 'the publisher'}
+        {tip?.state === 'ok' ? ` · ${formatTipQort(tip.amount)} QORT tip` : ''}.{' '}
         <ButtonBase
           onClick={() => setShowHidden(true)}
           sx={{ color: 'primary.main', fontSize: 'inherit' }}
@@ -467,7 +489,25 @@ function CommentItem({
   }
   return (
     <Box data-testid="tqc1-comment" sx={indentSx(depth)}>
-      <Box sx={{ display: 'flex', gap: 1.25, py: 1 }}>
+      <Box
+        data-tipped={tinted ? 'true' : undefined}
+        sx={(theme) => ({
+          display: 'flex',
+          gap: 1.25,
+          py: 1,
+          ...(tinted
+            ? {
+                backgroundColor: alpha(
+                  theme.palette.primary.main,
+                  TIP_TINT_ALPHA
+                ),
+                borderRadius: 2,
+                my: 0.5,
+                px: 1.25,
+              }
+            : {}),
+        })}
+      >
         <QortalAvatar
           name={node.name}
           lazy
@@ -479,6 +519,15 @@ function CommentItem({
             created={node.created}
             note={`${node.updated && !node.deleted ? ' · edited' : ''}${pinned ? ' · pinned' : ''}`}
             app={otherAppOf(node)}
+            badge={
+              shownTip ? (
+                <TipBadge
+                  amount={shownTip.amount}
+                  state={shownTip.state}
+                  publisher={ctx.tipPublisher}
+                />
+              ) : undefined
+            }
           />
           {content}
           {node.deleted || editing ? null : (
@@ -709,6 +758,10 @@ export default function Tqc1CommentsPanel({
     new Map()
   );
   const [texts, setTexts] = useState<Map<string, string>>(new Map());
+  // Bodies as read (null: read, not a tqc1 body), for the tips they carry.
+  const bodiesRef = useRef<Map<string, Tqc1Body | null>>(new Map());
+  const [commentTips, setCommentTips] =
+    useState<Map<string, CommentTip>>(NO_TIPS);
   const [olderTexts, setOlderTexts] = useState<Map<string, string>>(new Map());
   const [olderTextsLoaded, setOlderTextsLoaded] = useState(false);
   // Kept over reloads: the node may still serve the words from before.
@@ -723,9 +776,38 @@ export default function Tqc1CommentsPanel({
   const wasOnChain = useRef(true);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const owner = target.subjectPublisher ?? null;
+  const tipPublisher = owner ?? subjectPublisher(target.subject);
+  const hash = useSubwireHash();
+  const hashRef = useRef(hash);
+  hashRef.current = hash;
+  /** The last thread loaded, for the tip checks that follow it. */
+  const tipThread = useRef<{ S: string; nodes: Tqc1Node[] } | null>(null);
+  const tipRun = useRef(0);
   const olderApp = target.older?.app;
   const olderId = target.older?.metadataIdentifier;
   const olderChannel = target.older?.channel;
+
+  /** Checks the tips a thread's comments carry, against the chain. */
+  const checkTips = useCallback(async () => {
+    const loaded = tipThread.current;
+    const run = (tipRun.current += 1);
+    if (!loaded || !loaded.nodes.some((node) => node.tip && !node.deleted)) {
+      setCommentTips(NO_TIPS);
+      return;
+    }
+    try {
+      const tips = await checkCommentTips({
+        S: loaded.S,
+        publisher: tipPublisher,
+        nodes: loaded.nodes,
+        bodyOf: (node) => bodiesRef.current.get(bodyKey(node)),
+        hash: hashRef.current,
+      });
+      if (run === tipRun.current) setCommentTips(tips);
+    } catch {
+      // The comments show without their tips.
+    }
+  }, [tipPublisher]);
 
   const load = useCallback(
     async (fresh: boolean) => {
@@ -815,12 +897,22 @@ export default function Tqc1CommentsPanel({
           fetchSuperLikeMessages(likeState.likes),
         ]);
         if (bodies.size) {
+          const known = new Map(bodiesRef.current);
+          for (const [key, body] of bodies) known.set(key, body);
+          bodiesRef.current = known;
           setTexts((previous) => {
             const next = new Map(previous);
-            for (const [key, body] of bodies) next.set(key, body.text);
+            for (const [key, body] of bodies) {
+              if (body) next.set(key, body.text);
+            }
             return next;
           });
         }
+        tipThread.current = {
+          S,
+          nodes: flattenTqc1({ comments: [...tree.comments, ...answers] }),
+        };
+        void checkTips();
         setOlderTexts(before);
         setSuperLikeTexts(messages);
         setOlderTextsLoaded(true);
@@ -828,12 +920,52 @@ export default function Tqc1CommentsPanel({
         setLoadError(true);
       }
     },
-    [target.subject, owner, olderApp, olderId, olderChannel, myName]
+    [target.subject, owner, olderApp, olderId, olderChannel, myName, checkTips]
   );
 
   useEffect(() => {
     void load(true);
   }, [load]);
+
+  // A tip still being checked (its payment not in a block, or its body or
+  // payment not found yet) is checked again a minute later, for as long as
+  // its 30 minutes last. Closing the panel stops it.
+  useEffect(() => {
+    const now = Date.now();
+    const waiting = [...commentTips.values()].some(
+      (tip) =>
+        tip.state === 'checking' &&
+        now - tip.created < MISSING_PAYMENT_GIVE_UP_MS
+    );
+    if (!waiting) return undefined;
+    const timer = window.setTimeout(() => {
+      const loaded = tipThread.current;
+      if (!loaded) return;
+      const missing = loaded.nodes.filter(
+        (node) =>
+          node.tip &&
+          !node.deleted &&
+          bodiesRef.current.get(bodyKey(node)) === undefined
+      );
+      void fetchMissingBodies(missing)
+        .then((bodies) => {
+          if (!bodies.size) return;
+          const known = new Map(bodiesRef.current);
+          for (const [key, body] of bodies) known.set(key, body);
+          bodiesRef.current = known;
+          setTexts((previous) => {
+            const next = new Map(previous);
+            for (const [key, body] of bodies) {
+              if (body) next.set(key, body.text);
+            }
+            return next;
+          });
+        })
+        .catch(() => undefined)
+        .then(() => checkTips());
+    }, TIP_RECHECK_MS);
+    return () => window.clearTimeout(timer);
+  }, [commentTips, checkTips]);
 
   useEffect(() => {
     let S: string | null = null;
@@ -916,6 +1048,8 @@ export default function Tqc1CommentsPanel({
       myName,
       owner,
       texts,
+      commentTips,
+      tipPublisher,
       olderTexts,
       olderTextsLoaded,
       olderKeys: older.keys,
@@ -941,6 +1075,7 @@ export default function Tqc1CommentsPanel({
             text: newText,
             tags: hashtagsOf(newText),
           });
+          bodiesRef.current.delete(bodyKey(node));
           setTexts((previous) => {
             const next = new Map(previous);
             next.delete(bodyKey(node));
@@ -967,6 +1102,8 @@ export default function Tqc1CommentsPanel({
       myName,
       owner,
       texts,
+      commentTips,
+      tipPublisher,
       olderTexts,
       olderTextsLoaded,
       older.keys,
@@ -979,6 +1116,16 @@ export default function Tqc1CommentsPanel({
   );
 
   const total = (thread?.count ?? 0) + older.count;
+  const deletingTip = confirmDelete
+    ? commentTips.get(confirmDelete.identifier)
+    : undefined;
+  const deleteMessage = `It is removed from the thread in every app. Answers to it stay.${
+    deletingTip
+      ? deletingTip.hasRecord
+        ? " Your tip stays on the article. The comment can't be brought back."
+        : ' Your tip will no longer show with this comment.'
+      : ''
+  }`;
   const pinnedIds = new Set(thread?.pinned || []);
   const pinnedNodes = thread
     ? flattenTqc1(thread).filter(
@@ -1174,7 +1321,7 @@ export default function Tqc1CommentsPanel({
       <ConfirmDialog
         open={confirmDelete !== null}
         title="Delete this comment?"
-        message="It is removed from the thread in every app. Answers to it stay."
+        message={deleteMessage}
         confirmText="Delete"
         initialFocus="cancel"
         onCancel={() => setConfirmDelete(null)}

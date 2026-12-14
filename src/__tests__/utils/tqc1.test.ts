@@ -16,10 +16,18 @@ import {
   parseCommentIdentifier,
   parseDescription,
   pickKeywords,
+  bodyTipField,
+  parseTipToken,
+  qortUnits,
+  readBodyTip,
   subjectFromRecordBody,
   subjectFromRows,
+  subjectPublisher,
   textGoesOnChain,
   threadKey,
+  tipAmountText,
+  tipsAgree,
+  tipToken,
   tqc1Subjects,
   type Tqc1Row,
 } from '../../utils/tqc1';
@@ -401,5 +409,216 @@ describe('tqc1 threads', () => {
     );
     expect(owned.locked).toBe(true);
     expect(owned.comments[0].hiddenByOwner).toBe(true);
+  });
+});
+
+describe('tqc1 tips (the standard, section 18)', () => {
+  const SIGNATURE =
+    '5HzeBMBKyC4jWPv9zwKUfG6y2MWiAnQ6vTxMQDBzVgCd4Uoy4LBsnezkD5v9jyih4v9nduu4c4cKhm3r6aCzzG1C';
+  const ARTICLE = '7l1NGsWiY0SgPb-FJVWQM-T60ZadsfPsbLTh-AbCdEfGhIjKlMnO-v1';
+
+  it('writes amounts as plain decimals, without an exponent or trailing zeros', () => {
+    expect(tipAmountText(5)).toBe('5');
+    expect(tipAmountText(0.5)).toBe('0.5');
+    expect(tipAmountText(12.25)).toBe('12.25');
+    expect(tipAmountText(1.12345678)).toBe('1.12345678');
+    expect(tipAmountText(0.00000001)).toBe('0.00000001');
+    expect(tipAmountText(1e-7)).toBe('0.0000001');
+    // Far beyond any balance toFixed turns to an exponent: no token then.
+    expect(
+      tipToken({ amountText: tipAmountText(1e21), signature: 'x'.repeat(16) })
+    ).toBeNull();
+    expect(tipAmountText(10)).toBe('10');
+  });
+
+  it('builds and reads the token', () => {
+    for (const amount of [5, 0.5, 12.25, 1.12345678]) {
+      const token = tipToken({
+        amountText: tipAmountText(amount),
+        signature: SIGNATURE,
+      })!;
+      expect(token).toBe(`~tip:${tipAmountText(amount)}:5HzeBMBKyC4jWPv9~`);
+      expect(parseTipToken(token)).toEqual({
+        amountText: tipAmountText(amount),
+        sigStart: '5HzeBMBKyC4jWPv9',
+      });
+    }
+    // No amount, a zero, too many decimals, a short or non-base58 start.
+    expect(tipToken({ amountText: '0', signature: SIGNATURE })).toBeNull();
+    expect(parseTipToken('~tip:1.123456789:5HzeBMBKyC4jWPv9~')).toBeNull();
+    expect(parseTipToken('~tip:5:5HzeBMBKyC4jWPv~')).toBeNull();
+    expect(parseTipToken('~tip:5:0HzeBMBKyC4jWPv9~')).toBeNull();
+    expect(parseTipToken('~tip:1e3:5HzeBMBKyC4jWPv9~')).toBeNull();
+  });
+
+  it('puts the token after the tags and before ~m~, ~+~ and ~k:', () => {
+    const tip = { amountText: '5', signature: SIGNATURE };
+    const withMedia = buildDescription({
+      app: 'SubWire',
+      answersKey: '435d51c8fc0d6319',
+      mentionKeys: ['aaaaaaaaaaaaaaaa'],
+      tags: ['qortal'],
+      hasMedia: true,
+      tip,
+      text: 'hi',
+    });
+    expect(withMedia.split('\n')[0]).toBe(
+      '~tqc1~~a:SubWire~~r:435d51c8fc0d6319~~@:aaaaaaaaaaaaaaaa~~t:qortal~~tip:5:5HzeBMBKyC4jWPv9~~m~'
+    );
+    const long = buildDescription({
+      tip,
+      text: `${'Thanks for writing this, it helped. '.repeat(6)}Later words: validators, minting, sponsorship, rewards.`,
+    });
+    const head = long.split('\n')[0];
+    expect(head.startsWith('~tqc1~~tip:5:5HzeBMBKyC4jWPv9~~+~')).toBe(true);
+    expect(head).toContain('~k:');
+    expect(bytes(long)).toBeLessThanOrEqual(240);
+    expect(parseDescription(long)?.tip).toEqual({
+      amountText: '5',
+      sigStart: '5HzeBMBKyC4jWPv9',
+    });
+  });
+
+  it('leaves hashtags and every other field as they were', () => {
+    const plain = buildDescription({
+      app: 'Torq',
+      answersKey: '435d51c8fc0d6319',
+      tags: ['tips', 'tipjar'],
+      text: 'Thanks #tips',
+    });
+    const tipped = buildDescription({
+      app: 'Torq',
+      answersKey: '435d51c8fc0d6319',
+      tags: ['tips', 'tipjar'],
+      tip: { amountText: '0.5', signature: SIGNATURE },
+      text: 'Thanks #tips',
+    });
+    const a = parseDescription(plain)!;
+    const b = parseDescription(tipped)!;
+    expect(b.tags).toEqual(['tips', 'tipjar']);
+    expect({ ...b, tip: null }).toEqual(a);
+    expect(a.tip).toBeNull();
+    expect(b.tip).toEqual({ amountText: '0.5', sigStart: '5HzeBMBKyC4jWPv9' });
+    // The first token that parses is the one read.
+    expect(
+      parseDescription(
+        '~tqc1~~tip:0:5HzeBMBKyC4jWPv9~~tip:2:5HzeBMBKyC4jWPv9~\nhi'
+      )?.tip
+    ).toEqual({ amountText: '2', sigStart: '5HzeBMBKyC4jWPv9' });
+  });
+
+  it('reads only a whole body field, and checks it against the token', () => {
+    expect(readBodyTip({ tip: { signature: SIGNATURE, amount: 5 } })).toEqual({
+      signature: SIGNATURE,
+      amount: 5,
+    });
+    expect(readBodyTip({ tip: { signature: 'short', amount: 5 } })).toBeNull();
+    expect(
+      readBodyTip({ tip: { signature: SIGNATURE, amount: 0 } })
+    ).toBeNull();
+    expect(
+      readBodyTip({ tip: { signature: SIGNATURE, amount: '5' } })
+    ).toBeNull();
+    expect(readBodyTip({ text: 'no tip' })).toBeNull();
+    expect(readBodyTip(null)).toBeNull();
+    const token = { amountText: '1.12345678', sigStart: '5HzeBMBKyC4jWPv9' };
+    expect(tipsAgree(token, { signature: SIGNATURE, amount: 1.12345678 })).toBe(
+      true
+    );
+    // The 8th decimal differs.
+    expect(tipsAgree(token, { signature: SIGNATURE, amount: 1.12345679 })).toBe(
+      false
+    );
+    expect(
+      tipsAgree(
+        { ...token, sigStart: '5HzeBMBKyC4jWPvX' },
+        {
+          signature: SIGNATURE,
+          amount: 1.12345678,
+        }
+      )
+    ).toBe(false);
+    expect(qortUnits('0.1') + qortUnits(0.2)).toBe(qortUnits(0.3));
+  });
+
+  it("asks for the body of a tipped comment, and drops a deleted one's tip", async () => {
+    const S = await threadKey(VIDEO);
+    const description = buildDescription({
+      tip: { amountText: '5', signature: SIGNATURE },
+      text: 'short',
+    });
+    const tree = buildTree(
+      [
+        {
+          name: 'Bob',
+          identifier: commentIdentifier(S, '0', 'tttttttttttt'),
+          created: 1,
+          size: 200,
+          metadata: { description },
+        },
+        {
+          name: 'Eve',
+          identifier: commentIdentifier(S, '0', 'xxxxxxxxxxxx'),
+          created: 2,
+          size: 32,
+          metadata: { description },
+        },
+      ],
+      S
+    );
+    const [tipped, deleted] = tree.comments;
+    expect(tipped.needsBody).toBe(true);
+    expect(tipped.tip).toEqual({
+      amountText: '5',
+      sigStart: '5HzeBMBKyC4jWPv9',
+    });
+    expect(deleted.tip).toBeNull();
+  });
+
+  it('knows who the tips of a subject go to', () => {
+    expect(
+      subjectPublisher(tqc1Subjects.qdn('DOCUMENT', 'Simon James', ARTICLE))
+    ).toBe('simon james');
+    expect(subjectPublisher(tqc1Subjects.name('Alice'))).toBe('alice');
+    expect(subjectPublisher(tqc1Subjects.qdn('APP', 'Torq'))).toBe('torq');
+    expect(subjectPublisher(tqc1Subjects.tx(SIGNATURE))).toBeNull();
+    expect(subjectPublisher(tqc1Subjects.block(5))).toBeNull();
+    expect(subjectPublisher(tqc1Subjects.address('QabcAddress'))).toBeNull();
+    expect(subjectPublisher(tqc1Subjects.group(7))).toBeNull();
+    expect(subjectPublisher(tqc1Subjects.app('SubWire', 'home'))).toBeNull();
+  });
+
+  it('matches the test vector byte for byte', async () => {
+    const subject = tqc1Subjects.qdn('DOCUMENT', 'Simon James', ARTICLE);
+    expect(subject).toBe(`DOCUMENT:simon james\n${ARTICLE}`);
+    expect(await threadKey(subject)).toBe('13e0162893117490');
+    const answersKey = await nameKey('Simon James');
+    expect(answersKey).toBe('435d51c8fc0d6319');
+    const tip = { signature: SIGNATURE, amount: 5 };
+    const text = 'Thanks for this one!';
+    const description = buildDescription({
+      app: 'SubWire',
+      answersKey,
+      tip: { amountText: tipAmountText(tip.amount), signature: tip.signature },
+      text,
+    });
+    expect(description).toBe(
+      '~tqc1~~a:SubWire~~r:435d51c8fc0d6319~~tip:5:5HzeBMBKyC4jWPv9~\nThanks for this one!'
+    );
+    expect(bytes(description)).toBe(82);
+    const fromTorq = buildDescription({
+      app: 'Torq',
+      answersKey,
+      tip: { amountText: '5', signature: SIGNATURE },
+      text,
+    });
+    expect(bytes(fromTorq)).toBe(79);
+    const body = buildBody({ text, extras: bodyTipField(tip) });
+    expect(body).toBe(
+      `{"tqc":1,"text":"Thanks for this one!","tip":{"signature":"${SIGNATURE}","amount":5}}`
+    );
+    expect(bytes(body)).toBe(161);
+    expect(bodyGoesOnChain(body)).toBe(true);
+    expect(bytes(buildBody({ text: '', extras: bodyTipField(tip) }))).toBe(141);
   });
 });

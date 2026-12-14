@@ -8,7 +8,7 @@ export const SUPER_GOLD_LIGHT = REV_GOLD_LIGHT;
 export const SUPER_GOLD_DARK = REV_GOLD_DARK;
 
 /** Material's and the system's theme types both fit. */
-type ThemeMode = { palette: { mode: string } };
+type ThemeMode = { palette: { mode: string; primary?: { main: string } } };
 
 /** Gold that reads as text on either theme. */
 export function superGoldText(theme: ThemeMode): string {
@@ -69,6 +69,16 @@ export function superLikedCardRules(theme: ThemeMode): CSSObject {
       backgroundImage: `linear-gradient(${alpha(SUPER_GOLD, dark ? 0.07 : 0.06)}, ${alpha(SUPER_GOLD, dark ? 0.07 : 0.06)})`,
       borderColor: alpha(SUPER_GOLD, dark ? 0.4 : 0.45),
     },
+    // A reply whose comment carries a tip that checks out: the same light
+    // wash in the primary colour (tips aren't SuperLikes).
+    ...(theme.palette.primary?.main
+      ? {
+          '&[data-tip-reply]': {
+            backgroundImage: `linear-gradient(${alpha(theme.palette.primary.main, dark ? 0.08 : 0.07)}, ${alpha(theme.palette.primary.main, dark ? 0.08 : 0.07)})`,
+            borderColor: alpha(theme.palette.primary.main, dark ? 0.4 : 0.45),
+          },
+        }
+      : {}),
     '@media (hover: hover) and (pointer: fine)': {
       '&[data-superliked]:hover': {
         boxShadow: `${

@@ -4,6 +4,7 @@
  * publish per comment (with the thread's subject record the first time).
  */
 import {
+  bodyTipField,
   buildBody,
   buildDescription,
   buildSubjectRecord,
@@ -17,11 +18,15 @@ import {
   parseBody,
   parseCommentIdentifier,
   parseDescription,
+  readBodyTip,
   subjectIdentifier,
   threadKey,
   threadSearch,
+  tipAmountText,
   TQC1_PREFIX,
   TQC1_SERVICE,
+  type BodyTip,
+  type DescriptionTip,
   type Tqc1Body,
   type Tqc1Media,
   type Tqc1Node,
@@ -39,6 +44,13 @@ const PENDING_TTL_MS = 10 * 60_000;
 const BODY_CONCURRENCY = 4;
 
 const threadCache = new Map<string, { rows: Tqc1Row[]; expires: number }>();
+/**
+ * Bodies by name, identifier and version (updated, else created): those
+ * published here, so they show before the node has them, and those read
+ * once. A version's body never changes.
+ */
+const bodyStore = new Map<string, Tqc1Body>();
+const bodyInflight = new Map<string, Promise<Tqc1Body | null | undefined>>();
 const threadInflight = new Map<string, Promise<Tqc1Row[]>>();
 /** Rows published from this Torq that search may not list yet, by thread key. */
 const pendingRows = new Map<string, { row: Tqc1Row; expires: number }[]>();
@@ -221,6 +233,75 @@ function decodeBody(raw: unknown): Tqc1Body | null {
   }
 }
 
+type BodyVersion = {
+  name: string;
+  identifier: string;
+  updated?: number | null;
+  created?: number;
+};
+
+const versionOf = (row: Pick<BodyVersion, 'updated' | 'created'>) =>
+  row.updated ?? row.created ?? null;
+
+const bodyKey = (name: string, identifier: string, version: number) =>
+  `${name.toLowerCase()}|${identifier}|${version}`;
+
+/** Keep a body published here, so it shows before search and the node have it. */
+export function rememberTqc1Body(row: BodyVersion, body: string | Tqc1Body) {
+  const version = versionOf(row);
+  if (version == null) return;
+  const parsed = parseBody(body);
+  if (parsed) bodyStore.set(bodyKey(row.name, row.identifier, version), parsed);
+}
+
+/** Hub can answer a request with `{ error }` instead of failing it. */
+const isHubError = (value: unknown) =>
+  !!value && typeof value === 'object' && 'error' in value;
+
+/**
+ * A comment's body, telling apart one that was read and isn't a tqc1 body
+ * (null) from one that isn't here, at least not yet (undefined: the request
+ * failed, or Hub answered with an error or nothing). With the row's version
+ * (updated, else created), a body published or read here is used first, and
+ * fetches of the same version share one request.
+ */
+export async function fetchTqc1BodyIfThere(
+  name: string,
+  identifier: string,
+  version?: number | null
+): Promise<Tqc1Body | null | undefined> {
+  const key = version == null ? null : bodyKey(name, identifier, version);
+  if (key) {
+    const stored = bodyStore.get(key);
+    if (stored) return stored;
+    const running = bodyInflight.get(key);
+    if (running) return running;
+  }
+  const request = (async () => {
+    try {
+      const raw = await qortalRequest({
+        action: 'FETCH_QDN_RESOURCE',
+        service: TQC1_SERVICE,
+        name,
+        identifier,
+      });
+      if (raw == null || raw === '' || isHubError(raw)) return undefined;
+      const body = decodeBody(raw);
+      if (body && key) bodyStore.set(key, body);
+      return body;
+    } catch {
+      return undefined;
+    }
+  })();
+  if (!key) return request;
+  bodyInflight.set(key, request);
+  try {
+    return await request;
+  } finally {
+    if (bodyInflight.get(key) === request) bodyInflight.delete(key);
+  }
+}
+
 /** A comment's body; null when it can't be read (yet). */
 export async function fetchTqc1Body(
   name: string,
@@ -239,19 +320,28 @@ export async function fetchTqc1Body(
   }
 }
 
-/** Bodies of the nodes whose description says the text goes on, a few at a time. */
+/**
+ * Bodies of the nodes whose description says the text goes on, a few at a
+ * time, by `name|identifier`. null: read, but not a tqc1 body (it never will
+ * be). Left out: not here yet.
+ */
 export async function fetchMissingBodies(
   nodes: Tqc1Node[]
-): Promise<Map<string, Tqc1Body>> {
+): Promise<Map<string, Tqc1Body | null>> {
   const wanted = nodes.filter((node) => node.needsBody && !node.deleted);
-  const bodies = new Map<string, Tqc1Body>();
+  const bodies = new Map<string, Tqc1Body | null>();
   let next = 0;
   const worker = async () => {
     while (next < wanted.length) {
       const node = wanted[next];
       next += 1;
-      const body = await fetchTqc1Body(node.name, node.identifier);
-      if (body) bodies.set(`${node.name}|${node.identifier}`, body);
+      const body = await fetchTqc1BodyIfThere(
+        node.name,
+        node.identifier,
+        versionOf(node)
+      );
+      if (body !== undefined)
+        bodies.set(`${node.name}|${node.identifier}`, body);
     }
   };
   await Promise.all(
@@ -302,6 +392,8 @@ export interface PublishTqc1Input {
   /** Media resources to publish in the same request (already base64). */
   mediaResources?: Record<string, unknown>[];
   extras?: Record<string, unknown>;
+  /** The payment the comment carries as a tip (the standard's section 18). */
+  tip?: BodyTip | null;
   /** Called with the request, so tests and callers can publish their own way. */
   publish?: (request: Record<string, unknown>) => Promise<unknown>;
 }
@@ -312,6 +404,20 @@ export interface PublishedTqc1 {
   identifier: string;
   row: Tqc1Row;
 }
+
+/** A body tip as its description token carries it. */
+const descriptionTip = (
+  tip: BodyTip | null | undefined
+): DescriptionTip | null =>
+  tip
+    ? { amountText: tipAmountText(tip.amount), signature: tip.signature }
+    : null;
+
+/** A body's extras with the tip field after them, when there is a tip. */
+const extrasWithTip = (
+  extras: Record<string, unknown> | undefined,
+  tip: BodyTip | null | undefined
+) => (tip ? { ...extras, ...bodyTipField(tip) } : extras);
 
 async function answeredKey(
   parent: Tqc1Parent | null | undefined,
@@ -357,6 +463,7 @@ export async function publishTqc1Comment(
     mentionKeys,
     tags: input.tags,
     hasMedia: Boolean(input.media?.length),
+    tip: descriptionTip(input.tip),
     text: input.text,
   });
   const body = buildBody({
@@ -370,7 +477,7 @@ export async function publishTqc1Comment(
           }
         : undefined,
     media: input.media,
-    extras: input.extras,
+    extras: extrasWithTip(input.extras, input.tip),
   });
   const resources: Record<string, unknown>[] = [
     {
@@ -413,6 +520,7 @@ export async function publishTqc1Comment(
       metadata: { description: record.description },
     });
   }
+  rememberTqc1Body(row, body);
   rememberPending(S, row);
   return { S, C, identifier, row };
 }
@@ -431,6 +539,8 @@ export async function editTqc1Comment(input: {
   tags?: string[];
   media?: Tqc1Media[];
   extras?: Record<string, unknown>;
+  /** The tip it carries: an edit republishes it as it was. */
+  tip?: BodyTip | null;
   publish?: (request: Record<string, unknown>) => Promise<unknown>;
 }): Promise<Tqc1Row> {
   const S = await threadKey(input.subject);
@@ -446,6 +556,7 @@ export async function editTqc1Comment(input: {
     ),
     tags: input.tags,
     hasMedia: Boolean(input.media?.length),
+    tip: descriptionTip(input.tip),
     text: input.text,
   });
   const body = buildBody({
@@ -460,7 +571,7 @@ export async function editTqc1Comment(input: {
         : undefined,
     media: input.media,
     edited,
-    extras: input.extras,
+    extras: extrasWithTip(input.extras, input.tip),
   });
   await sendPublish(
     [
@@ -483,6 +594,7 @@ export async function editTqc1Comment(input: {
     updated: edited,
     metadata: { description },
   };
+  rememberTqc1Body(row, body);
   rememberPending(S, row);
   return row;
 }
@@ -516,7 +628,11 @@ export async function editTqc1CommentText(input: {
     throw new Error('That comment could not be found.');
   }
   // Its body says where it goes and holds its pictures: never guess them.
-  const body = await fetchTqc1Body(row.name, row.identifier);
+  const body = await fetchTqc1BodyIfThere(
+    row.name,
+    row.identifier,
+    versionOf(row)
+  );
   if (!body) throw new Error('That comment could not be read. Try again.');
   const {
     tqc: _tqc,
@@ -530,6 +646,12 @@ export async function editTqc1CommentText(input: {
     (input.mentions || []).map((name) => nameKey(name))
   );
   const mentionKeys = [...new Set([...old.mentions, ...newKeys])];
+  // A tip stays as it was: its token readers find it by, and (in extras) its
+  // body field. A token another writer lost comes back from the body.
+  const bodyTip = readBodyTip(body);
+  const tip: DescriptionTip | null = old.tip
+    ? { amountText: old.tip.amountText, signature: old.tip.sigStart }
+    : descriptionTip(bodyTip);
   const edited = Date.now();
   const description = buildDescription({
     app: old.app,
@@ -537,6 +659,7 @@ export async function editTqc1CommentText(input: {
     mentionKeys,
     tags: input.tags?.length ? input.tags : old.tags,
     hasMedia: Boolean(media?.length),
+    tip,
     text: input.text,
   });
   const newBody = buildBody({
@@ -564,6 +687,7 @@ export async function editTqc1CommentText(input: {
     updated: edited,
     metadata: { ...row.metadata, description },
   };
+  rememberTqc1Body(updated, newBody);
   rememberPending(id.S, updated);
   return updated;
 }
@@ -610,4 +734,6 @@ export function resetTqc1Cache() {
   threadCache.clear();
   threadInflight.clear();
   pendingRows.clear();
+  bodyStore.clear();
+  bodyInflight.clear();
 }

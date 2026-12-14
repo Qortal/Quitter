@@ -15,6 +15,7 @@ import {
   editTqc1CommentText,
   fetchMissingBodies,
   fetchThreadRows,
+  fetchTqc1BodyIfThere,
   flattenTqc1,
   invalidateTqc1Thread,
   loadTqc1Thread,
@@ -342,5 +343,186 @@ describe('reading tqc1 bodies', () => {
       ([p]) => p.action === 'FETCH_QDN_RESOURCE'
     );
     expect(fetched).toHaveLength(2);
+  });
+});
+
+describe('tips on tqc1 comments', () => {
+  const SIGNATURE =
+    '5HzeBMBKyC4jWPv9zwKUfG6y2MWiAnQ6vTxMQDBzVgCd4Uoy4LBsnezkD5v9jyih4v9nduu4c4cKhm3r6aCzzG1C';
+  const TOKEN = '~tip:5:5HzeBMBKyC4jWPv9~';
+
+  it('publishes a tipped comment with the token and the body field', async () => {
+    searchRows = [];
+    await publishTqc1Comment({
+      subject: POST,
+      myName: 'Bob',
+      text: 'Thanks for this one!',
+      subjectPublisher: 'Alice',
+      tip: { signature: SIGNATURE, amount: 5 },
+    });
+    const [call] = publishes();
+    const comment = (call.resources as Record<string, unknown>[])[0];
+    expect(String(comment.description).split('\n')[0]).toBe(
+      `~tqc1~~a:Torq~~r:${await nameKey('Alice')}~${TOKEN}`
+    );
+    expect(atob(String(comment.data64))).toBe(
+      `{"tqc":1,"text":"Thanks for this one!","tip":{"signature":"${SIGNATURE}","amount":5}}`
+    );
+    // Its body is remembered: it shows before the node has it.
+    const S = await threadKey(POST);
+    const { tree } = await loadTqc1Thread(POST);
+    const node = tree.comments[0];
+    expect(node.identifier.startsWith(`tqc1-${S}-0-`)).toBe(true);
+    const found = await fetchMissingBodies([node]);
+    expect(found.get(`Bob|${node.identifier}`)).toMatchObject({
+      tip: { signature: SIGNATURE, amount: 5 },
+    });
+    expect(
+      request.mock.calls.some(([p]) => p.action === 'FETCH_QDN_RESOURCE')
+    ).toBe(false);
+  });
+
+  const tippedRow = async (description: string) => {
+    const S = await threadKey(POST);
+    const identifier = commentIdentifier(S, '0', 'tttttttttttt');
+    searchRows = [
+      {
+        name: 'Bob',
+        identifier,
+        created: 1000,
+        size: 200,
+        metadata: { description },
+      },
+    ];
+    bodies[`Bob|${identifier}`] = {
+      tqc: 1,
+      text: 'Thanks for this one!',
+      tip: { signature: SIGNATURE, amount: 5 },
+    };
+    return identifier;
+  };
+
+  it('keeps the token and the field through an edit, and the app it was written in', async () => {
+    const identifier = await tippedRow(
+      `~tqc1~~a:SubWire~~r:${await nameKey('Alice')}~${TOKEN}\nThanks for this one!`
+    );
+    await editTqc1CommentText({
+      myName: 'Bob',
+      identifier,
+      text: 'Thanks for this one, really!',
+    });
+    const [call] = publishes();
+    const description = parseDescription(call.description)!;
+    expect(String(call.description).split('\n')[0]).toBe(
+      `~tqc1~~a:SubWire~~r:${await nameKey('Alice')}~${TOKEN}`
+    );
+    expect(description.tip).toEqual({
+      amountText: '5',
+      sigStart: '5HzeBMBKyC4jWPv9',
+    });
+    const body = JSON.parse(atob(String(call.data64)));
+    expect(body.tip).toEqual({ signature: SIGNATURE, amount: 5 });
+    expect(body.text).toBe('Thanks for this one, really!');
+    expect(Object.keys(body)).toEqual(['tqc', 'text', 'edited', 'tip']);
+  });
+
+  it('puts back a token another writer lost, from the body', async () => {
+    const identifier = await tippedRow(
+      `~tqc1~~a:SubWire~~r:${await nameKey('Alice')}~\nThanks for this one!`
+    );
+    await editTqc1CommentText({ myName: 'Bob', identifier, text: 'New words' });
+    const [call] = publishes();
+    expect(String(call.description)).toContain(TOKEN);
+    expect(JSON.parse(atob(String(call.data64))).tip).toEqual({
+      signature: SIGNATURE,
+      amount: 5,
+    });
+  });
+
+  it('keeps the tip when the same comment is edited twice in a row', async () => {
+    const identifier = await tippedRow(
+      `~tqc1~~a:SubWire~${TOKEN}\nThanks for this one!`
+    );
+    await editTqc1CommentText({ myName: 'Bob', identifier, text: 'Once' });
+    // The node still serves the first body: the second edit reads the one
+    // published here.
+    await editTqc1CommentText({ myName: 'Bob', identifier, text: 'Twice' });
+    const second = publishes()[1];
+    expect(String(second.description)).toContain(TOKEN);
+    expect(JSON.parse(atob(String(second.data64)))).toMatchObject({
+      text: 'Twice',
+      tip: { signature: SIGNATURE, amount: 5 },
+    });
+  });
+
+  it('passes the tip through editTqc1Comment too', async () => {
+    const S = await threadKey(POST);
+    await editTqc1Comment({
+      subject: POST,
+      myName: 'Bob',
+      identifier: commentIdentifier(S, '0', 'tttttttttttt'),
+      created: 1000,
+      text: 'New words',
+      tip: { signature: SIGNATURE, amount: 5 },
+    });
+    const [call] = publishes();
+    expect(String(call.description)).toContain(TOKEN);
+    expect(JSON.parse(atob(String(call.data64))).tip.signature).toBe(SIGNATURE);
+  });
+
+  it('tells a body that is not here from one that is not tqc1', async () => {
+    bodies['Bob|tqc1-a'] = { tqc: 1, text: 'here' };
+    bodies['Bob|tqc1-b'] = { title: 'not a comment' };
+    bodies['Bob|tqc1-c'] = { error: 'Resource not found' };
+    expect(await fetchTqc1BodyIfThere('Bob', 'tqc1-a')).toEqual({
+      tqc: 1,
+      text: 'here',
+    });
+    expect(await fetchTqc1BodyIfThere('Bob', 'tqc1-b')).toBeNull();
+    expect(await fetchTqc1BodyIfThere('Bob', 'tqc1-c')).toBeUndefined();
+    expect(await fetchTqc1BodyIfThere('Bob', 'tqc1-missing')).toBeUndefined();
+    request.mockImplementationOnce(async () => {
+      throw new Error('offline');
+    });
+    expect(await fetchTqc1BodyIfThere('Bob', 'tqc1-a')).toBeUndefined();
+  });
+
+  it('shares one request between fetches of the same version', async () => {
+    bodies['Bob|tqc1-a'] = { tqc: 1, text: 'here' };
+    const [a, b] = await Promise.all([
+      fetchTqc1BodyIfThere('Bob', 'tqc1-a', 5),
+      fetchTqc1BodyIfThere('Bob', 'tqc1-a', 5),
+    ]);
+    expect(a).toEqual(b);
+    expect(
+      request.mock.calls.filter(([p]) => p.action === 'FETCH_QDN_RESOURCE')
+    ).toHaveLength(1);
+    // Read once, a version is kept.
+    await fetchTqc1BodyIfThere('Bob', 'tqc1-a', 5);
+    expect(
+      request.mock.calls.filter(([p]) => p.action === 'FETCH_QDN_RESOURCE')
+    ).toHaveLength(1);
+  });
+
+  it('leaves a body that is not here out of fetchMissingBodies, and keeps null for one that is not tqc1', async () => {
+    const S = await threadKey(POST);
+    const here = commentIdentifier(S, '0', 'hhhhhhhhhhhh');
+    const other = commentIdentifier(S, '0', 'oooooooooooo');
+    const gone = commentIdentifier(S, '0', 'gggggggggggg');
+    const row = (identifier: string, created: number): Tqc1Row => ({
+      name: 'Bob',
+      identifier,
+      created,
+      size: 600,
+      metadata: { description: `~tqc1~${TOKEN}\nhi` },
+    });
+    searchRows = [row(here, 1), row(other, 2), row(gone, 3)];
+    bodies[`Bob|${here}`] = { tqc: 1, text: 'hi' };
+    bodies[`Bob|${other}`] = 'not json at all';
+    const { tree } = await loadTqc1Thread(POST, { fresh: true });
+    const found = await fetchMissingBodies(flattenTqc1(tree));
+    expect(found.get(`Bob|${here}`)).toEqual({ tqc: 1, text: 'hi' });
+    expect(found.get(`Bob|${other}`)).toBeNull();
+    expect(found.has(`Bob|${gone}`)).toBe(false);
   });
 });

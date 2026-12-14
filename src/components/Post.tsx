@@ -97,6 +97,8 @@ import { SuperLikers } from './superlikes/SuperLikers';
 import { SuperLikeDialog } from './pageParts';
 import { superLikedCardRules } from './superlikes/superLikeStyle';
 import { SuperLikeReplyBadge } from './superlikes/SuperLikeReplyBadge';
+import { TipBadge } from './tqc1/TipBadge';
+import { useCommentTip } from '../hooks/useCommentTip';
 import {
   groupSuperLikers,
   readSuperLikeReplyTag,
@@ -1298,6 +1300,13 @@ export function Post({
     superLikeParent?.identifier ?? '',
     superLikeParent?.name ?? '',
     Boolean(superLikeParent) && isVisible
+  );
+  // A Torq Standard comment shown as a reply can carry a tip, checked on
+  // chain like in the comments panel. Kept apart from SuperLikes.
+  const commentTip = useCommentTip(
+    post.qortalMetadata,
+    isRepost ? null : post.data,
+    isVisible
   );
   const superLikeReply =
     superLikeTag && superLikeParent
@@ -2825,6 +2834,7 @@ export function Post({
       data-superlike-reply={
         superLikeReply || broughtSuperLike ? '' : undefined
       }
+      data-tip-reply={commentTip?.state === 'ok' ? '' : undefined}
       data-superlike-shine={superLiked && superLikeShine ? '' : undefined}
       data-rev-post={revItems.length ? '' : undefined}
       $inThread={isReplyInThread}
@@ -3429,6 +3439,18 @@ export function Post({
                 }}
                 recipient={broughtSuperLike.to}
               />
+            ) : null}
+            {commentTip ? (
+              <Box sx={{ alignSelf: 'flex-start', mb: 0.75, mt: 0.25 }}>
+                <TipBadge
+                  amount={commentTip.amount}
+                  state={commentTip.state}
+                  publisher={
+                    (post.data as { tip?: { publisher?: string } } | undefined)
+                      ?.tip?.publisher
+                  }
+                />
+              </Box>
             ) : null}
             {canDeleteOwnStandardReply ? (
               // The dialog's clicks would reach the card and open the post.
