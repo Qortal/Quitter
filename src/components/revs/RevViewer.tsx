@@ -99,6 +99,7 @@ import {
   type ReadyRev,
 } from '../../utils/revReadiness';
 import { firstUnseenIndex } from '../../utils/revTray';
+import { takeBackKeyboard } from '../../utils/hubFocus';
 import { dayKey } from '../../utils/revCalendar';
 import {
   REV_EASE_IN,
@@ -747,6 +748,8 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
   // and the replies sheet drawn over it doesn't count as hiding it.
   const [dialogNode, setDialogNode] = useState<HTMLDivElement | null>(null);
   const onScreen = useShownOnScreen(dialogNode);
+  const onScreenRef = useRef(onScreen);
+  onScreenRef.current = onScreen;
   // How far along each Rev was when it was left: a photo counts as seen, a
   // video keeps how much of it played, so a skipped one shows as unfinished.
   const [leftAt, setLeftAt] = useState<Record<string, number>>({});
@@ -1491,13 +1494,19 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
     try {
       await likeRev.now(likedRev, hasLiked);
     } finally {
-      if (aliveRef.current) setLikeAsking(false);
+      if (aliveRef.current) {
+        setLikeAsking(false);
+        // Hub's prompt kept the keyboard: the arrow keys turn Revs again.
+        if (onScreenRef.current) takeBackKeyboard();
+      }
     }
   }, [likedRev, likeAsking, likeRev, hasLiked]);
 
   // A sticker waiting on Hub, such as a poll vote, holds the Rev still.
   const stickerBusy = useCallback((busy: boolean) => {
     setBusyStickers((count) => Math.max(0, count + (busy ? 1 : -1)));
+    // As after the heart: Hub's prompt for a vote kept the keyboard.
+    if (!busy && aliveRef.current && onScreenRef.current) takeBackKeyboard();
   }, []);
 
   const react = useCallback(

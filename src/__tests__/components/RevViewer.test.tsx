@@ -1700,6 +1700,32 @@ describe('RevViewer likes', () => {
     expect(store.get(revPendingSummaryAtom)).toBeNull();
   });
 
+  it("takes the keyboard back from Hub's prompt once the heart is answered", async () => {
+    let accept: (value: string) => void = () => undefined;
+    vi.mocked(likePost).mockImplementationOnce(
+      () => new Promise<string>((resolve) => (accept = resolve))
+    );
+    const hasFocus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    const focus = vi.spyOn(window, 'focus').mockImplementation(() => {});
+    try {
+      const store = renderViewer();
+      await pause(120);
+      fireEvent.click(screen.getByRole('button', { name: 'Like' }));
+      // Hub's prompt takes the keyboard while it asks.
+      hasFocus.mockReturnValue(false);
+      expect(focus).not.toHaveBeenCalled();
+      await act(async () => accept('like-id'));
+      await screen.findByRole('button', { name: 'Unlike' });
+      expect(focus).toHaveBeenCalledTimes(1);
+      // The arrow keys turn Revs again.
+      fireEvent.keyDown(window, { key: 'ArrowRight' });
+      await waitFor(() => expect(store.get(revSeenAtom).a2).toBeDefined());
+    } finally {
+      hasFocus.mockRestore();
+      focus.mockRestore();
+    }
+  });
+
   it('takes a like back with the heart right away', async () => {
     likeState.hasLiked = true;
     renderViewer();
