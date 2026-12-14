@@ -9,6 +9,9 @@ import {
 
 const SUBWIRE_NAMES = ['Subwire', 'SubWire'];
 
+/** SubWire's brand colour: its cards' edge, and their comment pill. */
+export const SUBWIRE_ACCENT = '#7257d9';
+
 export function SubwireAvatar({ size = 24 }: { size?: number }) {
   const sources = useMemo(
     () => SUBWIRE_NAMES.flatMap((name) => qortalAvatarViewerSources(name)),

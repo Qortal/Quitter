@@ -32,6 +32,8 @@ export interface SubwireArticlePreview {
   coverImage?: string;
   createdAt: number | null;
   url: string;
+  /** The group a members-only article is for; null for a public one. */
+  groupId: number | null;
 }
 
 export interface SubwireArticleMediaRef {
@@ -300,6 +302,7 @@ function toPreview(
       safeNumber(documentValue.created) ||
       null,
     url: ref.url,
+    groupId: positiveId(documentValue.groupId) ?? null,
   };
 }
 

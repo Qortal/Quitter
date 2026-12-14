@@ -691,9 +691,12 @@ function SuperLikeItem({
 export default function Tqc1CommentsPanel({
   target,
   onClose,
+  inModal = false,
 }: {
   target: Tqc1CommentsTarget;
   onClose: () => void;
+  /** Opened from a dialog: a phone's sheet goes above it, not under. */
+  inModal?: boolean;
 }) {
   const { auth } = useGlobal();
   const myName = auth?.name || null;
@@ -1216,6 +1219,7 @@ export default function Tqc1CommentsPanel({
       anchor="bottom"
       open
       onClose={onClose}
+      sx={inModal ? { zIndex: (theme) => theme.zIndex.modal + 1 } : undefined}
       slotProps={{
         paper: {
           sx: {

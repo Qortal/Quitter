@@ -40,6 +40,11 @@ vi.mock('../../hooks/useParentPost', () => ({
 vi.mock('../../hooks/useIntersectionObserver', () => ({
   useIntersectionObserver: () => true,
 }));
+vi.mock('../../utils/tqc1Qdn', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../utils/tqc1Qdn')>()),
+  countTqc1Comments: vi.fn(async () => 4),
+  onTqc1ThreadChange: () => () => {},
+}));
 vi.mock('../../hooks/useBlockedNames', () => ({
   useBlockedNames: () => ({
     blockedNames: new Set(),
@@ -55,10 +60,15 @@ import { makeGlobalMock } from '../../test/qappCoreMock';
 import { createTestStore, jotaiWrapper } from '../../test/jotaiTestHelpers';
 import { bookmarksLoadedForAtom } from '../../state/global/bookmarks';
 import { resetSubwirePreviewCache } from '../../utils/subwireLinks';
+import { countTqc1Comments } from '../../utils/tqc1Qdn';
 import { Post, PostData } from '../../components/Post';
 
 const publicationLink =
   'qortal://APP/SubWire/publication/JonahQ/7l1NGsWiY0SgPb-eEGFM7-T60ZadsfPsbLTh-53qmcEK52mrIPme-v1';
+
+// The article's Torq Standard thread, as SubWire's "Share to Torq" names it.
+const SUBJECT =
+  'DOCUMENT:jonahq\n7l1NGsWiY0SgPb-eEGFM7-T60ZadsfPsbLTh-53qmcEK52mrIPme-v1';
 
 const samplePost: PostData = {
   data: {
@@ -112,5 +122,44 @@ describe('Post SubWire article embed', () => {
       expect(screen.getByText('Why Qortal Matters')).toBeInTheDocument();
     });
     expect(screen.getByRole('button', { name: 'Read article' })).toBeInTheDocument();
+  });
+
+  function renderPost(post: PostData) {
+    const Wrapper = jotaiWrapper(
+      createTestStore([[bookmarksLoadedForAtom, 'alice']])
+    );
+    render(
+      <Wrapper>
+        <ThemeProvider theme={createTheme()}>
+          <Post post={post} />
+        </ThemeProvider>
+      </Wrapper>
+    );
+  }
+
+  it('shows the article’s comments on its card', async () => {
+    renderPost(samplePost);
+    const pill = await screen.findByTestId(
+      'tqc1-comments-button',
+      {},
+      { timeout: 5000 }
+    );
+    await waitFor(() => expect(pill).toHaveAccessibleName('Open 4 comments'));
+    expect(countTqc1Comments).toHaveBeenCalledWith(SUBJECT);
+  });
+
+  it('leaves them to a post that carries the article’s conversation', async () => {
+    renderPost({
+      ...samplePost,
+      data: {
+        ...samplePost.data,
+        conversation: { subject: SUBJECT, publisher: 'JonahQ' },
+      } as PostData['data'],
+    });
+    expect(
+      await screen.findByText('Why Qortal Matters', {}, { timeout: 5000 })
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId('tqc1-comments-button')).toBeNull();
+    expect(countTqc1Comments).not.toHaveBeenCalledWith(SUBJECT);
   });
 });

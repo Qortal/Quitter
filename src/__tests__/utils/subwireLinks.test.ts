@@ -190,6 +190,7 @@ describe('fetchSubwireArticle', () => {
       coverImage: 'data:image/webp;base64,UklGRmVtYmVkZGVkLXdlYnA=',
       createdAt: 1_700_000_000_000,
       url: publicationLink,
+      groupId: null,
     });
     expect(qortalRequestMock).toHaveBeenCalledWith({
       action: 'FETCH_QDN_RESOURCE',
@@ -226,6 +227,8 @@ describe('fetchSubwireArticle', () => {
       }
     );
     const ref = parseSubwireArticleLink(publicationLink);
+    // The card knows it is a group article, unlocked or not.
+    expect((await fetchSubwireArticle(ref!))?.groupId).toBe(9);
     const body = await fetchSubwireArticleBody(ref!);
     expect(body?.locked).toBe(false);
     expect(body?.groupId).toBe(9);

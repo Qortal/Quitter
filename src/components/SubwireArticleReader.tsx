@@ -3,6 +3,7 @@ import {
   Suspense,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type MouseEvent,
@@ -37,11 +38,21 @@ import {
 } from '../utils/subwireLinks';
 import type { PostAttachment } from '../utils/qdnAttachments';
 import { openContentLink } from '../utils/openContentLink';
+import { tqc1Subjects } from '../utils/tqc1';
 import {
   OpenInSubwireLabel,
+  SUBWIRE_ACCENT,
   SubwireAvatar,
   SubwireTestLabel,
 } from './SubwireAvatar';
+import {
+  Tqc1CommentsButton,
+  type Tqc1CommentsTarget,
+} from './tqc1/Tqc1CommentsButton';
+import {
+  ComposerConversationContext,
+  PostThreadContext,
+} from '../hooks/usePostThread';
 
 const InlinePostVideo = lazy(() =>
   import('./InlinePostVideo').then((module) => ({
@@ -443,6 +454,24 @@ export function SubwireArticleReader({
     };
   }, [article, open]);
 
+  // A public article's Torq Standard thread. A group article has none, even
+  // when it unlocks here: comments are public.
+  const isPublic = Boolean(body && !body.locked && body.groupId == null);
+  const bodyName = body?.name ?? '';
+  const bodyIdentifier = body?.identifier ?? '';
+  const bodyTitle = body?.title ?? '';
+  const comments = useMemo<Tqc1CommentsTarget | null>(
+    () =>
+      isPublic
+        ? {
+            subject: tqc1Subjects.qdn('DOCUMENT', bodyName, bodyIdentifier),
+            subjectPublisher: bodyName,
+            title: bodyTitle,
+          }
+        : null,
+    [bodyIdentifier, bodyName, bodyTitle, isPublic]
+  );
+
   const openOutside = useCallback(() => {
     if (!article) return;
     void openSubwireArticle(article.url).catch((error) => {
@@ -554,12 +583,33 @@ export function SubwireArticleReader({
                 {body.subtitle}
               </Typography>
             ) : null}
-            <Box sx={{ mt: 1 }}>
+            <Box
+              sx={{
+                alignItems: 'center',
+                display: 'flex',
+                flexWrap: 'wrap',
+                gap: 1,
+                mt: 1,
+              }}
+            >
               <ArticleLike
                 articleId={body.identifier}
                 author={body.author}
                 onUserClick={onUserClick}
               />
+              {comments ? (
+                // The reader stands on its own: its pill always opens the
+                // comments, in the composer and in a post that carries them.
+                <ComposerConversationContext.Provider value={null}>
+                  <PostThreadContext.Provider value={null}>
+                    <Tqc1CommentsButton
+                      target={comments}
+                      accent={SUBWIRE_ACCENT}
+                      inModal
+                    />
+                  </PostThreadContext.Provider>
+                </ComposerConversationContext.Provider>
+              ) : null}
             </Box>
             {body.locked ? (
               <Box sx={{ mt: 2 }}>

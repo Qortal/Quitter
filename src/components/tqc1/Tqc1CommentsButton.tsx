@@ -116,6 +116,7 @@ export function Tqc1CommentsButton({
   accent,
   disabled = false,
   active = true,
+  inModal = false,
 }: {
   target: Tqc1CommentsTarget;
   /** The card's brand colour, for the icon and the hover tint. */
@@ -124,6 +125,8 @@ export function Tqc1CommentsButton({
   disabled?: boolean;
   /** False until the card is near the screen: counts nothing before. */
   active?: boolean;
+  /** In a dialog: the comments open above it. */
+  inModal?: boolean;
 }) {
   // The post carries this thread: its own row shows the comments.
   const carried = usePostThreadSubject() === target.subject;
@@ -206,7 +209,11 @@ export function Tqc1CommentsButton({
       </Pill>
       {open ? (
         <Suspense fallback={null}>
-          <Tqc1CommentsPanel target={target} onClose={() => setOpen(false)} />
+          <Tqc1CommentsPanel
+            target={target}
+            inModal={inModal}
+            onClose={() => setOpen(false)}
+          />
         </Suspense>
       ) : null}
     </>

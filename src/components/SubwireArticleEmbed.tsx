@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Box,
   Button,
@@ -17,17 +17,22 @@ import {
   type SubwireArticlePreview,
   type SubwireArticleRef,
 } from '../utils/subwireLinks';
+import { tqc1Subjects } from '../utils/tqc1';
 import { SubwireArticleReader } from './SubwireArticleReader';
 import {
   OpenInSubwireLabel,
+  SUBWIRE_ACCENT,
   SubwireAvatar,
   SubwireTestLabel,
 } from './SubwireAvatar';
 import { isPlainQortalLink } from '../utils/plainQortalLinks';
 import { EmbedDismissButton } from './EmbedDismissButton';
 import { embedFill } from '../styles/theme/theme';
-
-const SUBWIRE_ACCENT = '#7257d9';
+import { useNearScreen } from './qtube/QTubeCardParts';
+import {
+  Tqc1CommentsButton,
+  type Tqc1CommentsTarget,
+} from './tqc1/Tqc1CommentsButton';
 
 function formatPreviewDate(timestamp: number | null) {
   if (!timestamp) {
@@ -56,14 +61,17 @@ function ArticleShell({
   children,
   minHeight = 220,
   onDismiss,
+  rootRef,
 }: {
   children: React.ReactNode;
   minHeight?: number;
   onDismiss?: () => void;
+  rootRef?: React.Ref<HTMLDivElement>;
 }) {
   const theme = useTheme();
   return (
     <Box
+      ref={rootRef}
       data-post-control=""
       onClick={(event) => event.stopPropagation()}
       onPointerDown={(event) => event.stopPropagation()}
@@ -81,6 +89,9 @@ function ArticleShell({
             ? '0 6px 15px rgba(0,0,0,0.18)'
             : '0 4px 12px rgba(0,0,0,0.08)',
         boxSizing: 'border-box',
+        // A narrow card gets the comment pill's compact look, as other
+        // apps' cards do.
+        containerType: 'inline-size',
         minHeight,
         mt: 1,
         overflow: 'hidden',
@@ -130,6 +141,28 @@ function ArticleCard({
   );
   const [coverFailed, setCoverFailed] = useState(false);
   const [reading, setReading] = useState(false);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const near = useNearScreen(rootRef);
+
+  // A public article's Torq Standard thread. A group article has none, even
+  // when it unlocks here: comments are public.
+  const title = preview?.title ?? '';
+  const isPublic = state === 'ready' && preview?.groupId === null;
+  const comments = useMemo<Tqc1CommentsTarget | null>(
+    () =>
+      isPublic
+        ? {
+            subject: tqc1Subjects.qdn(
+              'DOCUMENT',
+              article.name,
+              article.identifier
+            ),
+            subjectPublisher: article.name,
+            title,
+          }
+        : null,
+    [article.identifier, article.name, isPublic, title]
+  );
 
   const load = useCallback(
     async (force = false) => {
@@ -159,7 +192,7 @@ function ArticleCard({
 
   if (state === 'loading') {
     return (
-      <ArticleShell onDismiss={onDismiss}>
+      <ArticleShell onDismiss={onDismiss} rootRef={rootRef}>
         <Box sx={{ p: 1.6 }}>
           <Skeleton height={26} width={92} />
           <Box
@@ -193,7 +226,7 @@ function ArticleCard({
 
   if (state !== 'ready' || !preview) {
     return (
-      <ArticleShell minHeight={180} onDismiss={onDismiss}>
+      <ArticleShell minHeight={180} onDismiss={onDismiss} rootRef={rootRef}>
         <Box sx={{ p: 1.6 }}>
           <SubWireHeader app={article.app} />
           <Typography sx={{ fontSize: 14, fontWeight: 750, mt: 1.4 }}>
@@ -253,7 +286,7 @@ function ArticleCard({
   const hasCover = Boolean(preview.coverImage && !coverFailed);
 
   return (
-    <ArticleShell onDismiss={onDismiss}>
+    <ArticleShell onDismiss={onDismiss} rootRef={rootRef}>
       <Box sx={{ p: 1.6 }}>
         <SubWireHeader app={article.app} />
         <Box
@@ -347,12 +380,22 @@ function ArticleCard({
               sx={{
                 alignItems: 'center',
                 display: 'flex',
-                flexWrap: 'nowrap',
+                // On a phone the three fit on one line. Beside a cover, or
+                // with the composer's longer pill, Open goes under rather
+                // than out of sight.
+                flexWrap: 'wrap',
                 gap: 0.75,
                 mt: 'auto',
                 pt: 1.8,
               }}
             >
+              {comments ? (
+                <Tqc1CommentsButton
+                  target={comments}
+                  accent={SUBWIRE_ACCENT}
+                  active={near}
+                />
+              ) : null}
               <Button
                 onClick={open}
                 size="small"
