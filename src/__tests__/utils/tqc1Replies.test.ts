@@ -139,6 +139,42 @@ describe('tqc1Replies', () => {
     ).toHaveLength(1);
   });
 
+  it("leaves out comments hidden in the record's body, read once", async () => {
+    const t = await thread();
+    const owner = ownerIdentifier(t.S);
+    rows = [
+      await t.row('bob', t.onPost, 2000, 'Nice post'),
+      await t.row('bob', t.answer, 2100, 'Me again', 'bob'),
+      await t.row('eve', t.hidden, 2300, 'Spam'),
+      // Alice's lists didn't fit her record's description.
+      {
+        name: 'alice',
+        identifier: owner,
+        created: 2500,
+        size: 400,
+        metadata: { description: '~tqc1~~+~' },
+      },
+    ];
+    bodies.set(`alice|${owner}`, {
+      tqc: 1,
+      hidden: ['hidden000000', 'answer000000'],
+      pinned: [],
+      locked: false,
+    });
+    rememberConversationRoot('Alice', POST);
+
+    expect(await tqc1RepliesUnder(POST)).toEqual([
+      { name: 'bob', identifier: t.onPost, created: 2000 },
+    ]);
+    // Hidden at the second level too.
+    expect(await tqc1RepliesUnder(t.onPost)).toEqual([]);
+    expect(
+      qortalRequest.mock.calls.filter(
+        ([request]) => request.action === 'FETCH_QDN_RESOURCE'
+      )
+    ).toHaveLength(1);
+  });
+
   it('places an answer to an older Torq reply under that reply', async () => {
     const t = await thread();
     rows = [await t.row('dan', t.onOlder, 2200, 'To Carol', 'carol')];

@@ -80,12 +80,17 @@ const SUBJECT = tqc1Subjects.qdn('DOCUMENT', CHANNEL, VIDEO);
 const CARRIED = { subject: SUBJECT, publisher: CHANNEL };
 
 let rows: Tqc1Row[] = [];
+const bodies = new Map<string, unknown>();
 const qortalRequest = vi.fn(async (request: Record<string, unknown>) => {
   if (request.action === 'SEARCH_QDN_RESOURCES') {
     const prefix = String(request.identifier);
     return rows.filter((row) => row.identifier.startsWith(prefix));
   }
   if (String(request.action).startsWith('PUBLISH_')) return {};
+  const body = bodies.get(`${request.name}|${request.identifier}`);
+  if (request.action === 'FETCH_QDN_RESOURCE' && body !== undefined) {
+    return body;
+  }
   throw new Error(`unexpected ${String(request.action)}`);
 });
 
@@ -142,6 +147,7 @@ async function threads() {
 
 beforeEach(() => {
   rows = [];
+  bodies.clear();
   qortalRequest.mockClear();
   vi.stubGlobal('qortalRequest', qortalRequest);
   resetTqc1Cache();
@@ -212,6 +218,39 @@ describe('a post that carries a Q-Tube video’s conversation', () => {
       SUPER_LIKE_ANSWER,
     ]);
     expect(ids(await tqc1RepliesUnder(dave))).toEqual([erin]);
+  });
+
+  it('leaves out what the channel hid in its record’s body', async () => {
+    const { S2, dave, gina } = await threads();
+    const owner = `tqc1-${S2}-owner`;
+    rows.push({
+      name: CHANNEL,
+      identifier: owner,
+      created: 1800,
+      size: 400,
+      metadata: { description: '~tqc1~~+~' },
+    });
+    bodies.set(`${CHANNEL}|${owner}`, {
+      tqc: 1,
+      hidden: ['erin00000000', 'frank0000000'],
+      pinned: [],
+      locked: false,
+    });
+    rememberConversationRoot(POSTER, POST, CARRIED);
+
+    expect(ids(await tqc1RepliesUnder(POST))).toEqual([
+      gina,
+      dave,
+      OLDER,
+      SUPER_LIKE,
+    ]);
+    expect(ids(await tqc1RepliesUnder(OLDER))).toEqual([OLDER_ANSWER]);
+    expect(await tqc1RepliesUnder(dave)).toEqual([]);
+    expect(
+      qortalRequest.mock.calls.filter(
+        ([request]) => request.action === 'FETCH_QDN_RESOURCE'
+      )
+    ).toHaveLength(1);
   });
 
   it('reads the video’s comments as replies, saying which app wrote them', async () => {

@@ -689,3 +689,114 @@ describe('tips on tqc1 comments', () => {
     expect(found.has(`Bob|${gone}`)).toBe(false);
   });
 });
+
+describe("the publisher's record body", () => {
+  const fetches = () =>
+    request.mock.calls.filter(([p]) => p.action === 'FETCH_QDN_RESOURCE');
+
+  async function ownedThread(ownerName = 'Alice') {
+    const S = await threadKey(POST);
+    const first = commentIdentifier(S, '0', 'aaaaaaaaaaaa');
+    const answer = commentIdentifier(S, 'aaaaaaaaaaaa', 'bbbbbbbbbbbb');
+    const deeper = commentIdentifier(S, 'bbbbbbbbbbbb', 'cccccccccccc');
+    const owner = `tqc1-${S}-owner`;
+    searchRows = [
+      { name: 'Bob', identifier: first, created: 1, size: 64 },
+      { name: 'Carol', identifier: answer, created: 2, size: 64 },
+      { name: 'Dave', identifier: deeper, created: 3, size: 64 },
+      {
+        name: ownerName,
+        identifier: owner,
+        created: 4,
+        size: 400,
+        // The lists didn't fit, but the start of them is kept.
+        metadata: { description: '~tqc1~~h:aaaaaaaaaaaa~~+~' },
+      },
+    ].map((row) => ({
+      metadata: { description: '~tqc1~\nwords' },
+      ...row,
+    }));
+    return { S, owner };
+  }
+
+  it('reads it once and applies it at every level', async () => {
+    const { owner } = await ownedThread();
+    bodies[`Alice|${owner}`] = utf8ToBase64(
+      JSON.stringify({
+        tqc: 1,
+        hidden: ['cccccccccccc'],
+        pinned: ['bbbbbbbbbbbb'],
+        locked: true,
+      })
+    );
+    let { tree } = await loadTqc1Thread(POST, { owner: 'alice', fresh: true });
+    expect(tree.locked).toBe(true);
+    expect(tree.pinned).toEqual(['bbbbbbbbbbbb']);
+    const [first] = tree.comments;
+    expect(first.hiddenByOwner).toBe(false);
+    expect(first.replies[0].replies[0].hiddenByOwner).toBe(true);
+    expect(fetches()).toHaveLength(1);
+
+    ({ tree } = await loadTqc1Thread(POST, { owner: 'Alice', fresh: true }));
+    expect(tree.locked).toBe(true);
+    expect(tree.comments[0].replies[0].replies[0].hiddenByOwner).toBe(true);
+    expect(fetches()).toHaveLength(1);
+  });
+
+  it("keeps the description's lists when the body can't be read", async () => {
+    await ownedThread();
+    const { tree } = await loadTqc1Thread(POST, {
+      owner: 'Alice',
+      fresh: true,
+    });
+    expect(tree.comments[0].hiddenByOwner).toBe(true);
+    expect(tree.locked).toBe(false);
+    expect(fetches()).toHaveLength(1);
+    // Asked for again next time: it may have arrived.
+    await loadTqc1Thread(POST, { owner: 'Alice', fresh: true });
+    expect(fetches()).toHaveLength(2);
+  });
+
+  it("fetches nothing for someone else's record, or lists that fit", async () => {
+    const { owner } = await ownedThread('Mallory');
+    bodies[`Mallory|${owner}`] = { tqc: 1, hidden: [], locked: true };
+    let { tree } = await loadTqc1Thread(POST, { owner: 'Alice', fresh: true });
+    expect(tree.locked).toBe(false);
+    expect(tree.comments[0].hiddenByOwner).toBe(false);
+
+    await ownedThread();
+    searchRows[3].metadata = { description: '~tqc1~~h:aaaaaaaaaaaa~~lock~' };
+    ({ tree } = await loadTqc1Thread(POST, { owner: 'Alice', fresh: true }));
+    expect(tree.locked).toBe(true);
+    expect(fetches()).toHaveLength(0);
+    expect(
+      request.mock.calls.filter(([p]) => p.action === 'SEARCH_QDN_RESOURCES')
+    ).toHaveLength(2);
+  });
+
+  it('goes on without a slow body, and uses it once it comes', async () => {
+    const { owner } = await ownedThread();
+    let answer: (raw: unknown) => void = () => {};
+    bodies[`Alice|${owner}`] = new Promise((resolve) => (answer = resolve));
+    vi.useFakeTimers();
+    try {
+      const loading = loadTqc1Thread(POST, { owner: 'Alice', fresh: true });
+      await vi.waitFor(() => expect(fetches()).toHaveLength(1));
+      await vi.advanceTimersByTimeAsync(8_000);
+      const { tree } = await loading;
+      // The description's lists, meanwhile.
+      expect(tree.comments[0].hiddenByOwner).toBe(true);
+      expect(tree.locked).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+    answer({ tqc: 1, hidden: [], pinned: [], locked: true });
+    const { tree } = await loadTqc1Thread(POST, {
+      owner: 'Alice',
+      fresh: true,
+    });
+    expect(tree.locked).toBe(true);
+    expect(tree.comments[0].hiddenByOwner).toBe(false);
+    expect(fetches()).toHaveLength(1);
+  });
+});

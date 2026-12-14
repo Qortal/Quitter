@@ -554,6 +554,45 @@ export function buildSubjectRecord(subject: string, S: string): SubjectRecord {
   };
 }
 
+/** What the subject's publisher decided: hidden and pinned comments, and a closed thread. */
+export interface OwnerSettings {
+  hidden: string[];
+  pinned: string[];
+  locked: boolean;
+}
+
+/**
+ * Reads the body of a publisher's record, written when its lists don't fit
+ * its description (`~tqc1~~+~`); null when it isn't one.
+ */
+export function parseOwnerBody(raw: unknown): OwnerSettings | null {
+  let value = raw;
+  if (typeof value === 'string') {
+    try {
+      value = JSON.parse(value);
+    } catch {
+      return null;
+    }
+  }
+  if (!value || typeof value !== 'object') return null;
+  const body = value as {
+    tqc?: unknown;
+    hidden?: unknown;
+    pinned?: unknown;
+    locked?: unknown;
+  };
+  if (body.tqc !== 1) return null;
+  const ids = (list: unknown) =>
+    Array.isArray(list)
+      ? list.filter((c): c is string => typeof c === 'string')
+      : [];
+  return {
+    hidden: ids(body.hidden),
+    pinned: ids(body.pinned),
+    locked: body.locked === true,
+  };
+}
+
 /** A row from SEARCH_QDN_RESOURCES with metadata. */
 export interface Tqc1Row {
   name: string;
@@ -638,6 +677,12 @@ export interface Tqc1Tree {
   hasSubjectRecord: boolean;
   pinned: string[];
   locked: boolean;
+  /**
+   * The publisher's record when its lists are in its body (`~+~`), or its
+   * description hasn't reached this node: read it and applyOwner. Until
+   * then the description's lists, if any, apply.
+   */
+  ownerRowNeedingBody: Tqc1Row | null;
 }
 
 /**
@@ -656,6 +701,7 @@ export function buildTree(
 ): Tqc1Tree & { foreignAnswers: Map<string, Tqc1Node[]> } {
   const prefix = `${TQC1_PREFIX}${S}-`;
   let ownerRecord: ParsedDescription | null = null;
+  let ownerRowNeedingBody: Tqc1Row | null = null;
   let hasSubjectRecord = false;
   const byC = new Map<string, Tqc1Node>();
   const nodes: Tqc1Node[] = [];
@@ -671,6 +717,12 @@ export function buildTree(
     if (identifier === ownerIdentifier(S)) {
       if (owner && lowerName(row.name) === lowerName(owner)) {
         ownerRecord = parseDescription(row.metadata?.description);
+        // A deleted record (32 bytes or less) has no lists, in its body or not.
+        const deleted =
+          (row.size ?? Infinity) <= DELETED_MAX_SIZE ||
+          Boolean(ownerRecord?.deleted);
+        ownerRowNeedingBody =
+          !deleted && (!ownerRecord || ownerRecord.more) ? row : null;
       }
       continue;
     }
@@ -721,15 +773,39 @@ export function buildTree(
     }
     top.push(node); // on the subject, or its parent is gone
   }
-  const hidden = new Set(ownerRecord?.hidden || []);
-  for (const node of nodes) node.hiddenByOwner = hidden.has(node.C);
-  return {
+  const tree: Tqc1Tree & { foreignAnswers: Map<string, Tqc1Node[]> } = {
     comments: top,
     byC,
     count: nodes.filter((n) => !n.deleted).length,
     hasSubjectRecord,
-    pinned: ownerRecord?.pinned || [],
-    locked: Boolean(ownerRecord?.locked),
+    pinned: [],
+    locked: false,
+    ownerRowNeedingBody,
     foreignAnswers,
   };
+  return applyOwner(tree, {
+    hidden: ownerRecord?.hidden || [],
+    pinned: ownerRecord?.pinned || [],
+    locked: Boolean(ownerRecord?.locked),
+  });
+}
+
+/**
+ * Applies the publisher's settings to a tree: from the record's description
+ * as the tree is built, again from its body once that is read. Marks every
+ * comment at every level, answers to older-format comments included.
+ */
+export function applyOwner<
+  T extends Tqc1Tree & { foreignAnswers?: Map<string, Tqc1Node[]> },
+>(tree: T, settings: OwnerSettings): T {
+  const hidden = new Set(settings.hidden);
+  const walk = (list: Tqc1Node[]) => {
+    for (const node of list) {
+      node.hiddenByOwner = hidden.has(node.C);
+      walk(node.replies);
+    }
+  };
+  walk(tree.comments);
+  for (const answers of tree.foreignAnswers?.values() ?? []) walk(answers);
+  return { ...tree, pinned: [...settings.pinned], locked: settings.locked };
 }

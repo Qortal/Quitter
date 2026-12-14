@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  applyOwner,
   appToken,
   bodyGoesOnChain,
   buildBody,
@@ -15,6 +16,7 @@ import {
   parseBody,
   parseCommentIdentifier,
   parseDescription,
+  parseOwnerBody,
   pickKeywords,
   bodyTipField,
   parseTipToken,
@@ -409,6 +411,117 @@ describe('tqc1 threads', () => {
     );
     expect(owned.locked).toBe(true);
     expect(owned.comments[0].hiddenByOwner).toBe(true);
+  });
+
+  it("reads the publisher's record body", () => {
+    const body = {
+      tqc: 1,
+      hidden: ['aaaaaaaaaaaa', 7, null],
+      pinned: ['bbbbbbbbbbbb'],
+      locked: true,
+    };
+    expect(parseOwnerBody(JSON.stringify(body))).toEqual({
+      hidden: ['aaaaaaaaaaaa'],
+      pinned: ['bbbbbbbbbbbb'],
+      locked: true,
+    });
+    // Only `true` closes the thread; missing lists are empty.
+    expect(parseOwnerBody({ tqc: 1, locked: 'yes' })).toEqual({
+      hidden: [],
+      pinned: [],
+      locked: false,
+    });
+    expect(parseOwnerBody({ tqc: 2, hidden: ['aaaaaaaaaaaa'] })).toBeNull();
+    expect(parseOwnerBody('not json')).toBeNull();
+    expect(parseOwnerBody(null)).toBeNull();
+  });
+
+  it("applies the publisher's record body when the lists don't fit", () => {
+    const owner = (description: string | null, size = 400): Tqc1Row => ({
+      name: 'Simon James',
+      identifier: `tqc1-${S}-owner`,
+      created: 50,
+      size,
+      metadata: description === null ? null : { description },
+    });
+    const comments = [
+      row('Alice', '0', 'aaaaaaaaaaaa', 10, '~tqc1~\nfirst'),
+      row('Bob', 'aaaaaaaaaaaa', 'bbbbbbbbbbbb', 20, '~tqc1~\nan answer'),
+      row('Carol', 'bbbbbbbbbbbb', 'cccccccccccc', 30, '~tqc1~\ndeeper'),
+      row('Dave', '0', 'dddddddddddd', 40, '~tqc1~\nlast'),
+    ];
+    const record = owner('~tqc1~~+~');
+    const tree = buildTree([...comments, record], S, {
+      owner: 'simon james',
+    });
+    expect(tree.ownerRowNeedingBody).toBe(record);
+    expect(tree.locked).toBe(false);
+
+    const owned = applyOwner(tree, {
+      hidden: ['cccccccccccc'],
+      pinned: ['dddddddddddd'],
+      locked: true,
+    });
+    const deeper = owned.comments[0].replies[0].replies[0];
+    expect(deeper.name).toBe('Carol');
+    expect(deeper.hiddenByOwner).toBe(true);
+    expect(owned.comments[0].hiddenByOwner).toBe(false);
+    expect(owned.comments[0].replies[0].hiddenByOwner).toBe(false);
+    expect(owned.pinned).toEqual(['dddddddddddd']);
+    expect(owned.locked).toBe(true);
+    expect(owned.foreignAnswers).toBe(tree.foreignAnswers);
+
+    // A record whose description hasn't arrived is read from its body too.
+    const bare = owner(null);
+    expect(
+      buildTree([...comments, bare], S, { owner: 'Simon James' })
+        .ownerRowNeedingBody
+    ).toBe(bare);
+    // Lists that fit, and a deleted record, need no body.
+    expect(
+      buildTree([...comments, owner('~tqc1~~h:aaaaaaaaaaaa~')], S, {
+        owner: 'Simon James',
+      }).ownerRowNeedingBody
+    ).toBeNull();
+    expect(
+      buildTree([...comments, owner(null, 32)], S, { owner: 'Simon James' })
+        .ownerRowNeedingBody
+    ).toBeNull();
+  });
+
+  it("ignores a record body that isn't the publisher's", () => {
+    const tree = buildTree(
+      [
+        row('Alice', '0', 'aaaaaaaaaaaa', 10, '~tqc1~\nfirst'),
+        {
+          name: 'Mallory',
+          identifier: `tqc1-${S}-owner`,
+          created: 11,
+          size: 400,
+          metadata: { description: '~tqc1~~+~' },
+        },
+      ],
+      S,
+      { owner: 'Simon James' }
+    );
+    expect(tree.ownerRowNeedingBody).toBeNull();
+    expect(tree.comments[0].hiddenByOwner).toBe(false);
+  });
+
+  it('hides answers to older-format comments too', () => {
+    const tree = buildTree(
+      [row('Bob', '4d0cbd60e43a', 'bbbbbbbbbbbb', 30, '~tqc1~\nanswer')],
+      S,
+      { foreignParents: new Set(['4d0cbd60e43a']) }
+    );
+    const owned = applyOwner(tree, {
+      hidden: ['bbbbbbbbbbbb'],
+      pinned: [],
+      locked: false,
+    });
+    expect(owned.foreignAnswers.get('4d0cbd60e43a')?.[0].hiddenByOwner).toBe(
+      true
+    );
   });
 });
 

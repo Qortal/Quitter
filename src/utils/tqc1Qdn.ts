@@ -5,6 +5,7 @@
  */
 import {
   bodyTipField,
+  applyOwner,
   buildBody,
   buildDescription,
   buildSubjectRecord,
@@ -19,6 +20,7 @@ import {
   parseCommentIdentifier,
   parseDescription,
   readBodyTip,
+  parseOwnerBody,
   subjectIdentifier,
   threadKey,
   threadSearch,
@@ -27,6 +29,7 @@ import {
   TQC1_SERVICE,
   type BodyTip,
   type DescriptionTip,
+  type OwnerSettings,
   type Tqc1Body,
   type Tqc1Media,
   type Tqc1Node,
@@ -207,7 +210,10 @@ export interface LoadedThread {
   tree: ReturnType<typeof buildTree>;
 }
 
-/** One search for the whole thread of a subject, as a tree. */
+/**
+ * One search for the whole thread of a subject, as a tree. When the
+ * publisher's lists are only in their record's body, that body is read too.
+ */
 export async function loadTqc1Thread(
   subject: string,
   options: {
@@ -218,11 +224,71 @@ export async function loadTqc1Thread(
 ): Promise<LoadedThread> {
   const S = await threadKey(subject);
   const rows = await fetchThreadRows(S, { fresh: options.fresh });
-  const tree = buildTree(rows, S, {
-    owner: options.owner ?? null,
-    foreignParents: options.foreignParents ?? null,
-  });
+  const tree = await withOwnerBody(
+    buildTree(rows, S, {
+      owner: options.owner ?? null,
+      foreignParents: options.foreignParents ?? null,
+    })
+  );
   return { subject, S, rows, tree };
+}
+
+/** Owner record bodies read, by name, identifier and version. */
+const ownerBodies = new Map<string, Promise<OwnerSettings | null>>();
+const MAX_OWNER_BODIES = 200;
+/** How long a thread waits for its publisher's record body. */
+const OWNER_BODY_WAIT_MS = 8_000;
+
+/**
+ * The publisher's record from its body, when its lists don't fit its
+ * description: fetched once for each version of the record. Null when it
+ * can't be read; it is asked for again next time.
+ */
+export function fetchOwnerBody(row: Tqc1Row): Promise<OwnerSettings | null> {
+  const key = `${row.name.toLowerCase()}|${row.identifier}|${row.updated ?? row.created ?? 0}`;
+  const known = ownerBodies.get(key);
+  if (known) return known;
+  const request = (async () => {
+    try {
+      const raw = await qortalRequest({
+        action: 'FETCH_QDN_RESOURCE',
+        service: TQC1_SERVICE,
+        name: row.name,
+        identifier: row.identifier,
+      });
+      return decodeWith(raw, parseOwnerBody);
+    } catch {
+      return null;
+    }
+  })();
+  ownerBodies.set(key, request);
+  if (ownerBodies.size > MAX_OWNER_BODIES) {
+    const oldest = ownerBodies.keys().next();
+    if (!oldest.done) ownerBodies.delete(oldest.value);
+  }
+  void request.then((settings) => {
+    if (!settings && ownerBodies.get(key) === request) ownerBodies.delete(key);
+  });
+  return request;
+}
+
+/**
+ * A tree with its publisher's record read from the body when it has to be.
+ * No request when the record's description holds its lists. A body that
+ * can't be read, or doesn't come within a few seconds, leaves the
+ * description's lists; a late one applies at the next load.
+ */
+export async function withOwnerBody<T extends Tqc1Tree>(tree: T): Promise<T> {
+  if (!tree.ownerRowNeedingBody) return tree;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const settings = await Promise.race([
+    fetchOwnerBody(tree.ownerRowNeedingBody),
+    new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), OWNER_BODY_WAIT_MS);
+    }),
+  ]);
+  clearTimeout(timer);
+  return settings ? applyOwner(tree, settings) : tree;
 }
 
 /** Comments in a thread that aren't deleted. */
@@ -231,17 +297,23 @@ export async function countTqc1Comments(subject: string): Promise<number> {
   return tree.count;
 }
 
-function decodeBody(raw: unknown): Tqc1Body | null {
-  const direct = parseBody(raw);
+/** A fetched resource read as JSON, or as base64 of it. */
+function decodeWith<T>(
+  raw: unknown,
+  parse: (value: unknown) => T | null
+): T | null {
+  const direct = parse(raw);
   if (direct || typeof raw !== 'string') return direct;
   try {
     const binary = atob(raw.trim());
     const bytes = Uint8Array.from(binary, (ch) => ch.charCodeAt(0));
-    return parseBody(new TextDecoder().decode(bytes));
+    return parse(new TextDecoder().decode(bytes));
   } catch {
     return null;
   }
 }
+
+const decodeBody = (raw: unknown) => decodeWith(raw, parseBody);
 
 type BodyVersion = {
   name: string;
@@ -742,11 +814,12 @@ export async function deleteTqc1Comment(input: {
   });
 }
 
-/** For tests: forget every cached thread and pending comment. */
+/** For tests: forget every cached thread, pending comment and owner body. */
 export function resetTqc1Cache() {
   threadCache.clear();
   threadInflight.clear();
   pendingRows.clear();
   bodyStore.clear();
   bodyInflight.clear();
+  ownerBodies.clear();
 }

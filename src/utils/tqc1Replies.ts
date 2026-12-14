@@ -43,6 +43,7 @@ import {
   fetchTqc1Body,
   otherAppOf,
   peekThreadRows,
+  withOwnerBody,
 } from './tqc1Qdn';
 import { isQTubeSubject } from './qtubeShareLinks';
 import {
@@ -328,8 +329,9 @@ async function childrenOf(
   rows: Tqc1Row[]
 ): Promise<Children> {
   const owner = { owner: root.name };
+  // The post's author may have hidden comments in their record's body.
   if (parentId === root.identifier) {
-    const tree = buildTree(rows, S, owner);
+    const tree = await withOwnerBody(buildTree(rows, S, owner));
     // Comments whose parent isn't in this thread are placed under it.
     return {
       nodes: tree.comments.filter((node) => node.P === '0'),
@@ -339,7 +341,7 @@ async function childrenOf(
   const id = parseCommentIdentifier(parentId);
   if (id) {
     if (id.S !== S) return { nodes: [], parentService: 'COMMENT' };
-    const node = buildTree(rows, S, owner).byC.get(id.C);
+    const node = (await withOwnerBody(buildTree(rows, S, owner))).byC.get(id.C);
     const author = authors.get(parentId);
     const same =
       node?.identifier === parentId && (!author || sameName(author, node.name));
@@ -348,7 +350,9 @@ async function childrenOf(
   const author = authors.get(parentId);
   if (!author) return { nodes: [], parentService: 'DOCUMENT' };
   const key = await foreignParentKey('DOCUMENT', author, parentId);
-  const tree = buildTree(rows, S, { ...owner, foreignParents: new Set([key]) });
+  const tree = await withOwnerBody(
+    buildTree(rows, S, { ...owner, foreignParents: new Set([key]) })
+  );
   return {
     nodes: tree.foreignAnswers.get(key) || [],
     parentService: 'DOCUMENT',
@@ -491,10 +495,12 @@ async function carriedView(carried: CarriedThread): Promise<CarriedView> {
     items.map((item) => broughtKey(item.name, item.identifier))
   );
   const keyOf = new Map(items.map((item, i) => [item.identifier, keys[i]]));
-  const tree = buildTree(rows, S, {
-    owner: carried.publisher,
-    foreignParents: new Set(keys),
-  });
+  const tree = await withOwnerBody(
+    buildTree(rows, S, {
+      owner: carried.publisher,
+      foreignParents: new Set(keys),
+    })
+  );
   return {
     S,
     tree,
@@ -753,7 +759,7 @@ async function locate(id: Tqc1Id, identifier: string) {
   // The subject was checked against S.
   keep(threadKeys, root.identifier, id.S);
   keep(threadPosts, id.S, root);
-  const tree = buildTree(rows, id.S, { owner: root.name });
+  const tree = await withOwnerBody(buildTree(rows, id.S, { owner: root.name }));
   const node = tree.byC.get(id.C);
   if (!node || node.identifier !== identifier) return null;
   let parentId = root.identifier;
