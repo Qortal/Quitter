@@ -20,6 +20,7 @@ import {
   clearHubNonManualNavigation,
   markHubNavigationAsNonManual,
   notifyHubDisplayedPath,
+  stepHubHistory,
   toAppPath,
 } from '../utils/hubLocation';
 import {
@@ -54,6 +55,32 @@ export const useIframe = () => {
     // Only a new path is reported; the type comes with it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [location.pathname]);
+
+  useEffect(() => {
+    // Hub doesn't pass the mouse's back and forward buttons on to the app,
+    // and a browser's own Back would skip the list Hub's Back follows.
+    function handleMouseHistoryButton(event: MouseEvent) {
+      const delta = event.button === 3 ? -1 : event.button === 4 ? 1 : 0;
+      if (!delta) return;
+      event.preventDefault();
+      if (event.type !== 'mouseup') return;
+      const step = stepHubHistory(delta);
+      if (step === null) return;
+      const path = toAppPath(step) as string;
+      if (path === pathnameRef.current) {
+        clearHubNonManualNavigation();
+        return;
+      }
+      navigate(path);
+    }
+
+    window.addEventListener('mousedown', handleMouseHistoryButton, true);
+    window.addEventListener('mouseup', handleMouseHistoryButton, true);
+    return () => {
+      window.removeEventListener('mousedown', handleMouseHistoryButton, true);
+      window.removeEventListener('mouseup', handleMouseHistoryButton, true);
+    };
+  }, [navigate]);
 
   useEffect(() => {
     const themeColorDefault = readHubFrameTheme();

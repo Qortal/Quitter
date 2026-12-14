@@ -144,6 +144,29 @@ function postToHub(data: Record<string, unknown>) {
   target.postMessage({ requestedHandler: 'UI', ...data }, '*');
 }
 
+/**
+ * The mouse's back and forward buttons. They step through the same list
+ * Hub's Back uses, both ways, and tell Hub where they stopped so its Back
+ * carries on from there. Returns the path to open, or null at either end.
+ */
+export function stepHubHistory(delta: -1 | 1): string | null {
+  const target = historyIndex + delta;
+  if (historyIndex < 0 || target < 0 || target >= historyPaths.length) {
+    return null;
+  }
+  markHubNavigationAsNonManual(target);
+  historyIndex = target;
+  postToHub({
+    action: 'NAVIGATION_HISTORY',
+    payload: {
+      customQDNHistoryPaths: historyPaths,
+      currentIndex: historyIndex,
+      isDOMContentLoaded: false,
+    },
+  });
+  return historyPaths[target];
+}
+
 export function resetHubLocationHistory() {
   historyPaths = [];
   historyIndex = -1;

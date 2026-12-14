@@ -71,6 +71,149 @@ describe('useIframe', () => {
     });
   }
 
+  /** The mouse's back (3) or forward (4) button, pressed and let go. */
+  function mouseButton(button: 3 | 4) {
+    const events = ['mousedown', 'mouseup'].map(
+      (type) =>
+        new MouseEvent(type, { button, bubbles: true, cancelable: true })
+    );
+    act(() => {
+      events.forEach((event) => window.dispatchEvent(event));
+    });
+    return events;
+  }
+
+  it('goes back and forward with the mouse buttons, in step with Hub', () => {
+    const { result } = renderHook(
+      () => {
+        const iframe = useIframe();
+        const location = useLocation();
+        return { iframe, location };
+      },
+      { wrapper }
+    );
+
+    act(() => {
+      result.current.iframe.navigate('/user/alice');
+    });
+    act(() => {
+      result.current.iframe.navigate('/post/alice/POST_9');
+    });
+
+    const events = mouseButton(3);
+    // The browser's own Back would leave Hub's list behind.
+    expect(events.every((event) => event.defaultPrevented)).toBe(true);
+    expect(result.current.location.pathname).toBe('/user/alice');
+    expect(lastHistory()).toMatchObject({
+      customQDNHistoryPaths: ['', '/user/alice', '/post/alice/POST_9'],
+      currentIndex: 1,
+    });
+
+    mouseButton(3);
+    expect(result.current.location.pathname).toBe('/');
+    expect(lastHistory()).toMatchObject({ currentIndex: 0 });
+
+    // Nothing before the first page.
+    mouseButton(3);
+    expect(result.current.location.pathname).toBe('/');
+
+    mouseButton(4);
+    mouseButton(4);
+    expect(result.current.location.pathname).toBe('/post/alice/POST_9');
+    expect(lastHistory()).toMatchObject({
+      customQDNHistoryPaths: ['', '/user/alice', '/post/alice/POST_9'],
+      currentIndex: 2,
+    });
+
+    // Nothing after the last page.
+    mouseButton(4);
+    expect(result.current.location.pathname).toBe('/post/alice/POST_9');
+  });
+
+  it('drops the pages ahead when a new page opens after the mouse Back', () => {
+    const { result } = renderHook(() => useIframe(), { wrapper });
+
+    act(() => {
+      result.current.navigate('/user/alice');
+    });
+    act(() => {
+      result.current.navigate('/post/alice/POST_9');
+    });
+    mouseButton(3);
+    act(() => {
+      result.current.navigate('/notifications');
+    });
+
+    expect(lastHistory()).toMatchObject({
+      customQDNHistoryPaths: ['', '/user/alice', '/notifications'],
+      currentIndex: 2,
+    });
+  });
+
+  it('lets Hub Back carry on from where the mouse Back stopped', () => {
+    const { result } = renderHook(
+      () => {
+        const iframe = useIframe();
+        const location = useLocation();
+        return { iframe, location };
+      },
+      { wrapper }
+    );
+
+    act(() => {
+      result.current.iframe.navigate('/user/alice');
+    });
+    act(() => {
+      result.current.iframe.navigate('/post/alice/POST_9');
+    });
+    act(() => {
+      result.current.iframe.navigate('/notifications');
+    });
+    mouseButton(3);
+    // Hub took the index the mouse Back reported and steps on from it.
+    expect(lastHistory()).toMatchObject({ currentIndex: 2 });
+    hubBack(1, '/user/alice');
+    expect(result.current.location.pathname).toBe('/user/alice');
+
+    mouseButton(4);
+    expect(result.current.location.pathname).toBe('/post/alice/POST_9');
+    expect(lastHistory()).toMatchObject({
+      customQDNHistoryPaths: [
+        '',
+        '/user/alice',
+        '/post/alice/POST_9',
+        '/notifications',
+      ],
+      currentIndex: 2,
+    });
+  });
+
+  it('leaves the other mouse buttons alone', () => {
+    const { result } = renderHook(
+      () => {
+        const iframe = useIframe();
+        const location = useLocation();
+        return { iframe, location };
+      },
+      { wrapper }
+    );
+    act(() => {
+      result.current.iframe.navigate('/user/alice');
+    });
+
+    const event = new MouseEvent('mouseup', {
+      button: 1,
+      bubbles: true,
+      cancelable: true,
+    });
+    act(() => {
+      window.dispatchEvent(event);
+    });
+
+    expect(event.defaultPrevented).toBe(false);
+    expect(result.current.location.pathname).toBe('/user/alice');
+  });
+
   it('does not report Hub iframe chrome query params as the app path', () => {
     function wrapperWithHubSearch({ children }: { children: ReactNode }) {
       return (
