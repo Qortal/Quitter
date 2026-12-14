@@ -98,7 +98,7 @@ function ArticleHtml({ html }: { html: string }) {
         fontSize: 17,
         lineHeight: 1.65,
         overflowWrap: 'anywhere',
-        '& h1, & h2, & h3': {
+        '& h1, & h2, & h3, & h4, & h5, & h6': {
           fontWeight: 750,
           lineHeight: 1.25,
           mt: 2.2,
@@ -107,7 +107,16 @@ function ArticleHtml({ html }: { html: string }) {
         '& h1': { fontSize: 28 },
         '& h2': { fontSize: 22 },
         '& h3': { fontSize: 18 },
+        '& h4': { fontSize: 17 },
+        '& h5': { fontSize: 15 },
+        '& h6': { color: 'text.secondary', fontSize: 15 },
         '& p': { my: 1.1 },
+        '& hr': {
+          border: 0,
+          borderTop: '1px solid',
+          borderColor: 'divider',
+          my: 2.4,
+        },
         '& img': {
           borderRadius: '8px',
           display: 'block',
@@ -140,6 +149,9 @@ function ArticleHtml({ html }: { html: string }) {
           pl: 1.5,
         },
         '& ul, & ol': { my: 1, pl: 2.4 },
+        '& li ul, & li ol': { my: 0.4 },
+        // A task item shows its box (☐ or ☑) in place of the bullet.
+        '& li[data-task]': { listStyle: 'none' },
         '& pre': {
           bgcolor: 'action.hover',
           borderRadius: '8px',
