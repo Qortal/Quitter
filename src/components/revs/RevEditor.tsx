@@ -135,6 +135,7 @@ import {
   readVideoDetails,
   renderRevPoster,
   revPhotoStartScale,
+  REV_VIDEO_LIMIT_TEXT,
   revVideoProblem,
   type RevCompositePhoto,
 } from '../../utils/revMedia';
@@ -3543,8 +3544,7 @@ export function RevEditor({ open, onClose, editing = null }: RevEditorProps) {
               <Typography
                 sx={{ fontSize: 14, opacity: 0.72, lineHeight: 1.45 }}
               >
-                Up to {REV_MAX_BATCH} at once. Videos can be up to a minute
-                long.
+                Up to {REV_MAX_BATCH} at once. {REV_VIDEO_LIMIT_TEXT}
                 {!phone && ' You can also drop or paste a photo here.'}
               </Typography>
             </PickCard>

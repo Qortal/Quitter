@@ -101,6 +101,11 @@ export function defaultRevFrame(media: Size): RevFrame {
   };
 }
 
+const MAX_VIDEO_MB = Math.round(REV_MAX_VIDEO_BYTES / (1024 * 1024));
+
+/** The video limits in words, for the screen where a Rev's media is picked. */
+export const REV_VIDEO_LIMIT_TEXT = `Videos can be up to ${REV_MAX_VIDEO_MS / 60_000} minutes and ${MAX_VIDEO_MB} MB.`;
+
 export function formatRevDuration(ms: number): string {
   const seconds = Math.max(0, Math.round(ms / 1000));
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
@@ -118,8 +123,7 @@ export function revVideoProblem(video: {
     return `This video is ${formatRevDuration(video.durationMs)} long. A Rev can be up to ${formatRevDuration(REV_MAX_VIDEO_MS)}.`;
   }
   if (video.size > REV_MAX_VIDEO_BYTES) {
-    const mb = Math.round(REV_MAX_VIDEO_BYTES / (1024 * 1024));
-    return `This video is over ${mb} MB. Record a shorter clip or a lower resolution.`;
+    return `This video is over ${MAX_VIDEO_MB} MB. Record a shorter clip or a lower resolution.`;
   }
   return null;
 }

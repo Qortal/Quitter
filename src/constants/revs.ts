@@ -7,10 +7,16 @@ export const REV_ACTIVE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /** How many of a person's newest Revs their profile shows first, however old. */
 export const REV_PROFILE_LATEST = 10;
 
-/** Longest video Rev. A clip a few frames over a minute still counts. */
-export const REV_MAX_VIDEO_MS = 60_000;
+/**
+ * Longest video Rev. A clip a few frames over three minutes still counts.
+ * Torq 2.0.2 and older refuse a Rev over one minute and skip it.
+ */
+export const REV_MAX_VIDEO_MS = 3 * 60_000;
 export const REV_VIDEO_GRACE_MS = 500;
-/** Every viewer's node downloads the whole video before the Rev shows. */
+/**
+ * Every viewer's node downloads the whole video before the Rev shows, so the
+ * size cap stays at 100 MB however long a Rev may be.
+ */
 export const REV_MAX_VIDEO_BYTES = 100 * 1024 * 1024;
 
 /** How long a photo Rev stays on screen. */

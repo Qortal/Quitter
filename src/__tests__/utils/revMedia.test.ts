@@ -17,6 +17,7 @@ import {
   defaultRevFrame,
   fillScale,
   formatRevDuration,
+  REV_VIDEO_LIMIT_TEXT,
   revLayerTransform,
   revVideoProblem,
   sampleRevColor,
@@ -65,15 +66,29 @@ describe('defaultRevFrame', () => {
 });
 
 describe('revVideoProblem', () => {
-  it('accepts a minute-long clip within the size limit', () => {
+  it('accepts a three-minute clip within the size limit', () => {
     expect(
-      revVideoProblem({ size: 20_000_000, durationMs: 60_200 })
+      revVideoProblem({ size: 80_000_000, durationMs: 180_200 })
     ).toBeNull();
   });
 
-  it('refuses a clip over a minute and says how long it is', () => {
-    expect(revVideoProblem({ size: 1, durationMs: 75_000 })).toBe(
-      'This video is 1:15 long. A Rev can be up to 1:00.'
+  it('refuses a clip over three minutes and says how long it is', () => {
+    expect(revVideoProblem({ size: 1, durationMs: 195_000 })).toBe(
+      'This video is 3:15 long. A Rev can be up to 3:00.'
+    );
+  });
+
+  it('refuses a three-minute clip over the size limit', () => {
+    expect(
+      revVideoProblem({ size: REV_MAX_VIDEO_BYTES + 1, durationMs: 180_000 })
+    ).toBe(
+      'This video is over 100 MB. Record a shorter clip or a lower resolution.'
+    );
+  });
+
+  it('names both limits for the pick screen', () => {
+    expect(REV_VIDEO_LIMIT_TEXT).toBe(
+      'Videos can be up to 3 minutes and 100 MB.'
     );
   });
 

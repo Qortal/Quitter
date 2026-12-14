@@ -11,6 +11,7 @@ const qortalRequestMock = vi.fn();
 (globalThis as { qortalRequest?: unknown }).qortalRequest = qortalRequestMock;
 
 import { ENTITY_REV, ENTITY_ROOT } from '../../constants/qdn';
+import { REV_MAX_VIDEO_MS, REV_VIDEO_GRACE_MS } from '../../constants/revs';
 import { resetQdnResourceCaches } from '../../utils/qdnResourceSearch';
 import {
   REV_BATCH_ID_PATTERN,
@@ -35,6 +36,9 @@ import {
   type RevBatchItem,
 } from '../../utils/revQdn';
 import type { RevDocument, RevImageLayer } from '../../utils/revLayers';
+
+/** A video a minute past the longest a Rev may be. */
+const TOO_LONG_MS = REV_MAX_VIDEO_MS + 60_000;
 
 const PREFIX = 'app-rev-root-';
 const REV_ID = `${PREFIX}uid123-v1`;
@@ -214,7 +218,10 @@ describe('revQdn descriptions', () => {
       { length: 20 },
       (_, index) => `~@${String(index).padStart(14, 'x')}~`
     );
-    const longest = { type: 'video' as const, durationMs: 60_500 };
+    const longest = {
+      type: 'video' as const,
+      durationMs: REV_MAX_VIDEO_MS + REV_VIDEO_GRACE_MS,
+    };
     const withPlace = buildRevDescription(longest, markers, {
       batchId: 'mgd3k2x1',
       batchIndex: 9,
@@ -223,7 +230,7 @@ describe('revQdn descriptions', () => {
     expect(new TextEncoder().encode(withPlace).length).toBeLessThanOrEqual(240);
     expect(withPlace.split(',')).toHaveLength(13);
     expect(without.split(',')).toHaveLength(13);
-    expect(withPlace.startsWith('rv1;v;60500;mgd3k2x1.9,')).toBe(true);
+    expect(withPlace.startsWith('rv1;v;180500;mgd3k2x1.9,')).toBe(true);
   });
 
   it('reads a Rev’s place in a set back', () => {
@@ -740,7 +747,7 @@ describe('publishRevBatch with one Rev', () => {
           mimeType: 'video/mp4',
           width: 720,
           height: 1280,
-          durationMs: 120_000,
+          durationMs: TOO_LONG_MS,
         },
         poster: { file: new Blob(), width: 360, height: 640 },
         frame,
@@ -957,7 +964,7 @@ describe('publishRevBatch', () => {
       userName: 'alice',
       identifierOperations: batchOps(),
       publishMultipleResources,
-      items: [photo(), video(120_000), photo()],
+      items: [photo(), video(TOO_LONG_MS), photo()],
       onReserved,
     });
     await expect(attempt).rejects.toBeInstanceOf(RevBatchItemError);
@@ -975,7 +982,7 @@ describe('publishRevBatch', () => {
         userName: 'alice',
         identifierOperations: batchOps(),
         publishMultipleResources: vi.fn(),
-        items: [video(120_000)],
+        items: [video(TOO_LONG_MS)],
       })
     ).rejects.toMatchObject({
       revIndex: 0,

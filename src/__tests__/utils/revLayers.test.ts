@@ -225,7 +225,24 @@ describe('normalizeRevDocument', () => {
     }
   });
 
-  it('refuses a video longer than a minute', () => {
+  it('keeps a three-minute video Rev', () => {
+    const rev = normalizeRevDocument(
+      photoRev({
+        media: {
+          type: 'video',
+          service: 'VIDEO',
+          identifier: 'abc-REV-uid_m',
+          mimeType: 'video/mp4',
+          width: 720,
+          height: 1280,
+          durationMs: 180_000,
+        },
+      })
+    );
+    expect(rev?.media.durationMs).toBe(180_000);
+  });
+
+  it('refuses a video longer than three minutes', () => {
     const rev = photoRev({
       media: {
         type: 'video',

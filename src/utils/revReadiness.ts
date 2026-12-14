@@ -68,7 +68,7 @@ export interface PrepareRevOptions {
 export const REV_FETCH_ATTEMPTS = 3;
 const RETRY_AFTER_MS = 2 * 60_000;
 const POSTER_TIMEOUT_MS = 90_000;
-// A minute of video can be large; the node keeps downloading meanwhile.
+// A Rev's video can be up to 100 MB; the node keeps downloading meanwhile.
 const MEDIA_TIMEOUT_MS = 5 * 60_000;
 /** Statuses that mean the file will not arrive. */
 const GIVE_UP_ON = ['NOT_PUBLISHED', 'BUILD_FAILED', 'UNSUPPORTED', 'BLOCKED'];
