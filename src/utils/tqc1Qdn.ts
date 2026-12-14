@@ -90,6 +90,22 @@ export function utf8ToBase64(text: string): string {
 /** Core's listed size of a file of n bytes (AES adds a block and an IV). */
 const listedSize = (n: number) => Math.floor((n + 16) / 16) * 16 + 16;
 
+/** How far this device's clock may be from Core's. */
+const CLOCK_SKEW_MS = 5_000;
+
+/** Whether search lists the pending version of a row (or a newer one). */
+function listsPending(row: Tqc1Row, pending: Tqc1Row) {
+  // A change to a row already on QDN: the earlier version doesn't count,
+  // even when it is less than a minute older than the change.
+  if (pending.updated != null) {
+    return (
+      row.updated != null && row.updated >= pending.updated - CLOCK_SKEW_MS
+    );
+  }
+  // A new row: its identifier is new, so any listing of it is this one.
+  return (row.updated ?? row.created ?? 0) >= (pending.created ?? 0) - 60_000;
+}
+
 function withPending(S: string, rows: Tqc1Row[]): Tqc1Row[] {
   const now = Date.now();
   const pending = (pendingRows.get(S) || []).filter((p) => p.expires > now);
@@ -106,13 +122,7 @@ function withPending(S: string, rows: Tqc1Row[]): Tqc1Row[] {
     const key = `${entry.row.name.toLowerCase()}|${entry.row.identifier}`;
     const row = listed.get(key);
     // Search lists it with the change: the pending copy has done its job.
-    if (
-      row &&
-      (row.updated ?? row.created ?? 0) >=
-        (entry.row.updated ?? entry.row.created ?? 0) - 60_000
-    ) {
-      continue;
-    }
+    if (row && listsPending(row, entry.row)) continue;
     keep.push(entry);
     if (row) merged[merged.indexOf(row)] = { ...row, ...entry.row };
     else merged.push(entry.row);
@@ -706,6 +716,9 @@ export async function deleteTqc1Comment(input: {
       ? await threadKey(input.subject)
       : parseCommentIdentifier(input.identifier)?.S;
   if (!S) throw new Error('Not a tqc1 comment');
+  // Taken before sending, as for an edit: Core dates the delete when Hub
+  // makes it, and signing it can take longer than the clocks may differ.
+  const deleted = Date.now();
   await sendPublish(
     [
       {
@@ -724,7 +737,7 @@ export async function deleteTqc1Comment(input: {
     service: TQC1_SERVICE,
     size: 32,
     created: input.created,
-    updated: Date.now(),
+    updated: deleted,
     metadata: { description: deletedDescription() },
   });
 }

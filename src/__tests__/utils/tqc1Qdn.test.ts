@@ -190,6 +190,169 @@ describe('publishing tqc1 comments', () => {
   });
 });
 
+describe('keeping a change until search lists it', () => {
+  const T0 = Date.UTC(2026, 11, 14, 12, 0, 0);
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(T0);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** Bob's new comment, listed by search as Core has it. */
+  const publishListed = async (text: string) => {
+    const published = await publishTqc1Comment({
+      subject: POST,
+      myName: 'Bob',
+      text,
+    });
+    const listed: Tqc1Row = {
+      ...published.row,
+      metadata: { description: `~tqc1~\n${text}` },
+    };
+    searchRows = [listed];
+    bodies[`Bob|${published.identifier}`] = { tqc: 1, text };
+    return { ...published, listed };
+  };
+
+  const firstComment = async () =>
+    (await loadTqc1Thread(POST, { fresh: true })).tree.comments[0];
+
+  it('keeps an edit made 20 s after posting while search lists the old words', async () => {
+    const { identifier, listed } = await publishListed('First words');
+    vi.setSystemTime(T0 + 20_000);
+    await editTqc1CommentText({
+      myName: 'Bob',
+      identifier,
+      text: 'Second words',
+    });
+
+    // Search still lists the comment as first posted, less than a minute older.
+    vi.setSystemTime(T0 + 25_000);
+    let comment = await firstComment();
+    expect(comment.text).toBe('Second words');
+    expect(comment.updated).toBe(T0 + 20_000);
+
+    // Search lists the edit (Core dated it a moment later): its row is used.
+    searchRows = [
+      {
+        ...listed,
+        updated: T0 + 21_500,
+        metadata: { description: '~tqc1~\nSecond words, as listed' },
+      },
+    ];
+    comment = await firstComment();
+    expect(comment.text).toBe('Second words, as listed');
+    expect(comment.updated).toBe(T0 + 21_500);
+  });
+
+  it('keeps a second edit while search lists the first one', async () => {
+    const { identifier, listed } = await publishListed('First words');
+    searchRows = [
+      {
+        ...listed,
+        updated: T0 + 30_000,
+        metadata: { description: '~tqc1~\nSecond words' },
+      },
+    ];
+    bodies[`Bob|${identifier}`] = { tqc: 1, text: 'Second words' };
+    vi.setSystemTime(T0 + 40_000);
+    await editTqc1CommentText({
+      myName: 'Bob',
+      identifier,
+      text: 'Third words',
+    });
+
+    vi.setSystemTime(T0 + 45_000);
+    let comment = await firstComment();
+    expect(comment.text).toBe('Third words');
+
+    // Core's clock a few seconds behind this one still counts as listed.
+    searchRows = [
+      {
+        ...listed,
+        updated: T0 + 37_000,
+        metadata: { description: '~tqc1~\nThird words, as listed' },
+      },
+    ];
+    comment = await firstComment();
+    expect(comment.text).toBe('Third words, as listed');
+    expect(comment.updated).toBe(T0 + 37_000);
+  });
+
+  it('keeps a delete made 20 s after posting while search lists the comment', async () => {
+    const { identifier, listed } = await publishListed('Gone soon');
+    vi.setSystemTime(T0 + 20_000);
+    await deleteTqc1Comment({
+      subject: POST,
+      myName: 'Bob',
+      identifier,
+      created: listed.created!,
+      // Signing takes a while: the delete is dated when it was sent.
+      publish: async () => {
+        vi.setSystemTime(T0 + 32_000);
+      },
+    });
+
+    vi.setSystemTime(T0 + 33_000);
+    let comment = await firstComment();
+    expect(comment.deleted).toBe(true);
+    expect(comment.updated).toBe(T0 + 20_000);
+
+    searchRows = [
+      {
+        ...listed,
+        size: 32,
+        updated: T0 + 21_000,
+        metadata: { description: '~tqc1~~x~' },
+      },
+    ];
+    comment = await firstComment();
+    expect(comment.deleted).toBe(true);
+    expect(comment.updated).toBe(T0 + 21_000);
+  });
+
+  it('drops a new comment once search lists it, as before', async () => {
+    const published = await publishTqc1Comment({
+      subject: POST,
+      myName: 'Bob',
+      text: 'Hello',
+    });
+    vi.setSystemTime(T0 + 5_000);
+    expect((await firstComment()).text).toBe('Hello');
+
+    // Core dates it by its own clock, up to a minute earlier than this one.
+    searchRows = [
+      {
+        ...published.row,
+        created: T0 - 50_000,
+        metadata: { description: '~tqc1~\nHello, as listed' },
+      },
+    ];
+    const comment = await firstComment();
+    expect(comment.text).toBe('Hello, as listed');
+    expect(comment.created).toBe(T0 - 50_000);
+  });
+
+  it('lets a change go after ten minutes even when search never lists it', async () => {
+    const { identifier } = await publishListed('First words');
+    vi.setSystemTime(T0 + 20_000);
+    await editTqc1CommentText({
+      myName: 'Bob',
+      identifier,
+      text: 'Second words',
+    });
+
+    vi.setSystemTime(T0 + 20_000 + 10 * 60_000 - 1);
+    expect((await firstComment()).text).toBe('Second words');
+    vi.setSystemTime(T0 + 20_000 + 10 * 60_000 + 1);
+    expect((await firstComment()).text).toBe('First words');
+  });
+});
+
 describe('editing only the words of a comment', () => {
   it('keeps the app, who it answers, its pictures and where it goes', async () => {
     const S = await threadKey(POST);
