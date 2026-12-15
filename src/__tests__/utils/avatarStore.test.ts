@@ -30,6 +30,7 @@ import {
   isAvatarMissing,
   resetMissingAvatars,
 } from '../../utils/missingAvatars';
+import { gifBytes, webpBytes } from '../../test/pictureBytes';
 
 // Node's own Blob: unlike jsdom's, IndexedDB (fake-indexeddb, through
 // structuredClone) gives it back as a Blob.
@@ -63,13 +64,35 @@ function record(name: string, extra: Partial<StoredAvatar> = {}): StoredAvatar {
     name,
     blob: new NodeBlob([new Uint8Array(3000)], { type: 'image/webp' }),
     savedAt: Date.now(),
+    animated: false,
     ...extra,
   };
 }
 
-/** A node whose avatar search answers with these versions. */
-function nodeWithVersions(versions: Record<string, string>) {
-  const fetchMock = vi.fn(async (url: string) => {
+/**
+ * A node whose avatar search answers with these versions, and whose avatars
+ * are these files (a still WebP for any other name).
+ */
+function nodeWithVersions(
+  versions: Record<string, string>,
+  pictures: Record<string, Uint8Array> = {}
+) {
+  const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+    const path = decodeURIComponent(new URL(url, 'http://node').pathname);
+    const avatar = /^\/arbitrary\/THUMBNAIL\/(.+)\/qortal_avatar$/.exec(path);
+    if (avatar) {
+      const file = pictures[avatar[1]] ?? webpBytes();
+      const range = (init?.headers as Record<string, string> | undefined)
+        ?.Range;
+      const body = range
+        ? file.slice(0, Number(range.split('-')[1]) + 1)
+        : file;
+      return {
+        ok: true,
+        status: range ? 206 : 200,
+        arrayBuffer: async () => body.slice().buffer,
+      };
+    }
     const asked = new URL(url, 'http://node').searchParams.getAll('name');
     return {
       ok: true,
@@ -93,6 +116,16 @@ function askedNames(fetchMock: ReturnType<typeof vi.fn>, call = 0) {
     'http://node'
   ).searchParams.getAll('name');
 }
+
+/** How each avatar file was read: its start (a range) or all of it. */
+function pictureReads(fetchMock: ReturnType<typeof vi.fn>) {
+  return fetchMock.mock.calls
+    .filter(([url]) => String(url).includes('/qortal_avatar'))
+    .map(([, init]) => init);
+}
+
+const READ_START = { headers: { Range: 'bytes=0-4095' } };
+const READ_ALL = { cache: 'force-cache' };
 
 /** Lets the copy on its way (resize, encode, write) finish. */
 async function settle() {
@@ -174,7 +207,7 @@ describe('avatars kept on this device', () => {
   });
 
   it('keeps a small copy of a thumbnail that loads, for the next open', async () => {
-    nodeWithVersions({ Bo: 'sig-bo' });
+    const fetchMock = nodeWithVersions({ Bo: 'sig-bo' });
     await loadStoredAvatars();
 
     rememberLoadedAvatar('Bo', qortalAvatarUrl('Bo'), picture(853, 1280));
@@ -187,14 +220,111 @@ describe('avatars kept on this device', () => {
     expect(loadedAvatarSrc('Bo')).toMatch(/^blob:/);
     // The full picture isn't held in memory as well.
     expect(made).toHaveLength(0);
+    // A still WebP: the file's start says so.
+    expect(pictureReads(fetchMock)).toEqual([READ_START]);
 
     // The next open.
     resetAvatarStore();
     await loadStoredAvatars();
     expect(storedAvatarUrl('Bo')).toMatch(/^blob:/);
     const [kept] = await readAllFrom<StoredAvatar>(AVATAR_STORE);
-    expect(kept).toMatchObject({ key: 'bo', name: 'Bo' });
+    expect(kept).toMatchObject({ key: 'bo', name: 'Bo', animated: false });
     expect(kept.blob.type).toBe('image/webp');
+  });
+
+  it('keeps a moving GIF as it is, where a small copy would stop it', async () => {
+    const gif = gifBytes(3);
+    const fetchMock = nodeWithVersions({}, { 'Gif Fan': gif });
+    await loadStoredAvatars();
+
+    rememberLoadedAvatar(
+      'Gif Fan',
+      qortalAvatarUrl('Gif Fan'),
+      picture(400, 400)
+    );
+    await settle();
+
+    // The file's start, then all of it from the browser's copy.
+    expect(pictureReads(fetchMock)).toEqual([READ_START, READ_ALL]);
+    expect(storedAvatarUrl('Gif Fan')).toMatch(/^blob:/);
+    const [kept] = await readAllFrom<StoredAvatar>(AVATAR_STORE);
+    expect(kept).toMatchObject({ key: 'gif fan', animated: true });
+    expect(kept.blob.type).toBe('image/gif');
+    expect(kept.blob.size).toBe(gif.length);
+  });
+
+  it('keeps an animated WebP as it is, and a one-frame GIF small', async () => {
+    const fetchMock = nodeWithVersions(
+      {},
+      { Moves: webpBytes({ animated: true }), Still: gifBytes(1) }
+    );
+    await loadStoredAvatars();
+
+    rememberLoadedAvatar('Moves', qortalAvatarUrl('Moves'), picture(400, 400));
+    rememberLoadedAvatar('Still', qortalAvatarUrl('Still'), picture(400, 400));
+    await settle();
+
+    const kept = await readAllFrom<StoredAvatar>(AVATAR_STORE);
+    const moves = kept.find((entry) => entry.key === 'moves');
+    const still = kept.find((entry) => entry.key === 'still');
+    expect(moves).toMatchObject({ animated: true });
+    expect(moves?.blob.type).toBe('image/webp');
+    expect(still).toMatchObject({ animated: false });
+    expect(resized).toHaveLength(2);
+    // Only a GIF's whole file can say how many frames it has.
+    expect(pictureReads(fetchMock)).toHaveLength(4);
+  });
+
+  it('keeps no copy while the node can’t say whether a picture moves', async () => {
+    const fetchMock = nodeWithVersions({});
+    fetchMock.mockImplementationOnce(async () => ({ ok: false, status: 500 }));
+    await loadStoredAvatars();
+
+    rememberLoadedAvatar('Kim', qortalAvatarUrl('Kim'), picture(400, 400));
+    await settle();
+    expect(storedAvatarUrl('Kim')).toBeUndefined();
+    expect(await readAllFrom(AVATAR_STORE)).toEqual([]);
+
+    // The next time it loads asks again.
+    rememberLoadedAvatar('Kim', qortalAvatarUrl('Kim'), picture(400, 400));
+    await settle();
+    expect(storedAvatarUrl('Kim')).toMatch(/^blob:/);
+  });
+
+  it('looks once at a copy kept before, and keeps the GIF it was a frame of', async () => {
+    const checkedAt = Date.now();
+    await writeTo(AVATAR_STORE, [
+      record('Old', { animated: undefined, version: 'sig-old', checkedAt }),
+      record('Plain', { animated: undefined, version: 'sig-p', checkedAt }),
+    ]);
+    const fetchMock = nodeWithVersions({}, { Old: gifBytes(2) });
+    await loadStoredAvatars();
+    const oldBefore = storedAvatarUrl('Old');
+    const plainBefore = storedAvatarUrl('Plain');
+
+    noteAvatarShown('Old');
+    noteAvatarShown('Plain');
+    noteAvatarShown('Old');
+    await settle();
+
+    expect(storedAvatarUrl('Old')).toMatch(/^blob:/);
+    expect(storedAvatarUrl('Old')).not.toBe(oldBefore);
+    expect(storedAvatarUrl('Plain')).toBe(plainBefore);
+    const kept = await readAllFrom<StoredAvatar>(AVATAR_STORE);
+    const old = kept.find((entry) => entry.key === 'old');
+    expect(old).toMatchObject({ animated: true, version: 'sig-old' });
+    expect(old?.blob.type).toBe('image/gif');
+    expect(kept.find((entry) => entry.key === 'plain')).toMatchObject({
+      animated: false,
+    });
+    // Old: its start and all of it; Plain: its start. No search was due.
+    expect(pictureReads(fetchMock)).toEqual([READ_START, READ_START, READ_ALL]);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+
+    noteAvatarShown('Old');
+    noteAvatarShown('Plain');
+    await settle();
+    expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
   it('only keeps the name’s own thumbnail', async () => {
@@ -360,5 +490,29 @@ describe('avatars kept on this device', () => {
     expect(keys).toHaveLength(count);
     expect(keys).not.toContain('n0');
     expect(keys).toContain('jo');
+  });
+
+  it('gives moving pictures room of their own', async () => {
+    const megabyte = 1024 * 1024;
+    const count = AVATAR_STORE_MAX_BYTES / megabyte;
+    const now = Date.now();
+    // Small copies fill their room…
+    await writeTo(
+      AVATAR_STORE,
+      Array.from({ length: count }, (_, index) => ({
+        ...record(`n${index}`, { savedAt: now - (count - index) * 1000 }),
+        blob: new NodeBlob([new Uint8Array(megabyte)]),
+      }))
+    );
+    nodeWithVersions({}, { Gif: gifBytes(2) });
+    await loadStoredAvatars();
+
+    rememberLoadedAvatar('Gif', qortalAvatarUrl('Gif'), picture(400, 400));
+    await settle();
+
+    // …and a moving picture pushes none of them out.
+    expect(storedAvatarUrl('Gif')).toMatch(/^blob:/);
+    expect(storedAvatarUrl('n0')).toMatch(/^blob:/);
+    expect(await readAllFrom(AVATAR_STORE)).toHaveLength(count + 1);
   });
 });

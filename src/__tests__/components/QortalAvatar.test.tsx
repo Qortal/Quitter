@@ -29,6 +29,13 @@ import {
 } from '../../utils/missingAvatars';
 
 import { fakeIntersectionObserver } from '../../test/fakeIntersectionObserver';
+import { IDBFactory } from 'fake-indexeddb';
+import { loadStoredAvatars, storedAvatarUrl } from '../../utils/avatarStore';
+import {
+  AVATAR_STORE,
+  resetDeviceCache,
+  writeTo,
+} from '../../utils/deviceCache';
 
 /** A node whose avatar search knows only these names. */
 function nodeWithAvatars(...published: string[]) {
@@ -58,8 +65,10 @@ describe('QortalAvatar', () => {
     cleanup();
     vi.useRealTimers();
     vi.unstubAllGlobals();
+    vi.restoreAllMocks();
     resetLoadedAvatars();
     resetMissingAvatars();
+    resetDeviceCache();
   });
 
   it('reuses an avatar that already loaded in another place', () => {
@@ -94,6 +103,46 @@ describe('QortalAvatar', () => {
     expect(loadedAvatarSrc('alice')).toBe(real);
     renderAvatar('alice');
     expect(screen.getByAltText('alice')).toHaveAttribute('src', real);
+  });
+
+  it('keeps a moving avatar moving where others are made see-through', async () => {
+    // Node's own Blob, which IndexedDB (fake-indexeddb) gives back whole.
+    const NodeBlob = (
+      globalThis as unknown as {
+        process: { getBuiltinModule(id: string): { Blob: typeof Blob } };
+      }
+    ).process.getBuiltinModule('node:buffer').Blob;
+    resetDeviceCache();
+    vi.stubGlobal('indexedDB', new IDBFactory());
+    let urls = 0;
+    vi.spyOn(URL, 'createObjectURL').mockImplementation(
+      () => `blob:torq/${(urls += 1)}`
+    );
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
+    const copy = (name: string, animated: boolean) => ({
+      key: name,
+      name,
+      blob: new NodeBlob([new Uint8Array(10)]),
+      savedAt: Date.now(),
+      checkedAt: Date.now(),
+      animated,
+    });
+    await writeTo(AVATAR_STORE, [copy('gif', true), copy('logo', false)]);
+    await loadStoredAvatars();
+
+    render(
+      <ThemeProvider theme={createTheme()}>
+        <QortalAvatar name="gif" alt="gif" transparentBackground />
+        <QortalAvatar name="logo" alt="logo" transparentBackground />
+      </ThemeProvider>
+    );
+    const gif = screen.getByAltText('gif');
+    const logo = screen.getByAltText('logo');
+    fireEvent.load(gif);
+    fireEvent.load(logo);
+
+    expect(gif).toHaveAttribute('src', storedAvatarUrl('gif'));
+    expect(logo).toHaveAttribute('src', 'data:image/png;base64,seeThrough');
   });
 
   it('builds a Qortal thumbnail URL from the logged-in name', () => {
