@@ -37,6 +37,23 @@ export function mentionWordAfterCaret(
 }
 
 /**
+ * The #tag the caret is in, from its "#" to the end of the word: one being
+ * typed, or a "#" put in front of a word already written ("#|bitcoin").
+ * Tags are letters, digits and "_", as Torq reads them in posts.
+ */
+export function hashtagAtCaret(
+  text: string,
+  caret: number
+): { start: number; end: number; query: string } | null {
+  const before = text.slice(0, caret);
+  const match = before.match(/(?:^|\s)#(\w*)$/);
+  if (!match) return null;
+  const tail = text.slice(caret).match(/^\w*/)?.[0] ?? '';
+  const start = caret - match[1].length - 1;
+  return { start, end: caret + tail.length, query: match[1] + tail };
+}
+
+/**
  * Whether the "@" before the caret starts a name picked from the list,
  * followed by a space. A plain picked name reads like a search going on
  * (`@Q-Tube ` asks for "Q-Tube "), so without this the list would open

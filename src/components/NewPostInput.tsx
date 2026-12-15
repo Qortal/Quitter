@@ -114,6 +114,11 @@ import {
   type AppMentionSuggestion,
 } from '../utils/appMentions';
 import { MentionAutocomplete } from './MentionAutocomplete';
+import {
+  COMPOSER_HASHTAG_MENU_ID,
+  ComposerHashtagMenu,
+} from './ComposerHashtagMenu';
+import type { HashtagTrend } from '../utils/hashtagTrends';
 import { mentionWordAfterCaret } from '../utils/mentionSearch';
 import { QortalAvatar } from './QortalAvatar';
 import { NewRevPlus } from './revs/NewRevPlus';
@@ -278,8 +283,10 @@ import {
   readComposerPublishPayload,
   splitRichCardGaps,
   removeTextFromEditor,
+  hashtagQueryAtCaret,
   highlightCompletedHashtags,
   mentionQueryAtCaret,
+  replaceHashtagAtCaret,
   replaceMentionQueryAtCursor,
   sanitizePostRichText,
   selectionIsInListItem,
@@ -1920,6 +1927,15 @@ export function NewPostInput({
   // On the selected row: 0 the person, then its Q-App, website and widgets.
   const [selectedMentionChoice, setSelectedMentionChoice] = useState(0);
   const [mentionSearchQuery, setMentionSearchQuery] = useState('');
+  // The # list: tags people use, for the one at the caret.
+  const [hashtagMenu, setHashtagMenu] = useState<{
+    field: ComposerField;
+    query: string;
+    top: number;
+    left: number;
+  } | null>(null);
+  const [hashtagOptions, setHashtagOptions] = useState<HashtagTrend[]>([]);
+  const [selectedHashtagIndex, setSelectedHashtagIndex] = useState(0);
 
   // Fetch metadata for existing videos
   const existingVideoRefs = media
@@ -2073,6 +2089,21 @@ export function NewPostInput({
       document.removeEventListener('mousedown', handleClickOutside);
     };
   }, [showMentionPopover, resetMentionSearch]);
+
+  // A tap or click anywhere but the # list closes it. In the field it moves
+  // the caret, and the next letter typed opens it again where it belongs.
+  const hashtagMenuOpen = hashtagMenu !== null;
+  useEffect(() => {
+    if (!hashtagMenuOpen) return;
+    const onDown = (event: MouseEvent) => {
+      const menu = document.getElementById(COMPOSER_HASHTAG_MENU_ID);
+      if (menu?.contains(event.target as Node)) return;
+      setHashtagMenu(null);
+      setHashtagOptions([]);
+    };
+    document.addEventListener('mousedown', onDown, true);
+    return () => document.removeEventListener('mousedown', onDown, true);
+  }, [hashtagMenuOpen]);
 
   // On a phone, keep the whole composer in the open band above the keyboard.
   // A single scroll when the field focuses often runs before the keyboard
@@ -3524,6 +3555,49 @@ export function NewPostInput({
     }
 
     syncMentionPopover('lead', mentionQuery, range);
+    syncHashtagMenu('lead', contentEditableRef.current, range);
+  };
+
+  const closeHashtagMenu = () => {
+    setHashtagMenu(null);
+    setHashtagOptions([]);
+  };
+
+  /** Opens, follows or closes the # list for the tag at the caret. */
+  const syncHashtagMenu = (
+    field: ComposerField,
+    element: HTMLElement,
+    range: Range | null
+  ) => {
+    const query = hashtagQueryAtCaret(element);
+    // A bare "#" waits for a letter: Enter right after it is a new line.
+    if (!query) {
+      if (hashtagMenu) closeHashtagMenu();
+      return;
+    }
+    if (hashtagMenu?.query !== query) setSelectedHashtagIndex(0);
+    setHashtagMenu((current) => {
+      if (current?.field === field) {
+        return current.query === query ? current : { ...current, query };
+      }
+      const rect =
+        typeof range?.getBoundingClientRect === 'function'
+          ? range.getBoundingClientRect()
+          : element.getBoundingClientRect();
+      return { field, query, top: rect.bottom + 8, left: rect.left };
+    });
+  };
+
+  const handleHashtagSelect = (topic: string) => {
+    const field = hashtagMenu?.field ?? 'lead';
+    const editor = editorOfField(field);
+    closeHashtagMenu();
+    if (!editor) return;
+    const tag = topic.startsWith('#') ? topic : `#${topic}`;
+    if (replaceHashtagAtCaret(editor, tag)) {
+      fieldEdited(field, editor);
+      editor.focus();
+    }
   };
 
   /** Opens, follows or closes the @ list for what is typed in `field`. */
@@ -3804,6 +3878,7 @@ export function NewPostInput({
     const selection = window.getSelection();
     const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
     syncMentionPopover(field, mentionQueryAtCaret(element), range);
+    syncHashtagMenu(field, element, range);
   };
 
   const refreshFormatState = useCallback(() => {
@@ -4044,6 +4119,54 @@ export function NewPostInput({
   };
 
   /**
+   * The keys of the # list while it shows tags: true when the key was the
+   * list's. Enter on the tag just as it is written is a new line, as it
+   * would be without the list; Tab still takes it.
+   */
+  const handleHashtagKeys = (e: React.KeyboardEvent): boolean => {
+    if (!hashtagMenu || !hashtagOptions.length) return false;
+    const count = hashtagOptions.length;
+    const index = Math.min(selectedHashtagIndex, count - 1);
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      setSelectedHashtagIndex(
+        e.key === 'ArrowDown'
+          ? Math.min(index + 1, count - 1)
+          : Math.max(index - 1, 0)
+      );
+      return true;
+    }
+    if (e.key === 'Enter' || e.key === 'Tab') {
+      if (e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return false;
+      const topic = hashtagOptions[index].topic;
+      const asWritten =
+        topic.replace(/^#/, '').toLowerCase() ===
+        hashtagMenu.query.toLowerCase();
+      if (e.key === 'Enter' && asWritten) {
+        closeHashtagMenu();
+        return false;
+      }
+      e.preventDefault();
+      handleHashtagSelect(topic);
+      return true;
+    }
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      closeHashtagMenu();
+      return true;
+    }
+    if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) {
+      closeHashtagMenu();
+    }
+    return false;
+  };
+
+  /** The keys of whichever list is open, @ or #, for any field. */
+  const handleListKeys = (e: React.KeyboardEvent): boolean =>
+    handleHashtagKeys(e) || handleMentionKeys(e);
+
+  /**
    * The keys of the @ list while it is open, in whichever field it is for:
    * true when the key was the list's (the field does nothing else with it).
    */
@@ -4094,7 +4217,7 @@ export function NewPostInput({
     if (e.nativeEvent.defaultPrevented) return;
     if (applyFormatShortcut(e.nativeEvent)) return;
 
-    if (handleMentionKeys(e)) return;
+    if (handleListKeys(e)) return;
 
     if (
       e.key === 'Backspace' &&
@@ -4403,7 +4526,7 @@ export function NewPostInput({
         setAfterText(elementToPlainText(element));
         syncFieldMention('after', element);
       }}
-      onKeyDown={handleMentionKeys}
+      onKeyDown={handleListKeys}
       onPaste={(event) => handleComposerPaste(event, 'after')}
       suppressContentEditableWarning
     />
@@ -4429,7 +4552,7 @@ export function NewPostInput({
           handleGapInput(gap.id, element);
           syncFieldMention(gap.id, element);
         }}
-        onKeyDown={handleMentionKeys}
+        onKeyDown={handleListKeys}
         onPaste={(event) => handleComposerPaste(event, gap.id)}
       />
     );
@@ -5520,6 +5643,17 @@ export function NewPostInput({
           />,
           document.body
         )}
+      {hashtagMenu && (
+        <ComposerHashtagMenu
+          query={hashtagMenu.query}
+          top={hashtagMenu.top}
+          left={hashtagMenu.left}
+          selectedIndex={selectedHashtagIndex}
+          onOptions={setHashtagOptions}
+          onHoverIndex={setSelectedHashtagIndex}
+          onSelect={handleHashtagSelect}
+        />
+      )}
     </>
   );
 }

@@ -1,6 +1,7 @@
 import { createComposerChip } from './composerChips';
 import {
   extractMentionQuery,
+  hashtagAtCaret,
   mentionWordAfterCaret,
 } from './mentionSearch';
 import {
@@ -851,6 +852,69 @@ export function mentionQueryAtCaret(root: HTMLElement): string | null {
   return (
     query + plainTextAroundCaret(root, range as Range).after.slice(0, tail)
   );
+}
+
+/**
+ * The #tag the caret is in, without its "#": one being typed, or a "#" put
+ * in front of a word already written. Null when the caret isn't in one.
+ */
+export function hashtagQueryAtCaret(root: HTMLElement): string | null {
+  const selection = window.getSelection();
+  const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
+  if (!range?.collapsed || !root.contains(range.startContainer)) return null;
+  const { before, after } = plainTextAroundCaret(root, range);
+  const tag = hashtagAtCaret(before + after, before.length);
+  if (!tag || inLockedPiece(root, tag.start)) return null;
+  return tag.query;
+}
+
+/**
+ * Swap the #tag at the caret, all of it, for `tag` (with its "#"), then a
+ * space, and put the caret after that space.
+ */
+export function replaceHashtagAtCaret(root: HTMLElement, tag: string): boolean {
+  const selection = window.getSelection();
+  const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
+  if (!range || !root.contains(range.startContainer)) return false;
+  const { before, after } = plainTextAroundCaret(root, range);
+  const text = before + after;
+  const found = hashtagAtCaret(text, before.length);
+  if (!found || inLockedPiece(root, found.start)) return false;
+  const start = plainTextPoint(root, found.start, 'before');
+  const end = plainTextPoint(root, found.end - 1, 'after');
+  if (!start || !end) return false;
+
+  const replace = document.createRange();
+  replace.setStart(start.node, start.offset);
+  replace.setEnd(end.node, end.offset);
+  // A highlighted tag goes whole, so the new one isn't typed inside it.
+  const startSpan = start.node.parentElement?.closest('.hashtag');
+  if (
+    startSpan &&
+    root.contains(startSpan) &&
+    start.offset === 0 &&
+    startSpan.firstChild === start.node
+  ) {
+    replace.setStartBefore(startSpan);
+  }
+  const endSpan = end.node.parentElement?.closest('.hashtag');
+  if (
+    endSpan &&
+    root.contains(endSpan) &&
+    end.offset === (end.node.textContent?.length || 0) &&
+    endSpan.lastChild === end.node
+  ) {
+    replace.setEndAfter(endSpan);
+  }
+  replace.deleteContents();
+  const spaced = /^[ \u00a0]/.test(text.slice(found.end));
+  const inserted = document.createTextNode(spaced ? tag : `${tag} `);
+  replace.insertNode(inserted);
+  // One text node with the words around it, so the tag is highlighted at
+  // once, as one typed there would be.
+  inserted.parentNode?.normalize();
+  setPlainTextCaret(root, found.start + tag.length + 1);
+  return true;
 }
 
 const COMPLETE_HASHTAG = /(?:^|[\s])(#\w+)(?=\s)/g;

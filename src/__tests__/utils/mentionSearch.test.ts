@@ -4,6 +4,7 @@ import {
   afterPickedMention,
   extractMentionQuery,
   fetchMentionNameSuggestions,
+  hashtagAtCaret,
   matchingFollowedNames,
   mentionWordAfterCaret,
   nameHasCancelMark,
@@ -68,6 +69,40 @@ describe('mentionWordAfterCaret', () => {
   it('stops at another @ or a brace', () => {
     expect(mentionWordAfterCaret('', 'bob@carol')).toBe('bob');
     expect(mentionWordAfterCaret('', 'bob}')).toBe('bob');
+  });
+});
+
+describe('hashtagAtCaret', () => {
+  it('reads a tag being typed', () => {
+    expect(hashtagAtCaret('see #bit', 8)).toEqual({
+      start: 4,
+      end: 8,
+      query: 'bit',
+    });
+  });
+
+  it('reads the whole word a # was put in front of', () => {
+    // "see #|bitcoin today", the caret just after the "#".
+    expect(hashtagAtCaret('see #bitcoin today', 5)).toEqual({
+      start: 4,
+      end: 12,
+      query: 'bitcoin',
+    });
+    expect(hashtagAtCaret('#Qortal?', 1)).toEqual({
+      start: 0,
+      end: 7,
+      query: 'Qortal',
+    });
+  });
+
+  it('reads an empty tag for a bare #', () => {
+    expect(hashtagAtCaret('see #', 5)).toEqual({ start: 4, end: 5, query: '' });
+  });
+
+  it('is no tag inside a word, after a space, or in a link', () => {
+    expect(hashtagAtCaret('issue#12', 6)).toBeNull();
+    expect(hashtagAtCaret('#torq next', 10)).toBeNull();
+    expect(hashtagAtCaret('qortal://APP/x#y', 15)).toBeNull();
   });
 });
 

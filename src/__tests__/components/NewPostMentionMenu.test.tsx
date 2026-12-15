@@ -15,6 +15,23 @@ vi.mock('../../hooks/useVideoMetadata', () => ({
   useVideoMetadata: () => ({ videosWithMetadata: [], isLoading: false }),
 }));
 
+// Tags people use, as the trends would find them.
+const hashtagTrends = vi.hoisted(() => ({
+  trends: [
+    { topic: '#bitcoin', posts: 9 },
+    { topic: '#bitcoinmining', posts: 4 },
+    { topic: '#torq', posts: 3 },
+  ],
+}));
+
+vi.mock('../../hooks/useHashtagTrends', () => ({
+  useHashtagTrends: () => ({
+    trends: hashtagTrends.trends,
+    isLoading: false,
+    error: null,
+  }),
+}));
+
 import { NewPostInput } from '../../components/NewPostInput';
 import { followedUsersAtom } from '../../state/global/follows';
 import { createTestStore, jotaiWrapper } from '../../test/jotaiTestHelpers';
@@ -51,6 +68,9 @@ function renderComposer() {
     </Wrapper>
   );
 }
+
+const hashtagList = () =>
+  screen.queryByRole('listbox', { name: 'Hashtag suggestions' });
 
 function typeMention(text: string) {
   const editor = screen.getByTestId('new-post-composer');
@@ -211,6 +231,57 @@ describe('NewPostInput mention menu', () => {
     fireEvent.mouseDown(option);
     expect(editor.querySelector('.mention')?.textContent).toBe('@Q-Blog');
     expect(editor.textContent).toBe('Is anyone still using @Q-Blog ?');
+  });
+
+  it('offers tags for a word a # was put in front of, and puts the pick in its place', async () => {
+    renderComposer();
+
+    const editor = typeWithCaret('I like #bitcoin today', 'I like #'.length);
+    const list = await screen.findByRole('listbox', {
+      name: 'Hashtag suggestions',
+    });
+    expect(
+      Array.from(list.querySelectorAll('[role="option"]')).map((option) =>
+        option.textContent?.split('mention')[0].replace(/\d+ $/, '')
+      )
+    ).toEqual(['#bitcoin', '#bitcoinmining']);
+
+    fireEvent.mouseDown(screen.getByRole('option', { name: /#bitcoinmining/ }));
+    expect(editor.textContent).toBe('I like #bitcoinmining today');
+    // Highlighted at once, as a tag typed there would be.
+    expect(editor.querySelector('.hashtag')?.textContent).toBe(
+      '#bitcoinmining'
+    );
+    expect(hashtagList()).toBeNull();
+  });
+
+  it('takes a tag with the arrow keys and Enter, and leaves Enter as a new line on the tag as written', async () => {
+    renderComposer();
+
+    let editor = typeWithCaret('gm #bitcoin', 'gm #bitcoin'.length);
+    await screen.findByRole('listbox', { name: 'Hashtag suggestions' });
+    fireEvent.keyDown(editor, { key: 'Enter' });
+    expect(hashtagList()).toBeNull();
+    expect(editor.textContent).not.toContain('bitcoinmining');
+
+    editor = typeWithCaret('gm #bitc', 'gm #bitc'.length);
+    await screen.findByRole('listbox', { name: 'Hashtag suggestions' });
+    fireEvent.keyDown(editor, { key: 'ArrowDown' });
+    fireEvent.keyDown(editor, { key: 'Enter' });
+    expect(editor.textContent).toBe('gm #bitcoinmining ');
+    expect(editor.querySelector('.hashtag')?.textContent).toBe(
+      '#bitcoinmining'
+    );
+    expect(hashtagList()).toBeNull();
+  });
+
+  it('shows no # list for a bare # or a tag nobody uses yet', async () => {
+    renderComposer();
+
+    typeWithCaret('gm #', 'gm #'.length);
+    typeWithCaret('gm #zzz', 'gm #zzz'.length);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(hashtagList()).toBeNull();
   });
 
   it('lets the writer choose what a name stands for: person, Q-App, website or widget', async () => {
