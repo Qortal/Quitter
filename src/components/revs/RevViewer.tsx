@@ -14,19 +14,20 @@ import {
   IconButton,
   Menu,
   MenuItem,
+  SvgIcon,
   Typography,
+  type SvgIconProps,
 } from '@mui/material';
 import { keyframes, styled } from '@mui/system';
-import ArrowBackIosNewIcon from '@mui/icons-material/ArrowBackIosNew';
-import ArrowForwardIosIcon from '@mui/icons-material/ArrowForwardIos';
-import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutline';
 import CloseIcon from '@mui/icons-material/Close';
-import KeyboardArrowUpIcon from '@mui/icons-material/KeyboardArrowUp';
+import GridViewOutlinedIcon from '@mui/icons-material/GridViewOutlined';
+import KeyboardArrowDownRoundedIcon from '@mui/icons-material/KeyboardArrowDownRounded';
+import KeyboardArrowUpRoundedIcon from '@mui/icons-material/KeyboardArrowUpRounded';
 import MoreHorizIcon from '@mui/icons-material/MoreHoriz';
-import PauseIcon from '@mui/icons-material/Pause';
-import PlayArrowIcon from '@mui/icons-material/PlayArrow';
-import VolumeOffIcon from '@mui/icons-material/VolumeOff';
-import VolumeUpIcon from '@mui/icons-material/VolumeUp';
+import PlayArrowRoundedIcon from '@mui/icons-material/PlayArrowRounded';
+import ShareOutlinedIcon from '@mui/icons-material/ShareOutlined';
+import VolumeOffOutlinedIcon from '@mui/icons-material/VolumeOffOutlined';
+import VolumeUpOutlinedIcon from '@mui/icons-material/VolumeUpOutlined';
 import { atom, useAtom, useAtomValue, useSetAtom, useStore } from 'jotai';
 import { useNavigate } from 'react-router-dom';
 import { showError, showSuccess, useGlobal } from 'qapp-core';
@@ -40,6 +41,7 @@ import {
   RevHeartBursts,
   type RevHeartBurstItem,
 } from './RevHeartBurst';
+import { RevOverview, type RevOverviewGroup } from './RevOverview';
 import { RevRepliesSheet, type RevSheetTab } from './RevReplies';
 import { useHasLiked } from '../../hooks/useHasLiked';
 import { useLikes } from '../../hooks/useLikes';
@@ -131,14 +133,9 @@ const SPEED_WINDOW_MS = 100;
 const TURN_DEGREES = 38;
 const ORIGIN_SIZE_PX = 56;
 /** Taps on the left part go back, on the right part forward; the middle
- * shows or hides the name, buttons, and reply bar. */
+ * pauses and plays. */
 const TAP_BACK_FRACTION = 0.3;
 const TAP_FORWARD_FRACTION = 0.35;
-/** How long the name and buttons show when a Rev opens or someone new
- * starts, and after a tap in the middle, before they get out of the way. */
-const CHROME_INTRO_MS = 2200;
-const CHROME_SHOW_MS = 4000;
-const CHROME_HOVER_MS = 2500;
 const SKIP_UNAVAILABLE_MS = 2500;
 /** The Revs that play next, fetched ahead of the background. */
 const FETCH_AHEAD = 3;
@@ -147,8 +144,6 @@ const VIDEO_HANDOVER_MS = 1000;
 
 // Unmuting holds for the rest of the visit, as it does on other apps.
 let rememberedMuted = true;
-// The swipe-up hint nudges only on the first Rev of a visit.
-let hintShown = false;
 
 // Something was liked or reacted to since the viewer opened. Kept outside
 // the session: a link opened while watching starts a new one.
@@ -159,11 +154,7 @@ const stageIn = keyframes({
   to: { opacity: 1, transform: 'none' },
 });
 
-const nudge = keyframes({
-  '0%, 100%': { transform: 'translateY(0)' },
-  '40%': { transform: 'translateY(-6px)' },
-  '70%': { transform: 'translateY(1px)' },
-});
+const comeIn = keyframes({ from: { opacity: 0 }, to: { opacity: 1 } });
 
 const iconPop = keyframes({
   '0%': { transform: 'scale(0.6)' },
@@ -185,6 +176,11 @@ const ViewerDialog = styled(Dialog)({
     overflow: 'hidden',
     boxShadow: 'none',
     perspective: 1400,
+    // On a desktop the Rev stands in the middle, as tall as the window
+    // lets it, with room on its right for its buttons and the up and down
+    // steps at the window's edge.
+    '--rev-col-w':
+      'min(calc((var(--torq-app-height) - 28px) * 9 / 16), calc(100vw - 320px))',
     // A press around the Rev mustn't select the blurred picture behind it,
     // which browsers tint blue.
     userSelect: 'none',
@@ -232,10 +228,9 @@ const Column = styled('div')({
   WebkitUserSelect: 'none',
   WebkitTouchCallout: 'none',
   '@media (min-width: 1001px)': {
-    top: '3vh',
-    bottom: '3vh',
-    width: 'calc(94vh * 9 / 16)',
-    borderRadius: 14,
+    top: 14,
+    bottom: 14,
+    width: 'var(--rev-col-w)',
     boxShadow: '0 20px 60px rgba(0, 0, 0, 0.6)',
   },
 });
@@ -275,42 +270,176 @@ const Shade = styled('div')({
   pointerEvents: 'none',
 });
 
-const Chrome = styled('div')({
+// The buttons on dark chips: close, sound, all Revs, and the up and down
+// steps. On a desktop they sit around the Rev; on a phone, over it.
+const RoundButton = styled(IconButton)({
+  width: 44,
+  height: 44,
+  color: '#fff',
+  backgroundColor: 'rgba(0, 0, 0, 0.42)',
+  transition: 'background-color 0.2s ease, opacity 0.2s ease',
+  '&:hover': { backgroundColor: 'rgba(0, 0, 0, 0.62)' },
+  '&.Mui-disabled': { color: '#fff', opacity: 0.35 },
+  '& svg': { fontSize: 24 },
+  '&[data-pop] svg': {
+    animation: `${iconPop} 0.28s cubic-bezier(0.34, 1.56, 0.64, 1)`,
+  },
+  '@media (prefers-reduced-motion: reduce)': {
+    '&[data-pop] svg': { animation: 'none' },
+  },
+  '[data-layout="over"] &': { width: 40, height: 40 },
+});
+
+const Corner = styled('div')({
+  position: 'absolute',
+  zIndex: 3,
+  top: 14,
+  display: 'flex',
+  gap: 8,
+  pointerEvents: 'auto',
+  transition: 'opacity 0.2s ease',
+  '&[data-side="left"]': { left: 20 },
+  '&[data-side="right"]': { right: 20 },
+  '[data-layout="over"] &': { top: 'max(10px, env(safe-area-inset-top))' },
+  '[data-layout="over"] &[data-side="left"]': { left: 10 },
+  '[data-layout="over"] &[data-side="right"]': { right: 10 },
+  '&[data-hidden="true"]': { opacity: 0, pointerEvents: 'none' },
+});
+
+// Around the Rev on a desktop: they fade with the window, not the Rev.
+const Surround = styled('div')({
+  position: 'absolute',
+  inset: 0,
+  pointerEvents: 'none',
+  animation: `${comeIn} 260ms ease-out`,
+  '@media (prefers-reduced-motion: reduce)': { animation: 'none' },
+});
+
+const Steps = styled('div')({
+  position: 'absolute',
+  right: 20,
+  top: '50%',
+  transform: 'translateY(-50%)',
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 10,
+  pointerEvents: 'auto',
+});
+
+// Like, replies, share, and more: beside the Rev's right edge on a desktop,
+// over it on a phone, as on Q-Tube.
+const Rail = styled('div')({
+  position: 'absolute',
+  zIndex: 3,
+  display: 'flex',
+  flexDirection: 'column',
+  alignItems: 'center',
+  gap: 12,
+  pointerEvents: 'auto',
+  transition:
+    'opacity 0.22s ease, transform 0.3s cubic-bezier(0.22, 1, 0.36, 1)',
+  '&[data-layout="beside"]': {
+    left: 'calc(50% + var(--rev-col-w) / 2 + 14px)',
+    bottom: 14,
+  },
+  '&[data-layout="over"]': {
+    right: 8,
+    bottom: 'calc(18px + env(safe-area-inset-bottom))',
+  },
+  '&[data-hidden="true"]': {
+    opacity: 0,
+    transform: 'translateY(16px)',
+    pointerEvents: 'none',
+  },
+});
+
+const RailButton = styled(ButtonBase)({
+  flexDirection: 'column',
+  gap: 5,
+  minWidth: 56,
+  borderRadius: 12,
+  color: '#fff',
+  fontSize: 13,
+  fontWeight: 650,
+  '& .disc': {
+    display: 'grid',
+    placeItems: 'center',
+    width: 48,
+    height: 48,
+    borderRadius: '50%',
+    backgroundColor: 'rgba(255, 255, 255, 0.12)',
+    transition: 'background-color 0.2s ease, transform 0.14s ease',
+  },
+  '&:hover .disc': { backgroundColor: 'rgba(255, 255, 255, 0.2)' },
+  '&:active .disc': { transform: 'scale(0.9)' },
+  '& .disc svg': { fontSize: 25 },
+  '& .like-emoji': { fontSize: 23 },
+  '& .label': {
+    minHeight: 16,
+    lineHeight: '16px',
+    fontVariantNumeric: 'tabular-nums',
+    textShadow: '0 1px 2px rgba(0, 0, 0, 0.5)',
+  },
+  '&[data-liked="true"] .disc': { color: '#ff3b5c' },
+  '&.Mui-disabled': { color: '#fff' },
+  '&.Mui-disabled .disc': { opacity: 0.6 },
+  '&.Mui-disabled[data-liked="true"] .disc': { color: '#ff3b5c' },
+  // Over a bright Rev a light chip would vanish: a dark one.
+  '[data-layout="over"] > & .disc': {
+    width: 44,
+    height: 44,
+    backgroundColor: 'rgba(0, 0, 0, 0.36)',
+  },
+  '[data-layout="over"] > &:hover .disc': {
+    backgroundColor: 'rgba(0, 0, 0, 0.5)',
+  },
+  '@media (prefers-reduced-motion: reduce)': {
+    '&:active .disc': { transform: 'none' },
+  },
+});
+
+// Who made it and when, at the foot of the Rev, with its progress below.
+const Footer = styled('div')({
   position: 'absolute',
   left: 0,
   right: 0,
-  top: 0,
+  bottom: 0,
   zIndex: 2,
-  padding: 'max(8px, env(safe-area-inset-top)) 8px 28px',
-  transition: 'opacity 0.2s ease',
-  // Taps on the empty gradient fall through to the Rev.
+  padding: '40px 12px calc(18px + env(safe-area-inset-bottom))',
+  background: 'linear-gradient(transparent, rgba(0, 0, 0, 0.5))',
   pointerEvents: 'none',
-  '&::before': {
-    content: '""',
-    position: 'absolute',
-    inset: 0,
-    zIndex: -1,
-    background: 'linear-gradient(rgba(0, 0, 0, 0.5), transparent)',
-    transition: 'opacity 0.35s ease',
-  },
-  // While a Rev plays with nothing showing, only the progress stays.
-  '&[data-immersive="true"]::before': { opacity: 0.45 },
+  transition: 'opacity 0.2s ease',
+  // Clear of the buttons beside it on a phone.
+  '&[data-layout="over"]': { paddingRight: 72 },
   '&[data-hidden="true"]': { opacity: 0 },
   '&[data-hidden="true"] *': { pointerEvents: 'none' },
 });
 
-const Segments = styled('div')({
+const Who = styled('div')({
   display: 'flex',
-  gap: 4,
-  padding: '0 2px 8px',
+  alignItems: 'center',
+  gap: 9,
+  minWidth: 0,
+  pointerEvents: 'auto',
+  width: 'fit-content',
+  maxWidth: '100%',
+});
+
+const Segments = styled('div')({
+  position: 'absolute',
+  left: 0,
+  right: 0,
+  bottom: 'env(safe-area-inset-bottom)',
+  display: 'flex',
+  gap: 3,
+  height: 3,
 });
 
 const Segment = styled('div')({
   flex: 1,
-  height: 2.5,
-  borderRadius: 2,
+  height: '100%',
   overflow: 'hidden',
-  backgroundColor: 'rgba(255, 255, 255, 0.35)',
+  backgroundColor: 'rgba(255, 255, 255, 0.3)',
 });
 
 const Fill = styled('div')({
@@ -321,35 +450,9 @@ const Fill = styled('div')({
   transform: 'scaleX(0)',
 });
 
-const HeaderRow = styled('div')({
-  pointerEvents: 'auto',
-  display: 'flex',
-  alignItems: 'center',
-  gap: 8,
-  minWidth: 0,
-  transition:
-    'opacity 0.3s ease, transform 0.3s cubic-bezier(0.22, 1, 0.36, 1)',
-  '&[data-hidden="true"]': {
-    opacity: 0,
-    transform: 'translateY(-6px)',
-    pointerEvents: 'none',
-    '& *': { pointerEvents: 'none' },
-  },
-  '& .MuiIconButton-root': {
-    color: '#fff',
-    filter: 'drop-shadow(0 1px 2px rgba(0, 0, 0, 0.5))',
-  },
-  '& [data-pop] svg': {
-    animation: `${iconPop} 0.28s cubic-bezier(0.34, 1.56, 0.64, 1)`,
-  },
-  '@media (prefers-reduced-motion: reduce)': {
-    '& [data-pop] svg': { animation: 'none' },
-  },
-});
-
 const NameButton = styled(ButtonBase)({
   minWidth: 0,
-  fontSize: 15,
+  fontSize: 16,
   fontWeight: 750,
   color: '#fff',
   textShadow: '0 1px 3px rgba(0, 0, 0, 0.5)',
@@ -362,107 +465,43 @@ const NameButton = styled(ButtonBase)({
 
 const When = styled('span')({
   flexShrink: 0,
-  fontSize: 13,
-  opacity: 0.75,
+  fontSize: 13.5,
+  opacity: 0.78,
   textShadow: '0 1px 3px rgba(0, 0, 0, 0.5)',
 });
 
-const Bar = styled('div')({
+// Paused with a tap in the middle or Space: a tap on it plays on.
+const PlayButton = styled(IconButton)({
   position: 'absolute',
-  left: 0,
-  right: 0,
-  bottom: 0,
-  zIndex: 3,
-  display: 'flex',
-  alignItems: 'center',
-  gap: 10,
-  padding: '34px 12px max(12px, calc(env(safe-area-inset-bottom) + 8px)) 12px',
-  background: 'linear-gradient(transparent, rgba(0, 0, 0, 0.45))',
-  pointerEvents: 'none',
-  transition:
-    'opacity 0.22s ease, transform 0.3s cubic-bezier(0.22, 1, 0.36, 1)',
-  '& > *': { pointerEvents: 'auto' },
-  '&[data-hidden="true"]': {
-    opacity: 0,
-    transform: 'translateY(16px)',
-    '& > *': { pointerEvents: 'none' },
-  },
+  left: '50%',
+  top: '50%',
+  zIndex: 4,
+  width: 72,
+  height: 72,
+  marginLeft: -36,
+  marginTop: -36,
+  color: '#fff',
+  backgroundColor: 'rgba(0, 0, 0, 0.45)',
+  animation: `${iconPop} 0.28s cubic-bezier(0.34, 1.56, 0.64, 1)`,
+  '&:hover': { backgroundColor: 'rgba(0, 0, 0, 0.6)' },
+  '& svg': { fontSize: 44 },
+  '@media (prefers-reduced-motion: reduce)': { animation: 'none' },
 });
 
-const ReplyPill = styled(ButtonBase)({
-  position: 'relative',
-  flex: 1,
-  minWidth: 0,
-  height: 46,
-  justifyContent: 'flex-start',
-  gap: 8,
-  padding: '0 16px',
-  borderRadius: 999,
-  border: '1.5px solid rgba(255, 255, 255, 0.6)',
-  backgroundColor: 'rgba(0, 0, 0, 0.16)',
-  color: '#fff',
-  fontSize: 15,
-  fontWeight: 550,
-  textShadow: '0 1px 2px rgba(0, 0, 0, 0.4)',
-  transition:
-    'background-color 0.2s ease, border-color 0.2s ease, transform 0.14s ease',
-  '&:hover': {
-    borderColor: '#fff',
-    backgroundColor: 'rgba(255, 255, 255, 0.1)',
-  },
-  '&:active': { transform: 'scale(0.97)' },
-  '& .label': {
-    flex: 1,
-    minWidth: 0,
-    textAlign: 'left',
-    overflow: 'hidden',
-    textOverflow: 'ellipsis',
-    whiteSpace: 'nowrap',
-  },
-  '& .count': {
-    display: 'inline-flex',
-    alignItems: 'center',
-    gap: 4,
-    fontSize: 14,
-    fontWeight: 700,
-    '& svg': { fontSize: 17 },
-  },
-  '& .hint': {
-    position: 'absolute',
-    left: '50%',
-    top: -22,
-    marginLeft: -12,
-    opacity: 0.85,
-    filter: 'drop-shadow(0 1px 2px rgba(0, 0, 0, 0.5))',
-  },
-  '& .hint[data-nudge="true"]': {
-    animation: `${nudge} 0.9s 0.7s ease-in-out 2`,
-  },
-  '@media (prefers-reduced-motion: reduce)': {
-    '& .hint[data-nudge="true"]': { animation: 'none' },
-  },
-});
-
-const LikeButton = styled(ButtonBase)({
-  flexShrink: 0,
-  minWidth: 46,
-  height: 46,
-  gap: 6,
-  padding: '0 8px',
-  borderRadius: 999,
-  color: '#fff',
-  fontSize: 15,
-  fontWeight: 700,
-  filter: 'drop-shadow(0 1px 2px rgba(0, 0, 0, 0.45))',
-  transition: 'transform 0.14s ease',
-  '&:active': { transform: 'scale(0.9)' },
-  '& svg': { fontSize: 30 },
-  '& .like-emoji': { fontSize: 26 },
-  '&[data-liked="true"]': { color: '#ff3b5c' },
-  '&.Mui-disabled': { color: '#fff', opacity: 0.6 },
-  '&.Mui-disabled[data-liked="true"]': { color: '#ff3b5c' },
-  '& .count': { color: '#fff', fontVariantNumeric: 'tabular-nums' },
-});
+/** A round speech bubble, as Q-Tube draws its comments button. */
+function RepliesIcon(props: SvgIconProps) {
+  return (
+    <SvgIcon {...props}>
+      <path
+        d="M7.75 18.36A8.5 8.5 0 1 0 4.01 13.91L3 21Z"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth={2}
+        strokeLinejoin="round"
+      />
+    </SvgIcon>
+  );
+}
 
 const Center = styled('div')({
   position: 'absolute',
@@ -481,7 +520,6 @@ const Center = styled('div')({
 
 // A photo or video still coming in gets the spinner too, after a moment,
 // so one that comes at once never flashes it.
-const comeIn = keyframes({ from: { opacity: 0 }, to: { opacity: 1 } });
 const LateCenter = styled(Center)({
   animation: `${comeIn} 200ms ease 350ms both`,
 });
@@ -503,19 +541,6 @@ const Percent = styled('span')({
   fontWeight: 700,
   fontVariantNumeric: 'tabular-nums',
   opacity: 0.85,
-});
-
-const SideButton = styled(IconButton)({
-  position: 'absolute',
-  top: '50%',
-  zIndex: 3,
-  transform: 'translateY(-50%)',
-  color: '#fff',
-  backgroundColor: 'rgba(255, 255, 255, 0.12)',
-  transition: 'background-color 0.2s ease, transform 0.15s ease',
-  '&:hover': { backgroundColor: 'rgba(255, 255, 255, 0.22)' },
-  '&:active': { transform: 'translateY(-50%) scale(0.9)' },
-  '@media (max-width: 1000px)': { display: 'none' },
 });
 
 type Position = { person: number; rev: number };
@@ -702,16 +727,16 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
   // How far the photo or video on its way has come, 0 to 100.
   const [percent, setPercent] = useState(0);
   const [held, setHeld] = useState(false);
-  // Paused with the Pause button or Space, until played again. The name and
-  // buttons step aside as while playing, and a moving mouse brings them back.
+  // Paused with a tap in the middle or Space, until played again.
   const [stopped, setStopped] = useState(false);
-  // The mouse is over the name and buttons or the reply bar: they stay up.
-  const [chromeHovered, setChromeHovered] = useState(false);
   // What a drag is doing once it has picked a direction.
   const [dragKind, setDragKind] = useState<'close' | 'reply' | 'turn' | null>(
     null
   );
   const [menuAnchor, setMenuAnchor] = useState<HTMLElement | null>(null);
+  const [shareAnchor, setShareAnchor] = useState<HTMLElement | null>(null);
+  // Every Rev here on a grid, to pick one.
+  const [gridOpen, setGridOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [avatarOpen, setAvatarOpen] = useState(false);
   const [avatarSource, setAvatarSource] = useState(0);
@@ -753,23 +778,13 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
   // How far along each Rev was when it was left: a photo counts as seen, a
   // video keeps how much of it played, so a skipped one shows as unfinished.
   const [leftAt, setLeftAt] = useState<Record<string, number>>({});
-  // The name, buttons, and reply bar show for a moment, then get out of the
-  // way while the Rev plays; a tap in the middle brings them back.
-  const [chromeShown, setChromeShown] = useState(true);
-  const chromeTimerRef = useRef(0);
-  const chromeShownRef = useRef(true);
-  chromeShownRef.current = chromeShown;
-  const [nudgeHint] = useState(() => {
-    const first = !hintShown;
-    hintShown = true;
-    return first;
-  });
-
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const fillRef = useRef<HTMLDivElement | null>(null);
   const columnRef = useRef<HTMLDivElement | null>(null);
   const stageLayerRef = useRef<HTMLDivElement | null>(null);
   const scrimRef = useRef<HTMLDivElement | null>(null);
+  // The buttons around the Rev on a desktop, which fade with the window.
+  const surroundRef = useRef<HTMLDivElement | null>(null);
   const shadeRef = useRef<HTMLDivElement | null>(null);
   const barRef = useRef<HTMLDivElement | null>(null);
   const elapsedRef = useRef(0);
@@ -825,6 +840,8 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
     busyStickers > 0 ||
     sheetOpen ||
     Boolean(menuAnchor) ||
+    Boolean(shareAnchor) ||
+    gridOpen ||
     confirmDelete ||
     avatarOpen ||
     !onScreen;
@@ -943,6 +960,15 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
   }, []);
 
   /**
+   * What fades with the window as the Rev is pulled down or closes: the
+   * blurred picture behind it and, on a desktop, the buttons around it.
+   */
+  const surroundings = () =>
+    [scrimRef.current, surroundRef.current].filter(
+      (node): node is HTMLDivElement => Boolean(node)
+    );
+
+  /**
    * Shrinks back into the avatar it came from (or slides away), then
    * closes. `after` runs once closed, such as opening a profile. Let go
    * from a swipe (`release`), it carries on at the finger's speed.
@@ -1010,35 +1036,23 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
           distance > 0 ? (release.vx * dx + release.vy * dy) / distance : 0;
         timing = releaseTiming(distance, toward, { max: origin ? 300 : 260 });
       }
-      const scrim = scrimRef.current;
       void Promise.all([
         playMotion(column, [first, to], { ...timing, commit: true }),
-        playMotion(
-          scrim,
-          [{ opacity: scrim?.style.opacity || '1' }, { opacity: 0 }],
-          {
-            duration: release ? timing.duration : 260,
-            easing: 'ease-out',
-            commit: true,
-          }
+        ...surroundings().map((node) =>
+          playMotion(
+            node,
+            [{ opacity: node.style.opacity || '1' }, { opacity: 0 }],
+            {
+              duration: release ? timing.duration : 260,
+              easing: 'ease-out',
+              commit: true,
+            }
+          )
         ),
       ]).then(finish);
     },
     [onClose, people, days, request.origin, phone]
   );
-
-  const revealChrome = useCallback((ms: number) => {
-    window.clearTimeout(chromeTimerRef.current);
-    setChromeShown(true);
-    chromeTimerRef.current = window.setTimeout(() => {
-      if (aliveRef.current) setChromeShown(false);
-    }, ms);
-  }, []);
-
-  const hideChrome = useCallback(() => {
-    window.clearTimeout(chromeTimerRef.current);
-    setChromeShown(false);
-  }, []);
 
   // How much of the Rev on screen has been seen, from 0 to 1.
   const progressNow = useCallback((): number => {
@@ -1084,11 +1098,17 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
   }, []);
 
   /**
-   * Turns to another person like the face of a cube, then plays them. Let
+   * Turns to another person like the face of a cube, then plays them: to
+   * the side as swiped, or up and down for the step buttons and keys. Let
    * go from a swipe, it carries on at the finger's speed.
    */
   const turnTo = useCallback(
-    async (to: Position, direction: 1 | -1, release?: TurnRelease) => {
+    async (
+      to: Position,
+      direction: 1 | -1,
+      release?: TurnRelease,
+      axis: 'x' | 'y' = 'x'
+    ) => {
       const column = columnRef.current;
       if (turningRef.current) return;
       if (!column || !canAnimate(column)) {
@@ -1096,22 +1116,28 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
         return;
       }
       turningRef.current = true;
+      const across = axis === 'x';
       const width = column.offsetWidth || window.innerWidth;
+      const height = column.offsetHeight || window.innerHeight;
+      const size = across ? width : height;
+      // The face pivots on the edge it turns about, as a cube's would.
+      const edge = (far: boolean) =>
+        across ? (far ? '100% 50%' : '0% 50%') : far ? '50% 100%' : '50% 0%';
+      const face = (shift: number, degrees: number) =>
+        across
+          ? `translate3d(${shift}px, 0, 0) rotateY(${degrees}deg)`
+          : `translate3d(0, ${shift}px, 0) rotateX(${-degrees}deg)`;
       const shade = shadeRef.current;
-      column.style.transformOrigin = direction > 0 ? '100% 50%' : '0% 50%';
+      column.style.transformOrigin = edge(direction > 0);
       const leave = release
-        ? releaseTiming(width - release.travelled, release.speed)
+        ? releaseTiming(size - release.travelled, release.speed)
         : { duration: 200, easing: REV_EASE_IN };
       await Promise.all([
         playMotion(
           column,
           [
             { transform: column.style.transform || 'none' },
-            {
-              transform: `translate3d(${-direction * width}px, 0, 0) rotateY(${
-                -direction * TURN_DEGREES
-              }deg)`,
-            },
+            { transform: face(-direction * size, -direction * TURN_DEGREES) },
           ],
           { ...leave, commit: true }
         ),
@@ -1125,17 +1151,15 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
       flushSync(() => go(to));
       // The next person comes in from the other side; nothing paints between.
       column.style.transform = '';
-      column.style.transformOrigin = direction > 0 ? '0% 50%' : '100% 50%';
+      column.style.transformOrigin = edge(direction < 0);
       await Promise.all([
         playMotion(
           column,
           [
             {
-              transform: `translate3d(${direction * width * 0.6}px, 0, 0) rotateY(${
-                direction * TURN_DEGREES
-              }deg)`,
+              transform: face(direction * size * 0.6, direction * TURN_DEGREES),
             },
-            { transform: 'translate3d(0, 0, 0) rotateY(0deg)' },
+            { transform: face(0, 0) },
           ],
           { duration: 340, easing: REV_EASE_OUT }
         ),
@@ -1152,7 +1176,12 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
   );
 
   const moveTo = useCallback(
-    (to: Position | null, release?: TurnRelease, turn = true) => {
+    (
+      to: Position | null,
+      release?: TurnRelease,
+      turn = true,
+      axis: 'x' | 'y' = 'x'
+    ) => {
       const from = positionRef.current;
       const forward =
         !to ||
@@ -1164,7 +1193,7 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
         return;
       }
       if (to.person === from.person || !turn) go(to);
-      else void turnTo(to, to.person > from.person ? 1 : -1, release);
+      else void turnTo(to, to.person > from.person ? 1 : -1, release, axis);
     },
     [closeAnimated, go, turnTo, settleBar]
   );
@@ -1198,20 +1227,31 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
   }, [go, moveTo, shownPerson, people, days]);
 
   const nextPerson = useCallback(
-    (release?: TurnRelease) => {
+    (release?: TurnRelease, axis?: 'x' | 'y') => {
       const after = shownPerson(positionRef.current.person, 1);
-      if (after >= 0) moveTo({ person: after, rev: startOf(after) }, release);
-      else moveTo(null);
+      if (after >= 0) {
+        moveTo({ person: after, rev: startOf(after) }, release, true, axis);
+      } else moveTo(null);
     },
     [moveTo, shownPerson, startOf]
   );
 
   const previousPerson = useCallback(
-    (release?: TurnRelease) => {
+    (release?: TurnRelease, axis?: 'x' | 'y') => {
       const before = shownPerson(positionRef.current.person, -1);
-      if (before >= 0) moveTo({ person: before, rev: 0 }, release);
+      if (before >= 0) moveTo({ person: before, rev: 0 }, release, true, axis);
     },
     [moveTo, shownPerson]
+  );
+
+  // The up and down steps: someone else, or another day, never past the end.
+  const stepPerson = useCallback(
+    (direction: 1 | -1) => {
+      if (shownPerson(positionRef.current.person, direction) < 0) return;
+      if (direction > 0) nextPerson(undefined, 'y');
+      else previousPerson(undefined, 'y');
+    },
+    [shownPerson, nextPerson, previousPerson]
   );
 
   const openSheet = useCallback(
@@ -1235,6 +1275,8 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
   const keepFullScreen = useQortalFullScreen(true, () => {
     if (confirmDelete) setConfirmDelete(false);
     else if (menuAnchor) setMenuAnchor(null);
+    else if (shareAnchor) setShareAnchor(null);
+    else if (gridOpen) setGridOpen(false);
     else if (sheetOpen) closeSheet();
     else {
       closeAnimated();
@@ -1242,13 +1284,6 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
     }
     keepFullScreen();
   });
-
-  // Who it is shows for a moment when they start, then steps aside.
-  useEffect(() => {
-    revealChrome(CHROME_INTRO_MS);
-  }, [position.person, revealChrome]);
-
-  useEffect(() => () => window.clearTimeout(chromeTimerRef.current), []);
 
   // The Rev is usually fetched already. If not, wait for it here, ahead of
   // anything fetching in the background.
@@ -1372,8 +1407,6 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
           if (!live) return;
           video.muted = true;
           void video.play().catch(() => undefined);
-          // The sound icon shows why it went quiet.
-          revealChrome(CHROME_SHOW_MS);
         });
       }
       // Some recordings (WebM from phones and browsers) don't say how long
@@ -1424,7 +1457,6 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
     next,
     restart,
     stageMounted,
-    revealChrome,
     photoComing,
     // A video loaded again after an error plays again.
     mediaFile.src,
@@ -1437,7 +1469,16 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (menuAnchor || confirmDelete || avatarOpen || sheetOpen) return;
+      if (
+        menuAnchor ||
+        shareAnchor ||
+        gridOpen ||
+        confirmDelete ||
+        avatarOpen ||
+        sheetOpen
+      ) {
+        return;
+      }
       const target = event.target as HTMLElement | null;
       if (target?.closest?.('input, textarea, [contenteditable="true"]')) {
         return;
@@ -1450,13 +1491,15 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
         sticker.click();
       } else if (event.key === 'ArrowRight') next();
       else if (event.key === 'ArrowLeft') previous();
-      else if (event.key === ' ') {
+      else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        // As the up and down steps beside the Rev.
+        event.preventDefault();
+        stepPerson(event.key === 'ArrowDown' ? 1 : -1);
+      } else if (event.key === ' ') {
         event.preventDefault();
         // After a link sticker, Space plays the Rev on, as a tap does.
-        // Either way the Rev shows on its own until the mouse moves.
         if (linkOpened) setLinkOpened(false);
         else setStopped((value) => !value);
-        hideChrome();
       } else return;
       event.stopPropagation();
     };
@@ -1465,12 +1508,14 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
   }, [
     next,
     previous,
+    stepPerson,
     menuAnchor,
+    shareAnchor,
+    gridOpen,
     confirmDelete,
     avatarOpen,
     sheetOpen,
     linkOpened,
-    hideChrome,
   ]);
 
   const likeEmoji = current?.document.likeEmoji;
@@ -1577,10 +1622,8 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
         tapRef.current = null;
         if (zone === 'back') previous();
         else if (zone === 'forward') next();
-        // Paused with the button, a tap in the middle plays it on.
-        else if (stopped) setStopped(false);
-        else if (chromeShownRef.current) hideChrome();
-        else revealChrome(CHROME_SHOW_MS);
+        // The middle pauses, and plays on, as on Q-Tube.
+        else setStopped((value) => !value);
       }, DOUBLE_TAP_MS),
     };
   };
@@ -1601,11 +1644,10 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
         if (!phone) {
           column.style.borderRadius = `${Math.min(28, drag.dy / 4)}px`;
         }
-        if (scrimRef.current) {
-          scrimRef.current.style.opacity = String(
-            1 - Math.min(0.85, progress * 1.6)
-          );
-        }
+        const fade = String(1 - Math.min(0.85, progress * 1.6));
+        surroundings().forEach((node) => {
+          node.style.opacity = fade;
+        });
       } else if (drag.axis === 'y') {
         const lift = rubberBand(-drag.dy, 150);
         if (barRef.current) {
@@ -1634,7 +1676,6 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
     cancelAnimationFrame(paintRef.current);
     const column = columnRef.current;
     const bar = barRef.current;
-    const scrim = scrimRef.current;
     const shade = shadeRef.current;
     if (column?.style.transform) {
       const from = column.style.transform;
@@ -1664,14 +1705,15 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
         easing: REV_SOFT_SPRING,
       });
     }
-    if (scrim?.style.opacity) {
-      const from = scrim.style.opacity;
-      scrim.style.opacity = '';
-      void playMotion(scrim, [{ opacity: from }, { opacity: 1 }], {
+    surroundings().forEach((node) => {
+      if (!node.style.opacity) return;
+      const from = node.style.opacity;
+      node.style.opacity = '';
+      void playMotion(node, [{ opacity: from }, { opacity: 1 }], {
         duration: 240,
         easing: 'ease-out',
       });
-    }
+    });
     if (shade?.style.opacity) {
       const from = shade.style.opacity;
       shade.style.opacity = '';
@@ -1739,10 +1781,6 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
 
   const onPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
     const drag = dragRef.current;
-    if (!drag && event.pointerType === 'mouse') {
-      revealChrome(CHROME_HOVER_MS);
-      return;
-    }
     if (!drag || drag.id !== event.pointerId) return;
     drag.dx = event.clientX - drag.x;
     drag.dy = event.clientY - drag.y;
@@ -1871,7 +1909,7 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
   };
 
   const copyLink = async () => {
-    setMenuAnchor(null);
+    setShareAnchor(null);
     if (!row) return;
     try {
       await copyToClipboard(buildTorqRevLink(row.name, row.identifier));
@@ -1884,7 +1922,7 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
   // Your own Rev becomes a Rev post, with its photo or video attached.
   // Someone else's goes as its card, which plays it for anyone who taps it.
   const shareToFeed = () => {
-    setMenuAnchor(null);
+    setShareAnchor(null);
     if (!row) return;
     const item = own
       ? revPostItemFromRow(
@@ -1955,27 +1993,136 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
     savedReplies === null && !waitingReplies.length
       ? null
       : (savedReplies ?? 0) + waitingReplies.length;
-  // A swipe down fades everything; pulling up keeps the reply bar in hand.
-  // While a Rev plays, the name, buttons, and reply bar step aside unless
-  // called back, or a menu from them is open.
-  const chromeHidden = held || dragKind === 'close' || dragKind === 'reply';
-  const keepChrome =
-    Boolean(menuAnchor) || confirmDelete || avatarOpen || chromeHovered;
-  // Hovering the name and buttons, or the reply bar, keeps them up.
-  const hoverProps = {
-    onPointerEnter: (event: ReactPointerEvent) => {
-      if (event.pointerType === 'mouse') setChromeHovered(true);
-    },
-    onPointerLeave: (event: ReactPointerEvent) => {
-      if (event.pointerType === 'mouse') setChromeHovered(false);
-    },
-  };
-  const immersive = !chromeShown && !keepChrome;
-  const barHidden =
-    held ||
-    dragKind === 'close' ||
-    sheetOpen ||
-    (immersive && dragKind !== 'reply');
+  // Holding the Rev, or pulling it down to close, clears what is over it.
+  const overHidden = held || dragKind === 'close';
+  // A desktop has the buttons around the Rev, as on Q-Tube; a phone, over
+  // it, where they move and turn with it.
+  const layout = phone ? 'over' : 'beside';
+  const canPrevious = shownPerson(position.person, -1) >= 0;
+  const canNext = shownPerson(position.person, 1) >= 0;
+  // The ⋯ menu: edit and delete your own, hide someone else.
+  const hasMore = !own || Boolean(current) || unavailable;
+  // Everyone shown, for the grid: someone hidden while watching drops out.
+  const groups: RevOverviewGroup[] = people.flatMap((entry, index) =>
+    entry.name === me || !isHiddenUser(entry.name, hiddenUsers)
+      ? [{ index, name: entry.name, revs: entry.revs }]
+      : []
+  );
+
+  const closeCorner = (
+    <Corner
+      data-side="left"
+      data-hidden={phone && overHidden ? 'true' : undefined}
+    >
+      <RoundButton
+        aria-label="Close"
+        data-close-x="solid"
+        onClick={() => closeAnimated()}
+      >
+        <CloseIcon />
+      </RoundButton>
+    </Corner>
+  );
+
+  const rightCorner = (
+    <Corner
+      data-side="right"
+      data-hidden={phone && overHidden ? 'true' : undefined}
+    >
+      {media?.type === 'video' && (
+        <RoundButton
+          key={muted ? 'muted' : 'sound'}
+          data-pop
+          aria-label={muted ? 'Play sound' : 'Mute'}
+          onClick={toggleMute}
+        >
+          {muted ? <VolumeOffOutlinedIcon /> : <VolumeUpOutlinedIcon />}
+        </RoundButton>
+      )}
+      <RoundButton
+        aria-label="All Revs"
+        title="All Revs"
+        onClick={() => setGridOpen(true)}
+      >
+        <GridViewOutlinedIcon />
+      </RoundButton>
+    </Corner>
+  );
+
+  const rail = (
+    <Rail
+      ref={barRef}
+      data-layout={layout}
+      data-hidden={phone && (overHidden || sheetOpen) ? 'true' : undefined}
+      data-testid="rev-viewer-actions"
+    >
+      <RailButton
+        aria-label={
+          own
+            ? `Likes${likeCount ? ` (${likeCount})` : ''}`
+            : hasLiked
+              ? 'Unlike'
+              : 'Like'
+        }
+        aria-pressed={own ? undefined : hasLiked}
+        data-liked={hasLiked || (own && likeCount > 0) ? 'true' : undefined}
+        aria-busy={likeAsking || likePending || undefined}
+        // A like or unlike from an unknown state could undo a saved one.
+        // A pending one shows dimmed until Hub answers.
+        disabled={likeAsking || likePending || (!own && !likeKnown)}
+        onClick={() => {
+          if (own) openSheet('likes', false);
+          else void likeNow();
+        }}
+      >
+        <span className="disc">
+          <LikeHeart
+            liked={hasLiked || (own && likeCount > 0)}
+            burst={hasLiked ? likeBurst : 0}
+            emoji={likeEmoji}
+          />
+        </span>
+        <span className="label">{compactCount(likeCount)}</span>
+      </RailButton>
+      <RailButton
+        aria-label={own ? 'Replies' : `Reply to ${person.name}`}
+        onClick={() => openSheet('replies', !own)}
+      >
+        <span className="disc">
+          <RepliesIcon />
+        </span>
+        <span className="label">
+          {replyCount === null ? '' : compactCount(replyCount)}
+        </span>
+      </RailButton>
+      <RailButton
+        aria-label="Share"
+        aria-haspopup="menu"
+        onClick={(event) => setShareAnchor(event.currentTarget)}
+      >
+        <span className="disc">
+          <ShareOutlinedIcon />
+        </span>
+        <span className="label">Share</span>
+      </RailButton>
+      <RailButton
+        aria-label="More"
+        aria-haspopup="menu"
+        disabled={!hasMore}
+        onClick={(event) => setMenuAnchor(event.currentTarget)}
+      >
+        <span className="disc">
+          <MoreHorizIcon />
+        </span>
+      </RailButton>
+    </Rail>
+  );
+
+  // The menus open to the left of their buttons, over the Rev.
+  const menuPlace = {
+    anchorOrigin: { vertical: 'center', horizontal: 'left' },
+    transformOrigin: { vertical: 'center', horizontal: 'right' },
+  } as const;
 
   return (
     <ViewerDialog
@@ -1984,9 +2131,10 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
       fullScreen
       hideBackdrop
       transitionDuration={0}
-      // Escape puts the replies away first, then the Rev.
+      // Escape puts the grid or the replies away first, then the Rev.
       onClose={() => {
-        if (sheetOpen) closeSheet();
+        if (gridOpen) setGridOpen(false);
+        else if (sheetOpen) closeSheet();
         else closeAnimated();
       }}
       aria-label={`${person.name}'s Revs`}
@@ -2024,6 +2172,7 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
           event.currentTarget.scrollLeft = 0;
         }}
         data-testid="rev-viewer-stage"
+        data-layout={layout}
       >
         <StageLayer
           ref={stageLayerRef}
@@ -2110,10 +2259,48 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
 
         <RevHeartBursts bursts={bursts} />
 
-        <Chrome
-          data-hidden={chromeHidden ? 'true' : undefined}
-          data-immersive={immersive ? 'true' : undefined}
+        {stopped && !held && (
+          <PlayButton aria-label="Play" onClick={() => setStopped(false)}>
+            <PlayArrowRoundedIcon />
+          </PlayButton>
+        )}
+
+        <Footer
+          data-layout={layout}
+          data-hidden={overHidden ? 'true' : undefined}
+          data-testid="rev-viewer-footer"
         >
+          <Who>
+            <ButtonBase
+              aria-label={`View ${person.name} avatar`}
+              onClick={() => {
+                setAvatarSource(0);
+                setAvatarOpen(true);
+              }}
+              sx={{ borderRadius: '50%', flexShrink: 0 }}
+            >
+              <QortalAvatar
+                name={person.name}
+                alt=""
+                aria-hidden
+                revRing={false}
+                sx={{
+                  width: 36,
+                  height: 36,
+                  fontSize: 15,
+                  boxShadow: '0 0 0 1.5px rgba(255, 255, 255, 0.85)',
+                }}
+              >
+                {person.name[0]?.toUpperCase()}
+              </QortalAvatar>
+            </ButtonBase>
+            <NameButton onClick={() => openProfile(person.name)}>
+              {person.name}
+            </NameButton>
+            {createdAt > 0 && (
+              <When>{formatNotificationTimestamp(createdAt)}</When>
+            )}
+          </Who>
           <Segments aria-hidden data-testid="rev-progress">
             {person.revs.map((item, index) => (
               <Segment key={item.identifier}>
@@ -2132,129 +2319,11 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
               </Segment>
             ))}
           </Segments>
-          <HeaderRow
-            data-hidden={immersive ? 'true' : undefined}
-            data-testid="rev-viewer-header"
-            // Moving through the buttons by keyboard keeps them up.
-            onFocus={() => revealChrome(CHROME_SHOW_MS * 2)}
-            {...hoverProps}
-          >
-            <ButtonBase
-              aria-label={`View ${person.name} avatar`}
-              onClick={() => {
-                setAvatarSource(0);
-                setAvatarOpen(true);
-              }}
-              sx={{ borderRadius: '50%', flexShrink: 0 }}
-            >
-              <QortalAvatar
-                name={person.name}
-                alt=""
-                aria-hidden
-                revRing={false}
-                sx={{ width: 34, height: 34, fontSize: 15 }}
-              >
-                {person.name[0]?.toUpperCase()}
-              </QortalAvatar>
-            </ButtonBase>
-            <NameButton onClick={() => openProfile(person.name)}>
-              {person.name}
-            </NameButton>
-            {createdAt > 0 && (
-              <When>{formatNotificationTimestamp(createdAt)}</When>
-            )}
-            <span style={{ flex: 1 }} />
-            {/* A phone pauses with a finger held down. */}
-            {!phone && (
-              <IconButton
-                key={stopped ? 'play' : 'pause'}
-                data-pop
-                aria-label={stopped ? 'Play' : 'Pause'}
-                onClick={() => setStopped((value) => !value)}
-              >
-                {stopped ? <PlayArrowIcon /> : <PauseIcon />}
-              </IconButton>
-            )}
-            {media?.type === 'video' && (
-              <IconButton
-                key={muted ? 'muted' : 'sound'}
-                data-pop
-                aria-label={muted ? 'Play sound' : 'Mute'}
-                onClick={toggleMute}
-              >
-                {muted ? <VolumeOffIcon /> : <VolumeUpIcon />}
-              </IconButton>
-            )}
-            <IconButton
-              aria-label="More"
-              onClick={(event) => setMenuAnchor(event.currentTarget)}
-            >
-              <MoreHorizIcon />
-            </IconButton>
-            <IconButton
-              aria-label="Close"
-              data-close-x="plain"
-              onClick={() => closeAnimated()}
-            >
-              <CloseIcon />
-            </IconButton>
-          </HeaderRow>
-        </Chrome>
+        </Footer>
 
-        <Bar
-          ref={barRef}
-          data-hidden={barHidden ? 'true' : undefined}
-          data-testid="rev-viewer-bar"
-          {...hoverProps}
-        >
-          <ReplyPill
-            aria-label={own ? 'Replies' : `Reply to ${person.name}`}
-            onClick={() => openSheet('replies', !own)}
-          >
-            <KeyboardArrowUpIcon
-              className="hint"
-              aria-hidden
-              data-nudge={nudgeHint ? 'true' : undefined}
-            />
-            <span className="label">
-              {own ? 'Replies' : `Reply to ${person.name}…`}
-            </span>
-            {replyCount ? (
-              <span className="count">
-                <ChatBubbleOutlineIcon aria-hidden />
-                {compactCount(replyCount)}
-              </span>
-            ) : null}
-          </ReplyPill>
-          <LikeButton
-            aria-label={
-              own
-                ? `Likes${likeCount ? ` (${likeCount})` : ''}`
-                : hasLiked
-                  ? 'Unlike'
-                  : 'Like'
-            }
-            aria-pressed={own ? undefined : hasLiked}
-            data-liked={hasLiked || (own && likeCount > 0) ? 'true' : undefined}
-            aria-busy={likeAsking || likePending || undefined}
-            // A like or unlike from an unknown state could undo a saved one.
-            // A pending one shows dimmed until Hub answers.
-            disabled={likeAsking || likePending || (!own && !likeKnown)}
-            onClick={() => {
-              if (own) openSheet('likes', false);
-              else void likeNow();
-            }}
-          >
-            <LikeHeart
-              liked={hasLiked || (own && likeCount > 0)}
-              burst={hasLiked ? likeBurst : 0}
-              emoji={likeEmoji}
-            />
-            {likeCount > 0 && (
-              <span className="count">{compactCount(likeCount)}</span>
-            )}
-          </LikeButton>
-        </Bar>
+        {phone && closeCorner}
+        {phone && rightCorner}
+        {phone && rail}
 
         <Dim data-on={sheetOpen ? 'true' : undefined} />
 
@@ -2296,29 +2365,37 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
         <Shade ref={shadeRef} aria-hidden />
       </Column>
 
-      {shownPerson(position.person, -1) >= 0 && (
-        <SideButton
-          aria-label={days ? 'Previous day' : 'Previous person'}
-          onClick={() => previousPerson()}
-          sx={{ left: 'calc(50% - 47vh * 9 / 16 - 64px)' }}
-        >
-          <ArrowBackIosNewIcon />
-        </SideButton>
-      )}
-      {shownPerson(position.person, 1) >= 0 && (
-        <SideButton
-          aria-label={days ? 'Next day' : 'Next person'}
-          onClick={() => nextPerson()}
-          sx={{ right: 'calc(50% - 47vh * 9 / 16 - 64px)' }}
-        >
-          <ArrowForwardIosIcon />
-        </SideButton>
+      {!phone && (
+        <Surround ref={surroundRef} data-testid="rev-viewer-around">
+          {closeCorner}
+          {rightCorner}
+          {(canPrevious || canNext) && (
+            <Steps>
+              <RoundButton
+                aria-label={days ? 'Previous day' : 'Previous person'}
+                disabled={!canPrevious}
+                onClick={() => stepPerson(-1)}
+              >
+                <KeyboardArrowUpRoundedIcon />
+              </RoundButton>
+              <RoundButton
+                aria-label={days ? 'Next day' : 'Next person'}
+                disabled={!canNext}
+                onClick={() => stepPerson(1)}
+              >
+                <KeyboardArrowDownRoundedIcon />
+              </RoundButton>
+            </Steps>
+          )}
+          {rail}
+        </Surround>
       )}
 
       <Menu
         anchorEl={menuAnchor}
         open={Boolean(menuAnchor)}
         onClose={() => setMenuAnchor(null)}
+        {...menuPlace}
       >
         {own && current && <MenuItem onClick={editRev}>Edit Rev</MenuItem>}
         {/* Also one of yours that can't be fetched, so it can be cleared away. */}
@@ -2333,12 +2410,36 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
             Delete Rev
           </MenuItem>
         )}
+        {!own && <MenuItem onClick={hideUser}>Hide {person.name}</MenuItem>}
+      </Menu>
+
+      <Menu
+        anchorEl={shareAnchor}
+        open={Boolean(shareAnchor)}
+        onClose={() => setShareAnchor(null)}
+        {...menuPlace}
+      >
         {auth?.name && !unavailable && (
           <MenuItem onClick={shareToFeed}>Share to feed</MenuItem>
         )}
         <MenuItem onClick={() => void copyLink()}>Copy link</MenuItem>
-        {!own && <MenuItem onClick={hideUser}>Hide {person.name}</MenuItem>}
       </Menu>
+
+      {gridOpen && (
+        <RevOverview
+          groups={groups}
+          days={days}
+          current={position}
+          seen={seen}
+          onPick={(index, rev) => {
+            setGridOpen(false);
+            const at = positionRef.current;
+            if (index === at.person && rev === at.rev) return;
+            moveTo({ person: index, rev }, undefined, false);
+          }}
+          onClose={() => setGridOpen(false)}
+        />
+      )}
 
       <ConfirmDialog
         open={confirmDelete}

@@ -485,7 +485,7 @@ describe('RevViewer', () => {
     renderViewer();
     fireEvent.click(screen.getByRole('button', { name: 'More' }));
     expect(
-      await screen.findByRole('menuitem', { name: 'Copy link' })
+      await screen.findByRole('menuitem', { name: 'Hide ann' })
     ).toBeInTheDocument();
     expect(screen.queryByRole('menuitem', { name: 'Delete Rev' })).toBeNull();
     expect(screen.queryByRole('menuitem', { name: 'Edit Rev' })).toBeNull();
@@ -507,7 +507,7 @@ describe('RevViewer', () => {
 
   it('shares a Rev to the feed as a new post with its card', async () => {
     const store = renderViewer();
-    fireEvent.click(screen.getByRole('button', { name: 'More' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Share' }));
     fireEvent.click(
       await screen.findByRole('menuitem', { name: 'Share to feed' })
     );
@@ -520,7 +520,7 @@ describe('RevViewer', () => {
 
   it('offers no sharing to the feed without a name to post as', async () => {
     renderViewer(request, '');
-    fireEvent.click(screen.getByRole('button', { name: 'More' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Share' }));
     expect(
       await screen.findByRole('menuitem', { name: 'Copy link' })
     ).toBeInTheDocument();
@@ -529,77 +529,157 @@ describe('RevViewer', () => {
     ).toBeNull();
   });
 
-  it('pauses with its button until played again', async () => {
+  it('pauses with a tap in the middle until played again', async () => {
     renderViewer();
     photoShows();
     const stage = screen.getByTestId('rev-viewer-stage');
     stage.getBoundingClientRect = () =>
       ({ left: 0, top: 0, width: 300, height: 600 }) as DOMRect;
-    const header = screen.getByTestId('rev-viewer-header');
+    const footer = screen.getByTestId('rev-viewer-footer');
     await pause(60);
+    const tapMiddle = async () => {
+      fireEvent.pointerDown(stage, {
+        pointerId: 1,
+        clientX: 150,
+        clientY: 300,
+      });
+      fireEvent.pointerUp(stage, { pointerId: 1, clientX: 150, clientY: 300 });
+      await pause(320);
+    };
 
-    fireEvent.click(screen.getByRole('button', { name: 'Pause' }));
+    await tapMiddle();
     const held = currentFill().style.transform;
     await pause(250);
     expect(currentFill().style.transform).toBe(held);
-    expect(header).not.toHaveAttribute('data-hidden');
-    expect(screen.getByRole('button', { name: 'Play' })).toBeInTheDocument();
+    // It stays on the same Rev, its name and buttons still up.
+    expect(screen.getByRole('button', { name: 'ann' })).toBeInTheDocument();
+    expect(footer).not.toHaveAttribute('data-hidden');
 
-    // A tap in the middle plays it on.
-    fireEvent.pointerDown(stage, { pointerId: 1, clientX: 150, clientY: 300 });
-    fireEvent.pointerUp(stage, { pointerId: 1, clientX: 150, clientY: 300 });
+    // The button in the middle plays it on.
+    fireEvent.click(screen.getByRole('button', { name: 'Play' }));
     await waitFor(() => expect(currentFill().style.transform).not.toBe(held));
-    expect(screen.getByRole('button', { name: 'Pause' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Play' })).toBeNull();
 
-    // So does Space, both ways.
+    // So do another tap in the middle, and Space, both ways.
+    await tapMiddle();
+    expect(screen.getByRole('button', { name: 'Play' })).toBeInTheDocument();
+    await tapMiddle();
+    expect(screen.queryByRole('button', { name: 'Play' })).toBeNull();
     fireEvent.keyDown(window, { key: ' ' });
     expect(screen.getByRole('button', { name: 'Play' })).toBeInTheDocument();
     fireEvent.keyDown(window, { key: ' ' });
-    expect(screen.getByRole('button', { name: 'Pause' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Play' })).toBeNull();
   });
 
-  it('pauses with Space with the name and buttons out of the way until the mouse moves', async () => {
+  it('keeps its name and buttons up while it plays, and clears them while held', async () => {
     renderViewer();
     const stage = screen.getByTestId('rev-viewer-stage');
-    const header = screen.getByTestId('rev-viewer-header');
-    const bar = screen.getByTestId('rev-viewer-bar');
-    await pause(60);
-    expect(header).not.toHaveAttribute('data-hidden');
+    const footer = screen.getByTestId('rev-viewer-footer');
+    await pause(400);
+    expect(footer).not.toHaveAttribute('data-hidden');
 
-    fireEvent.keyDown(window, { key: ' ' });
-    const held = currentFill().style.transform;
-    expect(screen.getByRole('button', { name: 'Play' })).toBeInTheDocument();
-    expect(header).toHaveAttribute('data-hidden', 'true');
-    expect(bar).toHaveAttribute('data-hidden', 'true');
-
-    // Moving the mouse brings them back, still paused.
-    fireEvent.pointerMove(stage, { pointerType: 'mouse', clientX: 150 });
-    expect(header).not.toHaveAttribute('data-hidden');
-    expect(bar).not.toHaveAttribute('data-hidden');
-    await pause(150);
-    expect(currentFill().style.transform).toBe(held);
-
-    // Space again plays on, out of the way too.
-    fireEvent.keyDown(window, { key: ' ' });
-    expect(screen.getByRole('button', { name: 'Pause' })).toBeInTheDocument();
-    expect(header).toHaveAttribute('data-hidden', 'true');
-  });
-
-  it('keeps the name and buttons up while the mouse is over them', async () => {
-    renderViewer();
-    const stage = screen.getByTestId('rev-viewer-stage');
-    stage.getBoundingClientRect = () =>
-      ({ left: 0, top: 0, width: 300, height: 600 }) as DOMRect;
-    const header = screen.getByTestId('rev-viewer-header');
-    fireEvent.pointerEnter(header, { pointerType: 'mouse' });
-    // A tap in the middle would hide them otherwise.
     fireEvent.pointerDown(stage, { pointerId: 1, clientX: 150, clientY: 300 });
+    await pause(300);
+    expect(footer).toHaveAttribute('data-hidden', 'true');
     fireEvent.pointerUp(stage, { pointerId: 1, clientX: 150, clientY: 300 });
-    await pause(320);
-    expect(header).not.toHaveAttribute('data-hidden');
+    await waitFor(() => expect(footer).not.toHaveAttribute('data-hidden'));
+  });
 
-    fireEvent.pointerLeave(header, { pointerType: 'mouse' });
-    expect(header).toHaveAttribute('data-hidden', 'true');
+  it('puts its buttons beside the Rev on a desktop and over it on a phone', async () => {
+    renderViewer();
+    const stage = screen.getByTestId('rev-viewer-stage');
+    const actions = screen.getByTestId('rev-viewer-actions');
+    expect(actions).toHaveAttribute('data-layout', 'beside');
+    expect(stage).not.toContainElement(actions);
+    expect(stage).not.toContainElement(
+      screen.getByRole('button', { name: 'Close' })
+    );
+    // The name and progress always stay on the Rev.
+    expect(stage).toContainElement(screen.getByTestId('rev-progress'));
+    await pause(0);
+  });
+
+  it('puts its buttons over the Rev on a phone', async () => {
+    const restore = phoneInGo(['max-width: 1000px']);
+    try {
+      renderViewer();
+      const stage = screen.getByTestId('rev-viewer-stage');
+      const actions = screen.getByTestId('rev-viewer-actions');
+      expect(actions).toHaveAttribute('data-layout', 'over');
+      expect(stage).toContainElement(actions);
+      expect(stage).toContainElement(
+        screen.getByRole('button', { name: 'Close' })
+      );
+      expect(stage).toContainElement(
+        screen.getByRole('button', { name: 'All Revs' })
+      );
+      // A phone moves on with swipes: no step buttons.
+      expect(screen.queryByRole('button', { name: 'Next person' })).toBeNull();
+      await pause(0);
+    } finally {
+      restore();
+    }
+  });
+
+  it('steps down to the next person and up again, with its buttons and keys', async () => {
+    const store = renderViewer();
+    const up = screen.getByRole('button', { name: 'Previous person' });
+    const down = screen.getByRole('button', { name: 'Next person' });
+    expect(up).toBeDisabled();
+
+    fireEvent.click(down);
+    expect(
+      await screen.findByRole('button', { name: 'bob' })
+    ).toBeInTheDocument();
+    await waitFor(() => expect(down).toBeDisabled());
+
+    fireEvent.keyDown(window, { key: 'ArrowUp' });
+    expect(
+      await screen.findByRole('button', { name: 'ann' })
+    ).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'ArrowDown' });
+    expect(
+      await screen.findByRole('button', { name: 'bob' })
+    ).toBeInTheDocument();
+
+    // Down past the last person stays, unlike a tap that plays on past it.
+    fireEvent.keyDown(window, { key: 'ArrowDown' });
+    await pause(100);
+    expect(store.get(revViewerAtom)).not.toBeNull();
+    expect(screen.getByRole('button', { name: 'bob' })).toBeInTheDocument();
+  });
+
+  it('shows every Rev on a grid and plays the one picked', async () => {
+    const store = renderViewer();
+    act(() => store.set(revSeenAtom, { a1: NOW }));
+    fireEvent.click(screen.getByRole('button', { name: 'All Revs' }));
+    const grid = await screen.findByTestId('rev-overview');
+    const playing = within(grid).getByRole('button', {
+      name: 'ann, Rev 1 of 2',
+    });
+    expect(playing).toHaveAttribute('aria-current', 'true');
+    // Not watched yet: marked, as on profiles.
+    expect(
+      within(grid).getByRole('button', { name: 'ann, Rev 2 of 2' })
+    ).toHaveAttribute('data-unseen', 'true');
+
+    // Escape puts the grid away, not the Revs.
+    fireEvent.keyDown(grid, { key: 'Escape' });
+    await waitFor(() =>
+      expect(screen.queryByTestId('rev-overview')).toBeNull()
+    );
+    expect(store.get(revViewerAtom)).not.toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'All Revs' }));
+    fireEvent.click(
+      within(await screen.findByTestId('rev-overview')).getByRole('button', {
+        name: 'bob, Rev 1 of 1',
+      })
+    );
+    expect(
+      await screen.findByRole('button', { name: 'bob' })
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId('rev-overview')).toBeNull();
   });
 
   it('opens a link sticker without moving on', async () => {
@@ -803,7 +883,7 @@ describe('RevViewer', () => {
     expect(
       await screen.findByRole('button', { name: 'cat' })
     ).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Next person' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Next person' })).toBeDisabled();
 
     fireEvent.keyDown(window, { key: 'ArrowLeft' });
     expect(
@@ -1166,35 +1246,21 @@ describe('RevViewer', () => {
     expect(fill.style.transform).toBe(`scaleX(${3 / 9})`);
   });
 
-  it('hides the name and buttons, and brings them back with a tap in the middle', async () => {
+  it('goes back with a tap on the left and on with one on the right', async () => {
     const store = renderViewer();
     const stage = screen.getByTestId('rev-viewer-stage');
     stage.getBoundingClientRect = () =>
       ({ left: 0, top: 0, width: 300, height: 600 }) as DOMRect;
-    const header = screen.getByTestId('rev-viewer-header');
-    const bar = screen.getByTestId('rev-viewer-bar');
-    expect(header).not.toHaveAttribute('data-hidden');
-
     const tapAt = async (x: number) => {
       fireEvent.pointerDown(stage, { pointerId: 1, clientX: x, clientY: 300 });
       fireEvent.pointerUp(stage, { pointerId: 1, clientX: x, clientY: 300 });
       await pause(320);
     };
-    await tapAt(150);
-    expect(header).toHaveAttribute('data-hidden', 'true');
-    expect(bar).toHaveAttribute('data-hidden', 'true');
-    // The middle only shows and hides: it doesn't move on.
-    expect(store.get(revSeenAtom).a2).toBeUndefined();
-
-    await tapAt(150);
-    expect(header).not.toHaveAttribute('data-hidden');
-    expect(bar).not.toHaveAttribute('data-hidden');
-
-    // The right side moves on, the left side goes back.
     await tapAt(280);
     await waitFor(() => expect(store.get(revSeenAtom).a2).toBeDefined());
     await tapAt(20);
     expect(screen.getByRole('button', { name: 'ann' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Play' })).toBeNull();
   });
 
   it('closes with a click around the Rev', async () => {
@@ -2065,7 +2131,7 @@ describe('RevViewer likes', () => {
   it('shows everyone how many people liked it', async () => {
     likeState.count = 12;
     renderViewer();
-    expect(screen.getByTestId('rev-viewer-bar')).toHaveTextContent('12');
+    expect(screen.getByTestId('rev-viewer-actions')).toHaveTextContent('12');
     await pause(0);
   });
 
