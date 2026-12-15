@@ -1,10 +1,14 @@
 import { createComposerChip } from './composerChips';
-import { extractMentionQuery } from './mentionSearch';
+import {
+  extractMentionQuery,
+  mentionWordAfterCaret,
+} from './mentionSearch';
 import {
   elementToPlainText,
   getPlainTextOffset,
   parentElementAtPlainOffset,
   plainTextBeforeRange,
+  plainTextPoint,
   setPlainTextCaret,
 } from './contentEditableText';
 
@@ -755,20 +759,74 @@ export function replaceMentionQueryAtCursor(
   const replaceRange = document.createRange();
   replaceRange.setStart(atNode, atOffset);
   replaceRange.setEnd(node, Math.min(offset, node.textContent?.length || 0));
+  // "@" put in front of a word already written: the pick takes its place.
+  const tail = mentionTailAfterCaret(root, range);
+  const caret = getPlainTextOffset(root, range);
+  const tailEnd = tail ? plainTextPoint(root, caret + tail - 1, 'after') : null;
+  if (tailEnd) replaceRange.setEnd(tailEnd.node, tailEnd.offset);
   replaceRange.deleteContents();
   const mention = createComposerChip(formattedMention, {
     app: asText !== undefined,
     title,
   });
-  const space = document.createTextNode(' ');
-  replaceRange.insertNode(space);
   replaceRange.insertNode(mention);
   const after = document.createRange();
-  after.setStart(space, space.textContent?.length || 0);
+  // A space already after the word does; a second one would show.
+  const next = mention.nextSibling;
+  if (
+    next?.nodeType === Node.TEXT_NODE &&
+    /^[ \u00a0]/.test(next.textContent || '')
+  ) {
+    after.setStart(next, 1);
+  } else {
+    const space = document.createTextNode(' ');
+    mention.after(space);
+    after.setStart(space, space.textContent?.length || 0);
+  }
   after.collapse(true);
   selection.removeAllRanges();
   selection.addRange(after);
   return true;
+}
+
+/** Whether the plain-text character at `index` is part of a locked piece. */
+function inLockedPiece(root: HTMLElement, index: number): boolean {
+  const parent = parentElementAtPlainOffset(root, index);
+  return Boolean(
+    parent?.closest('.mention, .app-mention, [contenteditable="false"]')
+  );
+}
+
+/**
+ * The field's plain text before and after the caret. The whole text drops
+ * its last line breaks, so the caret on a new last line isn't read as still
+ * in the word before them.
+ */
+function plainTextAroundCaret(
+  root: HTMLElement,
+  range: Range
+): { before: string; after: string } {
+  const before = plainTextBeforeRange(root, range);
+  const all = elementToPlainText(root);
+  return {
+    before,
+    after: all.startsWith(before) ? all.slice(before.length) : '',
+  };
+}
+
+/**
+ * How many characters after the caret belong to the "@name" before it:
+ * the rest of a word "@" was put in front of. Never a locked piece.
+ */
+function mentionTailAfterCaret(root: HTMLElement, range: Range): number {
+  const { before, after } = plainTextAroundCaret(root, range);
+  const query = extractMentionQuery(before);
+  if (query === null) return 0;
+  const word = mentionWordAfterCaret(query, after);
+  for (let i = 0; i < word.length; i += 1) {
+    if (inLockedPiece(root, before.length + i)) return i;
+  }
+  return word.length;
 }
 
 /** A chosen @name is a finished chip. Text after it is not another name search. */
@@ -783,10 +841,16 @@ export function mentionQueryAtCaret(root: HTMLElement): string | null {
   if (query === null) return null;
 
   const atIndex = before.length - query.length - 1;
-  if (atIndex < 0) return query;
-  const parent = parentElementAtPlainOffset(root, atIndex);
-  if (parent?.closest('.mention')) return null;
-  return query;
+  if (atIndex >= 0) {
+    const parent = parentElementAtPlainOffset(root, atIndex);
+    if (parent?.closest('.mention')) return null;
+  }
+  if (!caretInEditor) return query;
+  const tail = mentionTailAfterCaret(root, range as Range);
+  if (!tail) return query;
+  return (
+    query + plainTextAroundCaret(root, range as Range).after.slice(0, tail)
+  );
 }
 
 const COMPLETE_HASHTAG = /(?:^|[\s])(#\w+)(?=\s)/g;

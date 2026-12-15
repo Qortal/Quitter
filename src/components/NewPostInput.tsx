@@ -114,6 +114,7 @@ import {
   type AppMentionSuggestion,
 } from '../utils/appMentions';
 import { MentionAutocomplete } from './MentionAutocomplete';
+import { mentionWordAfterCaret } from '../utils/mentionSearch';
 import { QortalAvatar } from './QortalAvatar';
 import { NewRevPlus } from './revs/NewRevPlus';
 import { EmojiPickerLoader, preloadEmojiPicker } from './EmojiPickerLoader';
@@ -3748,6 +3749,11 @@ export function NewPostInput({
 
           const textBeforeCursor = plainText.substring(0, cursorPosition);
           const lastAtIndex = textBeforeCursor.lastIndexOf('@');
+          // "@" put in front of a word already written: the pick replaces it.
+          const tail = mentionWordAfterCaret(
+            textBeforeCursor.slice(lastAtIndex + 1),
+            plainText.substring(cursorPosition)
+          ).length;
 
           if (lastAtIndex !== -1) {
             const formattedMention =
@@ -3760,7 +3766,7 @@ export function NewPostInput({
               plainText.substring(0, lastAtIndex) +
               formattedMention +
               ' ' +
-              plainText.substring(cursorPosition);
+              plainText.substring(cursorPosition + tail);
 
             skipDomSyncRef.current = true;
             setText(newText);

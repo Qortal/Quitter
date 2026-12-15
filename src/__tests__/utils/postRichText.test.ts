@@ -176,6 +176,77 @@ describe('replaceMentionQueryAtCursor', () => {
   });
 });
 
+function editorWithCaret(html: string, node: () => Node, offset: number) {
+  const editor = document.createElement('div');
+  editor.innerHTML = html;
+  document.body.appendChild(editor);
+  const range = document.createRange();
+  range.setStart(node.call(editor), offset);
+  range.collapse(true);
+  const selection = window.getSelection()!;
+  selection.removeAllRanges();
+  selection.addRange(range);
+  return editor;
+}
+
+describe('an @ put in front of a word already written', () => {
+  it('looks up the whole word', () => {
+    const editor = editorWithCaret(
+      'Is anyone still using @Q-Blog ?',
+      function (this: HTMLElement) {
+        return this.firstChild!;
+      },
+      'Is anyone still using @'.length
+    );
+    expect(mentionQueryAtCaret(editor)).toBe('Q-Blog');
+    editor.remove();
+  });
+
+  it('puts the pick in place of the word, with no second space', () => {
+    const editor = editorWithCaret(
+      'Is anyone still using @Q-Blog ?',
+      function (this: HTMLElement) {
+        return this.firstChild!;
+      },
+      'Is anyone still using @'.length
+    );
+    expect(replaceMentionQueryAtCursor(editor, 'Q-Blog')).toBe(true);
+    expect(editor.textContent).toBe('Is anyone still using @Q-Blog ?');
+    expect(editor.querySelector('.mention')?.textContent).toBe('@Q-Blog');
+    // The caret is after the space, before the "?".
+    const caret = window.getSelection()!.getRangeAt(0);
+    expect(caret.startContainer.textContent).toBe(' ?');
+    expect(caret.startOffset).toBe(1);
+    editor.remove();
+  });
+
+  it('adds the space when the word ends the text', () => {
+    const editor = editorWithCaret(
+      'hi @alic',
+      function (this: HTMLElement) {
+        return this.firstChild!;
+      },
+      'hi @'.length
+    );
+    expect(mentionQueryAtCaret(editor)).toBe('alic');
+    expect(replaceMentionQueryAtCursor(editor, 'alice')).toBe(true);
+    expect(editor.textContent).toBe('hi @alice ');
+    editor.remove();
+  });
+
+  it('never takes in a chosen name that follows', () => {
+    const editor = editorWithCaret(
+      'hi @<span class="mention" contenteditable="false">@bob</span>',
+      function (this: HTMLElement) {
+        return this.firstChild!;
+      },
+      'hi @'.length
+    );
+    expect(mentionQueryAtCaret(editor)).toBe('');
+    editor.remove();
+  });
+});
+
 describe('highlightCompletedHashtags', () => {
   it('highlights a finished hashtag and the one at the caret', () => {
     const editor = document.createElement('div');

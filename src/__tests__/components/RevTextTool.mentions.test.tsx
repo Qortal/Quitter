@@ -93,4 +93,18 @@ describe('RevTextTool names', () => {
     expect(list()).not.toBeNull();
     expect(names.search).toHaveBeenLastCalledWith('Q-Tub');
   });
+
+  it('looks up a word an @ was put in front of, and puts the pick there', () => {
+    const field = renderTool();
+    field.focus();
+
+    // "watch Q-Tube now", then "@" typed in front of "Q-Tube".
+    fireEvent.change(field, { target: { value: 'watch @Q-Tu now' } });
+    field.setSelectionRange(7, 7);
+    fireEvent.keyUp(field, { key: '@' });
+    expect(names.search).toHaveBeenLastCalledWith('Q-Tu');
+
+    fireEvent.click(screen.getByRole('option', { name: /Q-Tube/ }));
+    expect(field.value).toBe('watch @Q-Tube now');
+  });
 });

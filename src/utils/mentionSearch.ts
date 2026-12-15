@@ -21,6 +21,22 @@ export function extractMentionQuery(textBeforeCursor: string): string | null {
 }
 
 /**
+ * The rest of the word the caret sits in, when "@" goes in front of a word
+ * already written ("@|Q-Blog"): the list looks the whole word up, and a pick
+ * takes its place. `query` is what `extractMentionQuery` found before the
+ * caret; once it ends in a space the name being typed is no longer that
+ * word. Punctuation that ends a sentence stays out ("@Q-Blog?").
+ */
+export function mentionWordAfterCaret(
+  query: string,
+  textAfterCaret: string
+): string {
+  if (/\s$/.test(query)) return '';
+  const word = textAfterCaret.match(/^[^\s@{}]*/)?.[0] ?? '';
+  return word.replace(/[.,!?;:)\]"'’”]+$/u, '');
+}
+
+/**
  * Whether the "@" before the caret starts a name picked from the list,
  * followed by a space. A plain picked name reads like a search going on
  * (`@Q-Tube ` asks for "Q-Tube "), so without this the list would open

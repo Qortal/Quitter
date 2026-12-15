@@ -21,6 +21,37 @@ import { createTestStore, jotaiWrapper } from '../../test/jotaiTestHelpers';
 
 const qortalRequestMock = vi.fn();
 
+/** Writes `text` in the post box with the caret at `caret`, as typing would. */
+function typeWithCaret(text: string, caret: number) {
+  const editor = screen.getByTestId('new-post-composer');
+  editor.textContent = text;
+  const range = document.createRange();
+  range.setStart(editor.firstChild as Text, caret);
+  range.collapse(true);
+  const selection = window.getSelection()!;
+  selection.removeAllRanges();
+  selection.addRange(range);
+  fireEvent.input(editor);
+  return editor;
+}
+
+function renderComposer() {
+  // jsdom has no layout, and the lists are placed by the caret's box.
+  Range.prototype.getBoundingClientRect = () =>
+    ({ top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0 }) as DOMRect;
+  onTestFinished(() => {
+    delete (Range.prototype as Partial<Range>).getBoundingClientRect;
+  });
+  const Wrapper = jotaiWrapper(createTestStore());
+  render(
+    <Wrapper>
+      <ThemeProvider theme={createTheme()}>
+        <NewPostInput userName="alice" />
+      </ThemeProvider>
+    </Wrapper>
+  );
+}
+
 function typeMention(text: string) {
   const editor = screen.getByTestId('new-post-composer');
   editor.textContent = text;
@@ -159,6 +190,27 @@ describe('NewPostInput mention menu', () => {
       expect(editor.querySelector('.hashtag')?.textContent).toBe('#torq');
     });
     expect(editor.textContent).toBe('see #torq next');
+  });
+
+  it('looks up a word an @ was put in front of, and puts the pick in its place', async () => {
+    qortalRequestMock.mockImplementation(async (request) =>
+      request?.action === 'SEARCH_NAMES' ? [{ name: 'Q-Blog' }] : []
+    );
+    renderComposer();
+
+    // "Is anyone still using Q-Blog ?", then "@" typed in front of Q-Blog.
+    const editor = typeWithCaret(
+      'Is anyone still using @Q-Blog ?',
+      'Is anyone still using @'.length
+    );
+    const option = await screen.findByRole('option', { name: /Q-Blog/ });
+    expect(qortalRequestMock).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'SEARCH_NAMES', query: 'Q-Blog' })
+    );
+
+    fireEvent.mouseDown(option);
+    expect(editor.querySelector('.mention')?.textContent).toBe('@Q-Blog');
+    expect(editor.textContent).toBe('Is anyone still using @Q-Blog ?');
   });
 
   it('lets the writer choose what a name stands for: person, Q-App, website or widget', async () => {
