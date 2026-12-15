@@ -1573,30 +1573,82 @@ export function NewPostInput({
   // A group's videos are encrypted: never on Q-Tube, so never a card.
   const isGroupPost = visibility !== 'public' || Boolean(editingPostGroupId);
   // A card's conversation the post brings in (utils/postConversation). Only
-  // a new public post can: its replies are the item's comments. A card with
-  // one says so while it is in the post.
-  const [carriedChoice, setCarriedChoice] =
-    useState<CarriedConversation | null>(null);
-  const shownThreadsRef = useRef(new Map<string, number>());
-  const showThread = useCallback((subject: string) => {
-    const shown = shownThreadsRef.current;
-    shown.set(subject, (shown.get(subject) ?? 0) + 1);
-    return () => {
-      const left = (shown.get(subject) ?? 1) - 1;
-      if (left > 0) shown.set(subject, left);
-      else shown.delete(subject);
-    };
-  }, []);
+  // a new public post can: its replies are the item's comments. The first
+  // card with a thread brings it in by itself, as a link does in a post
+  // (utils/linkConversation); its pill is the switch to leave it out or to
+  // pick another card's. Undefined until the writer chooses.
+  const [carriedChoice, setCarriedChoice] = useState<
+    CarriedConversation | null | undefined
+  >(undefined);
+  // The cards with a thread in the post, first shown first. A carried one
+  // is a Q-Tube video card, whose comments come with the post already.
+  const [shownThreads, setShownThreads] = useState<
+    {
+      subject: string;
+      publisher: string | null;
+      carried: boolean;
+      cards: number;
+    }[]
+  >([]);
+  const showThread = useCallback(
+    (subject: string, publisher?: string | null, carried = false) => {
+      const same = (item: { subject: string; carried: boolean }) =>
+        item.subject === subject && item.carried === carried;
+      setShownThreads((list) =>
+        list.some(same)
+          ? list.map((item) =>
+              same(item) ? { ...item, cards: item.cards + 1 } : item
+            )
+          : [
+              ...list,
+              { subject, publisher: publisher ?? null, carried, cards: 1 },
+            ]
+      );
+      return () =>
+        setShownThreads((list) =>
+          list
+            .map((item) =>
+              same(item) ? { ...item, cards: item.cards - 1 } : item
+            )
+            .filter((item) => item.cards > 0)
+        );
+    },
+    []
+  );
+  const choosableThreads = useMemo(
+    () => shownThreads.filter((item) => !item.carried),
+    [shownThreads]
+  );
+  const videoCarries = shownThreads.some((item) => item.carried);
+  // With no card left, the next one starts from its default again.
+  useEffect(() => {
+    if (!choosableThreads.length) setCarriedChoice(undefined);
+  }, [choosableThreads.length]);
+  // What the post brings in: the writer's pick while its card is in the
+  // post, else the first card's thread, unless the writer left them out or
+  // a Q-Tube video card brings its own.
+  const carriedThread = useMemo<CarriedConversation | null>(() => {
+    if (!choosableThreads.length || carriedChoice === null) return null;
+    if (
+      carriedChoice &&
+      choosableThreads.some((item) => item.subject === carriedChoice.subject)
+    ) {
+      return carriedChoice;
+    }
+    if (videoCarries) return null;
+    const first = choosableThreads[0];
+    return { subject: first.subject, publisher: first.publisher };
+  }, [carriedChoice, choosableThreads, videoCarries]);
   const conversationChoice = useMemo<ComposerConversationChoice | null>(
     () =>
       isReplying || isEditing || isGroupPost
         ? null
         : {
-            chosen: carriedChoice?.subject ?? null,
+            chosen: carriedThread?.subject ?? null,
             choose: setCarriedChoice,
             shown: showThread,
           },
-    [carriedChoice, isEditing, isGroupPost, isReplying, showThread]
+    [carriedThread, isEditing, isGroupPost, isReplying, showThread]
   );
 
   // The private groups this account may post to: any it is in, except a
@@ -2158,7 +2210,7 @@ export function NewPostInput({
   const emptyComposer = () => {
     // Nothing to undo back into: the post went out, or was thrown away.
     composerUndo.reset();
-    setCarriedChoice(null);
+    setCarriedChoice(undefined);
     // The fields read back as they were until they render empty. A composer
     // that closes before then (a reply's dialog does, once it is published)
     // must not keep that as its draft again.
@@ -2303,12 +2355,13 @@ export function NewPostInput({
           }),
           // An edited Rev post keeps its Revs as published.
           ...(hasRevs && !isEditing ? { revs: chosenRevs } : {}),
-          // A card whose conversation was chosen, still in the post.
+          // The conversation a card brings in, or none when the writer
+          // left it out, so the post's links don't bring it in either.
           ...(conversationChoice &&
-          carriedChoice &&
           !selectedGroupId &&
-          shownThreadsRef.current.has(carriedChoice.subject)
-            ? { conversation: carriedChoice }
+          (carriedThread || carriedChoice === null) &&
+          choosableThreads.length
+            ? { conversation: carriedThread }
             : {}),
         });
         // Clear the form only after successful post, with any other

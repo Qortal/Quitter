@@ -67,7 +67,13 @@ describe('a post that brings an item’s conversation in', () => {
   });
 
   it('leaves it out when there is none', async () => {
-    const body = await publish({ conversation: null });
+    const body = await publish({ conversation: undefined });
     expect(body).not.toHaveProperty('conversation');
+  });
+
+  it('says so when the writer left a card’s comments out', async () => {
+    // Readers then don't take them from the post's links either.
+    const body = await publish({ conversation: null });
+    expect(body).toHaveProperty('conversation', null);
   });
 });

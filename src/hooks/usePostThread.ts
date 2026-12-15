@@ -16,14 +16,20 @@ export function usePostThreadSubject(): string | null {
 }
 
 /**
- * In the composer: which card's conversation the post will bring in. A
+ * In the composer: which card's conversation the post will bring in (the
+ * first card's, unless the writer picks another or leaves it out). A
  * card's comment pill turns into the switch for it. `shown` says a card with
  * that thread is in the post, until the returned function says it is gone.
  */
 export interface ComposerConversationChoice {
   chosen: string | null;
   choose: (conversation: CarriedConversation | null) => void;
-  shown: (subject: string) => () => void;
+  shown: (
+    subject: string,
+    publisher?: string | null,
+    /** A Q-Tube video card: the post carries its comments already. */
+    carried?: boolean
+  ) => () => void;
 }
 
 export const ComposerConversationContext =

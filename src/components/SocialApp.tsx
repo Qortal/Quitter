@@ -1169,7 +1169,7 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
           plainLinks: content.plainLinks,
           layout: content.layout,
           revs: content.revs,
-          conversation: content.groupId ? null : content.conversation,
+          conversation: content.groupId ? undefined : content.conversation,
         });
 
         setIsPostModalOpen(false);

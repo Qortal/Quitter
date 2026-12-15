@@ -42,7 +42,7 @@ describe('a card’s comment pill in the composer', () => {
       name: 'Bring 3 comments into your post',
     });
     expect(pill).toHaveAttribute('aria-pressed', 'false');
-    expect(choice.shown).toHaveBeenCalledWith(SUBJECT);
+    expect(choice.shown).toHaveBeenCalledWith(SUBJECT, 'Bob', false);
     fireEvent.click(pill);
     expect(choice.choose).toHaveBeenCalledWith({
       subject: SUBJECT,

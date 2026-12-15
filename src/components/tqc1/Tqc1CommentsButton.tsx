@@ -141,7 +141,13 @@ export function Tqc1CommentsButton({
   const count = useTqc1Count(active && !carried ? target : null);
   const [open, setOpen] = useState(false);
   const shown = composer?.shown;
-  useEffect(() => shown?.(target.subject), [shown, target.subject]);
+  const publisher = target.subjectPublisher ?? null;
+  // A card the post already carries (a Q-Tube video card) is not a choice,
+  // but it keeps other cards from bringing theirs in by themselves.
+  useEffect(
+    () => shown?.(target.subject, publisher, carried),
+    [carried, publisher, shown, target.subject]
+  );
   if (carried) return null;
   if (composer) {
     const on = composer.chosen === target.subject;

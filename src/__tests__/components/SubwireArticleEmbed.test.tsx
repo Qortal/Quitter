@@ -522,7 +522,7 @@ describe('SubwireArticleEmbeds', () => {
         name: 'Bring 4 comments into your post',
       })
     );
-    expect(choice.shown).toHaveBeenCalledWith(SUBJECT);
+    expect(choice.shown).toHaveBeenCalledWith(SUBJECT, 'JonahQ', false);
     expect(choice.choose).toHaveBeenCalledWith({
       subject: SUBJECT,
       publisher: 'JonahQ',

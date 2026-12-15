@@ -112,6 +112,7 @@ import {
 import { QTubeSuperLikeDialog } from './QTubeSuperLikeDialog';
 import { WrittenInLabel } from './WrittenInLabel';
 import { PostThreadContext } from '../hooks/usePostThread';
+import { useLinkConversation } from '../hooks/useLinkConversation';
 import { useQTubeVideoReactions } from '../hooks/useQTubeVideoReactions';
 import {
   carriedQTubeVideo,
@@ -962,10 +963,20 @@ export function Post({
   // A post can bring an item's conversation in (utils/postConversation): the
   // item's comments are its replies, and a Q-Tube video's likes and
   // SuperLikes count with its own.
-  const carriedConversation = useMemo(
+  const namedConversation = useMemo(
     () => (post.data?.repostMetadata ? null : postConversation(post.data)),
     [post.data]
   );
+  // A post that names none carries the thread of its first link that has
+  // one, as the Torq Standard means: a link brings its comments with it.
+  const linkThread = useLinkConversation(
+    post.data,
+    !namedConversation &&
+      !isTqc1Reply(post.qortalMetadata.identifier) &&
+      !isBroughtReply(post.qortalMetadata.identifier),
+    isVisible
+  );
+  const carriedConversation = namedConversation ?? linkThread;
   const carriedSubject = carriedConversation?.subject ?? '';
   const carriedVideo = useMemo(
     () => carriedQTubeVideo(carriedConversation),

@@ -74,16 +74,11 @@ describe('a pasted card brings its conversation into the post', () => {
       vi.fn(async () => null);
   });
 
-  it('publishes the conversation once its pill is on', async () => {
+  it('brings the card’s conversation in by itself', async () => {
     const onPost = vi.fn().mockResolvedValue(undefined);
     renderComposer(onPost);
-    fireEvent.click(
-      await screen.findByRole('button', {
-        name: 'Bring 2 comments into your post',
-      })
-    );
     expect(
-      screen.getByRole('button', {
+      await screen.findByRole('button', {
         name: '2 comments come with your post. Leave them out',
       })
     ).toHaveAttribute('aria-pressed', 'true');
@@ -96,15 +91,21 @@ describe('a pasted card brings its conversation into the post', () => {
     });
   });
 
-  it('publishes none while the pill is off', async () => {
+  it('says so when the writer leaves the comments out', async () => {
     const onPost = vi.fn().mockResolvedValue(undefined);
     renderComposer(onPost);
-    await screen.findByRole('button', {
-      name: 'Bring 2 comments into your post',
-    });
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: '2 comments come with your post. Leave them out',
+      })
+    );
+    expect(
+      screen.getByRole('button', { name: 'Bring 2 comments into your post' })
+    ).toHaveAttribute('aria-pressed', 'false');
     fireEvent.click(screen.getByRole('button', { name: 'Post' }));
     await waitFor(() => expect(onPost).toHaveBeenCalledTimes(1));
-    expect(posted(onPost)).not.toHaveProperty('conversation');
+    // Null, so the post's link doesn't bring them in when it is read.
+    expect(posted(onPost)).toHaveProperty('conversation', null);
   });
 
   it('offers no switch in a reply, where the card keeps its own comments', async () => {

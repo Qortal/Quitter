@@ -1,6 +1,6 @@
 # Torq Standard: Comments v1 (draft)
 
-Status: draft, 2026-12-09, updated 2026-12-14. Service `COMMENT`, identifier prefix `tqc1-`.
+Status: draft, 2026-12-09, updated 2026-12-15. Service `COMMENT`, identifier prefix `tqc1-`.
 Reference code: [torq-standard-comments.mjs](torq-standard-comments.mjs).
 Part of the [Torq Standard](torq-standard.md), with
 [Embeds](torq-standard-embeds.md).
@@ -385,8 +385,8 @@ Apps write only `tqc1`, never an older format: an app that shows an item's
 older comments reads them, and answers to them use section 14.
 
 **A whole conversation in a post.** Paste the link of anything above (a
-Q-Tube video, a Q-Share share, an article) into a post and choose to bring
-its conversation in: the post then carries the item's thread. Its body says
+Q-Tube video, a Q-Share share, an article) into a post and its conversation
+comes in with it: the post then carries the item's thread. Its body says
 which:
 
 ```json
@@ -397,8 +397,14 @@ which:
 ```
 
 Torq reads a Q-Tube video shown as its card (`"display": "card"`) the same
-way, as such posts were before the choice. Only a public first post carries
-a conversation; a reply is in its own post's already.
+way, as such posts were before the choice. A post that names none carries
+the thread of the first link in its text that has one: a public article, a
+film, a series or a playlist, or an app's card whose manifest names comments
+(Embeds). A Q-Tube video's link is left to the post's video, and a link shown
+as plain text doesn't count. `"conversation": null` says the writer left the
+comments out, so readers don't take them from the links either. Only a
+public first post carries a conversation; a reply is in its own post's
+already.
 
 Readers show the item's comments as the post's replies, its older comments
 from the table too, each in its place, next to the post's own replies. A

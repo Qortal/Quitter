@@ -284,7 +284,8 @@ export interface PublishPostParams {
   revs?: RevPostItem[];
   /**
    * An item's conversation the post brings in (utils/postConversation):
-   * its comments are the post's replies. Public posts only.
+   * its comments are the post's replies. Public posts only. Null when the
+   * writer left a card's comments out, so its links bring none in.
    */
   conversation?: CarriedConversation | null;
 }
@@ -1216,7 +1217,10 @@ export async function publishPost({
                   : {}),
               },
             }
-          : {}),
+          : // Its writer left a card's comments out: its links bring none.
+            conversation === null
+            ? { conversation: null }
+            : {}),
       };
     }
 

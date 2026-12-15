@@ -14,7 +14,7 @@ vi.mock('qapp-core', () => ({
 }));
 
 vi.mock('../../hooks/useReplies', () => ({
-  useReplies: () => ({ count: 0, users: [], isLoading: false }),
+  useReplies: vi.fn(() => ({ count: 0, users: [], isLoading: false })),
 }));
 vi.mock('../../hooks/useReplyThread', () => ({
   useReplyThread: () => ({ comments: [], ready: true, isLoading: false }),
@@ -61,6 +61,7 @@ import { createTestStore, jotaiWrapper } from '../../test/jotaiTestHelpers';
 import { bookmarksLoadedForAtom } from '../../state/global/bookmarks';
 import { resetSubwirePreviewCache } from '../../utils/subwireLinks';
 import { countTqc1Comments } from '../../utils/tqc1Qdn';
+import { useReplies } from '../../hooks/useReplies';
 import { Post, PostData } from '../../components/Post';
 
 const publicationLink =
@@ -137,8 +138,23 @@ describe('Post SubWire article embed', () => {
     );
   }
 
-  it('shows the article’s comments on its card', async () => {
+  it('brings the article’s conversation in by itself', async () => {
     renderPost(samplePost);
+    expect(
+      await screen.findByText('Why Qortal Matters', {}, { timeout: 5000 })
+    ).toBeInTheDocument();
+    // The post's replies are the article's comments, as if it named them.
+    await waitFor(() =>
+      expect(vi.mocked(useReplies).mock.lastCall?.[3]).toBe(SUBJECT)
+    );
+    expect(screen.queryByTestId('tqc1-comments-button')).toBeNull();
+  });
+
+  it('keeps the comments on the card when the writer left them out', async () => {
+    renderPost({
+      ...samplePost,
+      data: { ...samplePost.data, conversation: null } as PostData['data'],
+    });
     const pill = await screen.findByTestId(
       'tqc1-comments-button',
       {},
@@ -146,6 +162,7 @@ describe('Post SubWire article embed', () => {
     );
     await waitFor(() => expect(pill).toHaveAccessibleName('Open 4 comments'));
     expect(countTqc1Comments).toHaveBeenCalledWith(SUBJECT);
+    expect(vi.mocked(useReplies).mock.lastCall?.[3]).toBe('');
   });
 
   it('leaves them to a post that carries the article’s conversation', async () => {
