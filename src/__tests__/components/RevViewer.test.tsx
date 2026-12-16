@@ -100,6 +100,11 @@ vi.mock('../../utils/superLikes', async (importOriginal) => ({
   loadPostSuperLikes: vi.fn(async () => []),
 }));
 
+// The grid's likes and replies, counted in one go.
+vi.mock('../../utils/revCounts', () => ({
+  loadRevCounts: vi.fn(async () => ({})),
+}));
+
 vi.mock('../../utils/revReplies', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../utils/revReplies')>()),
   revReplyPrefix: vi.fn(async () => 'reply-prefix'),
@@ -108,6 +113,7 @@ vi.mock('../../utils/revReplies', async (importOriginal) => ({
 }));
 
 import { showError, showSuccess, useGlobal } from 'qapp-core';
+import { loadRevCounts } from '../../utils/revCounts';
 import { RevViewer } from '../../components/revs/RevViewer';
 import {
   revEditTargetAtom,
@@ -2755,5 +2761,57 @@ describe('RevViewer hover lists, SuperLikes and the grid', () => {
     fireEvent.click(within(grid).getByRole('button', { name: 'bob' }));
     await waitFor(() => expect(store.get(revViewerAtom)).toBeNull());
     expect(path).toBe('/user/bob');
+  });
+
+  it('sums each row’s likes and replies beside it, and counts each Rev', async () => {
+    vi.mocked(loadRevCounts).mockResolvedValueOnce({
+      a1: { likes: 3, replies: 1 },
+      a2: { likes: 1, replies: 0 },
+      b1: { likes: 0, replies: 0 },
+    });
+    renderViewer();
+    fireEvent.click(screen.getByRole('button', { name: 'All Revs' }));
+    const grid = await screen.findByTestId('rev-overview');
+
+    // Asked once, for every Rev on the grid.
+    expect(loadRevCounts).toHaveBeenCalledTimes(1);
+    expect(
+      vi.mocked(loadRevCounts).mock.calls[0][0].map((rev) => rev.identifier)
+    ).toEqual(['a1', 'a2', 'b1']);
+
+    const totals = await within(grid).findAllByRole('group', {
+      name: /like/,
+    });
+    expect(totals.map((group) => group.getAttribute('aria-label'))).toEqual([
+      '4 likes, 1 reply',
+      '0 likes, 0 replies',
+    ]);
+    expect(totals[0]).toHaveTextContent('4likes1reply');
+
+    const first = within(grid).getByRole('button', {
+      name: 'ann, Rev 1 of 2, 3 likes, 1 reply',
+    });
+    expect(first).toHaveTextContent(/^\d+m31Playing$/);
+    expect(first.getAttribute('title')).toMatch(/ · 3 likes · 1 reply$/);
+    // No hearts on a Rev no one has liked yet.
+    expect(
+      within(grid).getByRole('button', {
+        name: 'bob, Rev 1 of 1, 0 likes, 0 replies',
+      })
+    ).toHaveTextContent(/^\d+m$/);
+  });
+
+  it('leaves the totals out when they could not be counted', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.mocked(loadRevCounts).mockRejectedValueOnce(new Error('Offline'));
+    renderViewer();
+    fireEvent.click(screen.getByRole('button', { name: 'All Revs' }));
+    const grid = await screen.findByTestId('rev-overview');
+    await waitFor(() => expect(error).toHaveBeenCalled());
+    expect(within(grid).queryByTestId('rev-overview-totals')).toBeNull();
+    expect(
+      within(grid).getByRole('button', { name: 'ann, Rev 1 of 2' })
+    ).toBeVisible();
+    error.mockRestore();
   });
 });
