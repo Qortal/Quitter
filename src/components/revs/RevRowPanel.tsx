@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -14,12 +15,13 @@ import {
   Popper,
   useMediaQuery,
 } from '@mui/material';
-import { styled } from '@mui/system';
+import { keyframes, styled } from '@mui/system';
 import ArrowUpwardIcon from '@mui/icons-material/ArrowUpward';
 import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutline';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import FavoriteIcon from '@mui/icons-material/Favorite';
 import { QortalAvatar } from '../QortalAvatar';
+import { RevPoster } from './RevPoster';
 import { ReplyText } from './RevReplies';
 import { useRevRowReplies, type RevReplyItem } from '../../hooks/useRevReplies';
 import { compactCount } from '../../utils/compactCount';
@@ -30,8 +32,7 @@ import { REV_REPLY_MAX_CHARS } from '../../utils/revReplies';
 import { showFailure } from '../../utils/showFailure';
 
 /** The grid's narrow layout, as on a phone (as in RevOverview). */
-const REV_GRID_PHONE = '(max-width: 600px)';
-const PHONE = `@media ${REV_GRID_PHONE}`;
+const PHONE = '@media (max-width: 600px)';
 
 const OPEN_MS = 140;
 const CLOSE_MS = 160;
@@ -45,97 +46,156 @@ function isReaction(text: string): boolean {
   return Boolean(clean) && !/^[\d#*]+$/.test(clean) && REACTION.test(clean);
 }
 
-const Panel = styled('div')({
-  gridColumn: 'span 3',
-  // As tall as a Rev beside it.
+function plural(count: number, one: string, many: string): string {
+  return `${compactCount(count)} ${count === 1 ? one : many}`;
+}
+
+const dropIn = keyframes({
+  from: { opacity: 0, transform: 'translateY(-4px)' },
+  to: { opacity: 1, transform: 'none' },
+});
+
+// After the row's last Rev, as tall as one: its likes and replies, folded.
+const Summary = styled('div')({
   height: 'calc(var(--rev-tile) * 16 / 9)',
   display: 'flex',
   flexDirection: 'column',
-  minWidth: 0,
-  overflow: 'hidden',
-  borderRadius: 12,
+  justifyContent: 'center',
+  gap: 4,
+  padding: 6,
+  borderRadius: 10,
   backgroundColor: 'rgba(255, 255, 255, 0.06)',
   border: '1px solid rgba(255, 255, 255, 0.09)',
+  '&[data-open="true"]': {
+    backgroundColor: 'rgba(255, 255, 255, 0.1)',
+    borderColor: 'rgba(255, 255, 255, 0.22)',
+  },
   [PHONE]: {
     gridColumn: '1 / -1',
     height: 'auto',
-    '&:not([data-open="true"]) .body': { display: 'none' },
-  },
-});
-
-const Head = styled('div')({
-  flexShrink: 0,
-  display: 'flex',
-  alignItems: 'center',
-  gap: 4,
-  padding: '6px 8px 4px',
-  fontSize: 13,
-  borderBottom: '1px solid rgba(255, 255, 255, 0.07)',
-  '& .toggle': { display: 'none' },
-  [PHONE]: {
-    padding: '4px 6px',
-    '& .toggle': { display: 'inline-flex' },
-    '[data-open="false"] > &': { borderBottom: 'none' },
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    padding: 3,
+    borderRadius: 12,
   },
 });
 
 const countLook = {
-  display: 'inline-flex',
+  display: 'flex',
+  flexDirection: 'column',
   alignItems: 'center',
-  gap: 5,
-  padding: '4px 8px',
-  borderRadius: 999,
+  gap: 1,
+  padding: '8px 4px',
+  borderRadius: 10,
   font: 'inherit',
+  fontSize: 12,
+  lineHeight: 1.2,
   color: '#fff',
-  '& b': { fontWeight: 750, fontVariantNumeric: 'tabular-nums' },
+  '& svg': { fontSize: 20 },
+  '& b': {
+    fontSize: 15,
+    fontWeight: 750,
+    fontVariantNumeric: 'tabular-nums',
+  },
   '& .label': { opacity: 0.7 },
-  '& svg': { fontSize: 16 },
+  '&:hover, &:focus-visible, &[aria-expanded="true"]': {
+    backgroundColor: 'rgba(255, 255, 255, 0.1)',
+  },
+  [PHONE]: {
+    flexDirection: 'row',
+    gap: 5,
+    padding: '5px 10px',
+    borderRadius: 999,
+    fontSize: 13,
+    '& svg': { fontSize: 16 },
+    '& b': { fontSize: 13 },
+  },
 } as const;
 
 // Likes: rest the mouse on it, or tap it, to see who reacted.
 const Likes = styled(ButtonBase)({
   ...countLook,
-  '& svg': { fontSize: 16, color: '#ff3b5c' },
-  '&:hover, &:focus-visible, &[aria-expanded="true"]': {
-    backgroundColor: 'rgba(255, 255, 255, 0.1)',
-  },
+  '& svg': { ...countLook['& svg'], color: '#ff3b5c' },
   '&.Mui-disabled': { color: '#fff' },
 });
 
-const Replies = styled('span')(countLook);
-
+// The replies' count, which unfolds them under the row.
 const Toggle = styled(ButtonBase)({
-  marginLeft: 'auto',
-  gap: 2,
-  padding: '4px 6px 4px 10px',
-  borderRadius: 999,
-  fontSize: 12.5,
-  fontWeight: 650,
-  color: 'rgba(255, 255, 255, 0.8)',
-  '& svg': { fontSize: 18, transition: 'transform 0.2s ease' },
-  '&[aria-expanded="true"] svg': { transform: 'rotate(180deg)' },
+  ...countLook,
+  '& .chev': { transition: 'transform 0.2s ease', opacity: 0.8 },
+  '&[aria-expanded="true"] .chev': { transform: 'rotate(180deg)' },
+  [PHONE]: { ...countLook[PHONE], paddingRight: 6 },
+  '@media (prefers-reduced-motion: reduce)': {
+    '& .chev': { transition: 'none' },
+  },
 });
 
-const Body = styled('div')({
-  flex: 1,
-  minHeight: 0,
+// The replies, unfolded under the whole row.
+const Thread = styled('div')({
+  gridColumn: '1 / -1',
   display: 'flex',
   flexDirection: 'column',
+  minWidth: 0,
+  borderRadius: 12,
+  backgroundColor: 'rgba(255, 255, 255, 0.06)',
+  border: '1px solid rgba(255, 255, 255, 0.09)',
+  animation: `${dropIn} 0.16s ease-out`,
+  '@media (prefers-reduced-motion: reduce)': { animation: 'none' },
 });
 
 const List = styled('div')({
-  flex: 1,
-  minHeight: 0,
+  maxHeight: 'min(440px, 60vh)',
   overflowY: 'auto',
   overscrollBehavior: 'contain',
-  padding: '4px 0',
-  [PHONE]: { maxHeight: 300 },
+  padding: '2px 0',
+});
+
+// One Rev's replies, hung off a thumbnail of the Rev.
+const Group = styled('div')({
+  display: 'grid',
+  gridTemplateColumns: 'auto minmax(0, 1fr)',
+  columnGap: 10,
+  padding: '8px 10px',
+  '& + &': { borderTop: '1px solid rgba(255, 255, 255, 0.07)' },
+  '&:hover .thumb, &:focus-within .thumb': {
+    boxShadow: '0 0 0 2px #8ab4ff',
+  },
+});
+
+const Thumb = styled(ButtonBase)({
+  position: 'sticky',
+  top: 0,
+  alignSelf: 'start',
+  width: 36,
+  height: 64,
+  overflow: 'hidden',
+  borderRadius: 7,
+  backgroundColor: 'rgba(255, 255, 255, 0.08)',
+  '& img': {
+    position: 'absolute',
+    inset: 0,
+    width: '100%',
+    height: '100%',
+    objectFit: 'cover',
+  },
+});
+
+const GroupHead = styled('div')({
+  display: 'flex',
+  alignItems: 'center',
+  gap: 8,
+  minHeight: 22,
+  fontSize: 12.5,
+  color: 'rgba(255, 255, 255, 0.6)',
+  '& b': { color: '#fff', fontWeight: 700 },
+  '& .reply': { marginLeft: 'auto' },
 });
 
 const Item = styled('div')({
   display: 'flex',
   gap: 8,
   padding: '5px 10px',
+  '[data-grouped] &': { padding: '5px 0' },
   '&[data-pending="true"]': { opacity: 0.6 },
 });
 
@@ -192,7 +252,6 @@ const Quiet = styled('div')({
   alignItems: 'center',
   justifyContent: 'center',
   gap: 6,
-  height: '100%',
   minHeight: 64,
   padding: '8px 12px',
   fontSize: 12.5,
@@ -250,6 +309,11 @@ const Card = styled('div')({
     fontWeight: 700,
     color: 'rgba(255, 255, 255, 0.65)',
   },
+  '& .more': {
+    padding: '4px 12px',
+    fontSize: 12,
+    color: 'rgba(255, 255, 255, 0.55)',
+  },
 });
 
 const Reactor = styled('div')({
@@ -288,11 +352,14 @@ export interface RevRowPanelProps {
   revLabel: (row: RevRow) => string;
   onPlay: (rev: number) => void;
   onOpenProfile: (name: string) => void;
+  /** Marks the row's Rev that replies are being read or written on. */
+  onLink?: (identifier: string | null) => void;
 }
 
 /**
- * A row's likes and replies, after its last Rev: who liked or reacted (on
- * hover, or a tap), the replies with what they say, and a box to reply.
+ * A row's likes and replies. After its last Rev: the likes (who reacted, on
+ * hover or a tap) and the replies' count, which unfolds the replies under the
+ * row, each Rev's beside a picture of it, with a box to reply.
  */
 export function RevRowPanel({
   revs,
@@ -304,37 +371,23 @@ export function RevRowPanel({
   revLabel,
   onPlay,
   onOpenProfile,
+  onLink,
 }: RevRowPanelProps) {
-  const phone = useMediaQuery(REV_GRID_PHONE);
   const canHover = useMediaQuery('(hover: hover) and (pointer: fine)');
+  const threadId = useId();
   const owner = revs[0]?.name ?? '';
   const own = Boolean(me && me === owner);
-  const panelRef = useRef<HTMLDivElement | null>(null);
+  const threadRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
-  const [inView, setInView] = useState(false);
   const [open, setOpen] = useState(false);
+  // Replies load once wanted: unfolded, or to list who reacted.
+  const [wanted, setWanted] = useState(false);
   const [text, setText] = useState('');
   const [target, setTarget] = useState<string | null>(null);
+  const [pointedAt, setPointedAt] = useState<string | null>(null);
+  const [writing, setWriting] = useState(false);
   const [reactionsAt, setReactionsAt] = useState<HTMLElement | null>(null);
   const reactionsTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  // Replies load once the row comes into view.
-  useEffect(() => {
-    const node = panelRef.current;
-    if (!node || inView) return;
-    if (typeof IntersectionObserver === 'undefined') {
-      setInView(true);
-      return;
-    }
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) setInView(true);
-      },
-      { rootMargin: '200px' }
-    );
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [inView]);
 
   useEffect(
     () => () => {
@@ -343,7 +396,10 @@ export function RevRowPanel({
     []
   );
 
-  const { replies, failed, reload, send } = useRevRowReplies(revs, inView);
+  const { replies, loading, failed, reload, send } = useRevRowReplies(
+    revs,
+    wanted
+  );
 
   const newest = useMemo(
     () =>
@@ -358,14 +414,40 @@ export function RevRowPanel({
     revs.find((row) => row.identifier === target) ?? newest ?? revs[0];
   const several = revs.length > 1;
 
+  // The Rev above to mark: one whose replies the mouse is on, or the one
+  // being replied to.
+  const linked = open
+    ? (pointedAt ?? (writing && aimed ? aimed.identifier : null))
+    : null;
+  const onLinkRef = useRef(onLink);
+  onLinkRef.current = onLink;
+  useEffect(() => {
+    onLinkRef.current?.(linked);
+  }, [linked]);
+  useEffect(() => () => onLinkRef.current?.(null), []);
+
   let likeTotal = 0;
   let replyTotal = 0;
   for (const row of revs) {
     likeTotal += counts[row.identifier]?.likes ?? 0;
     replyTotal += counts[row.identifier]?.replies ?? 0;
   }
-  const shownReplies = (replies ?? []).filter((reply) => !reply.pending);
-  if (replies) replyTotal = shownReplies.length;
+  if (replies) replyTotal = replies.filter((reply) => !reply.pending).length;
+
+  // Each Rev's replies, newest first, in the order the row shows the Revs.
+  const groups = useMemo(() => {
+    if (!replies) return null;
+    const byRev = new Map<string, RevReplyItem[]>();
+    for (const reply of replies) {
+      const list = byRev.get(reply.revIdentifier);
+      if (list) list.push(reply);
+      else byRev.set(reply.revIdentifier, [reply]);
+    }
+    return revs.flatMap((row, index) => {
+      const list = byRev.get(row.identifier);
+      return list ? [{ row, index, replies: list }] : [];
+    });
+  }, [replies, revs]);
 
   // Likes and quick reactions, one line a person, newest first.
   const reactions = useMemo(() => {
@@ -398,6 +480,7 @@ export function RevRowPanel({
   const showReactions = (anchor: HTMLElement, delay: number) => {
     if (reactionsTimer.current) clearTimeout(reactionsTimer.current);
     reactionsTimer.current = setTimeout(() => setReactionsAt(anchor), delay);
+    setWanted(true);
   };
   const hideReactions = () => {
     if (reactionsTimer.current) clearTimeout(reactionsTimer.current);
@@ -408,6 +491,18 @@ export function RevRowPanel({
   };
   const mouse = (event: ReactPointerEvent) =>
     canHover && event.pointerType === 'mouse';
+
+  // Unfolded at the foot of the grid, the replies are scrolled up into view.
+  useEffect(() => {
+    if (!open) return;
+    const still =
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    threadRef.current?.scrollIntoView?.({
+      block: 'nearest',
+      behavior: still ? 'auto' : 'smooth',
+    });
+  }, [open]);
 
   const submit = () => {
     const value = text.trim();
@@ -441,6 +536,8 @@ export function RevRowPanel({
     }
   };
 
+  const write = () => requestAnimationFrame(() => inputRef.current?.focus());
+
   const replyTo = (reply: RevReplyItem) => {
     setTarget(reply.revIdentifier);
     if (reply.name !== me) {
@@ -450,11 +547,8 @@ export function RevRowPanel({
           : `@${reply.name} ${current}`
       );
     }
-    requestAnimationFrame(() => inputRef.current?.focus());
+    write();
   };
-
-  const revIndex = (identifier: string) =>
-    revs.findIndex((row) => row.identifier === identifier);
 
   const placeholder = !aimed
     ? 'Reply…'
@@ -466,19 +560,56 @@ export function RevRowPanel({
         ? 'Reply…'
         : `Reply to ${owner}…`;
 
-  const expanded = !phone || open;
-  const likesLabel = `${compactCount(likeTotal)} ${likeTotal === 1 ? 'like' : 'likes'}`;
-  const repliesLabel = `${compactCount(replyTotal)} ${replyTotal === 1 ? 'reply' : 'replies'}`;
+  const likesLabel = plural(likeTotal, 'like', 'likes');
+  const repliesLabel = plural(replyTotal, 'reply', 'replies');
+
+  const replyItem = (reply: RevReplyItem) => (
+    <Item
+      key={reply.identifier}
+      data-pending={reply.pending ? 'true' : undefined}
+      data-testid="rev-row-reply"
+    >
+      <QortalAvatar
+        name={reply.name}
+        alt=""
+        aria-hidden
+        revRing={false}
+        sx={{ width: 26, height: 26, fontSize: 12, mt: '2px' }}
+      >
+        {reply.name[0]?.toUpperCase()}
+      </QortalAvatar>
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <Meta>
+          <Name onClick={() => onOpenProfile(reply.name)}>{reply.name}</Name>
+          <span>
+            {reply.pending
+              ? 'Sending…'
+              : formatNotificationTimestamp(reply.createdAt)}
+          </span>
+          {me && !reply.pending && (
+            <Small
+              aria-label={`Reply to ${reply.name}`}
+              onClick={() => replyTo(reply)}
+            >
+              Reply
+            </Small>
+          )}
+        </Meta>
+        <Said>
+          <ReplyText text={reply.text} onMention={onOpenProfile} />
+        </Said>
+      </div>
+    </Item>
+  );
 
   return (
-    <Panel
-      ref={panelRef}
-      role="region"
-      aria-label={`Likes and replies on ${owner}'s Revs`}
-      data-open={phone ? String(open) : undefined}
-      data-testid="rev-row-panel"
-    >
-      <Head>
+    <>
+      <Summary
+        role="group"
+        aria-label={`Likes and replies on ${owner}'s Revs`}
+        data-open={open ? 'true' : undefined}
+        data-testid="rev-row-panel"
+      >
         {!countsFailed && (
           <Likes
             aria-label={
@@ -497,6 +628,7 @@ export function RevRowPanel({
               // Read now: React has let go of the event by the update.
               const button = event.currentTarget;
               keepReactions();
+              setWanted(true);
               setReactionsAt((current) => (current ? null : button));
             }}
           >
@@ -505,84 +637,155 @@ export function RevRowPanel({
             <span className="label">{likeTotal === 1 ? 'like' : 'likes'}</span>
           </Likes>
         )}
-        <Replies role="img" aria-label={repliesLabel}>
+        <Toggle
+          aria-label={repliesLabel}
+          aria-expanded={open ? 'true' : 'false'}
+          aria-controls={open ? threadId : undefined}
+          title={open ? 'Hide the replies' : 'Show the replies'}
+          onPointerEnter={(event) => {
+            // The mouse on its way to a tap: start fetching them.
+            if (mouse(event)) setWanted(true);
+          }}
+          onClick={() => {
+            setWanted(true);
+            setOpen((value) => !value);
+          }}
+        >
           <ChatBubbleOutlineIcon />
           <b>{replies || countsLoaded ? compactCount(replyTotal) : '–'}</b>
           <span className="label">
             {replyTotal === 1 ? 'reply' : 'replies'}
           </span>
-        </Replies>
-        <Toggle
-          className="toggle"
-          aria-expanded={open ? 'true' : 'false'}
-          aria-label={open ? 'Hide replies' : 'Show replies'}
-          onClick={() => setOpen((value) => !value)}
-        >
-          {open ? 'Hide' : replyTotal ? 'Read' : 'Reply'}
-          <ExpandMoreIcon />
+          <ExpandMoreIcon className="chev" />
         </Toggle>
-      </Head>
 
-      {expanded && (
-        <Body className="body">
+        <Popper
+          open={Boolean(reactionsAt)}
+          anchorEl={reactionsAt}
+          container={container}
+          placement="bottom-start"
+          modifiers={[
+            { name: 'offset', options: { offset: [0, 6] } },
+            { name: 'preventOverflow', options: { padding: 12 } },
+            { name: 'flip', options: { fallbackPlacements: ['top-start'] } },
+          ]}
+          style={{ zIndex: 30 }}
+        >
+          <Card
+            role="dialog"
+            aria-label={`Who reacted to ${owner}'s Revs`}
+            data-testid="rev-row-reactions"
+            onPointerEnter={(event) => {
+              if (mouse(event)) keepReactions();
+            }}
+            onPointerLeave={(event) => {
+              if (mouse(event)) hideReactions();
+            }}
+          >
+            <h4>
+              {reactions.length
+                ? `${reactions.length} ${reactions.length === 1 ? 'person' : 'people'} reacted`
+                : loading
+                  ? 'Who reacted'
+                  : 'No likes or reactions yet'}
+            </h4>
+            {reactions.map((reaction) => (
+              <Reactor key={reaction.name}>
+                <QortalAvatar
+                  name={reaction.name}
+                  alt=""
+                  aria-hidden
+                  revRing={false}
+                  sx={{ width: 26, height: 26, fontSize: 12 }}
+                >
+                  {reaction.name[0]?.toUpperCase()}
+                </QortalAvatar>
+                <Name
+                  onClick={() => {
+                    setReactionsAt(null);
+                    onOpenProfile(reaction.name);
+                  }}
+                >
+                  {reaction.name}
+                </Name>
+                <span
+                  className="what"
+                  aria-label={[
+                    reaction.liked ? 'liked' : '',
+                    ...reaction.emojis,
+                  ]
+                    .filter(Boolean)
+                    .join(' ')}
+                >
+                  {reaction.liked && <FavoriteIcon />}
+                  {reaction.emojis.join(' ')}
+                </span>
+              </Reactor>
+            ))}
+            {loading && !replies && (
+              <div className="more">Looking for reactions…</div>
+            )}
+          </Card>
+        </Popper>
+      </Summary>
+
+      {open && (
+        <Thread
+          ref={threadRef}
+          id={threadId}
+          role="region"
+          aria-label={`Replies on ${owner}'s Revs`}
+          data-testid="rev-row-thread"
+        >
           <List>
-            {replies && replies.length > 0 ? (
-              replies.map((reply) => {
-                const at = revIndex(reply.revIdentifier);
-                const row = revs[at];
-                return (
-                  <Item
-                    key={reply.identifier}
-                    data-pending={reply.pending ? 'true' : undefined}
-                    data-testid="rev-row-reply"
-                  >
-                    <QortalAvatar
-                      name={reply.name}
-                      alt=""
-                      aria-hidden
-                      revRing={false}
-                      sx={{ width: 26, height: 26, fontSize: 12, mt: '2px' }}
+            {groups && groups.length > 0 ? (
+              several ? (
+                groups.map((group) => {
+                  const label = revLabel(group.row);
+                  const shown = group.replies.filter((r) => !r.pending).length;
+                  return (
+                    <Group
+                      key={group.row.identifier}
+                      data-grouped
+                      data-testid="rev-row-group"
+                      onPointerEnter={() => setPointedAt(group.row.identifier)}
+                      onPointerLeave={() => setPointedAt(null)}
                     >
-                      {reply.name[0]?.toUpperCase()}
-                    </QortalAvatar>
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <Meta>
-                        <Name onClick={() => onOpenProfile(reply.name)}>
-                          {reply.name}
-                        </Name>
-                        <span>
-                          {reply.pending
-                            ? 'Sending…'
-                            : formatNotificationTimestamp(reply.createdAt)}
-                        </span>
-                        {several && row && (
-                          <Small
-                            title={`Play this Rev`}
-                            aria-label={`Play the ${revLabel(row)} Rev`}
-                            onClick={() => onPlay(at)}
-                          >
-                            on {revLabel(row)}
-                          </Small>
-                        )}
-                        {me && !reply.pending && (
-                          <Small
-                            aria-label={`Reply to ${reply.name}`}
-                            onClick={() => replyTo(reply)}
-                          >
-                            Reply
-                          </Small>
-                        )}
-                      </Meta>
-                      <Said>
-                        <ReplyText
-                          text={reply.text}
-                          onMention={onOpenProfile}
-                        />
-                      </Said>
-                    </div>
-                  </Item>
-                );
-              })
+                      <Thumb
+                        className="thumb"
+                        title="Play this Rev"
+                        aria-label={`Play the ${label} Rev`}
+                        onClick={() => onPlay(group.index)}
+                      >
+                        <RevPoster row={group.row} />
+                      </Thumb>
+                      <div>
+                        <GroupHead>
+                          <span>
+                            On the <b>{label}</b> Rev ·{' '}
+                            {plural(shown, 'reply', 'replies')}
+                          </span>
+                          {me && (
+                            <Small
+                              className="reply"
+                              aria-label={`Reply on the ${label} Rev`}
+                              onClick={() => {
+                                setTarget(group.row.identifier);
+                                write();
+                              }}
+                            >
+                              Reply
+                            </Small>
+                          )}
+                        </GroupHead>
+                        {group.replies.map(replyItem)}
+                      </div>
+                    </Group>
+                  );
+                })
+              ) : (
+                groups.flatMap((group) => group.replies.map(replyItem))
+              )
             ) : failed ? (
               <Quiet>
                 Replies didn't load.
@@ -624,6 +827,8 @@ export function RevRowPanel({
                   )
                 }
                 onKeyDown={onKeyDown}
+                onFocus={() => setWriting(true)}
+                onBlur={() => setWriting(false)}
                 placeholder={placeholder}
                 inputProps={{ 'aria-label': placeholder.replace('…', '') }}
               />
@@ -636,69 +841,8 @@ export function RevRowPanel({
               </Send>
             </Composer>
           )}
-        </Body>
+        </Thread>
       )}
-
-      <Popper
-        open={Boolean(reactionsAt)}
-        anchorEl={reactionsAt}
-        container={container}
-        placement="bottom-start"
-        modifiers={[
-          { name: 'offset', options: { offset: [0, 6] } },
-          { name: 'preventOverflow', options: { padding: 12 } },
-          { name: 'flip', options: { fallbackPlacements: ['top-start'] } },
-        ]}
-        style={{ zIndex: 30 }}
-      >
-        <Card
-          role="dialog"
-          aria-label={`Who reacted to ${owner}'s Revs`}
-          data-testid="rev-row-reactions"
-          onPointerEnter={(event) => {
-            if (mouse(event)) keepReactions();
-          }}
-          onPointerLeave={(event) => {
-            if (mouse(event)) hideReactions();
-          }}
-        >
-          <h4>
-            {reactions.length
-              ? `${reactions.length} ${reactions.length === 1 ? 'person' : 'people'} reacted`
-              : 'No likes or reactions yet'}
-          </h4>
-          {reactions.map((reaction) => (
-            <Reactor key={reaction.name}>
-              <QortalAvatar
-                name={reaction.name}
-                alt=""
-                aria-hidden
-                revRing={false}
-                sx={{ width: 26, height: 26, fontSize: 12 }}
-              >
-                {reaction.name[0]?.toUpperCase()}
-              </QortalAvatar>
-              <Name
-                onClick={() => {
-                  setReactionsAt(null);
-                  onOpenProfile(reaction.name);
-                }}
-              >
-                {reaction.name}
-              </Name>
-              <span
-                className="what"
-                aria-label={[reaction.liked ? 'liked' : '', ...reaction.emojis]
-                  .filter(Boolean)
-                  .join(' ')}
-              >
-                {reaction.liked && <FavoriteIcon />}
-                {reaction.emojis.join(' ')}
-              </span>
-            </Reactor>
-          ))}
-        </Card>
-      </Popper>
-    </Panel>
+    </>
   );
 }

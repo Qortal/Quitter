@@ -2771,7 +2771,17 @@ describe('RevViewer hover lists, SuperLikes and the grid', () => {
     return screen.findByTestId('rev-overview');
   }
 
-  it('puts each row’s likes and replies right after its last Rev, and counts each Rev', async () => {
+  /** Unfolds a row's replies under it, from the count after its last Rev. */
+  async function unfold(panel: HTMLElement) {
+    const toggle = within(panel).getByRole('button', { name: /repl(y|ies)$/ });
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    const thread = panel.nextElementSibling as HTMLElement;
+    expect(thread).toHaveAttribute('data-testid', 'rev-row-thread');
+    return thread;
+  }
+
+  it('puts each row’s likes and replies right after its last Rev, folded, and counts each Rev', async () => {
     vi.mocked(loadRevCounts).mockResolvedValueOnce({
       a1: { likes: 3, replies: 1, likers: liked(['cat', 'dan', 'eve']) },
       a2: { likes: 1, replies: 0, likers: liked(['cat']) },
@@ -2800,15 +2810,30 @@ describe('RevViewer hover lists, SuperLikes and the grid', () => {
         within(panels[0]).getByRole('button', { name: /^4 likes/ })
       ).toBeEnabled()
     );
+    const annReplies = within(panels[0]).getByRole('button', {
+      name: '1 reply',
+    });
+    expect(annReplies).toHaveAttribute('aria-expanded', 'false');
     expect(
-      within(panels[0]).getByRole('img', { name: '1 reply' })
-    ).toBeVisible();
+      within(panels[1]).getByRole('button', { name: '0 replies' })
+    ).toHaveAttribute('aria-expanded', 'false');
+
+    // Folded: nothing is read until a row is opened.
+    expect(within(grid).queryByTestId('rev-row-thread')).toBeNull();
+    expect(fetchRevReplies).not.toHaveBeenCalled();
+
+    // Opened, a row's replies go under the whole row, before the next one.
+    const thread = await unfold(panels[1]);
     expect(
-      within(panels[1]).getByRole('img', { name: '0 replies' })
+      await within(thread).findByText(
+        'No replies yet. Be the first to reply to bob.'
+      )
     ).toBeVisible();
-    expect(panels[1]).toHaveTextContent(
-      'No replies yet. Be the first to reply to bob.'
+    expect(fetchRevReplies).toHaveBeenCalledTimes(1);
+    fireEvent.click(
+      within(panels[1]).getByRole('button', { name: '0 replies' })
     );
+    expect(within(grid).queryByTestId('rev-row-thread')).toBeNull();
 
     const first = within(grid).getByRole('button', {
       name: 'ann, Rev 1 of 2, 3 likes, 1 reply',
@@ -2823,39 +2848,75 @@ describe('RevViewer hover lists, SuperLikes and the grid', () => {
     ).toHaveTextContent(/^\d+m$/);
   });
 
-  it('shows the replies’ words, and opens a profile or plays the Rev from one', async () => {
+  it('unfolds the replies by Rev, each Rev’s beside a picture of it, and opens a profile or plays the Rev from them', async () => {
     vi.mocked(fetchRevReplies).mockImplementation(async (_l, _o, rev) =>
       rev.identifier === 'a1'
         ? [
             reply('First!', { createdAt: NOW - 50_000 }),
             reply('Lovely, @bob', { name: 'dan', createdAt: NOW - 10_000 }),
           ]
-        : []
+        : rev.identifier === 'a2'
+          ? [
+              reply('Second one', {
+                name: 'eve',
+                revIdentifier: 'a2',
+                createdAt: NOW - 5_000,
+              }),
+            ]
+          : [reply('Hi bob', { revName: 'bob', revIdentifier: 'b1' })]
     );
     const store = renderViewer(request, 'viewer', <Path />);
     const grid = await openGrid();
-    const panel = within(grid).getAllByTestId('rev-row-panel')[0];
-    const items = await within(panel).findAllByTestId('rev-row-reply');
-    // Newest first, each with the Rev it is on.
-    expect(items.map((item) => item.textContent)).toEqual([
-      // "now" for under a minute, then minutes.
-      expect.stringMatching(/^dan(now|\d+m)on \d+mReplyLovely, @bob$/),
-      expect.stringMatching(/^cat(now|\d+m)on \d+mReplyFirst!$/),
-    ]);
+    const [annPanel, bobPanel] = within(grid).getAllByTestId('rev-row-panel');
+    const thread = await unfold(annPanel);
 
+    // In the row's order, each Rev's replies newest first.
+    const groups = await within(thread).findAllByTestId('rev-row-group');
+    expect(groups).toHaveLength(2);
+    expect(groups[0]).toHaveTextContent(/^On the \d+m Rev · 2 replies/);
+    expect(
+      within(groups[0])
+        .getAllByTestId('rev-row-reply')
+        .map((item) => item.textContent)
+    ).toEqual([
+      // "now" for under a minute, then minutes.
+      expect.stringMatching(/^dan(now|\d+m)ReplyLovely, @bob$/),
+      expect.stringMatching(/^cat(now|\d+m)ReplyFirst!$/),
+    ]);
+    expect(groups[1]).toHaveTextContent(/^On the \d+m Rev · 1 reply/);
+    expect(groups[1]).toHaveTextContent('Second one');
+
+    // The mouse on a Rev's replies marks that Rev in the row above.
+    const second = within(grid).getByRole('button', { name: /^ann, Rev 2 / });
+    expect(second).not.toHaveAttribute('data-linked');
+    fireEvent.pointerEnter(groups[1]);
+    expect(second).toHaveAttribute('data-linked', 'true');
+    fireEvent.pointerLeave(groups[1]);
+    expect(second).not.toHaveAttribute('data-linked');
+
+    // One Rev in a row: its replies need no picture of it.
+    const bobThread = await unfold(bobPanel);
+    await within(bobThread).findByText('Hi bob');
+    expect(within(bobThread).queryByTestId('rev-row-group')).toBeNull();
+
+    // The picture plays the Rev.
     fireEvent.click(
-      within(items[0]).getByRole('button', { name: /^Play the/ })
+      within(groups[1]).getByRole('button', { name: /^Play the \d+m Rev$/ })
     );
     await waitFor(() =>
       expect(screen.queryByTestId('rev-overview')).toBeNull()
     );
     expect(store.get(revViewerAtom)).not.toBeNull();
 
+    // Opened again, the grid starts folded.
     const again = await openGrid();
-    const [item] = await within(
+    expect(within(again).queryByTestId('rev-row-thread')).toBeNull();
+    const againThread = await unfold(
       within(again).getAllByTestId('rev-row-panel')[0]
-    ).findAllByTestId('rev-row-reply');
-    fireEvent.click(within(item).getByRole('button', { name: '@bob' }));
+    );
+    fireEvent.click(
+      await within(againThread).findByRole('button', { name: '@bob' })
+    );
     await waitFor(() => expect(store.get(revViewerAtom)).toBeNull());
     expect(path).toBe('/user/bob');
   });
@@ -2874,15 +2935,22 @@ describe('RevViewer hover lists, SuperLikes and the grid', () => {
     }));
     renderViewer();
     const grid = await openGrid();
-    const panel = within(grid).getAllByTestId('rev-row-panel')[0];
-    await within(panel).findByText('First!');
+    const thread = await unfold(
+      within(grid).getAllByTestId('rev-row-panel')[0]
+    );
+    await within(thread).findByText('First!');
 
-    const box = within(panel).getByRole('textbox', {
+    const box = within(thread).getByRole('textbox', {
       name: /^Reply to ann's \d+m Rev$/,
     });
+    // Writing marks the Rev the reply goes to.
+    act(() => box.focus());
+    expect(
+      within(grid).getByRole('button', { name: /^ann, Rev 2 / })
+    ).toHaveAttribute('data-linked', 'true');
     fireEvent.change(box, { target: { value: 'So good' } });
     fireEvent.keyDown(box, { key: 'Enter' });
-    await within(panel).findByText('So good');
+    await within(thread).findByText('So good');
     expect(publishRevReply).toHaveBeenLastCalledWith(
       expect.objectContaining({
         userName: 'viewer',
@@ -2891,9 +2959,12 @@ describe('RevViewer hover lists, SuperLikes and the grid', () => {
       })
     );
     expect(box).toHaveValue('');
+    // It joins that Rev's replies.
+    const groups = within(thread).getAllByTestId('rev-row-group');
+    expect(groups[1]).toHaveTextContent('So good');
 
     // Answering cat's reply goes to the Rev cat replied to.
-    const first = within(panel)
+    const first = within(thread)
       .getAllByTestId('rev-row-reply')
       .find((item) => item.textContent?.endsWith('First!'));
     fireEvent.click(
@@ -2901,10 +2972,21 @@ describe('RevViewer hover lists, SuperLikes and the grid', () => {
     );
     expect(box).toHaveValue('@cat ');
     fireEvent.change(box, { target: { value: '@cat agreed' } });
-    fireEvent.click(within(panel).getByRole('button', { name: 'Send reply' }));
-    await within(panel).findByText('agreed', { exact: false });
+    fireEvent.click(within(thread).getByRole('button', { name: 'Send reply' }));
+    await within(thread).findByText('agreed', { exact: false });
     expect(publishRevReply).toHaveBeenLastCalledWith(
       expect.objectContaining({ rev: { name: 'ann', identifier: 'a1' } })
+    );
+
+    // A Rev's own Reply aims the box at it.
+    fireEvent.click(
+      within(groups[1]).getByRole('button', { name: /^Reply on the \d+m Rev$/ })
+    );
+    fireEvent.change(box, { target: { value: 'Again' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    await within(thread).findByText('Again');
+    expect(publishRevReply).toHaveBeenLastCalledWith(
+      expect.objectContaining({ rev: { name: 'ann', identifier: 'a2' } })
     );
   });
 
@@ -2925,15 +3007,16 @@ describe('RevViewer hover lists, SuperLikes and the grid', () => {
     const store = renderViewer(request, 'viewer', <Path />);
     const grid = await openGrid();
     const panel = within(grid).getAllByTestId('rev-row-panel')[0];
-    await within(panel).findByText('🔥');
     const likes = await within(panel).findByRole('button', {
       name: '2 likes. Who reacted',
     });
     await waitFor(() => expect(likes).toBeEnabled());
+    expect(fetchRevReplies).not.toHaveBeenCalled();
 
+    // The quick reactions are among the replies, fetched now.
     fireEvent.pointerEnter(likes, { pointerType: 'mouse' });
     const card = await screen.findByTestId('rev-row-reactions');
-    expect(card).toHaveTextContent('3 people reacted');
+    await waitFor(() => expect(card).toHaveTextContent('3 people reacted'));
     expect(
       within(card)
         .getAllByRole('button')
@@ -2941,6 +3024,8 @@ describe('RevViewer hover lists, SuperLikes and the grid', () => {
     ).toEqual(['cat', 'dan', 'eve']);
     expect(within(card).getByLabelText('liked 😍')).toBeVisible();
     expect(within(card).getByLabelText('🔥')).toBeVisible();
+    // The replies stay folded.
+    expect(within(grid).queryByTestId('rev-row-thread')).toBeNull();
 
     fireEvent.pointerLeave(likes, { pointerType: 'mouse' });
     await waitFor(() =>
@@ -2969,8 +3054,9 @@ describe('RevViewer hover lists, SuperLikes and the grid', () => {
     const grid = await openGrid();
     await waitFor(() => expect(error).toHaveBeenCalled());
     const panel = within(grid).getAllByTestId('rev-row-panel')[0];
-    await within(panel).findByText('First!');
     expect(within(panel).queryByRole('button', { name: /likes/ })).toBeNull();
+    const thread = await unfold(panel);
+    await within(thread).findByText('First!');
     expect(
       within(grid).getByRole('button', { name: 'ann, Rev 1 of 2' })
     ).toBeVisible();

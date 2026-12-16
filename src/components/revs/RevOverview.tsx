@@ -5,13 +5,13 @@ import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutline';
 import CloseIcon from '@mui/icons-material/Close';
 import FavoriteIcon from '@mui/icons-material/Favorite';
 import { QortalAvatar } from '../QortalAvatar';
-import { useQdnImageSrc } from '../../hooks/useQdnImageSrc';
 import { useRevCounts } from '../../hooks/useRevCounts';
 import { compactCount } from '../../utils/compactCount';
+import { RevPoster } from './RevPoster';
 import { RevRowPanel } from './RevRowPanel';
 import type { RevCounts } from '../../utils/revCounts';
 import { formatNotificationTimestamp } from '../../utils/notifications';
-import { revPosterIdentifier, type RevRow } from '../../utils/revQdn';
+import type { RevRow } from '../../utils/revQdn';
 import { REV_GOLD } from '../../styles/revRing';
 
 /** One person's Revs, or one day's, as the viewer plays them. */
@@ -125,7 +125,8 @@ const NameButton = styled(ButtonBase)({
   '&:hover .name, &:focus-visible .name': { textDecoration: 'underline' },
 });
 
-// The Revs, then the row's likes and replies right after the last one.
+// The Revs, then the row's likes and replies right after the last one, and
+// the replies unfolded under the row.
 const Tiles = styled('div')({
   '--rev-tile': '112px',
   display: 'grid',
@@ -164,6 +165,9 @@ const Tile = styled(ButtonBase)({
   },
   '&[data-unseen="true"]::after': { boxShadow: `inset 0 0 0 2px ${REV_GOLD}` },
   '&[data-current="true"]::after': { boxShadow: 'inset 0 0 0 3px #fff' },
+  // The Rev whose replies are being read or written, below the row.
+  '&[data-linked="true"]': { transform: 'translateY(-2px)' },
+  '&[data-linked="true"]::after': { boxShadow: 'inset 0 0 0 3px #8ab4ff' },
   '& .now': {
     position: 'absolute',
     left: 6,
@@ -271,31 +275,11 @@ function newestTime(revs: RevRow[]): number {
   return revs.reduce((latest, row) => Math.max(latest, row.created || 0), 0);
 }
 
-function Poster({ row }: { row: RevRow }) {
-  // A poster the node doesn't have yet is fetched once, then left blank.
-  const poster = useQdnImageSrc(
-    row.name,
-    'IMAGE',
-    revPosterIdentifier(row.identifier),
-    { retries: 1 }
-  );
-  if (poster.failed) return null;
-  return (
-    <img
-      src={poster.src}
-      alt=""
-      loading="lazy"
-      draggable={false}
-      onError={poster.onError}
-    />
-  );
-}
-
 /**
  * Every Rev the viewer plays, on a grid: by person, or by day for one
  * person's days, each Rev with when it was posted, and after each row its
- * likes and replies. Picking one plays it; a name opens that person's
- * profile.
+ * likes and replies, which unfold under the row. Picking one plays it; a
+ * name opens that person's profile.
  */
 export function RevOverview({
   groups,
@@ -319,6 +303,8 @@ export function RevOverview({
 }) {
   const currentRef = useRef<HTMLButtonElement | null>(null);
   const [panelNode, setPanelNode] = useState<HTMLDivElement | null>(null);
+  // Per row, the Rev its unfolded replies point to.
+  const [linked, setLinked] = useState<Record<number, string | null>>({});
 
   // Opens on the one playing.
   useEffect(() => {
@@ -428,12 +414,17 @@ export function RevOverview({
                         .join(', ')}
                       aria-current={playing ? 'true' : undefined}
                       data-current={playing ? 'true' : undefined}
+                      data-linked={
+                        linked[group.index] === row.identifier
+                          ? 'true'
+                          : undefined
+                      }
                       data-unseen={
                         !playing && !seen[row.identifier] ? 'true' : undefined
                       }
                       onClick={() => onPick(group.index, rev)}
                     >
-                      <Poster row={row} />
+                      <RevPoster row={row} />
                       {(row.created > 0 || counts) && (
                         <span className="at" aria-hidden>
                           {row.created > 0 && (
@@ -477,6 +468,13 @@ export function RevOverview({
                   }
                   onPlay={(rev) => onPick(group.index, rev)}
                   onOpenProfile={onOpenProfile}
+                  onLink={(identifier) =>
+                    setLinked((previous) =>
+                      (previous[group.index] ?? null) === identifier
+                        ? previous
+                        : { ...previous, [group.index]: identifier }
+                    )
+                  }
                 />
               </Tiles>
             </Section>
