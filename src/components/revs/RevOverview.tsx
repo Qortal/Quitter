@@ -4,6 +4,7 @@ import { keyframes, styled } from '@mui/system';
 import CloseIcon from '@mui/icons-material/Close';
 import { QortalAvatar } from '../QortalAvatar';
 import { useQdnImageSrc } from '../../hooks/useQdnImageSrc';
+import { formatNotificationTimestamp } from '../../utils/notifications';
 import { revPosterIdentifier, type RevRow } from '../../utils/revQdn';
 import { REV_GOLD } from '../../styles/revRing';
 
@@ -73,7 +74,25 @@ const SectionHead = styled('h3')({
   margin: '6px 0 10px',
   fontSize: 14.5,
   fontWeight: 700,
-  '& .count': { fontSize: 13, fontWeight: 500, opacity: 0.6 },
+  '& .count, & .when': { fontSize: 13, fontWeight: 500, opacity: 0.6 },
+});
+
+// A name that opens the person's Torq profile.
+const NameButton = styled(ButtonBase)({
+  gap: 8,
+  minWidth: 0,
+  maxWidth: '100%',
+  borderRadius: 999,
+  padding: '2px 8px 2px 2px',
+  margin: '-2px 0 -2px -2px',
+  font: 'inherit',
+  color: 'inherit',
+  '& .name': {
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap',
+  },
+  '&:hover .name, &:focus-visible .name': { textDecoration: 'underline' },
 });
 
 const Tiles = styled('div')({
@@ -115,12 +134,25 @@ const Tile = styled(ButtonBase)({
   '& .now': {
     position: 'absolute',
     left: 6,
-    bottom: 6,
+    top: 6,
     padding: '2px 7px',
     borderRadius: 999,
     fontSize: 11,
     fontWeight: 700,
     backgroundColor: 'rgba(0, 0, 0, 0.62)',
+  },
+  // When it was posted, over a shade at its foot.
+  '& .at': {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    padding: '18px 8px 6px',
+    fontSize: 11.5,
+    fontWeight: 650,
+    textAlign: 'left',
+    textShadow: '0 1px 2px rgba(0, 0, 0, 0.6)',
+    background: 'linear-gradient(transparent, rgba(0, 0, 0, 0.55))',
   },
   '@media (prefers-reduced-motion: reduce)': {
     transition: 'none',
@@ -129,6 +161,8 @@ const Tile = styled(ButtonBase)({
 });
 
 let dayFormat: Intl.DateTimeFormat | null = null;
+let timeFormat: Intl.DateTimeFormat | null = null;
+let fullFormat: Intl.DateTimeFormat | null = null;
 
 function dayHeading(time: number): string {
   if (!dayFormat) {
@@ -139,6 +173,34 @@ function dayHeading(time: number): string {
     });
   }
   return dayFormat.format(new Date(time));
+}
+
+/** The time of day, for a Rev under its day's heading. */
+function timeOfDay(time: number): string {
+  timeFormat ??= new Intl.DateTimeFormat(undefined, {
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+  return timeFormat.format(new Date(time));
+}
+
+/** The whole date and time, shown when the mouse rests on a Rev. */
+function fullDate(time: number): string {
+  fullFormat ??= new Intl.DateTimeFormat(undefined, {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  });
+  return fullFormat.format(new Date(time));
+}
+
+/** "1h ago", or "just now". */
+function ago(time: number): string {
+  const since = formatNotificationTimestamp(time);
+  return since === 'now' ? 'just now' : `${since} ago`;
+}
+
+function newestTime(revs: RevRow[]): number {
+  return revs.reduce((latest, row) => Math.max(latest, row.created || 0), 0);
 }
 
 function Poster({ row }: { row: RevRow }) {
@@ -163,7 +225,8 @@ function Poster({ row }: { row: RevRow }) {
 
 /**
  * Every Rev the viewer plays, on a grid: by person, or by day for one
- * person's days. Picking one plays it.
+ * person's days, each Rev with when it was posted. Picking one plays it; a
+ * name opens that person's profile.
  */
 export function RevOverview({
   groups,
@@ -172,6 +235,7 @@ export function RevOverview({
   seen,
   onPick,
   onClose,
+  onOpenProfile,
 }: {
   groups: RevOverviewGroup[];
   days: boolean;
@@ -179,6 +243,7 @@ export function RevOverview({
   seen: Record<string, number>;
   onPick: (person: number, rev: number) => void;
   onClose: () => void;
+  onOpenProfile: (name: string) => void;
 }) {
   const currentRef = useRef<HTMLButtonElement | null>(null);
 
@@ -192,18 +257,28 @@ export function RevOverview({
   return (
     <Panel role="region" aria-label="All Revs" data-testid="rev-overview">
       <Head>
-        {owner && (
-          <QortalAvatar
-            name={owner}
-            alt=""
-            aria-hidden
-            revRing={false}
-            sx={{ width: 32, height: 32, fontSize: 14 }}
-          >
-            {owner[0]?.toUpperCase()}
-          </QortalAvatar>
+        {owner ? (
+          <h2>
+            <NameButton
+              onClick={() => onOpenProfile(owner)}
+              title={`Open ${owner}'s profile`}
+            >
+              <QortalAvatar
+                name={owner}
+                alt=""
+                aria-hidden
+                revRing={false}
+                sx={{ width: 32, height: 32, fontSize: 14 }}
+              >
+                {owner[0]?.toUpperCase()}
+              </QortalAvatar>
+              <span className="name">{owner}</span>
+            </NameButton>
+            's Revs
+          </h2>
+        ) : (
+          <h2>Revs</h2>
         )}
-        <h2>{owner ? `${owner}'s Revs` : 'Revs'}</h2>
         <CloseButton
           aria-label="Close all Revs"
           data-close-x="solid"
@@ -217,22 +292,36 @@ export function RevOverview({
           const heading = days
             ? dayHeading(group.revs[0]?.created ?? 0)
             : group.name;
+          const newest = days ? 0 : newestTime(group.revs);
           return (
             <Section key={`${group.index}-${group.name}`}>
               <SectionHead>
-                {!days && (
-                  <QortalAvatar
-                    name={group.name}
-                    alt=""
-                    aria-hidden
-                    revRing={false}
-                    sx={{ width: 26, height: 26, fontSize: 12 }}
+                {days ? (
+                  heading
+                ) : (
+                  <NameButton
+                    onClick={() => onOpenProfile(group.name)}
+                    title={`Open ${group.name}'s profile`}
                   >
-                    {group.name[0]?.toUpperCase()}
-                  </QortalAvatar>
+                    <QortalAvatar
+                      name={group.name}
+                      alt=""
+                      aria-hidden
+                      revRing={false}
+                      sx={{ width: 26, height: 26, fontSize: 12 }}
+                    >
+                      {group.name[0]?.toUpperCase()}
+                    </QortalAvatar>
+                    <span className="name">{group.name}</span>
+                  </NameButton>
                 )}
-                {heading}
                 <span className="count">{group.revs.length}</span>
+                {newest > 0 && (
+                  <span className="when" title={fullDate(newest)}>
+                    · {group.revs.length > 1 ? 'newest ' : ''}
+                    {ago(newest)}
+                  </span>
+                )}
               </SectionHead>
               <Tiles>
                 {group.revs.map((row, rev) => {
@@ -242,6 +331,7 @@ export function RevOverview({
                     <Tile
                       key={row.identifier}
                       ref={playing ? currentRef : undefined}
+                      title={row.created ? fullDate(row.created) : undefined}
                       aria-label={`${heading}, Rev ${rev + 1} of ${group.revs.length}`}
                       aria-current={playing ? 'true' : undefined}
                       data-current={playing ? 'true' : undefined}
@@ -251,6 +341,13 @@ export function RevOverview({
                       onClick={() => onPick(group.index, rev)}
                     >
                       <Poster row={row} />
+                      {row.created > 0 && (
+                        <span className="at" aria-hidden>
+                          {days
+                            ? timeOfDay(row.created)
+                            : formatNotificationTimestamp(row.created)}
+                        </span>
+                      )}
                       {playing && <span className="now">Playing</span>}
                     </Tile>
                   );

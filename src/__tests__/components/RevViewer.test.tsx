@@ -2730,4 +2730,30 @@ describe('RevViewer hover lists, SuperLikes and the grid', () => {
       screen.queryByRole('menuitem', { name: 'Send SuperLike' })
     ).toBeNull();
   });
+
+  it('dates a Rev opened from a link once it has loaded', async () => {
+    renderViewer({
+      people: [{ name: 'ann', revs: [{ ...revs.a1.row, created: 0 }] }],
+      startIdentifier: 'a1',
+      fromLink: true,
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'All Revs' }));
+    const grid = await screen.findByTestId('rev-overview');
+    // Minutes since the file loaded, however long the run has taken.
+    expect(grid).toHaveTextContent(/ann1· \d+m ago/);
+  });
+
+  it('dates each Rev on the grid and opens a profile from a name', async () => {
+    const store = renderViewer(request, 'viewer', <Path />);
+    fireEvent.click(screen.getByRole('button', { name: 'All Revs' }));
+    const grid = await screen.findByTestId('rev-overview');
+    expect(grid).toHaveTextContent(/ann2· newest \d+m ago/);
+    const tile = within(grid).getByRole('button', { name: 'ann, Rev 1 of 2' });
+    expect(tile).toHaveTextContent(/^\d+mPlaying$/);
+    expect(tile).toHaveAttribute('title');
+
+    fireEvent.click(within(grid).getByRole('button', { name: 'bob' }));
+    await waitFor(() => expect(store.get(revViewerAtom)).toBeNull());
+    expect(path).toBe('/user/bob');
+  });
 });

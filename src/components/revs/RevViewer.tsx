@@ -2099,11 +2099,32 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
   // The ⋯ menu: edit and delete your own, hide someone else.
   const hasMore = !own || Boolean(current) || unavailable;
   // Everyone shown, for the grid: someone hidden while watching drops out.
-  const groups: RevOverviewGroup[] = people.flatMap((entry, index) =>
-    entry.name === me || !isHiddenUser(entry.name, hiddenUsers)
-      ? [{ index, name: entry.name, revs: entry.revs }]
-      : []
-  );
+  // A Rev opened from a link comes without its date; once loaded, its
+  // document has it.
+  const groups: RevOverviewGroup[] = gridOpen
+    ? people.flatMap((entry, index) =>
+        entry.name === me || !isHiddenUser(entry.name, hiddenUsers)
+          ? [
+              {
+                index,
+                name: entry.name,
+                revs: entry.revs.map((item) =>
+                  item.created
+                    ? item
+                    : {
+                        ...item,
+                        created:
+                          (item.identifier === current?.row.identifier
+                            ? current.document.createdAt
+                            : peekReadyRev(item.identifier)?.document
+                                .createdAt) || 0,
+                      }
+                ),
+              },
+            ]
+          : []
+      )
+    : [];
 
   const closeCorner = (
     <Corner
@@ -2586,6 +2607,10 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
             moveTo({ person: index, rev }, undefined, false);
           }}
           onClose={() => setGridOpen(false)}
+          onOpenProfile={(name) => {
+            setGridOpen(false);
+            openProfile(name);
+          }}
         />
       )}
 
