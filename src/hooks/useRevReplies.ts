@@ -307,3 +307,108 @@ export function useRevReplies(rev: RevKey | null, load: boolean) {
 
   return { count, replies, loading, failed, reload, send, remove };
 }
+
+/**
+ * Replies to a row of Revs on the All Revs grid, all together, fetched once
+ * `load` is true (the row is in view). A reply sent from here joins the
+ * replies kept for the visit, so the Rev's own list shows it too.
+ */
+export function useRevRowReplies(revs: RevKey[], load: boolean) {
+  const { auth, identifierOperations, lists } = useGlobal();
+  const key = revs.map((rev) => rev.identifier).join('\n');
+  const revsRef = useRef(revs);
+  revsRef.current = revs;
+  const keyRef = useRef(key);
+  keyRef.current = key;
+  const [fetched, setFetched] = useState<Record<string, RevReply[]> | null>(
+    null
+  );
+  const [sending, setSending] = useState<RevReplyItem[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const pendingCount = useRef(0);
+  const sentChanges = useSyncExternalStore(subscribeSent, sentSnapshot);
+
+  useEffect(() => {
+    setFetched(null);
+    setFailed(false);
+    setLoading(false);
+  }, [key]);
+
+  const reload = useCallback(async () => {
+    if (!key || !identifierOperations) return;
+    const startedFor = key;
+    setLoading(true);
+    setFailed(false);
+    const results = await Promise.allSettled(
+      revsRef.current.map(async (rev) => {
+        const last = loadedAt.get(rev.identifier) ?? 0;
+        const replies = await fetchRevReplies(
+          lists as unknown as Lists,
+          identifierOperations,
+          rev,
+          { fresh: Date.now() - last > RELOAD_AFTER_MS }
+        );
+        loadedAt.set(rev.identifier, Date.now());
+        return [rev.identifier, replies] as const;
+      })
+    );
+    if (keyRef.current !== startedFor) return;
+    const found = results.flatMap((result) =>
+      result.status === 'fulfilled' ? [result.value] : []
+    );
+    // Some Revs' replies are better than none; all failing says so.
+    if (!found.length) setFailed(true);
+    else setFetched(Object.fromEntries(found));
+    setLoading(false);
+  }, [key, identifierOperations, lists]);
+
+  useEffect(() => {
+    if (load && fetched === null && !loading && !failed) void reload();
+  }, [load, fetched, loading, failed, reload]);
+
+  const replies = useMemo<RevReplyItem[] | null>(() => {
+    if (!fetched && !failed) return null;
+    const merged = revsRef.current.flatMap((rev) =>
+      merge(fetched?.[rev.identifier] ?? [], rev.identifier)
+    );
+    return newestFirst([...merged, ...sending]);
+    // The replies kept for the visit change with sentChanges; key stands
+    // for the Revs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fetched, failed, sending, sentChanges, key]);
+
+  /** Sends a reply to one of the row's Revs. Throws if it couldn't be. */
+  const send = useCallback(
+    async (rev: RevKey, text: string) => {
+      if (!auth?.name) throw new Error('A Qortal name is required to reply');
+      const placeholder: RevReplyItem = {
+        name: auth.name,
+        identifier: `pending-row-${++pendingCount.current}`,
+        revName: rev.name,
+        revIdentifier: rev.identifier,
+        text: text.trim(),
+        createdAt: Date.now(),
+        pending: true,
+      };
+      setSending((previous) => [...previous, placeholder]);
+      try {
+        const reply = await publishRevReply({
+          userName: auth.name,
+          identifierOperations:
+            identifierOperations as unknown as PublishRevReplyParams['identifierOperations'],
+          rev,
+          text,
+        });
+        rememberSentRevReply(reply);
+      } finally {
+        setSending((previous) =>
+          previous.filter((item) => item.identifier !== placeholder.identifier)
+        );
+      }
+    },
+    [auth?.name, identifierOperations]
+  );
+
+  return { replies, loading, failed, reload, send };
+}

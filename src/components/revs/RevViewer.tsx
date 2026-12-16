@@ -2600,6 +2600,7 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
           days={days}
           current={position}
           seen={seen}
+          me={me}
           onPick={(index, rev) => {
             setGridOpen(false);
             const at = positionRef.current;

@@ -17,9 +17,17 @@ export type RevCountRow = {
   size?: number;
 };
 
+export interface RevLiker {
+  name: string;
+  /** When they liked it. */
+  at: number;
+}
+
 export interface RevCounts {
   likes: number;
   replies: number;
+  /** Who liked it, newest first. */
+  likers: RevLiker[];
 }
 
 export interface RevCountDeps {
@@ -100,29 +108,29 @@ function revPart(prefix: string, replyPrefix: string): string | null {
   return prefix.slice(replyPrefix.length, -1) || null;
 }
 
-/** Who liked each Rev (one like a person), and each Rev's replies. */
+/** Who liked each Rev (one like a person, when), and each Rev's replies. */
 function tally(
   likeRows: RevCountRow[],
   replyRows: RevCountRow[],
   likePrefix: string,
   replyPrefix: string
 ) {
-  const likes = new Map<string, Set<string>>();
+  const likes = new Map<string, Map<string, number>>();
   const replies = new Map<string, Set<string>>();
-  const add = (map: Map<string, Set<string>>, key: string, value: string) => {
-    const set = map.get(key);
-    if (set) set.add(value);
-    else map.set(key, new Set([value]));
-  };
   for (const row of likeRows) {
     const rev = likedRev(row.identifier || '', likePrefix);
-    if (rev && row.name && !deleted(row)) add(likes, rev, row.name);
+    if (!rev || !row.name || deleted(row)) continue;
+    const at = row.updated || row.created || 0;
+    const byName = likes.get(rev) ?? new Map<string, number>();
+    byName.set(row.name, Math.max(at, byName.get(row.name) ?? 0));
+    likes.set(rev, byName);
   }
   for (const row of replyRows) {
     const rev = repliedRev(row.identifier || '', replyPrefix);
-    if (rev && row.identifier && !deleted(row)) {
-      add(replies, rev, row.identifier);
-    }
+    if (!rev || !row.identifier || deleted(row)) continue;
+    const set = replies.get(rev) ?? new Set<string>();
+    set.add(row.identifier);
+    replies.set(rev, set);
   }
   return { likes, replies };
 }
@@ -185,7 +193,7 @@ export async function loadRevCounts(
         }),
       ]);
       const own = tally(likeRows, replyRows, likePrefix, deps.replyPrefix);
-      found.likes.set(hash, own.likes.get(hash) ?? new Set());
+      found.likes.set(hash, own.likes.get(hash) ?? new Map());
       found.replies.set(part, own.replies.get(part) ?? new Set());
     })
   );
@@ -195,9 +203,13 @@ export async function loadRevCounts(
     const hash = hashes[index];
     const part = replyParts[index];
     if (!hash || !part) return;
+    const likers = [...(found.likes.get(hash) ?? new Map<string, number>())]
+      .map(([name, at]) => ({ name, at }))
+      .sort((a, b) => b.at - a.at);
     counts[rev.identifier] = {
-      likes: found.likes.get(hash)?.size ?? 0,
+      likes: likers.length,
       replies: found.replies.get(part)?.size ?? 0,
+      likers,
     };
   });
   return counts;

@@ -76,8 +76,16 @@ describe('loadRevCounts', () => {
     });
 
     expect(counts).toEqual({
-      r1: { likes: 2, replies: 1 },
-      r2: { likes: 1, replies: 2 },
+      r1: {
+        likes: 2,
+        replies: 1,
+        // Newest first, a person's latest like.
+        likers: [
+          { name: 'bob', at: NOW - HOUR },
+          { name: 'ann', at: NOW - 4 * HOUR },
+        ],
+      },
+      r2: { likes: 1, replies: 2, likers: [{ name: 'cat', at: NOW - HOUR }] },
     });
     expect(search).toHaveBeenCalledTimes(2);
     // Nothing older than the oldest Rev is asked for.
@@ -95,7 +103,7 @@ describe('loadRevCounts', () => {
       search,
       now: () => NOW,
     });
-    expect(counts.r1).toEqual({ likes: 1, replies: 0 });
+    expect(counts.r1).toMatchObject({ likes: 1, replies: 0 });
   });
 
   it('lets an older Rev search for its own once the pages run out', async () => {
@@ -117,9 +125,9 @@ describe('loadRevCounts', () => {
       search,
       now: () => NOW,
     });
-    expect(counts).toEqual({
-      r1: { likes: 1, replies: 1 },
-      r2: { likes: 1, replies: 0 },
+    expect(counts).toMatchObject({
+      r1: { likes: 1, replies: 1, likers: [{ name: 'ann' }] },
+      r2: { likes: 1, replies: 0, likers: [{ name: 'cat' }] },
     });
     // r1's own two searches, after the five like pages and one reply page.
     expect(

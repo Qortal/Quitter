@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ButtonBase, IconButton } from '@mui/material';
 import { keyframes, styled } from '@mui/system';
 import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutline';
@@ -8,6 +8,7 @@ import { QortalAvatar } from '../QortalAvatar';
 import { useQdnImageSrc } from '../../hooks/useQdnImageSrc';
 import { useRevCounts } from '../../hooks/useRevCounts';
 import { compactCount } from '../../utils/compactCount';
+import { RevRowPanel } from './RevRowPanel';
 import type { RevCounts } from '../../utils/revCounts';
 import { formatNotificationTimestamp } from '../../utils/notifications';
 import { revPosterIdentifier, type RevRow } from '../../utils/revQdn';
@@ -82,25 +83,13 @@ const Scroll = styled('div')({
   [PHONE]: { padding: '2px 14px max(16px, env(safe-area-inset-bottom))' },
 });
 
-// A row of Revs with its heading above and its likes and replies to the
-// right; on a phone the totals sit beside the heading, the Revs below.
 const Section = styled('section')({
-  display: 'grid',
-  gridTemplateColumns: 'minmax(0, 1fr) 128px',
-  gridTemplateAreas: '"head ." "tiles totals"',
-  columnGap: 16,
   maxWidth: 980,
   margin: '0 auto 18px',
-  [PHONE]: {
-    gridTemplateColumns: 'minmax(0, 1fr) auto',
-    gridTemplateAreas: '"head totals" "tiles tiles"',
-    columnGap: 10,
-    marginBottom: 16,
-  },
+  [PHONE]: { marginBottom: 16 },
 });
 
 const SectionHead = styled('h3')({
-  gridArea: 'head',
   display: 'flex',
   alignItems: 'center',
   gap: 8,
@@ -116,44 +105,6 @@ const SectionHead = styled('h3')({
     whiteSpace: 'nowrap',
   },
   '& .count, & .when': { fontSize: 13, fontWeight: 500, opacity: 0.6 },
-  // A person's name on one line, how many and when on the next.
-  [PHONE]: {
-    '&[data-person]': {
-      flexWrap: 'wrap',
-      rowGap: 0,
-      '& .meta': { flexBasis: '100%', paddingLeft: 34 },
-    },
-  },
-});
-
-// Likes and replies on a row's Revs, all told.
-const Totals = styled('div')({
-  gridArea: 'totals',
-  alignSelf: 'center',
-  display: 'flex',
-  flexDirection: 'column',
-  gap: 8,
-  padding: '10px 12px',
-  borderRadius: 12,
-  fontSize: 13.5,
-  backgroundColor: 'rgba(255, 255, 255, 0.06)',
-  border: '1px solid rgba(255, 255, 255, 0.08)',
-  '& .line': { display: 'flex', alignItems: 'center', gap: 7 },
-  '& .line b': { fontWeight: 750, fontVariantNumeric: 'tabular-nums' },
-  '& .label': { opacity: 0.65 },
-  '& svg': { fontSize: 17 },
-  '& .likes svg': { color: '#ff3b5c' },
-  '& .replies svg': { color: 'rgba(255, 255, 255, 0.85)' },
-  '&[aria-busy="true"] b': { opacity: 0.4 },
-  [PHONE]: {
-    flexDirection: 'row',
-    gap: 12,
-    padding: '5px 10px',
-    borderRadius: 999,
-    fontSize: 13,
-    '& .label': { display: 'none' },
-    '& svg': { fontSize: 15 },
-  },
 });
 
 // A name that opens the person's Torq profile.
@@ -174,10 +125,11 @@ const NameButton = styled(ButtonBase)({
   '&:hover .name, &:focus-visible .name': { textDecoration: 'underline' },
 });
 
+// The Revs, then the row's likes and replies right after the last one.
 const Tiles = styled('div')({
-  gridArea: 'tiles',
+  '--rev-tile': '112px',
   display: 'grid',
-  gridTemplateColumns: 'repeat(auto-fill, minmax(104px, 1fr))',
+  gridTemplateColumns: 'repeat(auto-fill, var(--rev-tile))',
   gap: 8,
   [PHONE]: { gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 6 },
 });
@@ -315,47 +267,6 @@ function tileTitle(row: RevRow, counts?: RevCounts): string | undefined {
   return parts.length ? parts.join(' · ') : undefined;
 }
 
-/** Likes and replies on a row's Revs, beside it. */
-function RowTotals({
-  revs,
-  counts,
-  loaded,
-}: {
-  revs: RevRow[];
-  counts: Record<string, RevCounts>;
-  loaded: boolean;
-}) {
-  let likes = 0;
-  let replies = 0;
-  for (const row of revs) {
-    likes += counts[row.identifier]?.likes ?? 0;
-    replies += counts[row.identifier]?.replies ?? 0;
-  }
-  return (
-    <Totals
-      role="group"
-      aria-label={
-        loaded
-          ? `${plural(likes, 'like', 'likes')}, ${plural(replies, 'reply', 'replies')}`
-          : 'Counting likes and replies'
-      }
-      aria-busy={loaded ? undefined : 'true'}
-      data-testid="rev-overview-totals"
-    >
-      <span className="line likes" aria-hidden>
-        <FavoriteIcon />
-        <b>{loaded ? compactCount(likes) : '–'}</b>
-        <span className="label">{likes === 1 ? 'like' : 'likes'}</span>
-      </span>
-      <span className="line replies" aria-hidden>
-        <ChatBubbleOutlineIcon />
-        <b>{loaded ? compactCount(replies) : '–'}</b>
-        <span className="label">{replies === 1 ? 'reply' : 'replies'}</span>
-      </span>
-    </Totals>
-  );
-}
-
 function newestTime(revs: RevRow[]): number {
   return revs.reduce((latest, row) => Math.max(latest, row.created || 0), 0);
 }
@@ -382,14 +293,16 @@ function Poster({ row }: { row: RevRow }) {
 
 /**
  * Every Rev the viewer plays, on a grid: by person, or by day for one
- * person's days, each Rev with when it was posted. Picking one plays it; a
- * name opens that person's profile.
+ * person's days, each Rev with when it was posted, and after each row its
+ * likes and replies. Picking one plays it; a name opens that person's
+ * profile.
  */
 export function RevOverview({
   groups,
   days,
   current,
   seen,
+  me,
   onPick,
   onClose,
   onOpenProfile,
@@ -398,11 +311,14 @@ export function RevOverview({
   days: boolean;
   current: { person: number; rev: number };
   seen: Record<string, number>;
+  /** Who is signed in, to reply. */
+  me?: string | null;
   onPick: (person: number, rev: number) => void;
   onClose: () => void;
   onOpenProfile: (name: string) => void;
 }) {
   const currentRef = useRef<HTMLButtonElement | null>(null);
+  const [panelNode, setPanelNode] = useState<HTMLDivElement | null>(null);
 
   // Opens on the one playing.
   useEffect(() => {
@@ -418,7 +334,12 @@ export function RevOverview({
   const revCounts = useRevCounts(allRevs);
 
   return (
-    <Panel role="region" aria-label="All Revs" data-testid="rev-overview">
+    <Panel
+      ref={setPanelNode}
+      role="region"
+      aria-label="All Revs"
+      data-testid="rev-overview"
+    >
       <Head>
         {owner ? (
           <h2>
@@ -458,7 +379,7 @@ export function RevOverview({
           const newest = days ? 0 : newestTime(group.revs);
           return (
             <Section key={`${group.index}-${group.name}`}>
-              <SectionHead data-person={days ? undefined : ''}>
+              <SectionHead>
                 {days ? (
                   <span className="day">{heading}</span>
                 ) : (
@@ -488,13 +409,6 @@ export function RevOverview({
                   )}
                 </span>
               </SectionHead>
-              {!revCounts.failed && (
-                <RowTotals
-                  revs={group.revs}
-                  counts={revCounts.counts}
-                  loaded={revCounts.loaded}
-                />
-              )}
               <Tiles>
                 {group.revs.map((row, rev) => {
                   const playing =
@@ -547,6 +461,23 @@ export function RevOverview({
                     </Tile>
                   );
                 })}
+                <RevRowPanel
+                  revs={group.revs}
+                  counts={revCounts.counts}
+                  countsLoaded={revCounts.loaded}
+                  countsFailed={revCounts.failed}
+                  me={me}
+                  container={panelNode}
+                  revLabel={(row) =>
+                    row.created
+                      ? days
+                        ? timeOfDay(row.created)
+                        : formatNotificationTimestamp(row.created)
+                      : `Rev ${group.revs.indexOf(row) + 1}`
+                  }
+                  onPlay={(rev) => onPick(group.index, rev)}
+                  onOpenProfile={onOpenProfile}
+                />
               </Tiles>
             </Section>
           );
