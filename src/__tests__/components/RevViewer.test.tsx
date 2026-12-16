@@ -94,6 +94,12 @@ vi.mock('../../utils/qdnAttachments', async (importOriginal) => ({
   waitForQdnResource: vi.fn(async () => true),
 }));
 
+// No one else has SuperLiked these Revs.
+vi.mock('../../utils/superLikes', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../utils/superLikes')>()),
+  loadPostSuperLikes: vi.fn(async () => []),
+}));
+
 vi.mock('../../utils/revReplies', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../utils/revReplies')>()),
   revReplyPrefix: vi.fn(async () => 'reply-prefix'),
@@ -147,6 +153,7 @@ import {
   revPendingStoreAtom,
   revPendingSummaryAtom,
 } from '../../state/global/revPending';
+import { ownSuperLikesAtom } from '../../state/global/superLikes';
 
 const NOW = Date.now();
 
@@ -2548,5 +2555,179 @@ describe('RevViewer off screen', () => {
     hubShowsTorq(true);
     wait(3000);
     expect(store.get(revSeenAtom).a1).toBeDefined();
+  });
+});
+
+describe('RevViewer hover lists, SuperLikes and the grid', () => {
+  const realMatchMedia = window.matchMedia;
+
+  /** A desktop with a mouse: hover lists show. */
+  function withMouse(mouse: boolean) {
+    window.matchMedia = ((query: string) => ({
+      matches: mouse && query === '(hover: hover) and (pointer: fine)',
+      media: query,
+      onchange: null,
+      addListener() {},
+      removeListener() {},
+      addEventListener() {},
+      removeEventListener() {},
+      dispatchEvent: () => false,
+    })) as typeof window.matchMedia;
+  }
+
+  function hover(kind: 'likes' | 'replies') {
+    const spot = document.querySelector(`[data-peek="${kind}"]`);
+    if (!spot) throw new Error(`No ${kind} button`);
+    fireEvent.pointerEnter(spot, { pointerType: 'mouse' });
+    return spot;
+  }
+
+  let path = '';
+  function Path() {
+    path = useLocation().pathname;
+    return null;
+  }
+
+  beforeEach(() => {
+    vi.mocked(peekReadyRev).mockImplementation(
+      (identifier) => revs[identifier] ?? null
+    );
+    likeState.count = 0;
+    likeState.hasLiked = false;
+    likeState.loading = false;
+    likeState.likers = [];
+    resetRevReplyCache();
+    vi.mocked(fetchRevReplies).mockResolvedValue([]);
+    path = '';
+    withMouse(true);
+  });
+
+  afterEach(() => {
+    window.matchMedia = realMatchMedia;
+  });
+
+  it('shows who liked beside the heart, and their profile from a name', async () => {
+    likeState.count = 2;
+    likeState.likers = [
+      { userName: 'cat', timestamp: NOW },
+      { userName: 'dan', timestamp: NOW },
+    ];
+    const store = renderViewer(request, 'viewer', <Path />);
+    hover('likes');
+    const panel = await screen.findByTestId('rev-peek-likes');
+    expect(panel).toHaveTextContent('Liked by 2 people');
+    expect(within(panel).getByRole('button', { name: 'dan' })).toBeVisible();
+
+    fireEvent.click(within(panel).getByRole('button', { name: 'cat' }));
+    await waitFor(() => expect(store.get(revViewerAtom)).toBeNull());
+    expect(path).toBe('/user/cat');
+  });
+
+  it('lists SuperLikes in gold above the likes', async () => {
+    likeState.count = 1;
+    likeState.likers = [{ userName: 'cat', timestamp: NOW }];
+    const store = renderViewer();
+    act(() =>
+      store.set(ownSuperLikesAtom, {
+        a1: [
+          {
+            name: 'viewer',
+            identifier: 'sl-1',
+            postId: 'a1',
+            author: 'ann',
+            signature: 'sig-1',
+            emoji: '🔥',
+            created: NOW,
+            amount: 5,
+            message: 'So good',
+          },
+        ],
+      })
+    );
+    hover('likes');
+    const panel = await screen.findByTestId('rev-peek-likes');
+    expect(panel).toHaveTextContent('SuperLikes · 5 QORT');
+    expect(within(panel).getByTestId('rev-superlikers')).toHaveTextContent(
+      'viewer🔥 5 QORTSo good'
+    );
+    expect(panel).toHaveTextContent('cat');
+  });
+
+  it('shows the replies beside their button, newest first, and opens the sheet from one', async () => {
+    vi.mocked(fetchRevReplies).mockResolvedValue([
+      reply('First!', { createdAt: NOW - 50_000 }),
+      reply('Later', { name: 'dan', createdAt: NOW - 10_000 }),
+    ]);
+    renderViewer();
+    const spot = hover('replies');
+    const panel = await screen.findByTestId('rev-peek-replies');
+    expect(await within(panel).findByText('Later')).toBeInTheDocument();
+    expect(panel).toHaveTextContent('2 replies');
+    expect(panel.textContent?.indexOf('Later')).toBeLessThan(
+      panel.textContent?.indexOf('First!') ?? 0
+    );
+
+    // Moving from the button onto the list keeps it.
+    fireEvent.pointerLeave(spot, { pointerType: 'mouse' });
+    fireEvent.pointerEnter(panel, { pointerType: 'mouse' });
+    await pause(250);
+    expect(screen.getByTestId('rev-peek-replies')).toBeInTheDocument();
+
+    fireEvent.click(within(panel).getByText('First!'));
+    expect(await screen.findByTestId('rev-replies-sheet')).toBeInTheDocument();
+    expect(screen.queryByTestId('rev-peek-replies')).toBeNull();
+  });
+
+  it('puts the list away once the mouse leaves, or on Escape', async () => {
+    renderViewer();
+    const spot = hover('replies');
+    const panel = await screen.findByTestId('rev-peek-replies');
+    expect(panel).toHaveTextContent('No replies yet');
+    expect(
+      within(panel).getByRole('button', { name: 'Reply to ann' })
+    ).toBeInTheDocument();
+    fireEvent.pointerLeave(spot, { pointerType: 'mouse' });
+    await waitFor(() =>
+      expect(screen.queryByTestId('rev-peek-replies')).toBeNull()
+    );
+
+    hover('likes');
+    const likes = await screen.findByTestId('rev-peek-likes');
+    expect(likes).toHaveTextContent('No likes yet');
+    fireEvent.keyDown(likes, { key: 'Escape' });
+    await waitFor(() =>
+      expect(screen.queryByTestId('rev-peek-likes')).toBeNull()
+    );
+    expect(screen.getByTestId('rev-viewer')).toBeInTheDocument();
+  });
+
+  it('shows no hover lists without a mouse', async () => {
+    withMouse(false);
+    renderViewer();
+    hover('likes');
+    await pause(300);
+    expect(screen.queryByTestId('rev-peek-likes')).toBeNull();
+  });
+
+  it('sends a SuperLike from the ⋯ menu, but not on your own Rev', async () => {
+    renderViewer();
+    fireEvent.click(screen.getByRole('button', { name: 'More' }));
+    fireEvent.click(
+      await screen.findByRole('menuitem', { name: 'Send SuperLike' })
+    );
+    expect(await screen.findByText('To ann')).toBeInTheDocument();
+    expect(screen.getByText('Their Rev')).toBeInTheDocument();
+    expect(
+      screen.getByText(/Shown with your SuperLike on the Rev/)
+    ).toBeInTheDocument();
+  });
+
+  it('has no SuperLike for your own Rev', async () => {
+    renderViewer(request, 'ann');
+    fireEvent.click(screen.getByRole('button', { name: 'More' }));
+    await screen.findByRole('menuitem', { name: 'Delete Rev' });
+    expect(
+      screen.queryByRole('menuitem', { name: 'Send SuperLike' })
+    ).toBeNull();
   });
 });

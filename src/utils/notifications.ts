@@ -180,6 +180,18 @@ export function resolveNotificationTarget(
   if (notification.type === 'follower' || notification.type === 'unfollow') {
     return { type: 'user', userName: notification.userName };
   }
+  // A SuperLike sent to a Rev opens the Rev.
+  if (
+    notification.type === 'superlike' &&
+    notification.revName &&
+    notification.revIdentifier
+  ) {
+    return {
+      type: 'rev',
+      name: notification.revName,
+      identifier: notification.revIdentifier,
+    };
+  }
   if (
     notification.type === 'rev-mention' ||
     notification.type === 'rev-reply'

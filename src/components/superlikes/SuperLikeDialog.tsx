@@ -197,6 +197,15 @@ export interface SuperLikeTarget {
   snippet?: string;
   /** Reply rather than post, for the wording. */
   isReply?: boolean;
+  /**
+   * A Rev rather than a post: its message stays in the SuperLike, since a
+   * post reply to a Rev would show nowhere.
+   */
+  isRev?: boolean;
+}
+
+function targetWord(target: SuperLikeTarget): string {
+  return target.isRev ? 'Rev' : target.isReply ? 'reply' : 'post';
 }
 
 // Hub may never answer (its window closed, or the node went quiet), so after
@@ -318,6 +327,7 @@ export function SuperLikeDialog({
         {
           postId: target.postId,
           author: target.author,
+          asReply: !target.isRev,
           amount: unfinished ? unfinished.amount : value,
           emoji,
           message,
@@ -347,6 +357,9 @@ export function SuperLikeDialog({
       }
     }
   };
+
+  // A post's SuperLike message is posted as a reply too; a Rev's isn't.
+  const andReply = message.trim() && !target.isRev ? ' and your reply' : '';
 
   const sendLabel =
     stage === 'paying'
@@ -381,8 +394,7 @@ export function SuperLikeDialog({
             To {target.author}
           </Typography>
           <Typography noWrap sx={{ color: 'text.secondary', fontSize: 12.5 }}>
-            {target.snippet?.trim() ||
-              (target.isReply ? 'Their reply' : 'Their post')}
+            {target.snippet?.trim() || `Their ${targetWord(target)}`}
           </Typography>
         </Box>
       </Box>
@@ -403,7 +415,7 @@ export function SuperLikeDialog({
           {target.author}, but the SuperLike itself wasn’t published.{' '}
           {late
             ? `A SuperLike only counts when it’s published within ${Math.round(SUPER_LIKE_WINDOW_MS / 60_000)} minutes of its payment, so this one won’t count any more. Finishing it still posts it with that payment; nothing is paid again.`
-            : `Finish it now so it shows on the ${target.isReply ? 'reply' : 'post'}.`}
+            : `Finish it now so it shows on the ${targetWord(target)}.`}
           {late ? (
             <Box component="span" sx={{ display: 'block', mt: 0.75 }}>
               <ButtonBase
@@ -542,7 +554,7 @@ export function SuperLikeDialog({
           setMessage(event.target.value.slice(0, SUPER_LIKE_MESSAGE_MAX));
           mentions.follow();
         }}
-        helperText={`${message.length}/${SUPER_LIKE_MESSAGE_MAX} · Posted as your reply too, in gold, so people can answer it.`}
+        helperText={`${message.length}/${SUPER_LIKE_MESSAGE_MAX} · ${target.isRev ? 'Shown with your SuperLike on the Rev.' : 'Posted as your reply too, in gold, so people can answer it.'}`}
       />
       {/* Inside the dialog, so the list's taps stop where the dialog's do. */}
       {mentions.menu}
@@ -622,8 +634,8 @@ export function SuperLikeDialog({
         sx={{ color: 'text.secondary', fontSize: 12.5, lineHeight: 1.5 }}
       >
         {unfinished
-          ? `Hub asks you to approve the SuperLike${message.trim() ? ' and your reply' : ''}. The payment is already made.`
-          : `Hub asks you to approve the payment to ${target.author}, then the SuperLike${message.trim() ? ' and your reply' : ''}. Sent QORT can’t be taken back.`}
+          ? `Hub asks you to approve the SuperLike${andReply}. The payment is already made.`
+          : `Hub asks you to approve the payment to ${target.author}, then the SuperLike${andReply}. Sent QORT can’t be taken back.`}
       </Typography>
       {sending && cancelable ? (
         <Typography

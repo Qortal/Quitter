@@ -23,8 +23,10 @@ import FavoriteIcon from '@mui/icons-material/Favorite';
 import { showError } from 'qapp-core';
 import { ConfirmDialog } from '../ConfirmDialog';
 import { QortalAvatar } from '../QortalAvatar';
-import type { RevReplyItem } from '../../hooks/useRevReplies';
+import { newestFirst, type RevReplyItem } from '../../hooks/useRevReplies';
 import type { Liker } from '../../hooks/useLikes';
+import type { SuperLiker } from '../../utils/superLikes';
+import { RevSuperLikers } from './RevSuperLikers';
 import { useQortalFullScreen } from '../../hooks/useQortalFullScreen';
 import {
   releaseSpeed,
@@ -68,22 +70,6 @@ type TouchDrag = {
   offset: number;
   samples: DragSample[];
 };
-
-/**
- * Newest first, like comments under a video, so the list rests at its top,
- * where a downward drag puts the sheet away. Replies still on their way
- * (sending, or waiting for approval) stay above the rest. Reversed first,
- * so of two sent at the same moment the later one is on top.
- */
-function newestFirst(replies: RevReplyItem[]): RevReplyItem[] {
-  return [...replies]
-    .reverse()
-    .sort(
-      (a, b) =>
-        Number(Boolean(b.pending)) - Number(Boolean(a.pending)) ||
-        b.createdAt - a.createdAt
-    );
-}
 
 /** Up is resisted, down follows the finger. */
 function sheetOffset(pulled: number): number {
@@ -373,7 +359,7 @@ interface ReplyTextProps {
   onMention: (name: string) => void;
 }
 
-function ReplyText({ text, onMention }: ReplyTextProps) {
+export function ReplyText({ text, onMention }: ReplyTextProps) {
   return (
     <Text>
       {splitRevText(text).map((segment, index) =>
@@ -392,6 +378,8 @@ function ReplyText({ text, onMention }: ReplyTextProps) {
     </Text>
   );
 }
+
+const NO_SUPERLIKERS: SuperLiker[] = [];
 
 export interface RevRepliesSheetProps {
   /** The Rev's poster. */
@@ -417,6 +405,8 @@ export interface RevRepliesSheetProps {
   likeCount: number;
   /** The Rev's own like emoji; the heart when missing. */
   likeEmoji?: string;
+  /** Who sent QORT with a SuperLike, above the likes. */
+  superLikers?: SuperLiker[];
   /** Put the cursor in the reply box once open. */
   focusComposer?: boolean;
   /** Set by the viewer to slide the sheet away; onClosed follows. */
@@ -448,6 +438,7 @@ export function RevRepliesSheet({
   likers,
   likeCount,
   likeEmoji,
+  superLikers = NO_SUPERLIKERS,
   focusComposer = false,
   closing,
   onRequestClose,
@@ -843,39 +834,53 @@ export function RevRepliesSheet({
 
       <Scroll ref={scrollRef} data-sheet-scroll role="tabpanel">
         {tab === 'likes' ? (
-          likers.length ? (
-            likers.map((liker, index) => (
-              <Row
-                key={liker.userName}
-                style={{ animationDelay: `${Math.min(index, 8) * 25}ms` }}
-              >
-                <QortalAvatar
-                  name={liker.userName}
-                  alt=""
-                  aria-hidden
-                  sx={{ width: 34, height: 34, fontSize: 15 }}
+          likers.length || superLikers.length ? (
+            <>
+              <RevSuperLikers
+                supporters={superLikers}
+                onOpenProfile={onOpenProfile}
+              />
+              {likers.map((liker, index) => (
+                <Row
+                  key={liker.userName}
+                  style={{ animationDelay: `${Math.min(index, 8) * 25}ms` }}
                 >
-                  {liker.userName[0]?.toUpperCase()}
-                </QortalAvatar>
-                <Body sx={{ alignSelf: 'center' }}>
-                  <NameButton onClick={() => onOpenProfile(liker.userName)}>
-                    {liker.userName}
-                  </NameButton>
-                </Body>
-                {likeEmoji ? (
-                  <span
+                  <QortalAvatar
+                    name={liker.userName}
+                    alt=""
                     aria-hidden
-                    style={{ alignSelf: 'center', fontSize: 20, lineHeight: 1 }}
+                    sx={{ width: 34, height: 34, fontSize: 15 }}
                   >
-                    {likeEmoji}
-                  </span>
-                ) : (
-                  <FavoriteIcon
-                    sx={{ color: '#ff3b5c', alignSelf: 'center', fontSize: 20 }}
-                  />
-                )}
-              </Row>
-            ))
+                    {liker.userName[0]?.toUpperCase()}
+                  </QortalAvatar>
+                  <Body sx={{ alignSelf: 'center' }}>
+                    <NameButton onClick={() => onOpenProfile(liker.userName)}>
+                      {liker.userName}
+                    </NameButton>
+                  </Body>
+                  {likeEmoji ? (
+                    <span
+                      aria-hidden
+                      style={{
+                        alignSelf: 'center',
+                        fontSize: 20,
+                        lineHeight: 1,
+                      }}
+                    >
+                      {likeEmoji}
+                    </span>
+                  ) : (
+                    <FavoriteIcon
+                      sx={{
+                        color: '#ff3b5c',
+                        alignSelf: 'center',
+                        fontSize: 20,
+                      }}
+                    />
+                  )}
+                </Row>
+              ))}
+            </>
           ) : (
             <Empty>
               {likeEmoji ? (

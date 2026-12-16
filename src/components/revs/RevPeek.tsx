@@ -1,0 +1,405 @@
+import { ButtonBase, CircularProgress, Popper } from '@mui/material';
+import { keyframes, styled } from '@mui/system';
+import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutline';
+import FavoriteIcon from '@mui/icons-material/Favorite';
+import { QortalAvatar } from '../QortalAvatar';
+import { ReplyText, type RevSheetTab } from './RevReplies';
+import { RevSuperLikers } from './RevSuperLikers';
+import type { Liker } from '../../hooks/useLikes';
+import { newestFirst, type RevReplyItem } from '../../hooks/useRevReplies';
+import { formatNotificationTimestamp } from '../../utils/notifications';
+import { formatSuperLikeQort, type SuperLiker } from '../../utils/superLikes';
+
+export type RevPeekKind = 'likes' | 'replies';
+
+const comeIn = keyframes({
+  from: { opacity: 0, transform: 'translateX(-6px)' },
+  to: { opacity: 1, transform: 'none' },
+});
+
+const Panel = styled('div')({
+  display: 'flex',
+  flexDirection: 'column',
+  width: 320,
+  maxWidth: 'calc(100vw - 24px)',
+  maxHeight: 'min(440px, calc(var(--torq-app-height, 100vh) - 32px))',
+  overflow: 'hidden',
+  borderRadius: 16,
+  color: '#fff',
+  backgroundColor: 'rgba(22, 22, 26, 0.94)',
+  backdropFilter: 'blur(16px)',
+  WebkitBackdropFilter: 'blur(16px)',
+  border: '1px solid rgba(255, 255, 255, 0.1)',
+  boxShadow: '0 14px 36px rgba(0, 0, 0, 0.5)',
+  animation: `${comeIn} 0.16s ease-out`,
+  '@media (prefers-reduced-motion: reduce)': { animation: 'none' },
+});
+
+const Head = styled('div')({
+  display: 'flex',
+  alignItems: 'center',
+  gap: 8,
+  padding: '11px 10px 11px 14px',
+  borderBottom: '1px solid rgba(255, 255, 255, 0.08)',
+  fontSize: 14.5,
+  fontWeight: 750,
+  '& .title': {
+    flex: 1,
+    minWidth: 0,
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap',
+  },
+  '& .icon': { display: 'grid', placeItems: 'center', fontSize: 18 },
+  '& .icon svg': { fontSize: 18 },
+});
+
+const SeeAll = styled(ButtonBase)({
+  flexShrink: 0,
+  padding: '4px 10px',
+  borderRadius: 999,
+  fontSize: 13,
+  fontWeight: 700,
+  color: '#7cc4ff',
+  '&:hover': { backgroundColor: 'rgba(124, 196, 255, 0.12)' },
+});
+
+const List = styled('div')({
+  flex: 1,
+  minHeight: 0,
+  overflowY: 'auto',
+  overscrollBehavior: 'contain',
+  padding: '4px 0',
+});
+
+const Gold = styled('div')({
+  padding: '8px 14px 2px',
+  fontSize: 12,
+  fontWeight: 750,
+  letterSpacing: 0.3,
+  textTransform: 'uppercase',
+  color: '#e6c56f',
+});
+
+const Divider = styled('div')({
+  height: 1,
+  margin: '4px 14px',
+  backgroundColor: 'rgba(255, 255, 255, 0.08)',
+});
+
+const Row = styled('div')({
+  display: 'flex',
+  alignItems: 'flex-start',
+  gap: 10,
+  padding: '8px 14px',
+  '&[data-open]': { cursor: 'pointer' },
+  '&[data-open]:hover': { backgroundColor: 'rgba(255, 255, 255, 0.06)' },
+  '&[data-pending="true"]': { opacity: 0.6 },
+});
+
+const Name = styled(ButtonBase)({
+  minWidth: 0,
+  maxWidth: '100%',
+  fontSize: 14,
+  fontWeight: 700,
+  color: '#fff',
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
+  whiteSpace: 'nowrap',
+  justifyContent: 'flex-start',
+  '&:hover': { textDecoration: 'underline' },
+});
+
+const Meta = styled('div')({
+  display: 'flex',
+  alignItems: 'center',
+  gap: 6,
+  minWidth: 0,
+  '& .when': {
+    flexShrink: 0,
+    fontSize: 12.5,
+    color: 'rgba(255, 255, 255, 0.55)',
+  },
+});
+
+// A reply's text, a few lines of it: the replies sheet has the rest.
+const Said = styled('div')({
+  '& p': {
+    margin: '1px 0 0',
+    fontSize: 13.5,
+    lineHeight: 1.35,
+    display: '-webkit-box',
+    WebkitLineClamp: 4,
+    WebkitBoxOrient: 'vertical',
+    overflow: 'hidden',
+  },
+});
+
+const Quiet = styled('div')({
+  display: 'flex',
+  flexDirection: 'column',
+  alignItems: 'center',
+  gap: 6,
+  padding: '22px 18px',
+  textAlign: 'center',
+  fontSize: 13.5,
+  color: 'rgba(255, 255, 255, 0.7)',
+  '& strong': { color: '#fff', fontSize: 14.5 },
+});
+
+const Prompt = styled(ButtonBase)({
+  margin: '6px 12px 12px',
+  padding: '9px 14px',
+  borderRadius: 999,
+  fontSize: 14,
+  fontWeight: 700,
+  color: '#fff',
+  backgroundColor: 'rgba(255, 255, 255, 0.12)',
+  '&:hover': { backgroundColor: 'rgba(255, 255, 255, 0.2)' },
+});
+
+function Avatar({ name }: { name: string }) {
+  return (
+    <QortalAvatar
+      name={name}
+      alt=""
+      aria-hidden
+      revRing={false}
+      sx={{ width: 32, height: 32, fontSize: 14, flexShrink: 0 }}
+    >
+      {name[0]?.toUpperCase()}
+    </QortalAvatar>
+  );
+}
+
+export interface RevPeekProps {
+  kind: RevPeekKind;
+  anchor: HTMLElement;
+  /** Inside the viewer's dialog, so its focus trap leaves the panel alone. */
+  container: HTMLElement | null;
+  own: boolean;
+  /** Whoever made the Rev. */
+  revName: string;
+  /** Signed in with a name, so a reply can be written. */
+  canReply: boolean;
+  likers: Liker[];
+  likeCount: number;
+  likesLoading: boolean;
+  likeEmoji?: string;
+  superLikers: SuperLiker[];
+  replies: RevReplyItem[] | null;
+  replyCount: number | null;
+  repliesFailed: boolean;
+  onRetry: () => void;
+  onOpenProfile: (name: string) => void;
+  onOpenSheet: (tab: RevSheetTab, focus: boolean) => void;
+  onPointerEnter: () => void;
+  onPointerLeave: () => void;
+}
+
+/**
+ * Who liked a Rev, or its replies, in a panel to the right of the button the
+ * mouse is over. A desktop has room there, beside the Rev; the sheet stays
+ * for phones and for writing a reply.
+ */
+export function RevPeek(props: RevPeekProps) {
+  const { kind, anchor, container, onPointerEnter, onPointerLeave } = props;
+  return (
+    <Popper
+      open
+      anchorEl={anchor}
+      container={container}
+      placement="right-end"
+      modifiers={[
+        { name: 'offset', options: { offset: [0, 14] } },
+        {
+          name: 'preventOverflow',
+          options: { padding: 12, altAxis: true, tether: false },
+        },
+        { name: 'flip', options: { fallbackPlacements: ['left-end'] } },
+      ]}
+      style={{ zIndex: 30 }}
+    >
+      <Panel
+        role="dialog"
+        aria-label={kind === 'likes' ? 'Likes' : 'Replies'}
+        data-testid={`rev-peek-${kind}`}
+        onPointerEnter={onPointerEnter}
+        onPointerLeave={onPointerLeave}
+        // Not a tap on the Rev or around it.
+        onPointerDown={(event) => event.stopPropagation()}
+        onClick={(event) => event.stopPropagation()}
+      >
+        {kind === 'likes' ? <Likes {...props} /> : <Replies {...props} />}
+      </Panel>
+    </Popper>
+  );
+}
+
+function Likes({
+  own,
+  likers,
+  likeCount,
+  likesLoading,
+  likeEmoji,
+  superLikers,
+  onOpenProfile,
+  onOpenSheet,
+}: RevPeekProps) {
+  const superTotal = superLikers.reduce((sum, liker) => sum + liker.total, 0);
+  const title = likeCount
+    ? likeCount === 1
+      ? 'Liked by 1 person'
+      : `Liked by ${likeCount} people`
+    : superLikers.length
+      ? 'SuperLikes'
+      : 'Likes';
+  const empty = !likers.length && !superLikers.length;
+  return (
+    <>
+      <Head>
+        <span className="icon" aria-hidden>
+          {likeEmoji || <FavoriteIcon sx={{ color: '#ff3b5c' }} />}
+        </span>
+        <span className="title">{title}</span>
+        {!empty && (
+          <SeeAll onClick={() => onOpenSheet('likes', false)}>See all</SeeAll>
+        )}
+      </Head>
+      {empty && likesLoading ? (
+        <Quiet aria-busy>
+          <CircularProgress
+            size={22}
+            sx={{ color: '#fff' }}
+            aria-label="Loading likes"
+          />
+        </Quiet>
+      ) : empty ? (
+        <Quiet>
+          <strong>No likes yet</strong>
+          <span>
+            {own
+              ? 'When people like this Rev, they show here.'
+              : 'Double-tap a Rev to like it.'}
+          </span>
+        </Quiet>
+      ) : (
+        <List data-sheet-scroll>
+          {superLikers.length > 0 && (
+            <>
+              <Gold>SuperLikes · {formatSuperLikeQort(superTotal)} QORT</Gold>
+              <RevSuperLikers
+                supporters={superLikers}
+                onOpenProfile={onOpenProfile}
+              />
+              {likers.length > 0 && <Divider />}
+            </>
+          )}
+          {likers.map((liker) => (
+            <Row key={liker.userName} style={{ alignItems: 'center' }}>
+              <Avatar name={liker.userName} />
+              <Name onClick={() => onOpenProfile(liker.userName)}>
+                {liker.userName}
+              </Name>
+            </Row>
+          ))}
+        </List>
+      )}
+    </>
+  );
+}
+
+function Replies({
+  own,
+  revName,
+  canReply,
+  replies,
+  replyCount,
+  repliesFailed,
+  onRetry,
+  onOpenProfile,
+  onOpenSheet,
+}: RevPeekProps) {
+  const ordered = replies ? newestFirst(replies) : null;
+  const count = ordered ? ordered.length : replyCount;
+  const title = count
+    ? count === 1
+      ? '1 reply'
+      : `${count} replies`
+    : 'Replies';
+  return (
+    <>
+      <Head>
+        <span className="icon" aria-hidden>
+          <ChatBubbleOutlineIcon />
+        </span>
+        <span className="title">{title}</span>
+        {ordered && ordered.length > 0 && (
+          <SeeAll onClick={() => onOpenSheet('replies', false)}>See all</SeeAll>
+        )}
+      </Head>
+      {ordered === null ? (
+        repliesFailed ? (
+          <Quiet>
+            <strong>Replies didn't load</strong>
+            <Prompt onClick={onRetry}>Try again</Prompt>
+          </Quiet>
+        ) : (
+          <Quiet aria-busy>
+            <CircularProgress
+              size={22}
+              sx={{ color: '#fff' }}
+              aria-label="Loading replies"
+            />
+          </Quiet>
+        )
+      ) : ordered.length ? (
+        <List data-sheet-scroll>
+          {ordered.map((reply) => (
+            <Row
+              key={reply.identifier}
+              data-open=""
+              data-pending={reply.pending ? 'true' : undefined}
+              onClick={(event) => {
+                // The name, or a mention in the reply, opens that profile.
+                if ((event.target as HTMLElement).closest('button')) return;
+                onOpenSheet('replies', false);
+              }}
+            >
+              <Avatar name={reply.name} />
+              <div style={{ minWidth: 0, flex: 1 }}>
+                <Meta>
+                  <Name onClick={() => onOpenProfile(reply.name)}>
+                    {reply.name}
+                  </Name>
+                  <span className="when">
+                    {reply.waiting
+                      ? 'Waiting for approval'
+                      : reply.pending
+                        ? 'Sending…'
+                        : reply.createdAt
+                          ? formatNotificationTimestamp(reply.createdAt)
+                          : ''}
+                  </span>
+                </Meta>
+                <Said>
+                  <ReplyText text={reply.text} onMention={onOpenProfile} />
+                </Said>
+              </div>
+            </Row>
+          ))}
+        </List>
+      ) : (
+        <Quiet>
+          <strong>No replies yet</strong>
+          {!own && <span>Be the first to reply to {revName}.</span>}
+        </Quiet>
+      )}
+      {!own && canReply && (
+        <Prompt onClick={() => onOpenSheet('replies', true)}>
+          Reply to {revName}
+        </Prompt>
+      )}
+    </>
+  );
+}

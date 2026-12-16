@@ -1,4 +1,5 @@
 import {
+  Suspense,
   useCallback,
   useEffect,
   useMemo,
@@ -16,6 +17,7 @@ import {
   MenuItem,
   SvgIcon,
   Typography,
+  useMediaQuery,
   type SvgIconProps,
 } from '@mui/material';
 import { keyframes, styled } from '@mui/system';
@@ -43,6 +45,9 @@ import {
 } from './RevHeartBurst';
 import { RevOverview, type RevOverviewGroup } from './RevOverview';
 import { RevRepliesSheet, type RevSheetTab } from './RevReplies';
+import { RevPeek, type RevPeekKind } from './RevPeek';
+import { SuperLikeDialog } from '../pageParts';
+import { useSuperLikes } from '../../hooks/useSuperLikes';
 import { useHasLiked } from '../../hooks/useHasLiked';
 import { useLikes } from '../../hooks/useLikes';
 import { usePhoneLayout } from '../../hooks/usePhoneLayout';
@@ -385,18 +390,30 @@ const RailButton = styled(ButtonBase)({
   '&.Mui-disabled .disc': { opacity: 0.6 },
   '&.Mui-disabled[data-liked="true"] .disc': { color: '#ff3b5c' },
   // Over a bright Rev a light chip would vanish: a dark one.
-  '[data-layout="over"] > & .disc': {
+  '[data-layout="over"] & .disc': {
     width: 44,
     height: 44,
     backgroundColor: 'rgba(0, 0, 0, 0.36)',
   },
-  '[data-layout="over"] > &:hover .disc': {
+  '[data-layout="over"] &:hover .disc': {
     backgroundColor: 'rgba(0, 0, 0, 0.5)',
   },
   '@media (prefers-reduced-motion: reduce)': {
     '&:active .disc': { transform: 'none' },
   },
 });
+
+// Around the like and replies buttons, so a mouse over one, even while it
+// waits for Qortal and takes no clicks, shows who liked or replied.
+const PeekSpot = styled('span')({
+  display: 'flex',
+  flexDirection: 'column',
+  alignItems: 'center',
+});
+
+/** How long the mouse rests on a button before its list opens, and leaves. */
+const PEEK_OPEN_MS = 180;
+const PEEK_CLOSE_MS = 160;
 
 // Who made it and when, at the foot of the Rev, with its progress below.
 const Footer = styled('div')({
@@ -630,6 +647,8 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
   const { auth } = useGlobal();
   const navigate = useNavigate();
   const phone = usePhoneLayout();
+  // A mouse can rest on a button to see who liked or replied.
+  const canHover = useMediaQuery('(hover: hover) and (pointer: fine)');
   const seen = useAtomValue(revSeenAtom);
   const markSeen = useSetAtom(markRevSeenAtom);
   const setTrayEntries = useSetAtom(revTrayEntriesAtom);
@@ -735,6 +754,21 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
   );
   const [menuAnchor, setMenuAnchor] = useState<HTMLElement | null>(null);
   const [shareAnchor, setShareAnchor] = useState<HTMLElement | null>(null);
+  // Who liked, or the replies, beside the button the mouse is over.
+  const [peek, setPeek] = useState<{
+    kind: RevPeekKind;
+    anchor: HTMLElement;
+  } | null>(null);
+  const peekRef = useRef(peek);
+  peekRef.current = peek;
+  const peekTimer = useRef(0);
+  // Sending QORT with a SuperLike to the Rev it was opened on. Kept once
+  // used, so Hub's answer still lands after it closes.
+  const [superLikeOpen, setSuperLikeOpen] = useState(false);
+  const [superLikeTarget, setSuperLikeTarget] = useState<{
+    postId: string;
+    author: string;
+  } | null>(null);
   // Every Rev here on a grid, to pick one.
   const [gridOpen, setGridOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -806,6 +840,7 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
     return () => {
       aliveRef.current = false;
       cancelAnimationFrame(paintRef.current);
+      window.clearTimeout(peekTimer.current);
       if (tapRef.current) window.clearTimeout(tapRef.current.timer);
       if (dragRef.current) window.clearTimeout(dragRef.current.timer);
     };
@@ -841,6 +876,9 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
     sheetOpen ||
     Boolean(menuAnchor) ||
     Boolean(shareAnchor) ||
+    // Reading who liked or replied: the Rev waits.
+    Boolean(peek) ||
+    superLikeOpen ||
     gridOpen ||
     confirmDelete ||
     avatarOpen ||
@@ -880,11 +918,20 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
       : Boolean(current) && throughSrc === mediaFile.src;
   const replies = useRevReplies(
     row ? { name: row.name, identifier: row.identifier } : null,
-    sheetOpen
+    sheetOpen || peek?.kind === 'replies'
   );
-  const { count: likeCount, likers } = useLikes(
+  const {
+    count: likeCount,
+    likers,
+    isLoading: likersLoading,
+  } = useLikes(row?.identifier ?? '', Boolean(current));
+  // SuperLikes are looked for only when someone looks at the likes; your own
+  // show at once.
+  const superLikes = useSuperLikes(
     row?.identifier ?? '',
-    Boolean(current)
+    row?.name ?? '',
+    Boolean(current) &&
+      (peek?.kind === 'likes' || (sheetOpen && sheet?.tab === 'likes'))
   );
   const {
     hasLiked,
@@ -1257,6 +1304,8 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
   const openSheet = useCallback(
     (tab: RevSheetTab, focus: boolean) => {
       if (!row) return;
+      window.clearTimeout(peekTimer.current);
+      setPeek(null);
       setSheetClosing(false);
       setSheet({ tab, focus, identifier: row.identifier });
     },
@@ -1273,7 +1322,8 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
   // with nothing open it closes them as a swipe down would. Another Rev
   // opened from a link on the way keeps it.
   const keepFullScreen = useQortalFullScreen(true, () => {
-    if (confirmDelete) setConfirmDelete(false);
+    if (superLikeOpen) setSuperLikeOpen(false);
+    else if (confirmDelete) setConfirmDelete(false);
     else if (menuAnchor) setMenuAnchor(null);
     else if (shareAnchor) setShareAnchor(null);
     else if (gridOpen) setGridOpen(false);
@@ -1472,6 +1522,7 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
       if (
         menuAnchor ||
         shareAnchor ||
+        superLikeOpen ||
         gridOpen ||
         confirmDelete ||
         avatarOpen ||
@@ -1511,6 +1562,7 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
     stepPerson,
     menuAnchor,
     shareAnchor,
+    superLikeOpen,
     gridOpen,
     confirmDelete,
     avatarOpen,
@@ -1958,6 +2010,50 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
   const openProfile = (name: string) =>
     closeAnimated(() => navigate(`/user/${encodeURIComponent(name)}`));
 
+  // A mouse resting on the like or replies button shows its list beside it;
+  // moving onto the list keeps it, and leaving both puts it away. Phones
+  // have the sheet.
+  const peekable = canHover && !phone;
+  const showPeek = (kind: RevPeekKind, anchor: HTMLElement) => {
+    window.clearTimeout(peekTimer.current);
+    const open = () =>
+      setPeek((value) =>
+        value?.kind === kind && value.anchor === anchor
+          ? value
+          : { kind, anchor }
+      );
+    // One list showing already: the other follows the mouse at once.
+    if (peekRef.current) open();
+    else peekTimer.current = window.setTimeout(open, PEEK_OPEN_MS);
+  };
+  const keepPeek = () => window.clearTimeout(peekTimer.current);
+  const leavePeek = () => {
+    window.clearTimeout(peekTimer.current);
+    peekTimer.current = window.setTimeout(() => setPeek(null), PEEK_CLOSE_MS);
+  };
+  const closePeek = () => {
+    window.clearTimeout(peekTimer.current);
+    setPeek(null);
+  };
+  const peekSpot = (kind: RevPeekKind) => ({
+    'data-peek': kind,
+    onPointerEnter: (event: ReactPointerEvent<HTMLElement>) => {
+      if (peekable && event.pointerType === 'mouse') {
+        showPeek(kind, event.currentTarget);
+      }
+    },
+    onPointerLeave: (event: ReactPointerEvent<HTMLElement>) => {
+      if (event.pointerType === 'mouse') leavePeek();
+    },
+  });
+
+  const openSuperLike = () => {
+    setMenuAnchor(null);
+    if (!row) return;
+    setSuperLikeTarget({ postId: row.identifier, author: row.name });
+    setSuperLikeOpen(true);
+  };
+
   if (!person || !row) return null;
 
   const media = current?.document.media;
@@ -2056,45 +2152,49 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
       data-hidden={phone && (overHidden || sheetOpen) ? 'true' : undefined}
       data-testid="rev-viewer-actions"
     >
-      <RailButton
-        aria-label={
-          own
-            ? `Likes${likeCount ? ` (${likeCount})` : ''}`
-            : hasLiked
-              ? 'Unlike'
-              : 'Like'
-        }
-        aria-pressed={own ? undefined : hasLiked}
-        data-liked={hasLiked || (own && likeCount > 0) ? 'true' : undefined}
-        aria-busy={likeAsking || likePending || undefined}
-        // A like or unlike from an unknown state could undo a saved one.
-        // A pending one shows dimmed until Hub answers.
-        disabled={likeAsking || likePending || (!own && !likeKnown)}
-        onClick={() => {
-          if (own) openSheet('likes', false);
-          else void likeNow();
-        }}
-      >
-        <span className="disc">
-          <LikeHeart
-            liked={hasLiked || (own && likeCount > 0)}
-            burst={hasLiked ? likeBurst : 0}
-            emoji={likeEmoji}
-          />
-        </span>
-        <span className="label">{compactCount(likeCount)}</span>
-      </RailButton>
-      <RailButton
-        aria-label={own ? 'Replies' : `Reply to ${person.name}`}
-        onClick={() => openSheet('replies', !own)}
-      >
-        <span className="disc">
-          <RepliesIcon />
-        </span>
-        <span className="label">
-          {replyCount === null ? '' : compactCount(replyCount)}
-        </span>
-      </RailButton>
+      <PeekSpot {...peekSpot('likes')}>
+        <RailButton
+          aria-label={
+            own
+              ? `Likes${likeCount ? ` (${likeCount})` : ''}`
+              : hasLiked
+                ? 'Unlike'
+                : 'Like'
+          }
+          aria-pressed={own ? undefined : hasLiked}
+          data-liked={hasLiked || (own && likeCount > 0) ? 'true' : undefined}
+          aria-busy={likeAsking || likePending || undefined}
+          // A like or unlike from an unknown state could undo a saved one.
+          // A pending one shows dimmed until Hub answers.
+          disabled={likeAsking || likePending || (!own && !likeKnown)}
+          onClick={() => {
+            if (own) openSheet('likes', false);
+            else void likeNow();
+          }}
+        >
+          <span className="disc">
+            <LikeHeart
+              liked={hasLiked || (own && likeCount > 0)}
+              burst={hasLiked ? likeBurst : 0}
+              emoji={likeEmoji}
+            />
+          </span>
+          <span className="label">{compactCount(likeCount)}</span>
+        </RailButton>
+      </PeekSpot>
+      <PeekSpot {...peekSpot('replies')}>
+        <RailButton
+          aria-label={own ? 'Replies' : `Reply to ${person.name}`}
+          onClick={() => openSheet('replies', !own)}
+        >
+          <span className="disc">
+            <RepliesIcon />
+          </span>
+          <span className="label">
+            {replyCount === null ? '' : compactCount(replyCount)}
+          </span>
+        </RailButton>
+      </PeekSpot>
       <RailButton
         aria-label="Share"
         aria-haspopup="menu"
@@ -2133,7 +2233,8 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
       transitionDuration={0}
       // Escape puts the grid or the replies away first, then the Rev.
       onClose={() => {
-        if (gridOpen) setGridOpen(false);
+        if (peek) closePeek();
+        else if (gridOpen) setGridOpen(false);
         else if (sheetOpen) closeSheet();
         else closeAnimated();
       }}
@@ -2351,6 +2452,7 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
             likers={likers}
             likeCount={likeCount}
             likeEmoji={likeEmoji}
+            superLikers={superLikes.supporters}
             focusComposer={sheet.focus}
             closing={sheetClosing}
             onRequestClose={closeSheet}
@@ -2410,6 +2512,9 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
             Delete Rev
           </MenuItem>
         )}
+        {!own && me && current && !unavailable && (
+          <MenuItem onClick={openSuperLike}>Send SuperLike</MenuItem>
+        )}
         {!own && <MenuItem onClick={hideUser}>Hide {person.name}</MenuItem>}
       </Menu>
 
@@ -2424,6 +2529,49 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
         )}
         <MenuItem onClick={() => void copyLink()}>Copy link</MenuItem>
       </Menu>
+
+      {peek && peekable && (
+        <RevPeek
+          kind={peek.kind}
+          anchor={peek.anchor}
+          container={dialogNode}
+          own={own}
+          revName={person.name}
+          canReply={Boolean(me)}
+          likers={likers}
+          likeCount={likeCount}
+          likesLoading={likersLoading}
+          likeEmoji={likeEmoji}
+          superLikers={superLikes.supporters}
+          replies={
+            replies.replies ? [...replies.replies, ...waitingReplies] : null
+          }
+          replyCount={replyCount}
+          repliesFailed={replies.failed}
+          onRetry={() => void replies.reload()}
+          onOpenProfile={(name) => {
+            closePeek();
+            openProfile(name);
+          }}
+          onOpenSheet={openSheet}
+          onPointerEnter={keepPeek}
+          onPointerLeave={leavePeek}
+        />
+      )}
+
+      {superLikeTarget && (
+        <Suspense fallback={null}>
+          <SuperLikeDialog
+            open={superLikeOpen}
+            target={{ ...superLikeTarget, isRev: true }}
+            onClose={() => {
+              setSuperLikeOpen(false);
+              // Hub's approvals may have kept the keyboard.
+              if (onScreenRef.current) takeBackKeyboard();
+            }}
+          />
+        </Suspense>
+      )}
 
       {gridOpen && (
         <RevOverview

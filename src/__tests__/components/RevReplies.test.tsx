@@ -501,3 +501,41 @@ describe('RevRepliesSheet dragging', () => {
     expect(onClosed).not.toHaveBeenCalled();
   });
 });
+
+describe('RevRepliesSheet SuperLikes', () => {
+  it('lists who SuperLiked in the Likes tab, even with no likes', () => {
+    const onOpenProfile = vi.fn();
+    const { list } = renderSheet({
+      tab: 'likes',
+      onOpenProfile,
+      superLikers: [
+        {
+          name: 'eve',
+          emoji: '🚀',
+          total: 25,
+          count: 2,
+          latest: 1,
+          pending: false,
+          superLikes: [
+            {
+              name: 'eve',
+              identifier: 'sl-1',
+              postId: 'rev-1',
+              author: 'ann',
+              signature: 'sig',
+              emoji: '🚀',
+              created: 1,
+              amount: 20,
+              message: 'Brilliant',
+            },
+          ],
+        },
+      ],
+    });
+
+    expect(list).toHaveTextContent('eve🚀 25 QORTBrilliant');
+    expect(list).not.toHaveTextContent('No likes yet');
+    fireEvent.click(screen.getByRole('button', { name: 'eve' }));
+    expect(onOpenProfile).toHaveBeenCalledWith('eve');
+  });
+});

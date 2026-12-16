@@ -716,9 +716,14 @@ export function useNotifications(): {
 
         tried += 1;
         try {
+          // A SuperLike on one of your Revs opens the Rev.
+          const superLikeRevPrefix = await revSearchPrefix(
+            identifierOperations
+          ).catch(() => '');
           const superLikeNotifications = await loadSuperLikeNotifications({
             userName: auth.name,
             replyPrefix: replyPrefix || '',
+            revPrefix: superLikeRevPrefix,
             fresh: force,
             hash: (value) =>
               cachedHashString(

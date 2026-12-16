@@ -62,6 +62,23 @@ export function rememberSentRevReply(reply: RevReply) {
 }
 
 /** Forget everything kept for the visit. For tests. */
+/**
+ * Newest first, like comments under a video, so the list rests at its top,
+ * where a downward drag puts the sheet away (the replies sheet and the
+ * list beside the replies button). Replies still on their way
+ * (sending, or waiting for approval) stay above the rest. Reversed first,
+ * so of two sent at the same moment the later one is on top.
+ */
+export function newestFirst(replies: RevReplyItem[]): RevReplyItem[] {
+  return [...replies]
+    .reverse()
+    .sort(
+      (a, b) =>
+        Number(Boolean(b.pending)) - Number(Boolean(a.pending)) ||
+        b.createdAt - a.createdAt
+    );
+}
+
 export function resetRevReplyCache() {
   sent.clear();
   deleted.clear();

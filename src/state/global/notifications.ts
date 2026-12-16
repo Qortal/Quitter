@@ -28,7 +28,7 @@ export interface Notification {
   unread: boolean;
   postId?: string;
   postName?: string;
-  /** The Rev a rev-mention or rev-reply opens. */
+  /** The Rev a rev-mention, rev-reply or SuperLike on a Rev opens. */
   revName?: string;
   revIdentifier?: string;
   /** A SuperLike's emoji, QORT and document (its message is read on demand). */
