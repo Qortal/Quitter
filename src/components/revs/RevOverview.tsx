@@ -1,15 +1,35 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { ButtonBase, IconButton } from '@mui/material';
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentProps,
+  type MouseEvent as ReactMouseEvent,
+} from 'react';
+import {
+  ButtonBase,
+  IconButton,
+  ListItemIcon,
+  Menu,
+  MenuItem,
+} from '@mui/material';
 import { keyframes, styled } from '@mui/system';
+import { useAtomValue } from 'jotai';
 import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutline';
 import CloseIcon from '@mui/icons-material/Close';
 import FavoriteIcon from '@mui/icons-material/Favorite';
+import FavoriteBorderIcon from '@mui/icons-material/FavoriteBorder';
 import { QortalAvatar } from '../QortalAvatar';
+import { useHasLiked } from '../../hooks/useHasLiked';
+import { useLongPress } from '../../hooks/useLongPress';
 import { useRevCounts } from '../../hooks/useRevCounts';
+import { useRevLike } from '../../hooks/useRevLike';
+import { shownLikesAtom } from '../../state/global/likes';
 import { compactCount } from '../../utils/compactCount';
+import { peekReadyRev } from '../../utils/revReadiness';
 import { RevPoster } from './RevPoster';
 import { RevRowPanel } from './RevRowPanel';
-import type { RevCounts } from '../../utils/revCounts';
+import { withShownLikes, type RevCounts } from '../../utils/revCounts';
 import { formatNotificationTimestamp } from '../../utils/notifications';
 import type { RevRow } from '../../utils/revQdn';
 import { REV_GOLD } from '../../styles/revRing';
@@ -144,6 +164,9 @@ const Tile = styled(ButtonBase)({
   borderRadius: 10,
   color: '#fff',
   backgroundColor: 'rgba(255, 255, 255, 0.08)',
+  // Holding a finger on it opens its menu, not the phone's own.
+  WebkitTouchCallout: 'none',
+  userSelect: 'none',
   transition: 'transform 0.14s ease',
   '&:hover': { transform: 'translateY(-2px)' },
   '&:active': { transform: 'scale(0.97)' },
@@ -275,11 +298,140 @@ function newestTime(revs: RevRow[]): number {
   return revs.reduce((latest, row) => Math.max(latest, row.created || 0), 0);
 }
 
+/** A Rev's menu, from a right click or a finger held on its tile. */
+interface TileMenuAt {
+  group: number;
+  row: RevRow;
+  top: number;
+  left: number;
+}
+
+/**
+ * Like (or Unlike) and Reply for one Rev on the grid. Liking asks Qortal
+ * straight away, as the heart in the player does; your own Revs can only be
+ * replied on, as there.
+ */
+function TileMenu({
+  at,
+  me,
+  onClose,
+  onReply,
+}: {
+  at: TileMenuAt;
+  me?: string | null;
+  onClose: () => void;
+  onReply: (at: TileMenuAt) => void;
+}) {
+  const { row } = at;
+  const own = Boolean(me && me === row.name);
+  const likeRev = useRevLike();
+  const { hasLiked, likePending, isLoading } = useHasLiked(
+    row.identifier,
+    !own
+  );
+
+  const like = () => {
+    onClose();
+    void likeRev.now(
+      {
+        identifier: row.identifier,
+        name: row.name,
+        likeEmoji: peekReadyRev(row.identifier)?.document.likeEmoji,
+      },
+      hasLiked
+    );
+  };
+
+  return (
+    <Menu
+      open
+      onClose={onClose}
+      anchorReference="anchorPosition"
+      anchorPosition={{ top: at.top, left: at.left }}
+      // A second right click, or a held finger, stays in this menu.
+      onContextMenu={(event) => event.preventDefault()}
+      data-testid="rev-tile-menu"
+    >
+      {!own && (
+        <MenuItem
+          onClick={like}
+          // Until it is known, a like could undo one already saved.
+          disabled={Boolean(me) && (isLoading || likePending)}
+        >
+          <ListItemIcon>
+            {hasLiked ? (
+              <FavoriteIcon fontSize="small" sx={{ color: '#ff3b5c' }} />
+            ) : (
+              <FavoriteBorderIcon fontSize="small" />
+            )}
+          </ListItemIcon>
+          {hasLiked ? 'Unlike' : 'Like'}
+        </MenuItem>
+      )}
+      {me && (
+        <MenuItem
+          onClick={() => {
+            onClose();
+            onReply(at);
+          }}
+        >
+          <ListItemIcon>
+            <ChatBubbleOutlineIcon fontSize="small" />
+          </ListItemIcon>
+          Reply
+        </MenuItem>
+      )}
+    </Menu>
+  );
+}
+
+/** A tile that opens its Rev's menu on a right click or a held finger. */
+function MenuTile({
+  onMenu,
+  ...props
+}: Omit<ComponentProps<typeof Tile>, 'onContextMenu'> & {
+  onMenu?: (top: number, left: number) => void;
+}) {
+  const press = useLongPress<HTMLButtonElement>(
+    onMenu
+      ? (tile) => {
+          const box = tile.getBoundingClientRect();
+          onMenu(box.top + box.height / 2, box.left + box.width / 2);
+        }
+      : undefined
+  );
+  const onContextMenu = (event: ReactMouseEvent<HTMLButtonElement>) => {
+    press.onContextMenu(event);
+    if (!onMenu || event.defaultPrevented) return;
+    event.preventDefault();
+    // The menu key or Shift+F10 gives no pointer: open it on the tile.
+    if (!event.clientX && !event.clientY) {
+      const box = event.currentTarget.getBoundingClientRect();
+      onMenu(box.top + box.height / 2, box.left + box.width / 2);
+    } else {
+      onMenu(event.clientY, event.clientX);
+    }
+  };
+  return (
+    <Tile
+      {...props}
+      onPointerDown={press.onPointerDown}
+      onPointerMove={press.onPointerMove}
+      onPointerUp={press.onPointerUp}
+      onPointerCancel={press.onPointerCancel}
+      onPointerLeave={press.onPointerLeave}
+      onClickCapture={press.onClickCapture}
+      onContextMenu={onContextMenu}
+    />
+  );
+}
+
 /**
  * Every Rev the viewer plays, on a grid: by person, or by day for one
  * person's days, each Rev with when it was posted, and after each row its
  * likes and replies, which unfold under the row. Picking one plays it; a
- * name opens that person's profile.
+ * right click or a held finger on one offers Like and Reply; a name opens
+ * that person's profile.
  */
 export function RevOverview({
   groups,
@@ -305,6 +457,12 @@ export function RevOverview({
   const [panelNode, setPanelNode] = useState<HTMLDivElement | null>(null);
   // Per row, the Rev its unfolded replies point to.
   const [linked, setLinked] = useState<Record<number, string | null>>({});
+  const [menuAt, setMenuAt] = useState<TileMenuAt | null>(null);
+  // Reply from a tile's menu, handed to that row's replies.
+  const [replyAsk, setReplyAsk] = useState<{
+    group: number;
+    identifier: string;
+  } | null>(null);
 
   // Opens on the one playing.
   useEffect(() => {
@@ -318,6 +476,12 @@ export function RevOverview({
     [groups]
   );
   const revCounts = useRevCounts(allRevs);
+  // A like given or taken back here, or while watching, counts at once.
+  const shownLikes = useAtomValue(shownLikesAtom);
+  const counted = useMemo(
+    () => withShownLikes(revCounts.counts, shownLikes, me),
+    [revCounts.counts, shownLikes, me]
+  );
 
   return (
     <Panel
@@ -399,9 +563,9 @@ export function RevOverview({
                 {group.revs.map((row, rev) => {
                   const playing =
                     current.person === group.index && current.rev === rev;
-                  const counts = revCounts.counts[row.identifier];
+                  const counts = counted[row.identifier];
                   return (
-                    <Tile
+                    <MenuTile
                       key={row.identifier}
                       ref={playing ? currentRef : undefined}
                       title={tileTitle(row, counts)}
@@ -423,6 +587,9 @@ export function RevOverview({
                         !playing && !seen[row.identifier] ? 'true' : undefined
                       }
                       onClick={() => onPick(group.index, rev)}
+                      onMenu={(top, left) =>
+                        setMenuAt({ group: group.index, row, top, left })
+                      }
                     >
                       <RevPoster row={row} />
                       {(row.created > 0 || counts) && (
@@ -449,12 +616,12 @@ export function RevOverview({
                         </span>
                       )}
                       {playing && <span className="now">Playing</span>}
-                    </Tile>
+                    </MenuTile>
                   );
                 })}
                 <RevRowPanel
                   revs={group.revs}
-                  counts={revCounts.counts}
+                  counts={counted}
                   countsLoaded={revCounts.loaded}
                   countsFailed={revCounts.failed}
                   me={me}
@@ -468,6 +635,9 @@ export function RevOverview({
                   }
                   onPlay={(rev) => onPick(group.index, rev)}
                   onOpenProfile={onOpenProfile}
+                  replyRequest={
+                    replyAsk?.group === group.index ? replyAsk : null
+                  }
                   onLink={(identifier) =>
                     setLinked((previous) =>
                       (previous[group.index] ?? null) === identifier
@@ -481,6 +651,17 @@ export function RevOverview({
           );
         })}
       </Scroll>
+      {menuAt && (
+        <TileMenu
+          key={menuAt.row.identifier}
+          at={menuAt}
+          me={me}
+          onClose={() => setMenuAt(null)}
+          onReply={(at) =>
+            setReplyAsk({ group: at.group, identifier: at.row.identifier })
+          }
+        />
+      )}
     </Panel>
   );
 }

@@ -354,6 +354,11 @@ export interface RevRowPanelProps {
   onOpenProfile: (name: string) => void;
   /** Marks the row's Rev that replies are being read or written on. */
   onLink?: (identifier: string | null) => void;
+  /**
+   * Reply on one of the row's Revs, picked from its tile's menu: unfolds the
+   * replies with the box aimed at that Rev. A new object asks again.
+   */
+  replyRequest?: { identifier: string } | null;
 }
 
 /**
@@ -372,6 +377,7 @@ export function RevRowPanel({
   onPlay,
   onOpenProfile,
   onLink,
+  replyRequest,
 }: RevRowPanelProps) {
   const canHover = useMediaQuery('(hover: hover) and (pointer: fine)');
   const threadId = useId();
@@ -386,6 +392,8 @@ export function RevRowPanel({
   const [target, setTarget] = useState<string | null>(null);
   const [pointedAt, setPointedAt] = useState<string | null>(null);
   const [writing, setWriting] = useState(false);
+  // The box takes the keyboard once it is on screen.
+  const [focusWanted, setFocusWanted] = useState(false);
   const [reactionsAt, setReactionsAt] = useState<HTMLElement | null>(null);
   const reactionsTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -503,6 +511,25 @@ export function RevRowPanel({
       behavior: still ? 'auto' : 'smooth',
     });
   }, [open]);
+
+  // Reply, from a tile's menu: unfold, aim at that Rev, and start writing.
+  useEffect(() => {
+    if (!replyRequest) return;
+    setWanted(true);
+    setOpen(true);
+    setTarget(replyRequest.identifier);
+    setFocusWanted(true);
+  }, [replyRequest]);
+
+  // After the unfolding above scrolled the thread in, so the box is in view.
+  useEffect(() => {
+    if (!focusWanted || !open) return;
+    const input = inputRef.current;
+    if (!input) return;
+    setFocusWanted(false);
+    input.focus({ preventScroll: true });
+    input.scrollIntoView?.({ block: 'nearest' });
+  }, [focusWanted, open]);
 
   const submit = () => {
     const value = text.trim();

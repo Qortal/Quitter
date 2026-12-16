@@ -101,7 +101,8 @@ vi.mock('../../utils/superLikes', async (importOriginal) => ({
 }));
 
 // The grid's likes and replies, counted in one go.
-vi.mock('../../utils/revCounts', () => ({
+vi.mock('../../utils/revCounts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../utils/revCounts')>()),
   loadRevCounts: vi.fn(async () => ({})),
 }));
 
@@ -3006,6 +3007,79 @@ describe('RevViewer hover lists, SuperLikes and the grid', () => {
     expect(publishRevReply).toHaveBeenLastCalledWith(
       expect.objectContaining({ rev: { name: 'ann', identifier: 'a2' } })
     );
+  });
+
+  it('offers Like and Reply on a Rev from a right click or a held finger', async () => {
+    vi.mocked(loadRevCounts).mockResolvedValueOnce({
+      a1: { likes: 0, replies: 0, likers: [] },
+      a2: { likes: 1, replies: 0, likers: [{ name: 'cat', at: NOW }] },
+      b1: { likes: 0, replies: 0, likers: [] },
+    });
+    vi.mocked(likePost).mockClear();
+    renderViewer();
+    const grid = await openGrid();
+    const tile = () =>
+      within(grid).getByRole('button', { name: /^ann, Rev 2 / });
+    await waitFor(() => expect(tile()).toHaveAccessibleName(/1 like,/));
+
+    // A right click: Like asks Qortal at once and counts straight away.
+    fireEvent.contextMenu(tile(), { clientX: 40, clientY: 60 });
+    let menu = await screen.findByRole('menu');
+    fireEvent.click(within(menu).getByRole('menuitem', { name: 'Like' }));
+    expect(likePost).toHaveBeenCalledWith(
+      'a2',
+      expect.anything(),
+      'viewer',
+      undefined
+    );
+    await waitFor(() => expect(tile()).toHaveAccessibleName(/2 likes,/));
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+
+    // Liked now: the menu offers to take it back. Escape closes only it.
+    fireEvent.contextMenu(tile(), { clientX: 40, clientY: 60 });
+    menu = await screen.findByRole('menu');
+    expect(
+      within(menu).getByRole('menuitem', { name: 'Unlike' })
+    ).toBeInTheDocument();
+    fireEvent.keyDown(menu, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+    expect(screen.getByTestId('rev-overview')).toBeInTheDocument();
+
+    // A held finger opens it too, and lifting it doesn't play the Rev.
+    const held = tile();
+    fireEvent.pointerDown(held, {
+      pointerType: 'touch',
+      clientX: 20,
+      clientY: 20,
+    });
+    menu = await screen.findByRole('menu', {}, { timeout: 1500 });
+    fireEvent.pointerUp(held, { pointerType: 'touch' });
+    fireEvent.click(held);
+    expect(screen.getByTestId('rev-overview')).toBeInTheDocument();
+
+    // Reply unfolds the row's replies, aimed at that Rev, ready to write.
+    fireEvent.click(within(menu).getByRole('menuitem', { name: 'Reply' }));
+    const thread = await within(grid).findByTestId('rev-row-thread');
+    const box = within(thread).getByRole('textbox', {
+      name: /^Reply to ann's \d+m Rev$/,
+    });
+    await waitFor(() => expect(box).toHaveFocus());
+    expect(tile()).toHaveAttribute('data-linked', 'true');
+  });
+
+  it('offers only Reply on your own Rev', async () => {
+    renderViewer(request, 'ann');
+    const grid = await openGrid();
+    fireEvent.contextMenu(
+      within(grid).getByRole('button', { name: /^ann, Rev 1 / }),
+      { clientX: 40, clientY: 60 }
+    );
+    const menu = await screen.findByRole('menu');
+    expect(
+      within(menu)
+        .getAllByRole('menuitem')
+        .map((item) => item.textContent)
+    ).toEqual(['Reply']);
   });
 
   it('lists who liked or reacted when the mouse rests on the likes', async () => {

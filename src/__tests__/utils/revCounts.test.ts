@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
-import { loadRevCounts, type RevCountRow } from '../../utils/revCounts';
+import {
+  loadRevCounts,
+  withShownLikes,
+  type RevCountRow,
+} from '../../utils/revCounts';
 
 const NOW = 1_800_000_000_000;
 const HOUR = 60 * 60_000;
@@ -141,5 +145,57 @@ describe('loadRevCounts', () => {
       loadRevCounts([], { hash, replyPrefix: REPLY, revReplyPrefix, search })
     ).resolves.toEqual({});
     expect(search).not.toHaveBeenCalled();
+  });
+});
+
+describe('withShownLikes', () => {
+  const counts = {
+    r1: { likes: 1, replies: 0, likers: [{ name: 'cat', at: 1 }] },
+    r2: {
+      likes: 2,
+      replies: 1,
+      likers: [
+        { name: 'me', at: 2 },
+        { name: 'cat', at: 1 },
+      ],
+    },
+  };
+
+  it('counts your own like or unlike at once, and only once', () => {
+    const shown = withShownLikes(
+      counts,
+      {
+        r1: { userName: 'me', liked: true },
+        r2: { userName: 'me', liked: false },
+      },
+      'me',
+      9
+    );
+    expect(shown.r1).toEqual({
+      likes: 2,
+      replies: 0,
+      likers: [
+        { name: 'me', at: 9 },
+        { name: 'cat', at: 1 },
+      ],
+    });
+    expect(shown.r2).toEqual({
+      likes: 1,
+      replies: 1,
+      likers: [{ name: 'cat', at: 1 }],
+    });
+    // Already counted by the search: nothing changes.
+    expect(
+      withShownLikes(counts, { r2: { userName: 'me', liked: true } }, 'me')
+    ).toBe(counts);
+  });
+
+  it("leaves someone else's likes and signed-out counts alone", () => {
+    expect(
+      withShownLikes(counts, { r1: { userName: 'dan', liked: true } }, 'me')
+    ).toBe(counts);
+    expect(
+      withShownLikes(counts, { r1: { userName: 'me', liked: true } }, null)
+    ).toBe(counts);
   });
 });

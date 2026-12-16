@@ -214,3 +214,37 @@ export async function loadRevCounts(
   });
   return counts;
 }
+
+/**
+ * The counts with the signed-in person's own likes as this device shows
+ * them: one just given or taken back (from the grid, or while watching)
+ * counts at once, before a search could find it. `shown` is keyed by Rev.
+ */
+export function withShownLikes(
+  counts: Record<string, RevCounts>,
+  shown: Record<string, { userName: string; liked: boolean }>,
+  me: string | null | undefined,
+  now = Date.now()
+): Record<string, RevCounts> {
+  if (!me) return counts;
+  let changed: Record<string, RevCounts> | null = null;
+  for (const [identifier, entry] of Object.entries(counts)) {
+    const like = shown[identifier];
+    if (!like || like.userName !== me) continue;
+    const had = entry.likers.some((liker) => liker.name === me);
+    if (like.liked === had) continue;
+    changed ??= { ...counts };
+    changed[identifier] = like.liked
+      ? {
+          ...entry,
+          likes: entry.likes + 1,
+          likers: [{ name: me, at: now }, ...entry.likers],
+        }
+      : {
+          ...entry,
+          likes: Math.max(0, entry.likes - 1),
+          likers: entry.likers.filter((liker) => liker.name !== me),
+        };
+  }
+  return changed ?? counts;
+}
