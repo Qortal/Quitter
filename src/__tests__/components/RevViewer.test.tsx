@@ -548,7 +548,7 @@ describe('RevViewer', () => {
     const stage = screen.getByTestId('rev-viewer-stage');
     stage.getBoundingClientRect = () =>
       ({ left: 0, top: 0, width: 300, height: 600 }) as DOMRect;
-    const footer = screen.getByTestId('rev-viewer-footer');
+    const header = screen.getByTestId('rev-viewer-header');
     await pause(60);
     const tapMiddle = async () => {
       fireEvent.pointerDown(stage, {
@@ -566,7 +566,7 @@ describe('RevViewer', () => {
     expect(currentFill().style.transform).toBe(held);
     // It stays on the same Rev, its name and buttons still up.
     expect(screen.getByRole('button', { name: 'ann' })).toBeInTheDocument();
-    expect(footer).not.toHaveAttribute('data-hidden');
+    expect(header).not.toHaveAttribute('data-hidden');
 
     // The button in the middle plays it on.
     fireEvent.click(screen.getByRole('button', { name: 'Play' }));
@@ -587,15 +587,15 @@ describe('RevViewer', () => {
   it('keeps its name and buttons up while it plays, and clears them while held', async () => {
     renderViewer();
     const stage = screen.getByTestId('rev-viewer-stage');
-    const footer = screen.getByTestId('rev-viewer-footer');
+    const header = screen.getByTestId('rev-viewer-header');
     await pause(400);
-    expect(footer).not.toHaveAttribute('data-hidden');
+    expect(header).not.toHaveAttribute('data-hidden');
 
     fireEvent.pointerDown(stage, { pointerId: 1, clientX: 150, clientY: 300 });
     await pause(300);
-    expect(footer).toHaveAttribute('data-hidden', 'true');
+    expect(header).toHaveAttribute('data-hidden', 'true');
     fireEvent.pointerUp(stage, { pointerId: 1, clientX: 150, clientY: 300 });
-    await waitFor(() => expect(footer).not.toHaveAttribute('data-hidden'));
+    await waitFor(() => expect(header).not.toHaveAttribute('data-hidden'));
   });
 
   it('puts its buttons beside the Rev on a desktop and over it on a phone', async () => {
@@ -607,8 +607,19 @@ describe('RevViewer', () => {
     expect(stage).not.toContainElement(
       screen.getByRole('button', { name: 'Close' })
     );
-    // The name and progress always stay on the Rev.
-    expect(stage).toContainElement(screen.getByTestId('rev-progress'));
+    // The progress, then who made it, at the top of the Rev.
+    const header = screen.getByTestId('rev-viewer-header');
+    expect(stage).toContainElement(header);
+    expect(header.firstElementChild).toBe(screen.getByTestId('rev-progress'));
+    expect(header).toContainElement(
+      screen.getByRole('button', { name: 'View ann avatar' })
+    );
+    expect(header).toContainElement(
+      screen.getByRole('button', { name: 'ann' })
+    );
+    expect(header).not.toContainElement(
+      screen.getByRole('button', { name: 'All Revs' })
+    );
     await pause(0);
   });
 
@@ -626,6 +637,13 @@ describe('RevViewer', () => {
       expect(stage).toContainElement(
         screen.getByRole('button', { name: 'All Revs' })
       );
+      // At the top: the progress, and under it the name with close and
+      // all Revs beside it.
+      const header = screen.getByTestId('rev-viewer-header');
+      expect(header.firstElementChild).toBe(screen.getByTestId('rev-progress'));
+      for (const name of ['View ann avatar', 'ann', 'All Revs', 'Close']) {
+        expect(header).toContainElement(screen.getByRole('button', { name }));
+      }
       // A phone moves on with swipes: no step buttons.
       expect(screen.queryByRole('button', { name: 'Next person' })).toBeNull();
       await pause(0);

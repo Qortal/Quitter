@@ -295,6 +295,7 @@ const RoundButton = styled(IconButton)({
   '[data-layout="over"] &': { width: 40, height: 40 },
 });
 
+// The window's top corners on a desktop (a phone has them in the header).
 const Corner = styled('div')({
   position: 'absolute',
   zIndex: 3,
@@ -302,13 +303,8 @@ const Corner = styled('div')({
   display: 'flex',
   gap: 8,
   pointerEvents: 'auto',
-  transition: 'opacity 0.2s ease',
   '&[data-side="left"]': { left: 20 },
   '&[data-side="right"]': { right: 20 },
-  '[data-layout="over"] &': { top: 'max(10px, env(safe-area-inset-top))' },
-  '[data-layout="over"] &[data-side="left"]': { left: 10 },
-  '[data-layout="over"] &[data-side="right"]': { right: 10 },
-  '&[data-hidden="true"]': { opacity: 0, pointerEvents: 'none' },
 });
 
 // Around the Rev on a desktop: they fade with the window, not the Rev.
@@ -415,38 +411,51 @@ const PeekSpot = styled('span')({
 const PEEK_OPEN_MS = 180;
 const PEEK_CLOSE_MS = 160;
 
-// Who made it and when, at the foot of the Rev, with its progress below.
-const Footer = styled('div')({
+// At the top of the Rev: its progress, and under it who made it and when,
+// over a shade. On a phone, close, sound and all Revs sit beside the name.
+const Header = styled('div')({
   position: 'absolute',
   left: 0,
   right: 0,
-  bottom: 0,
-  zIndex: 2,
-  padding: '40px 12px calc(18px + env(safe-area-inset-bottom))',
-  background: 'linear-gradient(transparent, rgba(0, 0, 0, 0.5))',
+  top: 0,
+  zIndex: 3,
+  padding: '10px 12px 40px',
+  background: 'linear-gradient(rgba(0, 0, 0, 0.5), transparent)',
   pointerEvents: 'none',
   transition: 'opacity 0.2s ease',
-  // Clear of the buttons beside it on a phone.
-  '&[data-layout="over"]': { paddingRight: 72 },
+  '&[data-layout="over"]': {
+    padding: 'max(8px, env(safe-area-inset-top)) 8px 36px',
+  },
   '&[data-hidden="true"]': { opacity: 0 },
   '&[data-hidden="true"] *': { pointerEvents: 'none' },
 });
 
+const HeadRow = styled('div')({
+  display: 'flex',
+  alignItems: 'center',
+  gap: 8,
+  minHeight: 40,
+  marginTop: 10,
+});
+
 const Who = styled('div')({
   display: 'flex',
+  flex: '0 1 auto',
   alignItems: 'center',
   gap: 9,
   minWidth: 0,
   pointerEvents: 'auto',
-  width: 'fit-content',
-  maxWidth: '100%',
+});
+
+const HeadButtons = styled('div')({
+  display: 'flex',
+  flexShrink: 0,
+  gap: 6,
+  marginLeft: 'auto',
+  pointerEvents: 'auto',
 });
 
 const Segments = styled('div')({
-  position: 'absolute',
-  left: 0,
-  right: 0,
-  bottom: 'env(safe-area-inset-bottom)',
   display: 'flex',
   gap: 3,
   height: 3,
@@ -456,6 +465,7 @@ const Segment = styled('div')({
   flex: 1,
   height: '100%',
   overflow: 'hidden',
+  borderRadius: 2,
   backgroundColor: 'rgba(255, 255, 255, 0.3)',
 });
 
@@ -2126,26 +2136,18 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
       )
     : [];
 
-  const closeCorner = (
-    <Corner
-      data-side="left"
-      data-hidden={phone && overHidden ? 'true' : undefined}
+  const closeButton = (
+    <RoundButton
+      aria-label="Close"
+      data-close-x="solid"
+      onClick={() => closeAnimated()}
     >
-      <RoundButton
-        aria-label="Close"
-        data-close-x="solid"
-        onClick={() => closeAnimated()}
-      >
-        <CloseIcon />
-      </RoundButton>
-    </Corner>
+      <CloseIcon />
+    </RoundButton>
   );
 
-  const rightCorner = (
-    <Corner
-      data-side="right"
-      data-hidden={phone && overHidden ? 'true' : undefined}
-    >
+  const soundAndGrid = (
+    <>
       {media?.type === 'video' && (
         <RoundButton
           key={muted ? 'muted' : 'sound'}
@@ -2163,7 +2165,7 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
       >
         <GridViewOutlinedIcon />
       </RoundButton>
-    </Corner>
+    </>
   );
 
   const rail = (
@@ -2387,42 +2389,11 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
           </PlayButton>
         )}
 
-        <Footer
+        <Header
           data-layout={layout}
           data-hidden={overHidden ? 'true' : undefined}
-          data-testid="rev-viewer-footer"
+          data-testid="rev-viewer-header"
         >
-          <Who>
-            <ButtonBase
-              aria-label={`View ${person.name} avatar`}
-              onClick={() => {
-                setAvatarSource(0);
-                setAvatarOpen(true);
-              }}
-              sx={{ borderRadius: '50%', flexShrink: 0 }}
-            >
-              <QortalAvatar
-                name={person.name}
-                alt=""
-                aria-hidden
-                revRing={false}
-                sx={{
-                  width: 36,
-                  height: 36,
-                  fontSize: 15,
-                  boxShadow: '0 0 0 1.5px rgba(255, 255, 255, 0.85)',
-                }}
-              >
-                {person.name[0]?.toUpperCase()}
-              </QortalAvatar>
-            </ButtonBase>
-            <NameButton onClick={() => openProfile(person.name)}>
-              {person.name}
-            </NameButton>
-            {createdAt > 0 && (
-              <When>{formatNotificationTimestamp(createdAt)}</When>
-            )}
-          </Who>
           <Segments aria-hidden data-testid="rev-progress">
             {person.revs.map((item, index) => (
               <Segment key={item.identifier}>
@@ -2441,10 +2412,47 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
               </Segment>
             ))}
           </Segments>
-        </Footer>
+          <HeadRow>
+            <Who>
+              <ButtonBase
+                aria-label={`View ${person.name} avatar`}
+                onClick={() => {
+                  setAvatarSource(0);
+                  setAvatarOpen(true);
+                }}
+                sx={{ borderRadius: '50%', flexShrink: 0 }}
+              >
+                <QortalAvatar
+                  name={person.name}
+                  alt=""
+                  aria-hidden
+                  revRing={false}
+                  sx={{
+                    width: 36,
+                    height: 36,
+                    fontSize: 15,
+                    boxShadow: '0 0 0 1.5px rgba(255, 255, 255, 0.85)',
+                  }}
+                >
+                  {person.name[0]?.toUpperCase()}
+                </QortalAvatar>
+              </ButtonBase>
+              <NameButton onClick={() => openProfile(person.name)}>
+                {person.name}
+              </NameButton>
+              {createdAt > 0 && (
+                <When>{formatNotificationTimestamp(createdAt)}</When>
+              )}
+            </Who>
+            {phone && (
+              <HeadButtons>
+                {soundAndGrid}
+                {closeButton}
+              </HeadButtons>
+            )}
+          </HeadRow>
+        </Header>
 
-        {phone && closeCorner}
-        {phone && rightCorner}
         {phone && rail}
 
         <Dim data-on={sheetOpen ? 'true' : undefined} />
@@ -2490,8 +2498,8 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
 
       {!phone && (
         <Surround ref={surroundRef} data-testid="rev-viewer-around">
-          {closeCorner}
-          {rightCorner}
+          <Corner data-side="left">{closeButton}</Corner>
+          <Corner data-side="right">{soundAndGrid}</Corner>
           {(canPrevious || canNext) && (
             <Steps>
               <RoundButton
