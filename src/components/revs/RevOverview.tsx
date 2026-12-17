@@ -170,13 +170,6 @@ const Tile = styled(ButtonBase)({
   transition: 'transform 0.14s ease',
   '&:hover': { transform: 'translateY(-2px)' },
   '&:active': { transform: 'scale(0.97)' },
-  '& img': {
-    position: 'absolute',
-    inset: 0,
-    width: '100%',
-    height: '100%',
-    objectFit: 'cover',
-  },
   // Not watched yet: gold, as on profiles. The one playing: white.
   '&::after': {
     content: '""',

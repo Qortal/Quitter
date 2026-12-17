@@ -425,7 +425,8 @@ describe('ProfileRevs', () => {
     renderRevs({ rows: [M3B, M3A, F14] });
     await screen.findByTestId('rev-strip');
     expect(fetchRevDocument).not.toHaveBeenCalled();
-    const [observer] = observers;
+    // The strip's own watcher; the calendar's days watch for themselves.
+    const observer = observers.find((each) => each.elements.has(tile('m3b')))!;
     expect(observer.elements.size).toBe(3);
 
     act(() => {

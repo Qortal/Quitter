@@ -39,6 +39,7 @@ import { revPosterIdentifier, type RevRow } from '../../utils/revQdn';
 import { prepareRev } from '../../utils/revReadiness';
 import { useQdnImageSrc } from '../../hooks/useQdnImageSrc';
 import { REV_GOLD, REV_GOLD_LIGHT } from '../../styles/revRing';
+import { REV_POSTER_VEIL } from './revPosterVeil';
 import { RevStage } from './RevStage';
 import { createWatcher, type Watch } from './tileWatcher';
 import type { RevStageActions } from './revStageContext';
@@ -544,7 +545,14 @@ export const RevTile = memo(function RevTile({
         decoding="async"
         draggable={false}
         onError={poster.onError}
-        style={poster.failed ? { visibility: 'hidden' } : undefined}
+        data-veiled={rev ? undefined : ''}
+        style={
+          poster.failed
+            ? { visibility: 'hidden' }
+            : rev
+              ? undefined
+              : REV_POSTER_VEIL
+        }
       />
       {rev && drawn ? (
         <Layers aria-hidden data-testid="rev-tile-layers">
