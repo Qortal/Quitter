@@ -295,16 +295,16 @@ const RoundButton = styled(IconButton)({
   '[data-layout="over"] &': { width: 40, height: 40 },
 });
 
-// The window's top corners on a desktop (a phone has them in the header).
+// The window's top right corner on a desktop: sound, all Revs and close,
+// in the order a phone has them in the header.
 const Corner = styled('div')({
   position: 'absolute',
   zIndex: 3,
   top: 14,
+  right: 20,
   display: 'flex',
   gap: 8,
   pointerEvents: 'auto',
-  '&[data-side="left"]': { left: 20 },
-  '&[data-side="right"]': { right: 20 },
 });
 
 // Around the Rev on a desktop: they fade with the window, not the Rev.
@@ -2498,8 +2498,10 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
 
       {!phone && (
         <Surround ref={surroundRef} data-testid="rev-viewer-around">
-          <Corner data-side="left">{closeButton}</Corner>
-          <Corner data-side="right">{soundAndGrid}</Corner>
+          <Corner data-testid="rev-viewer-corner">
+            {soundAndGrid}
+            {closeButton}
+          </Corner>
           {(canPrevious || canNext) && (
             <Steps>
               <RoundButton

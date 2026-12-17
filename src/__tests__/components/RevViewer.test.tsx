@@ -621,6 +621,13 @@ describe('RevViewer', () => {
     expect(header).not.toContainElement(
       screen.getByRole('button', { name: 'All Revs' })
     );
+    // Close sits beside all Revs in the top right corner, last.
+    const corner = screen.getByTestId('rev-viewer-corner');
+    const all = screen.getByRole('button', { name: 'All Revs' });
+    const close = screen.getByRole('button', { name: 'Close' });
+    expect(corner).toContainElement(all);
+    expect(corner.lastElementChild).toBe(close);
+    expect(close.previousElementSibling).toBe(all);
     await pause(0);
   });
 
