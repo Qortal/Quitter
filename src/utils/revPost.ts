@@ -179,14 +179,36 @@ export function revPhotoEmbedLink(item: RevPostItem): string {
 }
 
 /**
- * The links a Rev post's text carries for other apps: each photo, then the
- * first Rev, so a reader can open the Revs in Torq.
+ * Whether a Rev has text, stickers or a drawing over its photo or video.
+ * Other apps would show that photo or video bare, a covered face included.
+ * A Rev whose document can't be read counts as covered.
  */
-export function revPostLinks(items: RevPostItem[]): string[] {
+export function revIsCovered(
+  document: {
+    layers: readonly { type: string; behind?: boolean }[];
+    drawing?: unknown;
+  } | null
+): boolean {
+  if (!document) return true;
+  return (
+    Boolean(document.drawing) ||
+    document.layers.some((layer) => !(layer.type === 'image' && layer.behind))
+  );
+}
+
+/**
+ * The links a Rev post's text carries for other apps: each photo, then the
+ * first Rev, so a reader can open the Revs in Torq. A covered Rev's photo is
+ * left out: other apps can't draw what covers it, so they get the Torq link.
+ */
+export function revPostLinks(
+  items: RevPostItem[],
+  covered: ReadonlySet<string> = new Set()
+): string[] {
   if (!items.length) return [];
   return [
     ...items
-      .filter((item) => item.type === 'image')
+      .filter((item) => item.type === 'image' && !covered.has(item.identifier))
       .map((item) => revPhotoEmbedLink(item)),
     buildRevShareLink(items[0].name, items[0].identifier),
   ];
