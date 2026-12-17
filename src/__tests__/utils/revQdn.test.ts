@@ -1513,6 +1513,83 @@ describe('publishRevEdit', () => {
     ]);
   });
 
+  it('puts a photo Rev’s picture up again with what covers it drawn in', async () => {
+    const publishMultipleResources = vi.fn(async () => []);
+    const original = published({
+      media: {
+        type: 'image',
+        service: 'IMAGE',
+        identifier: `${REV_ID}_m`,
+        mimeType: 'image/jpeg',
+        width: 1080,
+        height: 1920,
+      },
+      durationMs: 6000,
+    });
+    const document = await publishRevEdit({
+      userName: 'alice',
+      identifierOperations: ops,
+      publishMultipleResources,
+      item: {
+        original,
+        identifier: REV_ID,
+        poster,
+        frame,
+        layers: original.layers,
+        media: {
+          file: new Blob(['baked'], { type: 'image/webp' }),
+          mimeType: 'image/webp',
+        },
+        baked: { layers: ['a', 'b'], drawing: true },
+      },
+    });
+    expect(document.media).toEqual({
+      ...original.media,
+      mimeType: 'image/webp',
+    });
+    expect(document.baked).toEqual({ layers: ['a', 'b'], drawing: true });
+    const resources = (
+      publishMultipleResources.mock.calls[0] as unknown as [
+        Array<Record<string, unknown>>,
+      ]
+    )[0];
+    const picture = resources.find(
+      (resource) => resource.identifier === `${REV_ID}_m`
+    )!;
+    expect(picture.service).toBe('IMAGE');
+    expect(await (picture.file as File).text()).toBe('baked');
+  });
+
+  it('keeps what the photo holds when the edit says nothing of it', async () => {
+    const publishMultipleResources = vi.fn(async () => []);
+    const original = published({
+      media: {
+        type: 'image',
+        service: 'IMAGE',
+        identifier: `${REV_ID}_m`,
+        mimeType: 'image/jpeg',
+        width: 1080,
+        height: 1920,
+      },
+      durationMs: 6000,
+      baked: { layers: ['a'] },
+    });
+    const document = await publishRevEdit({
+      userName: 'alice',
+      identifierOperations: ops,
+      publishMultipleResources,
+      item: {
+        original,
+        identifier: REV_ID,
+        poster,
+        frame,
+        layers: original.layers,
+      },
+    });
+    expect(document.baked).toEqual({ layers: ['a'] });
+    expect(document.media).toEqual(original.media);
+  });
+
   it('takes the drawing off when asked', async () => {
     const publishMultipleResources = vi.fn(async () => []);
     const document = await publishRevEdit({

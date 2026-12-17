@@ -170,6 +170,7 @@ export function RevPosterFace({
             }}
             frame={POSTER_FRAME}
             layers={layers}
+            baked={document.baked}
             photoSrc={photoSrc}
             drawingSrc={
               document.drawing

@@ -91,6 +91,66 @@ describe('isRevLikeEmoji', () => {
   });
 });
 
+describe('what a photo Rev holds in its picture', () => {
+  const emoji = {
+    id: 'face',
+    type: 'emoji',
+    emoji: '😌',
+    z: 2,
+    x: 600,
+    y: 700,
+    scale: 1,
+    rotation: 0,
+  };
+
+  it('keeps the emoji and drawing it says are in the photo', () => {
+    const rev = normalizeRevDocument(
+      photoRev({
+        layers: [textLayer(), emoji],
+        drawing: {
+          service: 'IMAGE',
+          identifier: 'r_d',
+          width: 1080,
+          height: 1920,
+        },
+        baked: { layers: ['face', 'face'], drawing: true },
+      }),
+      'alice'
+    );
+    expect(rev?.baked).toEqual({ layers: ['face'], drawing: true });
+  });
+
+  it('drops what can’t be in it: captions, missing layers, a drawing it hasn’t', () => {
+    const rev = normalizeRevDocument(
+      photoRev({
+        layers: [textLayer(), emoji],
+        baked: { layers: ['caption', 'gone', 7], drawing: true },
+      }),
+      'alice'
+    );
+    expect(rev).not.toHaveProperty('baked');
+  });
+
+  it('is never on a video Rev', () => {
+    const rev = normalizeRevDocument(
+      {
+        ...photoRev({ layers: [emoji], baked: { layers: ['face'] } }),
+        media: {
+          type: 'video',
+          service: 'VIDEO',
+          identifier: 'r_m',
+          mimeType: 'video/mp4',
+          width: 720,
+          height: 1280,
+          durationMs: 5000,
+        },
+      },
+      'alice'
+    );
+    expect(rev).not.toHaveProperty('baked');
+  });
+});
+
 describe('normalizeRevDocument', () => {
   it('keeps a well formed photo Rev as it is', () => {
     const rev = photoRev({ layers: [textLayer()], mentions: ['bob'] });

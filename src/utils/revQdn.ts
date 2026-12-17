@@ -34,6 +34,7 @@ import {
   extractRevMentions,
   normalizeRevDocument,
   revPhotoIdentifier,
+  type RevBaked,
   type RevDocument,
   type RevFrame,
   type RevImageLayer,
@@ -429,6 +430,8 @@ export interface RevBatchItem {
   likeEmoji?: string | null;
   /** From an earlier attempt: the retry overwrites rather than duplicates. */
   identifier?: string;
+  /** A photo Rev's: what the editor drew into `media.file`. */
+  baked?: RevBaked | null;
 }
 
 export interface PublishRevBatchParams {
@@ -477,7 +480,7 @@ function buildRevDocument(
   userName: string,
   now: number
 ): RevDocument | null {
-  const { media, poster, drawing, frame, durationMs, likeEmoji } = item;
+  const { media, poster, drawing, frame, durationMs, likeEmoji, baked } = item;
   const pictures = new Map(
     (item.photos ?? []).map((photo) => [photo.layerId, photo])
   );
@@ -529,6 +532,7 @@ function buildRevDocument(
       layers,
       mentions: extractRevMentions(layers),
       ...(likeEmoji && { likeEmoji }),
+      ...(baked && { baked }),
     },
     userName,
     identifier
@@ -792,6 +796,13 @@ export interface RevEditItem {
   /** How long a photo stays on screen. Videos keep their own length. */
   durationMs?: number;
   likeEmoji?: string | null;
+  /**
+   * A photo Rev's picture with what now covers it drawn in, published over
+   * the old one. Left out, the picture stays as it is.
+   */
+  media?: { file: Blob; mimeType: string } | null;
+  /** What is drawn into the photo after this edit; null for nothing. */
+  baked?: RevBaked | null;
 }
 
 export interface PublishRevEditParams {
@@ -862,7 +873,9 @@ export async function publishRevEdit({
       name: userName,
       // It keeps the day it was posted on.
       createdAt: original.createdAt,
-      media: original.media,
+      media: item.media
+        ? { ...original.media, mimeType: item.media.mimeType }
+        : original.media,
       poster: {
         ...original.poster,
         width: item.poster.width,
@@ -877,6 +890,9 @@ export async function publishRevEdit({
       layers,
       mentions: extractRevMentions(layers),
       ...(item.likeEmoji && { likeEmoji: item.likeEmoji }),
+      ...(item.baked !== undefined
+        ? item.baked && { baked: item.baked }
+        : original.baked && { baked: original.baked }),
     },
     userName,
     identifier
@@ -887,7 +903,20 @@ export async function publishRevEdit({
 
   const posterType = item.poster.file.type || 'image/jpeg';
   const posterFilename = revFilename('rev-poster', posterType);
+  const mediaFilename = item.media && revFilename('rev', item.media.mimeType);
   const files = [
+    ...(item.media && mediaFilename && document.media.type === 'image'
+      ? [
+          {
+            name: userName,
+            service: document.media.service,
+            identifier: document.media.identifier,
+            file: asFile(item.media.file, mediaFilename, item.media.mimeType),
+            title: REV_TITLE,
+            filename: mediaFilename,
+          },
+        ]
+      : []),
     {
       name: userName,
       service: 'IMAGE' as const,

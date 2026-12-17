@@ -19,11 +19,49 @@ import {
   formatRevDuration,
   REV_VIDEO_LIMIT_TEXT,
   revLayerTransform,
+  revOutsideMediaClip,
   revVideoProblem,
+  stagePointOnMedia,
   sampleRevColor,
 } from '../../utils/revMedia';
 
 const stage = { width: REV_STAGE_WIDTH, height: REV_STAGE_HEIGHT };
+
+describe('drawing onto the photo where the stage shows it', () => {
+  const media = { width: 2000, height: 1000 };
+
+  it('puts the photo’s centre on the frame’s point', () => {
+    const place = { x: 400, y: 900, scale: 1.5, rotation: 30 };
+    expect(stagePointOnMedia({ x: 400, y: 900 }, media, place)).toEqual({
+      x: 1000,
+      y: 500,
+    });
+  });
+
+  it('follows the frame’s size and turn', () => {
+    // At scale 1 a 2000 wide photo is 1080 wide on the stage.
+    const flat = { x: 540, y: 960, scale: 1, rotation: 0 };
+    const right = stagePointOnMedia({ x: 540 + 270, y: 960 }, media, flat);
+    expect(right.x).toBeCloseTo(1500);
+    expect(right.y).toBeCloseTo(500);
+    // Turned a quarter, the stage's "below" is the photo's "right".
+    const turned = { ...flat, rotation: 90 };
+    const below = stagePointOnMedia({ x: 540, y: 960 + 270 }, media, turned);
+    expect(below.x).toBeCloseTo(1500);
+    expect(below.y).toBeCloseTo(500);
+  });
+
+  it('clips the stage around where the photo sits', () => {
+    const clip = revOutsideMediaClip(
+      { width: 1080, height: 540 },
+      { x: 540, y: 960, scale: 1, rotation: 0 }
+    );
+    expect(clip).toBe(
+      'polygon(evenodd, 0px 0px, 1080px 0px, 1080px 1920px, 0px 1920px, 0px 0px, ' +
+        '0.00px 690.00px, 1080.00px 690.00px, 1080.00px 1230.00px, 0.00px 1230.00px, 0.00px 690.00px)'
+    );
+  });
+});
 
 describe('fitting media on the stage', () => {
   it('fits a wide photo inside the stage by its width', () => {

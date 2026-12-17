@@ -565,6 +565,7 @@ export const RevTile = memo(function RevTile({
             }}
             frame={POSTER_FRAME}
             layers={layers}
+            baked={rev.baked}
             photoSrc={photoSrc}
             drawingSrc={
               rev.drawing

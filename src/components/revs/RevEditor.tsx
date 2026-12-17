@@ -102,12 +102,14 @@ import {
   REV_TEXT_DEFAULT_SIZE,
   cleanRevText,
   countRevPhotos,
+  isRevBakeable,
   isRevLikeEmoji,
   isRevPostLink,
   nextStickerVariant,
   REV_POST_CARD_DEFAULT_VARIANT,
   restackRevLayer,
   sortRevLayers,
+  type RevBaked,
   type RevDocument,
   type RevFrame,
   type RevImageLayer,
@@ -122,9 +124,15 @@ import {
   stillFromVideo,
   videoStillReady,
 } from '../../utils/revEditorPictures';
-import { exportDrawing, type RevStroke } from '../../utils/revDrawing';
 import {
+  exportDrawing,
+  hasVisibleStrokes,
+  type RevStroke,
+} from '../../utils/revDrawing';
+import {
+  bakeRevPhoto,
   captureVideoFrame,
+  encodeCanvas,
   defaultRevFrame,
   drawRevComposite,
   fillScale,
@@ -161,6 +169,7 @@ import {
   type RevEditItem,
   type RevRow,
 } from '../../utils/revQdn';
+import { REV_IMAGE_QUALITY } from '../../constants/revs';
 import {
   REV_EASE_IN,
   REV_EASE_OUT,
@@ -997,6 +1006,110 @@ async function compositePhotos(
     })
   );
   return loaded.flat();
+}
+
+/**
+ * A photo with what covers it drawn in, encoded as it will be published, or
+ * null when nothing covers it.
+ */
+async function bakePhoto(
+  source: Blob | CanvasImageSource,
+  size: { width: number; height: number },
+  frame: RevFrame,
+  layers: RevLayer[],
+  photos: RevCompositePhoto[],
+  strokes: RevStroke[],
+  drawingBase?: CanvasImageSource | null
+): Promise<{ canvas: HTMLCanvasElement; blob: Blob } | null> {
+  let picture: CanvasImageSource;
+  if (source instanceof Blob) {
+    const url = URL.createObjectURL(source);
+    try {
+      picture = await loadImage(url);
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  } else {
+    picture = source;
+  }
+  const canvas = bakeRevPhoto(
+    picture,
+    size,
+    frame,
+    layers,
+    photos,
+    strokes,
+    drawingBase
+  );
+  if (!canvas) return null;
+  return { canvas, blob: await encodeCanvas(canvas, REV_IMAGE_QUALITY) };
+}
+
+const sameJson = (a: unknown, b: unknown) =>
+  JSON.stringify(a) === JSON.stringify(b);
+
+/**
+ * An edited photo Rev: what covers it now that isn't in its picture yet is
+ * drawn in, over what already is. What was drawn in stays in the picture,
+ * moved or not, so a face covered once stays covered. Only what still sits
+ * where it was drawn in counts as in the picture; with the photo moved,
+ * nothing does, and all of it is drawn in again where it is now.
+ */
+async function bakeEdit(
+  published: CanvasImageSource,
+  original: RevDocument,
+  state: EditState,
+  photos: RevCompositePhoto[],
+  drawingBase: CanvasImageSource | null | undefined,
+  hasDrawing: boolean
+): Promise<{
+  baked: RevBaked | null;
+  canvas?: HTMLCanvasElement;
+  blob?: Blob;
+}> {
+  // Only where the photo sits matters: a new background colour leaves
+  // what is drawn into it where it was.
+  const sameFrame = sameJson(state.frame.media, original.frame.media);
+  const before = sameFrame ? original.baked : undefined;
+  const kept = new Set(
+    (before?.layers ?? []).filter((id) => {
+      const was = original.layers.find((layer) => layer.id === id);
+      const now = state.layers.find((layer) => layer.id === id);
+      return Boolean(was && now && sameJson(was, now));
+    })
+  );
+  const toBake = state.layers.filter(
+    (layer) => isRevBakeable(layer) && !kept.has(layer.id)
+  );
+  // The published drawing is in the picture already unless it never was,
+  // or the photo moved under it.
+  const base = before?.drawing ? null : drawingBase;
+  const covered = await bakePhoto(
+    published,
+    { width: original.media.width, height: original.media.height },
+    state.frame,
+    toBake,
+    photos,
+    state.strokes,
+    base
+  );
+  const drawingIn =
+    hasDrawing &&
+    (Boolean(before?.drawing) ||
+      Boolean(base) ||
+      hasVisibleStrokes(state.strokes));
+  const layers = state.layers
+    .filter(
+      (layer) =>
+        isRevBakeable(layer) &&
+        (kept.has(layer.id) || Boolean(covered && toBake.includes(layer)))
+    )
+    .map((layer) => layer.id);
+  const baked: RevBaked | null =
+    layers.length || (drawingIn && (covered || before?.drawing))
+      ? { layers, ...(drawingIn && { drawing: true as const }) }
+      : null;
+  return covered ? { baked, ...covered } : { baked };
 }
 
 function hasUndo(histories: Map<string, EditState[]>, id?: string): boolean {
@@ -2988,8 +3101,10 @@ export function RevEditor({ open, onClose, editing = null }: RevEditorProps) {
     onStage: boolean
   ): Promise<RevBatchItem> => {
     const { media: picked, edit: state } = rev;
+    const photos = await compositePhotos(rev, true);
     let prepared: RevBatchItem['media'];
     let still: CanvasImageSource | null;
+    let baked: RevBaked | null = null;
     if (picked.type === 'image') {
       const image = await prepareRevImage(picked.file);
       prepared = {
@@ -3000,6 +3115,28 @@ export function RevEditor({ open, onClose, editing = null }: RevEditorProps) {
         height: image.height,
       };
       still = await loadImage(picked.url);
+      // What covers the photo goes into the photo itself, so whoever opens
+      // the picture on its own sees a covered face covered too.
+      const covered = await bakePhoto(
+        image.blob,
+        { width: image.width, height: image.height },
+        state.frame,
+        state.layers,
+        photos,
+        state.strokes
+      );
+      if (covered) {
+        prepared = {
+          ...prepared,
+          file: covered.blob,
+          mimeType: covered.blob.type || prepared.mimeType,
+        };
+        still = covered.canvas;
+        baked = {
+          layers: state.layers.filter(isRevBakeable).map((layer) => layer.id),
+          ...(hasVisibleStrokes(state.strokes) && { drawing: true as const }),
+        };
+      }
     } else {
       prepared = {
         file: picked.file,
@@ -3023,7 +3160,9 @@ export function RevEditor({ open, onClose, editing = null }: RevEditorProps) {
       state.frame,
       state.strokes,
       // Every photo goes on the poster too, for the grid and the top bar.
-      await compositePhotos(rev, true)
+      photos,
+      undefined,
+      state.layers
     );
     const drawing = await exportDrawing(state.strokes);
     return {
@@ -3044,6 +3183,7 @@ export function RevEditor({ open, onClose, editing = null }: RevEditorProps) {
       })),
       likeEmoji: rev.likeEmoji,
       ...(rev.identifier && { identifier: rev.identifier }),
+      ...(baked && { baked }),
     };
   };
 
@@ -3080,7 +3220,7 @@ export function RevEditor({ open, onClose, editing = null }: RevEditorProps) {
     original: RevDocument
   ): Promise<RevEditItem> => {
     const { media: shown, edit: state } = rev;
-    const still =
+    let still: CanvasImageSource | null =
       shown.type === 'image'
         ? await loadImage(shown.url)
         : await videoStill(shown, true);
@@ -3089,17 +3229,31 @@ export function RevEditor({ open, onClose, editing = null }: RevEditorProps) {
         "This video's picture couldn't be read yet. Let it play for a moment, then save again."
       );
     }
+    const photos = await compositePhotos(rev, true);
+    const drawing = state.strokes.length
+      ? await exportDrawing(state.strokes, rev.drawingBase)
+      : undefined;
+    const bake =
+      shown.type === 'image'
+        ? await bakeEdit(
+            still,
+            original,
+            state,
+            photos,
+            rev.drawingBase,
+            drawing === undefined ? Boolean(original.drawing) : Boolean(drawing)
+          )
+        : null;
+    if (bake?.canvas) still = bake.canvas;
     const poster = await renderRevPoster(
       still,
       { width: shown.width, height: shown.height },
       state.frame,
       state.strokes,
-      await compositePhotos(rev, true),
-      rev.drawingBase
+      photos,
+      rev.drawingBase,
+      state.layers
     );
-    const drawing = state.strokes.length
-      ? await exportDrawing(state.strokes, rev.drawingBase)
-      : undefined;
     return {
       original,
       identifier: row.identifier,
@@ -3127,6 +3281,15 @@ export function RevEditor({ open, onClose, editing = null }: RevEditorProps) {
           height: layer.height,
         })),
       likeEmoji: rev.likeEmoji,
+      ...(bake && {
+        baked: bake.baked,
+        ...(bake.blob && {
+          media: {
+            file: bake.blob,
+            mimeType: bake.blob.type || original.media.mimeType,
+          },
+        }),
+      }),
     };
   };
 

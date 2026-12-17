@@ -2435,6 +2435,7 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
                 }}
                 frame={current.document.frame}
                 layers={current.document.layers}
+                baked={current.document.baked}
                 backdropSrc={posterUrl}
                 placeholderSrc={posterUrl}
                 drawingSrc={

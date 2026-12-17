@@ -11,6 +11,21 @@ vi.mock('../../utils/revMedia', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../utils/revMedia')>();
   return {
     ...actual,
+    // jsdom has no canvas: the photo with its covers drawn in is a stand-in.
+    bakeRevPhoto: vi.fn(
+      (
+        _source: unknown,
+        _media: unknown,
+        _frame: unknown,
+        layers: unknown[],
+        _photos: unknown,
+        strokes: unknown[] = [],
+        base?: unknown
+      ) => (layers.length || strokes.length || base ? { baked: true } : null)
+    ),
+    encodeCanvas: vi.fn(
+      async () => new Blob(['baked'], { type: 'image/webp' })
+    ),
     loadImage: vi.fn(async (url: string) => ({ url })),
     captureVideoFrame: vi.fn(
       async () => new Blob(['still'], { type: 'image/jpeg' })
@@ -144,9 +159,9 @@ const published: RevDocument = {
   likeEmoji: '🔥',
 };
 
-async function openEditing(onClose = vi.fn()) {
+async function openEditing(onClose = vi.fn(), document = published) {
   renderEditor(
-    <RevEditor open onClose={onClose} editing={{ row, document: published }} />
+    <RevEditor open onClose={onClose} editing={{ row, document }} />
   );
   await screen.findByRole('button', { name: 'Add a sticker' });
   return onClose;
@@ -212,6 +227,10 @@ describe('RevEditor editing a published Rev', () => {
     expect(item.likeEmoji).toBe('🔥');
     // Not drawn on: the published drawing stays.
     expect('drawing' in item).toBe(false);
+    // Shared before photos held what covers them: its photo sticker and
+    // drawing are drawn into its picture now, which goes up again.
+    expect(await (item.media!.file as Blob).text()).toBe('baked');
+    expect(item.baked).toEqual({ layers: ['pic'], drawing: true });
     // The poster is drawn again with the published drawing under it.
     expect(vi.mocked(renderRevPoster).mock.lastCall?.[5]).toEqual({
       url: expect.stringContaining('/IMAGE/alice/r1_d'),
@@ -230,6 +249,21 @@ describe('RevEditor editing a published Rev', () => {
     expect(qdnArbitraryUrl('alice', 'IMAGE', 'r1_p')).toMatch(/[?&]v=\d+/);
     // The draft on this device is never touched.
     expect(peekRevDraftMock('alice')).toBeNull();
+  });
+
+  it('leaves the picture alone when what covers it is in it already', async () => {
+    const baked: RevDocument = {
+      ...published,
+      baked: { layers: ['pic'], drawing: true },
+    };
+    vi.mocked(prepareRev).mockResolvedValue({ row, document: baked });
+    await openEditing(vi.fn(), baked);
+    fireEvent.click(screen.getByRole('button', { name: 'Change background' }));
+    fireEvent.click(screen.getByTestId('rev-share'));
+    await waitFor(() => expect(publishRevEdit).toHaveBeenCalledTimes(1));
+    const [{ item }] = vi.mocked(publishRevEdit).mock.calls[0];
+    expect(item.media).toBeUndefined();
+    expect(item.baked).toEqual({ layers: ['pic'], drawing: true });
   });
 
   it('closes at once when nothing changed', async () => {
