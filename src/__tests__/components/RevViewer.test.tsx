@@ -759,6 +759,100 @@ describe('RevViewer', () => {
     ).toBeInTheDocument();
   });
 
+  it('lists everyone in the top bar on the grid while your own Revs play', async () => {
+    const store = renderViewer({
+      people: [{ name: 'viewer', revs: [revs.v1.row] }],
+    });
+    act(() =>
+      store.set(revTrayEntriesAtom, [
+        {
+          name: 'viewer',
+          revs: [revs.v1.row],
+          newestAt: NOW,
+          followed: false,
+          own: true,
+        },
+        {
+          name: 'bob',
+          revs: [revs.b1.row],
+          newestAt: NOW,
+          followed: false,
+          own: false,
+        },
+        {
+          name: 'ann',
+          revs: [revs.a1.row, revs.a2.row],
+          newestAt: NOW,
+          followed: false,
+          own: false,
+        },
+      ])
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'All Revs' }));
+    const grid = await screen.findByTestId('rev-overview');
+    const tiles = within(grid).getAllByRole('button', {
+      name: /, Rev \d+ of \d+$/,
+    });
+    // Yours first, then the top bar in its order.
+    expect(tiles.map((tile) => tile.getAttribute('aria-label'))).toEqual([
+      'viewer, Rev 1 of 1',
+      'ann, Rev 1 of 2',
+      'ann, Rev 2 of 2',
+      'bob, Rev 1 of 1',
+    ]);
+    // Picking someone else's plays them, then on along the bar, as their
+    // bubble does.
+    fireEvent.click(tiles[2]);
+    expect(store.get(revViewerAtom)).toEqual({
+      people: [
+        { name: 'ann', revs: [revs.a1.row, revs.a2.row] },
+        { name: 'bob', revs: [revs.b1.row] },
+      ],
+      startName: 'ann',
+      startIdentifier: 'a2',
+    });
+    expect(
+      await screen.findByRole('button', { name: 'ann' })
+    ).toBeInTheDocument();
+  });
+
+  it('adds the rest of the top bar after the people playing', async () => {
+    const store = renderViewer({
+      people: [{ name: 'bob', revs: [revs.b1.row] }],
+    });
+    act(() =>
+      store.set(revTrayEntriesAtom, [
+        {
+          name: 'ann',
+          revs: [revs.a1.row],
+          newestAt: NOW,
+          followed: false,
+          own: false,
+        },
+        {
+          name: 'bob',
+          revs: [revs.b1.row],
+          newestAt: NOW,
+          followed: false,
+          own: false,
+        },
+      ])
+    );
+    const opened = store.get(revViewerAtom);
+    fireEvent.click(screen.getByRole('button', { name: 'All Revs' }));
+    const grid = await screen.findByTestId('rev-overview');
+    const tiles = within(grid).getAllByRole('button', {
+      name: /, Rev \d+ of \d+$/,
+    });
+    // bob is playing, so he isn't listed twice.
+    expect(tiles.map((tile) => tile.getAttribute('aria-label'))).toEqual([
+      'bob, Rev 1 of 1',
+      'ann, Rev 1 of 1',
+    ]);
+    fireEvent.click(tiles[0]);
+    expect(store.get(revViewerAtom)).toBe(opened);
+  });
+
   it('moves your own Revs up the grid when they play among others', async () => {
     const store = renderViewer({
       people: [

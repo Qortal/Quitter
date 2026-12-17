@@ -429,6 +429,12 @@ const PeekSpot = styled('span')({
 
 /** The grid's index for your own Revs when the viewer isn't playing them. */
 const OWN_FROM_TRAY = -1;
+/**
+ * Someone else in the top bar the viewer isn't playing: the grid's index
+ * for the person at `at` in the bar, and back.
+ */
+const trayIndex = (at: number) => -2 - at;
+const trayPlace = (index: number) => -2 - index;
 
 /** How long the mouse rests on a button before its list opens, and leaves. */
 const PEEK_OPEN_MS = 180;
@@ -697,9 +703,9 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
   const setQueuedWhileOpen = useSetAtom(queuedWhileOpenAtom);
   const setComposeSeed = useSetAtom(composeSeedAtom);
   const playRevs = useSetAtom(revViewerAtom);
-  // Your own Revs, from the top bar: they head the grid even while you
-  // watch someone else's.
-  const trayOwn = useAtomValue(revTrayAtom).own;
+  // Everyone in the top bar: your own Revs head the grid even while you
+  // watch someone else's, and the others follow whoever is playing.
+  const { own: trayOwn, others: trayOthers } = useAtomValue(revTrayAtom);
 
   const people = useMemo(
     () => request.people.filter((entry) => entry.revs.length > 0),
@@ -2199,7 +2205,7 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
   // person's days): moved up when they are here, or brought in from the
   // top bar when you are watching others.
   const ownGroup = shownGroups.findIndex((group) => group.name === me);
-  const groups: RevOverviewGroup[] =
+  const headed: RevOverviewGroup[] =
     days || ownGroup === 0
       ? shownGroups
       : ownGroup > 0
@@ -2213,6 +2219,22 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
               ...shownGroups,
             ]
           : shownGroups;
+  // The grid of people lists everyone with Revs, not only who is playing:
+  // opened from your own Revs, or one person's post, the rest of the top
+  // bar follows in its order.
+  const groups: RevOverviewGroup[] =
+    days || !gridOpen
+      ? headed
+      : [
+          ...headed,
+          ...trayOthers.flatMap((user, at) =>
+            user.revs.length > 0 &&
+            user.name !== me &&
+            !headed.some((group) => group.name === user.name)
+              ? [{ index: trayIndex(at), name: user.name, revs: user.revs }]
+              : []
+          ),
+        ];
 
   const closeButton = (
     <RoundButton
@@ -2720,6 +2742,23 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
               if (trayOwn && pick) {
                 playRevs({
                   people: [{ name: trayOwn.name, revs: trayOwn.revs }],
+                  startIdentifier: pick.identifier,
+                });
+              }
+              return;
+            }
+            // Someone else from the top bar: plays them, then on along the
+            // bar, as tapping their bubble does.
+            if (index < OWN_FROM_TRAY) {
+              const user = trayOthers[trayPlace(index)];
+              const pick = user?.revs[rev];
+              if (user && pick) {
+                playRevs({
+                  people: trayOthers.map((other) => ({
+                    name: other.name,
+                    revs: other.revs,
+                  })),
+                  startName: user.name,
                   startIdentifier: pick.identifier,
                 });
               }
