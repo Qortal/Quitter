@@ -119,6 +119,7 @@ import { RevViewer } from '../../components/revs/RevViewer';
 import {
   revEditTargetAtom,
   revSeenAtom,
+  revTrayEntriesAtom,
   revViewerAtom,
   type RevViewerRequest,
 } from '../../state/global/revs';
@@ -200,6 +201,8 @@ const revs: Record<string, ReadyRev> = {
   a1: readyRev('ann', 'a1'),
   a2: readyRev('ann', 'a2'),
   b1: readyRev('bob', 'b1'),
+  // The signed-in viewer's own.
+  v1: readyRev('viewer', 'v1'),
 };
 
 const request: RevViewerRequest = {
@@ -719,6 +722,66 @@ describe('RevViewer', () => {
       await screen.findByRole('button', { name: 'bob' })
     ).toBeInTheDocument();
     expect(screen.queryByTestId('rev-overview')).toBeNull();
+  });
+
+  it('puts your own Revs first on the grid, from the top bar while you watch others', async () => {
+    const store = renderViewer();
+    act(() =>
+      store.set(revTrayEntriesAtom, [
+        {
+          name: 'viewer',
+          revs: [revs.v1.row],
+          newestAt: NOW,
+          followed: false,
+          own: true,
+        },
+      ])
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'All Revs' }));
+    const grid = await screen.findByTestId('rev-overview');
+    const tiles = within(grid).getAllByRole('button', {
+      name: /, Rev \d+ of \d+$/,
+    });
+    expect(tiles.map((tile) => tile.getAttribute('aria-label'))).toEqual([
+      'viewer, Rev 1 of 1',
+      'ann, Rev 1 of 2',
+      'ann, Rev 2 of 2',
+      'bob, Rev 1 of 1',
+    ]);
+    // Picking one plays your Revs, as your own bubble does.
+    fireEvent.click(tiles[0]);
+    expect(store.get(revViewerAtom)).toEqual({
+      people: [{ name: 'viewer', revs: [revs.v1.row] }],
+      startIdentifier: 'v1',
+    });
+    expect(
+      await screen.findByRole('button', { name: 'viewer' })
+    ).toBeInTheDocument();
+  });
+
+  it('moves your own Revs up the grid when they play among others', async () => {
+    const store = renderViewer({
+      people: [
+        { name: 'ann', revs: [revs.a1.row] },
+        { name: 'viewer', revs: [revs.v1.row] },
+      ],
+    });
+    const opened = store.get(revViewerAtom);
+    fireEvent.click(screen.getByRole('button', { name: 'All Revs' }));
+    const grid = await screen.findByTestId('rev-overview');
+    const tiles = within(grid).getAllByRole('button', {
+      name: /, Rev \d+ of \d+$/,
+    });
+    expect(tiles.map((tile) => tile.getAttribute('aria-label'))).toEqual([
+      'viewer, Rev 1 of 1',
+      'ann, Rev 1 of 1',
+    ]);
+    fireEvent.click(tiles[0]);
+    expect(
+      await screen.findByRole('button', { name: 'viewer' })
+    ).toBeInTheDocument();
+    // Played where it is, in the same session.
+    expect(store.get(revViewerAtom)).toBe(opened);
   });
 
   it('opens a link sticker without moving on', async () => {

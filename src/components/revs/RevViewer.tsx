@@ -66,6 +66,7 @@ import {
   markRevSeenAtom,
   revEditTargetAtom,
   revSeenAtom,
+  revTrayAtom,
   revTrayEntriesAtom,
   revClosingPoint,
   revDayClosingPoint,
@@ -426,6 +427,9 @@ const PeekSpot = styled('span')({
   alignItems: 'center',
 });
 
+/** The grid's index for your own Revs when the viewer isn't playing them. */
+const OWN_FROM_TRAY = -1;
+
 /** How long the mouse rests on a button before its list opens, and leaves. */
 const PEEK_OPEN_MS = 180;
 const PEEK_CLOSE_MS = 160;
@@ -692,6 +696,10 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
   const openPendingSummary = useSetAtom(revPendingSummaryAtom);
   const setQueuedWhileOpen = useSetAtom(queuedWhileOpenAtom);
   const setComposeSeed = useSetAtom(composeSeedAtom);
+  const playRevs = useSetAtom(revViewerAtom);
+  // Your own Revs, from the top bar: they head the grid even while you
+  // watch someone else's.
+  const trayOwn = useAtomValue(revTrayAtom).own;
 
   const people = useMemo(
     () => request.people.filter((entry) => entry.revs.length > 0),
@@ -2163,7 +2171,7 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
   // Everyone shown, for the grid: someone hidden while watching drops out.
   // A Rev opened from a link comes without its date; once loaded, its
   // document has it.
-  const groups: RevOverviewGroup[] = gridOpen
+  const shownGroups: RevOverviewGroup[] = gridOpen
     ? people.flatMap((entry, index) =>
         entry.name === me || !isHiddenUser(entry.name, hiddenUsers)
           ? [
@@ -2187,6 +2195,24 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
           : []
       )
     : [];
+  // Your own Revs always come first on the grid of people (not on one
+  // person's days): moved up when they are here, or brought in from the
+  // top bar when you are watching others.
+  const ownGroup = shownGroups.findIndex((group) => group.name === me);
+  const groups: RevOverviewGroup[] =
+    days || ownGroup === 0
+      ? shownGroups
+      : ownGroup > 0
+        ? [
+            shownGroups[ownGroup],
+            ...shownGroups.filter((_, index) => index !== ownGroup),
+          ]
+        : me && trayOwn?.name === me && trayOwn.revs.length > 0 && gridOpen
+          ? [
+              { index: OWN_FROM_TRAY, name: me, revs: trayOwn.revs },
+              ...shownGroups,
+            ]
+          : shownGroups;
 
   const closeButton = (
     <RoundButton
@@ -2687,6 +2713,18 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
           me={me}
           onPick={(index, rev) => {
             setGridOpen(false);
+            // One of your own, brought in from the top bar: your Revs play
+            // from it, as from your own bubble.
+            if (index === OWN_FROM_TRAY) {
+              const pick = trayOwn?.revs[rev];
+              if (trayOwn && pick) {
+                playRevs({
+                  people: [{ name: trayOwn.name, revs: trayOwn.revs }],
+                  startIdentifier: pick.identifier,
+                });
+              }
+              return;
+            }
             const at = positionRef.current;
             if (index === at.person && rev === at.rev) return;
             moveTo({ person: index, rev }, undefined, false);
