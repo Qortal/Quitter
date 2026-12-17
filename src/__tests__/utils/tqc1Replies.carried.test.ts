@@ -78,6 +78,7 @@ const QUIET_SUPER_LIKE = `qtube_superlike_${'h'.repeat(20)}_QUIET01`;
 const SUPER_LIKE_ANSWER = `${PREFIX}reply_Lxxxx1_CCCCCCC`;
 const SUBJECT = tqc1Subjects.qdn('DOCUMENT', CHANNEL, VIDEO);
 const CARRIED = { subject: SUBJECT, publisher: CHANNEL };
+const VIDEO_LINK = `qortal://APP/Q-Tube/video/${CHANNEL}/${VIDEO}`;
 
 let rows: Tqc1Row[] = [];
 const bodies = new Map<string, unknown>();
@@ -183,6 +184,46 @@ afterEach(() => {
 const ids = (list: Array<{ identifier: string }>) =>
   list.map((item) => item.identifier);
 
+describe('a post that carries a SubWire article’s conversation', () => {
+  it('opens a comment written in SubWire on its article, from its label', async () => {
+    const author = 'Simon James';
+    const article = '7l1NGsWiY0SgPb-abc123';
+    const subject = tqc1Subjects.qdn('DOCUMENT', author, article);
+    const zed = commentIdentifier(
+      await threadKey(subject),
+      '0',
+      'zed000000000'
+    );
+    rows = [
+      {
+        name: 'zed',
+        identifier: zed,
+        created: 1500,
+        size: 120,
+        metadata: {
+          description: buildDescription({
+            app: 'SubWire',
+            answersKey: await nameKey(author),
+            text: 'Written in SubWire',
+          }),
+        },
+      },
+    ];
+    rememberConversationRoot(POSTER, 'q-post-article', {
+      subject,
+      publisher: author,
+    });
+
+    expect(ids(await tqc1RepliesUnder('q-post-article'))).toEqual([zed]);
+    const read = await fetchTqc1ReplyPublish({ name: 'zed', identifier: zed });
+    expect(read.resource?.data).toMatchObject({
+      text: 'Written in SubWire',
+      app: 'SubWire',
+      appLink: `qortal://APP/SubWire/article/Simon%20James/${article}`,
+    });
+  });
+});
+
 describe('a post that carries a Q-Tube video’s conversation', () => {
   it('lists the video’s comments, older comments and SuperLikes as its replies', async () => {
     const { dave, gina } = await threads();
@@ -268,6 +309,8 @@ describe('a post that carries a Q-Tube video’s conversation', () => {
       timestamp: 1400,
       name: 'dave',
       app: 'Q-Tube',
+      // Its label opens the video it was written on, in Q-Tube.
+      appLink: VIDEO_LINK,
       location: { name: POSTER, identifier: POST, service: 'DOCUMENT' },
     });
     const answer = await fetchTqc1ReplyPublish({ name: 'erin', identifier: erin });
@@ -309,6 +352,7 @@ describe('a post that carries a Q-Tube video’s conversation', () => {
       timestamp: 1000,
       name: 'bob',
       app: 'Q-Tube',
+      appLink: VIDEO_LINK,
       location: { name: POSTER, identifier: POST, service: 'DOCUMENT' },
     });
     const answer = await fetchBroughtReplyPublish({
@@ -328,6 +372,7 @@ describe('a post that carries a Q-Tube video’s conversation', () => {
       timestamp: 1200,
       name: 'siddi',
       app: 'Q-Tube',
+      appLink: VIDEO_LINK,
       qtubeSuperLike: { amount: 10, to: CHANNEL },
       location: { name: POSTER, identifier: POST, service: 'DOCUMENT' },
     });

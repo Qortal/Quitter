@@ -85,7 +85,7 @@ export const SUBWIRE_APP_NAMES = ['SubWire', 'GsB'];
  * article identifier, public or group. A test copy's name can publish other
  * things, so its links become SubWire cards only with such an identifier.
  */
-const SUBWIRE_ARTICLE_ID_PREFIX = '7l1NGsWiY0SgPb-';
+export const SUBWIRE_ARTICLE_ID_PREFIX = '7l1NGsWiY0SgPb-';
 
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

@@ -181,6 +181,8 @@ describe('a comment on a Q-Tube video, opened from an alert', () => {
       timestamp: 2100,
       name: 'channel',
       app: 'Q-Tube',
+      // Its label opens the video, by its channel's name as registered.
+      appLink: LINK,
       location: {
         name: 'Simon',
         identifier: SUPER_LIKE,
@@ -200,6 +202,7 @@ describe('a comment on a Q-Tube video, opened from an alert', () => {
       timestamp: 1200,
       name: 'Simon',
       app: 'Q-Tube',
+      appLink: LINK,
       videos: [
         {
           name: CHANNEL,
@@ -268,6 +271,7 @@ describe('a comment on a Q-Tube video, opened from an alert', () => {
       timestamp: 1100,
       name: 'carol',
       app: 'Q-Tube',
+      appLink: LINK,
       location: { name: 'bob', identifier: OLDER, service: 'BLOG_COMMENT' },
     });
   });

@@ -87,3 +87,19 @@ export function writtenInApp(data: unknown): string | null {
   const app = raw.trim().slice(0, MAX_APP_CHARS);
   return app && app.toLowerCase() !== 'torq' ? app : null;
 }
+
+const MAX_APP_LINK_CHARS = 600;
+
+/**
+ * The link that opens that comment where it was written, in its app: only
+ * a `qortal://APP/` link, so the label never opens anything else.
+ */
+export function writtenInAppLink(data: unknown): string | null {
+  const raw = (data as { appLink?: unknown } | null)?.appLink;
+  if (typeof raw !== 'string') return null;
+  const link = raw.trim();
+  return link.length <= MAX_APP_LINK_CHARS &&
+    /^qortal:\/\/APP\/[^\s/]+(?:\/\S*)?$/.test(link)
+    ? link
+    : null;
+}

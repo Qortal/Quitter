@@ -53,6 +53,7 @@ import {
 } from './postConversation';
 // Q-Tube's own parts load only for a post that carries a video.
 import type { OlderComment, OlderThread } from './olderComments';
+import { writtenInLink } from './writtenInLink';
 import type { QTubeSuperLike } from './qtubeStats';
 import { COMMENT_BASE, SUPER_LIKE_BASE } from '../constants/qdn';
 
@@ -85,6 +86,10 @@ interface Placement {
   node: Tqc1Node;
   /** Who the thread's tips go to: its subject's publisher, when it has one. */
   publisher: string | null;
+  /** Its thread's subject: where a comment written in another app opens. */
+  subject: string;
+  /** The subject's name as registered, when the publisher's isn't known. */
+  subjectName?: string;
   /** What a comment in another app's thread is about, as a link. */
   itemLink?: string;
   /** A Q-Tube video it is about: shown with it, as a post's video is. */
@@ -129,6 +134,9 @@ interface BroughtItem {
   /** None at the top, under whichever post lists it. */
   parent: ConversationPost | null;
   parentService: ParentService;
+  /** The thread of the video it is on, and who published that video. */
+  subject: string;
+  publisher: string | null;
   /** A SuperLike's amount and message, and who it paid. */
   amount?: number;
   message?: string;
@@ -411,6 +419,7 @@ async function ownRepliesUnder(
       parentService,
       node,
       publisher: root.name,
+      subject: torqPostSubject(root),
     });
     keep(conversations, node.identifier, root);
     keep(authors, node.identifier, node.name);
@@ -564,10 +573,15 @@ async function carriedRepliesUnder(
       parentService: service,
       node: comment,
       publisher: carried.publisher ?? subjectPublisher(carried.subject),
+      subject: carried.subject,
     });
     keep(conversations, comment.identifier, root);
     keep(authors, comment.identifier, comment.name);
     listed.push(metaOf(comment));
+  };
+  const broughtThread = {
+    subject: carried.subject,
+    publisher: carried.qtube?.channel ?? carried.publisher,
   };
   const placeOlder = (comment: OlderComment) => {
     keep(broughtItems, comment.identifier, {
@@ -578,6 +592,7 @@ async function carriedRepliesUnder(
       updated: comment.updated,
       parent,
       parentService: 'BLOG_COMMENT',
+      ...broughtThread,
     });
     keep(conversations, comment.identifier, root);
     keep(authors, comment.identifier, comment.name);
@@ -612,6 +627,7 @@ async function carriedRepliesUnder(
         amount: like.amount,
         message,
         recipient: carried.qtube?.channel,
+        ...broughtThread,
       });
       keep(conversations, like.identifier, root);
       keep(authors, like.identifier, like.name);
@@ -785,6 +801,7 @@ async function locate(id: Tqc1Id, identifier: string) {
     parentService: 'DOCUMENT',
     node,
     publisher: root.name,
+    subject: torqPostSubject(root),
   };
   keep(placements, identifier, placement);
   keep(conversations, identifier, root);
@@ -840,16 +857,18 @@ async function onItsOwn(
   const above = await aboveOnItsOwn(node, tree, item?.video, itemLink);
   const publisher = subjectPublisher(subject);
   const placement: Placement = above
-    ? { ...above, node, publisher }
+    ? { ...above, node, publisher, subject }
     : {
         parent: null,
         parentService: 'DOCUMENT',
         node,
         publisher,
+        subject,
         itemLink,
         ...(item?.video ? { itemVideo: item.video } : {}),
       };
   if (qtube) placement.about = qtube.about;
+  if (item?.video) placement.subjectName = item.video.name;
   keep(placements, identifier, placement);
   return placement;
 }
@@ -940,6 +959,10 @@ async function broughtOnItsOwn(
     walk(answers, like ?? null);
   }
   const likeById = new Map(superLikes.map((like) => [like.identifier, like]));
+  const videoThread = {
+    subject: tqc1Subjects.qdn('DOCUMENT', video.name, video.identifier),
+    publisher: video.name,
+  };
 
   const items = [...olderById.values(), ...superLikes];
   const keys = await Promise.all(
@@ -980,6 +1003,7 @@ async function broughtOnItsOwn(
         amount: like.amount,
         message: (await superLikeMessage(like)).trim(),
         recipient: video.name,
+        ...videoThread,
         ...shown,
       });
     } else {
@@ -992,6 +1016,7 @@ async function broughtOnItsOwn(
         updated: comment.updated,
         parent,
         parentService: 'BLOG_COMMENT',
+        ...videoThread,
         ...shown,
       });
     }
@@ -1038,6 +1063,9 @@ function replyPost(place: Placement, body: Tqc1Body | null) {
     ...(itemLink ? [itemLink] : []),
   ];
   const app = otherAppOf(node);
+  const appLink = app
+    ? writtenInLink(app, place.subject, place.subjectName ?? place.publisher)
+    : null;
   // A tip the comment carries, for the post to check on chain (useCommentTip).
   const bodyTip = readBodyTip(body);
   const tip =
@@ -1048,8 +1076,9 @@ function replyPost(place: Placement, body: Tqc1Body | null) {
     text: [text, ...links].filter(Boolean).join('\n\n'),
     timestamp: node.created,
     name: node.name,
-    // Written in another app: Torq says which.
+    // Written in another app: Torq says which, and opens it there.
     ...(app ? { app } : {}),
+    ...(appLink ? { appLink } : {}),
     ...(tip ? { tip } : {}),
     ...(itemVideo
       ? {
@@ -1169,6 +1198,7 @@ export async function fetchBroughtReplyPublish(ref: {
         timestamp: item.created,
         name: item.name,
         app: 'Q-Tube',
+        appLink: writtenInLink('Q-Tube', item.subject, item.publisher),
         ...(item.itemVideo
           ? {
               videos: [

@@ -665,6 +665,65 @@ describe('Post attachments', () => {
     );
   });
 
+  it('opens a comment written in another app there from its label, not the post', async () => {
+    const qortalRequest = vi.fn().mockResolvedValue(true);
+    vi.stubGlobal('qortalRequest', qortalRequest);
+    const onClick = vi.fn();
+    const link =
+      'qortal://APP/SubWire/article/Simon%20James/7l1NGsWiY0SgPb-abc';
+    renderPost(
+      {
+        text: 'Now this comment is coming from SubWire',
+        timestamp: 1,
+        name: 'Simon James',
+        app: 'SubWire',
+        appLink: link,
+      } as PostData['data'],
+      onClick,
+      {
+        identifier: `tqc1-${'a'.repeat(16)}-0-${'b'.repeat(12)}`,
+        name: 'Simon James',
+        service: 'COMMENT',
+      }
+    );
+    const label = screen.getAllByRole('button', {
+      name: 'Written in SubWire. Open it in SubWire',
+    })[0];
+    expect(label).toHaveTextContent('SubWire');
+    fireEvent.click(label);
+    await waitFor(() => {
+      expect(qortalRequest).toHaveBeenCalledWith({
+        action: 'OPEN_NEW_TAB',
+        qortalLink: link,
+      });
+    });
+    expect(onClick).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+
+  it('keeps the label plain when its link is not an app link', () => {
+    renderPost(
+      {
+        text: 'Hi',
+        timestamp: 1,
+        name: 'dave',
+        app: 'SubWire',
+        appLink: 'https://example.com',
+      } as PostData['data'],
+      vi.fn(),
+      {
+        identifier: `tqc1-${'a'.repeat(16)}-0-${'c'.repeat(12)}`,
+        name: 'dave',
+        service: 'COMMENT',
+      }
+    );
+    const label = screen.getAllByTestId('written-in-label')[0];
+    expect(label.tagName).toBe('SPAN');
+    expect(
+      screen.queryByRole('button', { name: /Open it in SubWire/ })
+    ).toBeNull();
+  });
+
   it('gives a Torq post no app label, whatever its body says', () => {
     renderPost({
       text: 'Mine',
