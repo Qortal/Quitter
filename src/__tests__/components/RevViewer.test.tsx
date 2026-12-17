@@ -2754,6 +2754,68 @@ describe('RevViewer hover lists, SuperLikes and the grid', () => {
     ).toBeInTheDocument();
   });
 
+  it('offers a SuperLike beside the heart once you like the Rev', async () => {
+    renderViewer();
+    await pause(120);
+    expect(screen.queryByRole('button', { name: 'SuperLike' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Like' }));
+    await screen.findByRole('button', { name: 'Unlike' });
+    // It springs in under the heart, before the replies.
+    const superLike = await screen.findByRole('button', { name: 'SuperLike' });
+    expect(superLike).toHaveAttribute('data-entering');
+    const rail = screen.getByTestId('rev-viewer-actions');
+    const buttons = within(rail).getAllByRole('button');
+    expect(buttons.indexOf(superLike)).toBe(
+      buttons.indexOf(screen.getByRole('button', { name: 'Unlike' })) + 1
+    );
+    await waitFor(() => expect(superLike).not.toHaveAttribute('data-entering'));
+    fireEvent.click(superLike);
+    expect(await screen.findByText('To ann')).toBeInTheDocument();
+    expect(screen.getByText('Their Rev')).toBeInTheDocument();
+  });
+
+  it('shows the SuperLike at once, without springing, on a Rev liked before', async () => {
+    likeState.hasLiked = true;
+    renderViewer();
+    const superLike = await screen.findByRole('button', { name: 'SuperLike' });
+    await pause(50);
+    expect(superLike).not.toHaveAttribute('data-entering');
+  });
+
+  it('keeps a gold SuperLike again once you have SuperLiked the Rev', async () => {
+    const store = renderViewer();
+    await pause(120);
+    act(() =>
+      store.set(ownSuperLikesAtom, {
+        a1: [
+          {
+            name: 'viewer',
+            identifier: 'sl-1',
+            postId: 'a1',
+            author: 'ann',
+            signature: 'sig-1',
+            emoji: '🔥',
+            created: NOW,
+            amount: 5,
+            message: '',
+          },
+        ],
+      })
+    );
+    const again = await screen.findByRole('button', {
+      name: 'SuperLike again',
+    });
+    expect(again).toHaveAttribute('data-super', 'sent');
+  });
+
+  it('offers no SuperLike beside the heart on your own Rev', async () => {
+    likeState.hasLiked = true;
+    likeState.count = 2;
+    renderViewer(request, 'ann');
+    await screen.findByRole('button', { name: 'Likes (2)' });
+    expect(screen.queryByRole('button', { name: 'SuperLike' })).toBeNull();
+  });
+
   it('has no SuperLike for your own Rev', async () => {
     renderViewer(request, 'ann');
     fireEvent.click(screen.getByRole('button', { name: 'More' }));

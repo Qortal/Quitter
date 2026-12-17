@@ -21,6 +21,8 @@ import {
   type SvgIconProps,
 } from '@mui/material';
 import { keyframes, styled } from '@mui/system';
+import AutoAwesomeOutlinedIcon from '@mui/icons-material/AutoAwesomeOutlined';
+import AutoAwesomeRoundedIcon from '@mui/icons-material/AutoAwesomeRounded';
 import CloseIcon from '@mui/icons-material/Close';
 import GridViewOutlinedIcon from '@mui/icons-material/GridViewOutlined';
 import KeyboardArrowDownRoundedIcon from '@mui/icons-material/KeyboardArrowDownRounded';
@@ -48,6 +50,7 @@ import { RevRepliesSheet, type RevSheetTab } from './RevReplies';
 import { RevPeek, type RevPeekKind } from './RevPeek';
 import { SuperLikeDialog } from '../pageParts';
 import { useSuperLikes } from '../../hooks/useSuperLikes';
+import { SUPER_GOLD } from '../superlikes/superLikeStyle';
 import { useHasLiked } from '../../hooks/useHasLiked';
 import { useLikes } from '../../hooks/useLikes';
 import { usePhoneLayout } from '../../hooks/usePhoneLayout';
@@ -160,6 +163,13 @@ const stageIn = keyframes({
 });
 
 const comeIn = keyframes({ from: { opacity: 0 }, to: { opacity: 1 } });
+
+// The SuperLike button springs in beside the heart once you like the Rev.
+const superIn = keyframes({
+  '0%': { opacity: 0, transform: 'scale(0.3) rotate(-35deg)' },
+  '60%': { opacity: 1, transform: 'scale(1.18) rotate(8deg)' },
+  '100%': { opacity: 1, transform: 'scale(1) rotate(0deg)' },
+});
 
 const iconPop = keyframes({
   '0%': { transform: 'scale(0.6)' },
@@ -382,6 +392,14 @@ const RailButton = styled(ButtonBase)({
     textShadow: '0 1px 2px rgba(0, 0, 0, 0.5)',
   },
   '&[data-liked="true"] .disc': { color: '#ff3b5c' },
+  // SuperLike: gold, and glowing once you have sent one.
+  '&[data-super] .disc': { color: SUPER_GOLD },
+  '&[data-super="sent"] .disc svg': {
+    filter: `drop-shadow(0 0 5px ${SUPER_GOLD})`,
+  },
+  '&[data-entering] .disc': {
+    animation: `${superIn} 420ms cubic-bezier(0.2, 0.85, 0.2, 1)`,
+  },
   '&.Mui-disabled': { color: '#fff' },
   '&.Mui-disabled .disc': { opacity: 0.6 },
   '&.Mui-disabled[data-liked="true"] .disc': { color: '#ff3b5c' },
@@ -396,6 +414,7 @@ const RailButton = styled(ButtonBase)({
   },
   '@media (prefers-reduced-motion: reduce)': {
     '&:active .disc': { transform: 'none' },
+    '&[data-entering] .disc': { animation: 'none' },
   },
 });
 
@@ -935,23 +954,56 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
     likers,
     isLoading: likersLoading,
   } = useLikes(row?.identifier ?? '', Boolean(current));
-  // SuperLikes are looked for only when someone looks at the likes; your own
-  // show at once.
-  const superLikes = useSuperLikes(
-    row?.identifier ?? '',
-    row?.name ?? '',
-    Boolean(current) &&
-      (peek?.kind === 'likes' || (sheetOpen && sheet?.tab === 'likes'))
-  );
   const {
     hasLiked,
     likePending,
     isLoading: likeLoading,
   } = useHasLiked(row?.identifier ?? '', Boolean(current));
+  // SuperLikes are looked for only when someone looks at the likes, or once
+  // you like the Rev (to know whether you SuperLiked it too); your own show
+  // at once.
+  const superLikes = useSuperLikes(
+    row?.identifier ?? '',
+    row?.name ?? '',
+    Boolean(current) &&
+      (peek?.kind === 'likes' ||
+        (sheetOpen && sheet?.tab === 'likes') ||
+        hasLiked)
+  );
   // Whether it is liked already is looked up once the Rev has loaded; until
   // then a like can't be told from one that is already saved.
   const likeKnown = Boolean(current) && !likeLoading;
   const likeBurst = row ? (likeBursts[row.identifier] ?? 0) : 0;
+  // As on posts: a SuperLike button comes beside the heart once you like
+  // someone else's Rev, and stays once you have SuperLiked it.
+  const superLikeShown =
+    !own &&
+    Boolean(me) &&
+    Boolean(current) &&
+    !unavailable &&
+    (hasLiked || superLikes.viewerSuperLiked);
+  // It springs in only when you like the Rev while you watch, not when a
+  // like from before is found as it loads.
+  const [superLikeEntering, setSuperLikeEntering] = useState(false);
+  const superLikeTimer = useRef(0);
+  const likeWas = useRef({ id: row?.identifier, known: likeKnown, hasLiked });
+  useEffect(() => () => window.clearTimeout(superLikeTimer.current), []);
+  useEffect(() => {
+    const was = likeWas.current;
+    likeWas.current = { id: row?.identifier, known: likeKnown, hasLiked };
+    const sameRev = was.id === row?.identifier;
+    if (!sameRev || !hasLiked) {
+      window.clearTimeout(superLikeTimer.current);
+      setSuperLikeEntering(false);
+    }
+    if (!sameRev || !was.known || was.hasLiked || !hasLiked) return;
+    setSuperLikeEntering(true);
+    window.clearTimeout(superLikeTimer.current);
+    superLikeTimer.current = window.setTimeout(
+      () => setSuperLikeEntering(false),
+      700
+    );
+  }, [row?.identifier, likeKnown, hasLiked]);
   const waitingReplies = useWaitingRevReplies(
     row?.identifier ?? '',
     auth?.name
@@ -2205,6 +2257,28 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
           <span className="label">{compactCount(likeCount)}</span>
         </RailButton>
       </PeekSpot>
+      {superLikeShown && (
+        <RailButton
+          aria-label={
+            superLikes.viewerSuperLiked ? 'SuperLike again' : 'SuperLike'
+          }
+          title={
+            superLikes.viewerSuperLiked ? 'SuperLike again' : 'Send a SuperLike'
+          }
+          data-super={superLikes.viewerSuperLiked ? 'sent' : ''}
+          data-entering={superLikeEntering ? '' : undefined}
+          onClick={openSuperLike}
+        >
+          <span className="disc">
+            {superLikes.viewerSuperLiked ? (
+              <AutoAwesomeRoundedIcon />
+            ) : (
+              <AutoAwesomeOutlinedIcon />
+            )}
+          </span>
+          <span className="label">SuperLike</span>
+        </RailButton>
+      )}
       <PeekSpot {...peekSpot('replies')}>
         <RailButton
           aria-label={own ? 'Replies' : `Reply to ${person.name}`}
