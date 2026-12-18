@@ -21,6 +21,39 @@ export function extractMentionQuery(textBeforeCursor: string): string | null {
 }
 
 /**
+ * The rest of the word the caret sits in, when "@" goes in front of a word
+ * already written ("@|Q-Blog"): the list looks the whole word up, and a pick
+ * takes its place. `query` is what `extractMentionQuery` found before the
+ * caret; once it ends in a space the name being typed is no longer that
+ * word. Punctuation that ends a sentence stays out ("@Q-Blog?").
+ */
+export function mentionWordAfterCaret(
+  query: string,
+  textAfterCaret: string
+): string {
+  if (/\s$/.test(query)) return '';
+  const word = textAfterCaret.match(/^[^\s@{}]*/)?.[0] ?? '';
+  return word.replace(/[.,!?;:)\]"'’”]+$/u, '');
+}
+
+/**
+ * The #tag the caret is in, from its "#" to the end of the word: one being
+ * typed, or a "#" put in front of a word already written ("#|bitcoin").
+ * Tags are letters, digits and "_", as Torq reads them in posts.
+ */
+export function hashtagAtCaret(
+  text: string,
+  caret: number
+): { start: number; end: number; query: string } | null {
+  const before = text.slice(0, caret);
+  const match = before.match(/(?:^|\s)#(\w*)$/);
+  if (!match) return null;
+  const tail = text.slice(caret).match(/^\w*/)?.[0] ?? '';
+  const start = caret - match[1].length - 1;
+  return { start, end: caret + tail.length, query: match[1] + tail };
+}
+
+/**
  * Whether the "@" before the caret starts a name picked from the list,
  * followed by a space. A plain picked name reads like a search going on
  * (`@Q-Tube ` asks for "Q-Tube "), so without this the list would open

@@ -15,11 +15,62 @@ vi.mock('../../hooks/useVideoMetadata', () => ({
   useVideoMetadata: () => ({ videosWithMetadata: [], isLoading: false }),
 }));
 
+// Tags people use, as the trends would find them.
+const hashtagTrends = vi.hoisted(() => ({
+  trends: [
+    { topic: '#bitcoin', posts: 9 },
+    { topic: '#bitcoinmining', posts: 4 },
+    { topic: '#torq', posts: 3 },
+  ],
+}));
+
+vi.mock('../../hooks/useHashtagTrends', () => ({
+  useHashtagTrends: () => ({
+    trends: hashtagTrends.trends,
+    isLoading: false,
+    error: null,
+  }),
+}));
+
 import { NewPostInput } from '../../components/NewPostInput';
 import { followedUsersAtom } from '../../state/global/follows';
 import { createTestStore, jotaiWrapper } from '../../test/jotaiTestHelpers';
 
 const qortalRequestMock = vi.fn();
+
+/** Writes `text` in the post box with the caret at `caret`, as typing would. */
+function typeWithCaret(text: string, caret: number) {
+  const editor = screen.getByTestId('new-post-composer');
+  editor.textContent = text;
+  const range = document.createRange();
+  range.setStart(editor.firstChild as Text, caret);
+  range.collapse(true);
+  const selection = window.getSelection()!;
+  selection.removeAllRanges();
+  selection.addRange(range);
+  fireEvent.input(editor);
+  return editor;
+}
+
+function renderComposer() {
+  // jsdom has no layout, and the lists are placed by the caret's box.
+  Range.prototype.getBoundingClientRect = () =>
+    ({ top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0 }) as DOMRect;
+  onTestFinished(() => {
+    delete (Range.prototype as Partial<Range>).getBoundingClientRect;
+  });
+  const Wrapper = jotaiWrapper(createTestStore());
+  render(
+    <Wrapper>
+      <ThemeProvider theme={createTheme()}>
+        <NewPostInput userName="alice" />
+      </ThemeProvider>
+    </Wrapper>
+  );
+}
+
+const hashtagList = () =>
+  screen.queryByRole('listbox', { name: 'Hashtag suggestions' });
 
 function typeMention(text: string) {
   const editor = screen.getByTestId('new-post-composer');
@@ -159,6 +210,78 @@ describe('NewPostInput mention menu', () => {
       expect(editor.querySelector('.hashtag')?.textContent).toBe('#torq');
     });
     expect(editor.textContent).toBe('see #torq next');
+  });
+
+  it('looks up a word an @ was put in front of, and puts the pick in its place', async () => {
+    qortalRequestMock.mockImplementation(async (request) =>
+      request?.action === 'SEARCH_NAMES' ? [{ name: 'Q-Blog' }] : []
+    );
+    renderComposer();
+
+    // "Is anyone still using Q-Blog ?", then "@" typed in front of Q-Blog.
+    const editor = typeWithCaret(
+      'Is anyone still using @Q-Blog ?',
+      'Is anyone still using @'.length
+    );
+    const option = await screen.findByRole('option', { name: /Q-Blog/ });
+    expect(qortalRequestMock).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'SEARCH_NAMES', query: 'Q-Blog' })
+    );
+
+    fireEvent.mouseDown(option);
+    expect(editor.querySelector('.mention')?.textContent).toBe('@Q-Blog');
+    expect(editor.textContent).toBe('Is anyone still using @Q-Blog ?');
+  });
+
+  it('offers tags for a word a # was put in front of, and puts the pick in its place', async () => {
+    renderComposer();
+
+    const editor = typeWithCaret('I like #bitcoin today', 'I like #'.length);
+    const list = await screen.findByRole('listbox', {
+      name: 'Hashtag suggestions',
+    });
+    expect(
+      Array.from(list.querySelectorAll('[role="option"]')).map((option) =>
+        option.textContent?.split('mention')[0].replace(/\d+ $/, '')
+      )
+    ).toEqual(['#bitcoin', '#bitcoinmining']);
+
+    fireEvent.mouseDown(screen.getByRole('option', { name: /#bitcoinmining/ }));
+    expect(editor.textContent).toBe('I like #bitcoinmining today');
+    // Highlighted at once, as a tag typed there would be.
+    expect(editor.querySelector('.hashtag')?.textContent).toBe(
+      '#bitcoinmining'
+    );
+    expect(hashtagList()).toBeNull();
+  });
+
+  it('takes a tag with the arrow keys and Enter, and leaves Enter as a new line on the tag as written', async () => {
+    renderComposer();
+
+    let editor = typeWithCaret('gm #bitcoin', 'gm #bitcoin'.length);
+    await screen.findByRole('listbox', { name: 'Hashtag suggestions' });
+    fireEvent.keyDown(editor, { key: 'Enter' });
+    expect(hashtagList()).toBeNull();
+    expect(editor.textContent).not.toContain('bitcoinmining');
+
+    editor = typeWithCaret('gm #bitc', 'gm #bitc'.length);
+    await screen.findByRole('listbox', { name: 'Hashtag suggestions' });
+    fireEvent.keyDown(editor, { key: 'ArrowDown' });
+    fireEvent.keyDown(editor, { key: 'Enter' });
+    expect(editor.textContent).toBe('gm #bitcoinmining ');
+    expect(editor.querySelector('.hashtag')?.textContent).toBe(
+      '#bitcoinmining'
+    );
+    expect(hashtagList()).toBeNull();
+  });
+
+  it('shows no # list for a bare # or a tag nobody uses yet', async () => {
+    renderComposer();
+
+    typeWithCaret('gm #', 'gm #'.length);
+    typeWithCaret('gm #zzz', 'gm #zzz'.length);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(hashtagList()).toBeNull();
   });
 
   it('lets the writer choose what a name stands for: person, Q-App, website or widget', async () => {

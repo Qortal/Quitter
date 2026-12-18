@@ -13,6 +13,7 @@ import { useMentionSearch } from '../../hooks/useMentionSearch';
 import {
   afterPickedMention,
   extractMentionQuery,
+  mentionWordAfterCaret,
 } from '../../utils/mentionSearch';
 import { ButtonBase, IconButton, Slider } from '@mui/material';
 import { keyframes, styled } from '@mui/system';
@@ -386,9 +387,14 @@ export function RevTextTool({
     if (!field) return;
     const caret = field.selectionStart ?? field.value.length;
     const before = field.value.slice(0, caret);
-    const query = afterPickedMention(before, pickedRef.current)
+    const typed = afterPickedMention(before, pickedRef.current)
       ? null
       : extractMentionQuery(before);
+    // "@" put in front of a word already written looks up the whole word.
+    const query =
+      typed === null
+        ? null
+        : typed + mentionWordAfterCaret(typed, field.value.slice(caret));
     setMentionQuery(query);
     if (query === null) reset();
     else search(query);
@@ -403,7 +409,13 @@ export function RevTextTool({
     if (at < 0) return;
     pickedRef.current.add(mentionToken(name));
     const token = `${mentionToken(name)} `;
-    const text = `${before.slice(0, at)}${token}${field.value.slice(caret)}`;
+    // The rest of a word "@" was put in front of goes with the pick.
+    const tail = mentionWordAfterCaret(
+      before.slice(at + 1),
+      field.value.slice(caret)
+    );
+    const rest = field.value.slice(caret + tail.length).replace(/^ /, '');
+    const text = `${before.slice(0, at)}${token}${rest}`;
     setDraft((current) => ({ ...current, text }));
     setMentionQuery(null);
     reset();

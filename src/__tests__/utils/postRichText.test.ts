@@ -7,8 +7,10 @@ import {
   markNearestList,
   readComposerPublishPayload,
   removeTextFromEditor,
+  hashtagQueryAtCaret,
   highlightCompletedHashtags,
   mentionQueryAtCaret,
+  replaceHashtagAtCaret,
   replaceMentionQueryAtCursor,
   resolvePublishedRichText,
   richTextToPlainText,
@@ -172,6 +174,127 @@ describe('replaceMentionQueryAtCursor', () => {
     selection.removeAllRanges();
     selection.addRange(range);
     expect(mentionQueryAtCaret(editor)).toBe('bo');
+    editor.remove();
+  });
+});
+
+function editorWithCaret(html: string, node: () => Node, offset: number) {
+  const editor = document.createElement('div');
+  editor.innerHTML = html;
+  document.body.appendChild(editor);
+  const range = document.createRange();
+  range.setStart(node.call(editor), offset);
+  range.collapse(true);
+  const selection = window.getSelection()!;
+  selection.removeAllRanges();
+  selection.addRange(range);
+  return editor;
+}
+
+describe('an @ put in front of a word already written', () => {
+  it('looks up the whole word', () => {
+    const editor = editorWithCaret(
+      'Is anyone still using @Q-Blog ?',
+      function (this: HTMLElement) {
+        return this.firstChild!;
+      },
+      'Is anyone still using @'.length
+    );
+    expect(mentionQueryAtCaret(editor)).toBe('Q-Blog');
+    editor.remove();
+  });
+
+  it('puts the pick in place of the word, with no second space', () => {
+    const editor = editorWithCaret(
+      'Is anyone still using @Q-Blog ?',
+      function (this: HTMLElement) {
+        return this.firstChild!;
+      },
+      'Is anyone still using @'.length
+    );
+    expect(replaceMentionQueryAtCursor(editor, 'Q-Blog')).toBe(true);
+    expect(editor.textContent).toBe('Is anyone still using @Q-Blog ?');
+    expect(editor.querySelector('.mention')?.textContent).toBe('@Q-Blog');
+    // The caret is after the space, before the "?".
+    const caret = window.getSelection()!.getRangeAt(0);
+    expect(caret.startContainer.textContent).toBe(' ?');
+    expect(caret.startOffset).toBe(1);
+    editor.remove();
+  });
+
+  it('adds the space when the word ends the text', () => {
+    const editor = editorWithCaret(
+      'hi @alic',
+      function (this: HTMLElement) {
+        return this.firstChild!;
+      },
+      'hi @'.length
+    );
+    expect(mentionQueryAtCaret(editor)).toBe('alic');
+    expect(replaceMentionQueryAtCursor(editor, 'alice')).toBe(true);
+    expect(editor.textContent).toBe('hi @alice ');
+    editor.remove();
+  });
+
+  it('never takes in a chosen name that follows', () => {
+    const editor = editorWithCaret(
+      'hi @<span class="mention" contenteditable="false">@bob</span>',
+      function (this: HTMLElement) {
+        return this.firstChild!;
+      },
+      'hi @'.length
+    );
+    expect(mentionQueryAtCaret(editor)).toBe('');
+    editor.remove();
+  });
+});
+
+describe('hashtagQueryAtCaret and replaceHashtagAtCaret', () => {
+  it('reads and swaps the word a # was put in front of', () => {
+    const editor = editorWithCaret(
+      'I like #bitcoin today',
+      function (this: HTMLElement) {
+        return this.firstChild!;
+      },
+      'I like #'.length
+    );
+    expect(hashtagQueryAtCaret(editor)).toBe('bitcoin');
+    expect(replaceHashtagAtCaret(editor, '#bitcoinmining')).toBe(true);
+    expect(editor.textContent).toBe('I like #bitcoinmining today');
+    // One text node again, and the caret after the space.
+    expect(editor.childNodes).toHaveLength(1);
+    expect(window.getSelection()!.getRangeAt(0).startOffset).toBe(
+      'I like #bitcoinmining '.length
+    );
+    expect(hashtagQueryAtCaret(editor)).toBeNull();
+    editor.remove();
+  });
+
+  it('swaps a highlighted tag whole, and adds a space at the end', () => {
+    const editor = editorWithCaret(
+      'see <span class="hashtag">#tor</span>',
+      function (this: HTMLElement) {
+        return this.querySelector('.hashtag')!.firstChild!;
+      },
+      4
+    );
+    expect(hashtagQueryAtCaret(editor)).toBe('tor');
+    expect(replaceHashtagAtCaret(editor, '#torq')).toBe(true);
+    expect(editor.textContent).toBe('see #torq ');
+    expect(editor.querySelector('.hashtag')).toBeNull();
+    editor.remove();
+  });
+
+  it('is no tag after the tag is finished', () => {
+    const editor = editorWithCaret(
+      '#torq next',
+      function (this: HTMLElement) {
+        return this.firstChild!;
+      },
+      '#torq next'.length
+    );
+    expect(hashtagQueryAtCaret(editor)).toBeNull();
+    expect(replaceHashtagAtCaret(editor, '#torq')).toBe(false);
     editor.remove();
   });
 });

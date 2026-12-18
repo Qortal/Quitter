@@ -175,6 +175,29 @@ export function parentElementAtPlainOffset(
   return locate.parent;
 }
 
+/**
+ * Where the plain-text character at `index` sits in the DOM: the point just
+ * before it, or just after it. Null when it is a line break, not text.
+ */
+export function plainTextPoint(
+  root: HTMLElement,
+  index: number,
+  side: 'before' | 'after'
+): { node: Text; offset: number } | null {
+  const locate: PlainOffsetLocate = {
+    offset: index,
+    parent: null,
+    textNode: null,
+    textOffset: 0,
+  };
+  walkToPlainText(root, true, [], undefined, locate);
+  if (!locate.textNode) return null;
+  return {
+    node: locate.textNode,
+    offset: locate.textOffset + (side === 'after' ? 1 : 0),
+  };
+}
+
 /** The locked piece (contenteditable=false) `node` sits in, inside `root`. */
 export function lockedPieceOf(node: Node, root: HTMLElement): Element | null {
   const el =

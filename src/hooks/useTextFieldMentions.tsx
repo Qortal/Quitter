@@ -18,6 +18,7 @@ import {
 import {
   afterPickedMention,
   extractMentionQuery,
+  mentionWordAfterCaret,
 } from '../utils/mentionSearch';
 import { mentionToken } from '../utils/revText';
 import { useAppMentionSearch } from './useAppMentionSearch';
@@ -113,8 +114,13 @@ export function useTextFieldMentions({
       dismissedAt.current = null;
     }
     const before = field.value.slice(0, caret);
-    const query =
+    const typed =
       field.selectionEnd === caret ? extractMentionQuery(before) : null;
+    // "@" put in front of a word already written looks up the whole word.
+    const query =
+      typed === null
+        ? null
+        : typed + mentionWordAfterCaret(typed, field.value.slice(caret));
     const next = afterPickedMention(before, picked.current) ? null : query;
     if (next === null) {
       close();
@@ -144,7 +150,12 @@ export function useTextFieldMentions({
       close();
       return;
     }
-    const rest = value.slice(caret);
+    // The rest of a word "@" was put in front of goes with the pick.
+    const tail = mentionWordAfterCaret(
+      value.slice(at + 1, caret),
+      value.slice(caret)
+    );
+    const rest = value.slice(caret + tail.length);
     const gap = rest.startsWith(' ') ? '' : ' ';
     const next = `${value.slice(0, at)}${text}${gap}${rest}`;
     if (maxLength != null && next.length > maxLength) {
