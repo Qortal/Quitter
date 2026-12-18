@@ -59,11 +59,12 @@ import {
   buildRevVideoMetadata,
   isRevPostVideoIdentifier,
   readRevPostItems,
+  revIsCovered,
   revPostLinks,
   revPostVideoIdentifier,
   type RevPostItem,
 } from './revPost';
-import { revPosterIdentifier } from './revQdn';
+import { fetchRevDocument, revPosterIdentifier } from './revQdn';
 import Compressor from 'compressorjs';
 import ShortUniqueId from 'short-unique-id';
 import { FriendlyError } from './friendlyError';
@@ -777,6 +778,22 @@ async function revVideoPoster(item: RevPostItem): Promise<string | undefined> {
 }
 
 /**
+ * The Revs with text, stickers or a drawing over their photo or video (or
+ * whose document can't be read). Other apps would show those bare, so the
+ * post gives them no photo link or video stub of their own.
+ */
+async function coveredRevs(items: RevPostItem[]): Promise<Set<string>> {
+  const covered = await Promise.all(
+    items.map(async (item) =>
+      revIsCovered(await fetchRevDocument(item.name, item.identifier))
+        ? [item.identifier]
+        : []
+    )
+  );
+  return new Set(covered.flat());
+}
+
+/**
  * Each video Rev's metadata document, pointing at the Rev's own video, and
  * the post's reference to it. Q-Tube never lists these: no prefix, no tag.
  */
@@ -1103,7 +1120,12 @@ export async function publishPost({
     }
 
     // A Rev post points at each Rev's own video; nothing is uploaded again.
-    const revVideos = await prepareRevPostVideos(revItems, userName);
+    // A covered Rev's video would play bare in other apps: it gets none.
+    const covered = await coveredRevs(revItems);
+    const revVideos = await prepareRevPostVideos(
+      revItems.filter((item) => !covered.has(item.identifier)),
+      userName
+    );
     for (const video of revVideos) {
       resources.push(video.resource);
       videoTempResources.push(video.temp);
@@ -1120,7 +1142,7 @@ export async function publishPost({
       attachmentCount: attachments.length,
       sourceUrls: [
         ...publishedEmbedSourceUrls(media, attachments),
-        ...revPostLinks(revItems),
+        ...revPostLinks(revItems, covered),
       ],
     });
     const publishedRichText = resolveCompatPublishedRichText(richText, {
@@ -2577,7 +2599,7 @@ export async function updatePost(
       attachmentCount: resolvedAttachments.length,
       sourceUrls: [
         ...publishedEmbedSourceUrls(newMedia, resolvedAttachments),
-        ...revPostLinks(editedRevs),
+        ...revPostLinks(editedRevs, await coveredRevs(editedRevs)),
       ],
     });
     const publishedRichText = resolveCompatPublishedRichText(

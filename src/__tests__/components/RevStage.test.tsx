@@ -63,6 +63,47 @@ const photo = {
 };
 
 describe('RevStage', () => {
+  it('draws what the photo holds only past its edges', () => {
+    const emoji: RevLayer = {
+      id: 'face',
+      type: 'emoji',
+      emoji: '😌',
+      z: 2,
+      x: 600,
+      y: 700,
+      scale: 1,
+      rotation: 0,
+    };
+    const { container } = render(
+      <RevStage
+        media={photo}
+        frame={blurFrame}
+        layers={[caption(), emoji]}
+        drawingSrc="blob:ink"
+        baked={{ layers: ['face'], drawing: true }}
+      />
+    );
+    const outside = container.querySelector(
+      '[data-rev-outside]'
+    ) as HTMLElement;
+    expect(outside.style.clipPath).toMatch(/^polygon\(evenodd/);
+    expect(outside.querySelector('[data-rev-layer="face"]')).not.toBeNull();
+    expect(outside.querySelector('img[src="blob:ink"]')).not.toBeNull();
+    // The caption isn't in the photo: it is drawn whole, over it.
+    expect(outside.querySelector('[data-rev-layer="caption"]')).toBeNull();
+    expect(
+      container.querySelector('[data-rev-layer="caption"]')
+    ).not.toBeNull();
+    expect(container.querySelectorAll('img[src="blob:ink"]')).toHaveLength(1);
+  });
+
+  it('draws everything whole for a Rev whose photo holds nothing', () => {
+    const { container } = render(
+      <RevStage media={photo} frame={blurFrame} layers={[caption()]} />
+    );
+    expect(container.querySelector('[data-rev-outside]')).toBeNull();
+  });
+
   it('draws a photo over a blurred copy of itself', () => {
     const { container } = render(
       <RevStage media={photo} frame={blurFrame} layers={[]} />

@@ -13,6 +13,22 @@ vi.mock('../../utils/revMedia', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../utils/revMedia')>();
   return {
     ...actual,
+    // jsdom has no canvas: the photo with its covers drawn in is a stand-in.
+    bakeRevPhoto: vi.fn(
+      (
+        _source: unknown,
+        _media: unknown,
+        _frame: unknown,
+        layers: unknown[],
+        _photos: unknown,
+        strokes: unknown[] = [],
+        base?: unknown
+      ) => (layers.length || strokes.length || base ? { baked: true } : null)
+    ),
+    encodeCanvas: vi.fn(
+      async () => new Blob(['baked'], { type: 'image/webp' })
+    ),
+
     readImageSize: vi.fn(async () => ({ width: 1080, height: 1920 })),
     prepareRevImage: vi.fn(async () => ({
       blob: new Blob(['small'], { type: 'image/webp' }),
@@ -358,6 +374,9 @@ describe('RevEditor photos on top', () => {
     expect(posterPhotos).toEqual([
       { layer, source: { url: expect.stringMatching(/^blob:/) } },
     ]);
+    // The photo stuck over it is drawn into the Rev's own picture.
+    expect(await (item.media.file as Blob).text()).toBe('baked');
+    expect(item.baked).toEqual({ layers: [layer.id] });
   });
 
   it('keeps each photo with the draft, and brings it back', async () => {

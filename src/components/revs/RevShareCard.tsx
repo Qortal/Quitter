@@ -2,6 +2,7 @@ import { useRef, type MouseEvent } from 'react';
 import { useSetAtom } from 'jotai';
 import { styled } from '@mui/system';
 import ChatBubbleOutlineRoundedIcon from '@mui/icons-material/ChatBubbleOutlineRounded';
+import OpenInFullRoundedIcon from '@mui/icons-material/OpenInFullRounded';
 import PlayArrowRoundedIcon from '@mui/icons-material/PlayArrowRounded';
 import { EmbedDismissButton } from '../EmbedDismissButton';
 import { LikeHeart } from '../LikeHeart';
@@ -13,12 +14,13 @@ import { useQdnImageSrc } from '../../hooks/useQdnImageSrc';
 import { useRevReplies } from '../../hooks/useRevReplies';
 import { useRevDocumentStatus } from '../../hooks/useUserRevArchive';
 import { revOriginOf, revViewerAtom } from '../../state/global/revs';
-import { REV_GOLD, REV_GOLD_DARK, REV_GOLD_LIGHT } from '../../styles/revRing';
+import { REV_GOLD, REV_GOLD_LIGHT } from '../../styles/revRing';
 import { compactCount } from '../../utils/compactCount';
 import type { RevDocument } from '../../utils/revLayers';
 import { revPosterIdentifier } from '../../utils/revQdn';
 import type { RevShareLink } from '../../utils/revShareLinks';
 import { preloadRevViewer } from './revChunks';
+import { RevMark } from './RevMark';
 import { REV_GOLD_FRAME as GOLD, RevPosterFace } from './RevPosterFace';
 
 const CAPTION_CHARS = 180;
@@ -148,30 +150,6 @@ const Kicker = styled('div')({
   color: 'rgba(255, 255, 255, 0.72)',
 });
 
-const RevBadge = styled('span')({
-  display: 'inline-flex',
-  alignItems: 'center',
-  gap: 4,
-  height: 22,
-  padding: '0 9px 0 7px',
-  borderRadius: 999,
-  color: '#2b1f06',
-  fontSize: 11.5,
-  fontWeight: 850,
-  letterSpacing: '0.06em',
-  textTransform: 'uppercase',
-  background: `linear-gradient(135deg, ${REV_GOLD_LIGHT}, ${REV_GOLD} 55%, #c39a48)`,
-  boxShadow: '0 2px 8px rgba(212, 172, 79, 0.35)',
-  '&::before': {
-    content: '""',
-    width: 8,
-    height: 8,
-    borderRadius: '50%',
-    border: `2px solid ${REV_GOLD_DARK}`,
-    boxSizing: 'border-box',
-  },
-});
-
 const Author = styled('div')({
   display: 'flex',
   alignItems: 'center',
@@ -255,6 +233,8 @@ const WatchButton = styled('button')({
   boxShadow: '0 4px 14px rgba(212, 172, 79, 0.35)',
   transition: 'transform 160ms ease, filter 160ms ease',
   '& svg': { fontSize: 22 },
+  // The expand arrows look bigger than the play triangle at one size.
+  '& svg.expand': { fontSize: 17, margin: '0 3px' },
   '@media (hover: hover)': {
     '&:hover': { filter: 'brightness(1.06)', transform: 'scale(1.03)' },
   },
@@ -365,24 +345,19 @@ export function RevShareCard({
   const caption = revShareCaption(document);
   const video = document?.media.type === 'video';
 
+  const row = {
+    name: link.name,
+    identifier: link.identifier,
+    created: document?.createdAt ?? 0,
+    ...(document && {
+      type: document.media.type,
+      durationMs: document.durationMs,
+    }),
+  };
+
   const play = () => {
     openViewer({
-      people: [
-        {
-          name: link.name,
-          revs: [
-            {
-              name: link.name,
-              identifier: link.identifier,
-              created: document?.createdAt ?? 0,
-              ...(document && {
-                type: document.media.type,
-                durationMs: document.durationMs,
-              }),
-            },
-          ],
-        },
-      ],
+      people: [{ name: link.name, revs: [row] }],
       startName: link.name,
       startIdentifier: link.identifier,
       origin: revOriginOf(posterRef.current),
@@ -440,7 +415,19 @@ export function RevShareCard({
 
         <Info>
           <Kicker>
-            <RevBadge>Rev</RevBadge>
+            <RevMark
+              size={11.5}
+              onOpenAll={(event) => {
+                event.stopPropagation();
+                openViewer({
+                  people: [{ name: link.name, revs: [row] }],
+                  startName: link.name,
+                  startIdentifier: link.identifier,
+                  openGrid: true,
+                });
+              }}
+              onPointerEnter={preloadRevViewer}
+            />
             {document ? <span>{revShareAge(document.createdAt)}</span> : null}
           </Kicker>
           <Author>
@@ -474,7 +461,9 @@ export function RevShareCard({
           {near && !missing ? (
             <RevShareStats link={link} likeEmoji={document?.likeEmoji} />
           ) : null}
-          {!missing ? (
+          {/* Shown once the Rev is known: a photo opens full screen, only a
+              video plays. */}
+          {!missing && document ? (
             <WatchButton
               type="button"
               tabIndex={-1}
@@ -484,8 +473,12 @@ export function RevShareCard({
                 play();
               }}
             >
-              <PlayArrowRoundedIcon />
-              Watch
+              {video ? (
+                <PlayArrowRoundedIcon />
+              ) : (
+                <OpenInFullRoundedIcon className="expand" />
+              )}
+              {video ? 'Watch' : 'Full screen'}
             </WatchButton>
           ) : null}
         </Info>

@@ -14,6 +14,22 @@ vi.mock('../../utils/revMedia', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../utils/revMedia')>();
   return {
     ...actual,
+    // jsdom has no canvas: the photo with its covers drawn in is a stand-in.
+    bakeRevPhoto: vi.fn(
+      (
+        _source: unknown,
+        _media: unknown,
+        _frame: unknown,
+        layers: unknown[],
+        _photos: unknown,
+        strokes: unknown[] = [],
+        base?: unknown
+      ) => (layers.length || strokes.length || base ? { baked: true } : null)
+    ),
+    encodeCanvas: vi.fn(
+      async () => new Blob(['baked'], { type: 'image/webp' })
+    ),
+
     readImageSize: vi.fn(async () => ({ width: 1080, height: 1920 })),
     // The photo goes up as it was picked, so the posted order can be read.
     prepareRevImage: vi.fn(async (file: File) => ({
@@ -220,7 +236,9 @@ describe('RevEditor drafts', () => {
       layers: [caption],
       likeEmoji: '🔥',
     });
-    expect((items[0].media.file as File).name).toBe('one.jpg');
+    // Its drawing is drawn into the photo itself; the caption isn't.
+    expect(await (items[0].media.file as Blob).text()).toBe('baked');
+    expect(items[0].baked).toEqual({ layers: [], drawing: true });
     expect(items[1]).toMatchObject({
       media: { type: 'video', durationMs: 5000, width: 720, height: 1280 },
       likeEmoji: null,

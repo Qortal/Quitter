@@ -15,6 +15,7 @@ import type {
 } from '../../utils/revLayers';
 import { formatRevDuration } from '../../utils/revMedia';
 import { RevStage } from './RevStage';
+import { REV_POSTER_VEIL } from './revPosterVeil';
 import type { RevStageActions } from './revStageContext';
 
 /** Soft gold with one glint, as on the Rev ring. */
@@ -98,7 +99,8 @@ const Length = styled('span')({
 
 /**
  * What a Rev looks like on a card or tile: its poster, with the Rev's own
- * captions, stickers and drawing on top, a play badge and a video's length.
+ * captions, stickers and drawing on top, and a video's play badge and
+ * length. A photo Rev gets no play badge: it opens full screen, nothing plays.
  * Goes inside a positioned 9:16 box.
  */
 export function RevPosterFace({
@@ -108,6 +110,7 @@ export function RevPosterFace({
   hidden,
   play = true,
   small,
+  length = true,
   testId = 'rev-share',
 }: {
   name: string;
@@ -115,9 +118,12 @@ export function RevPosterFace({
   poster: { src: string; onError: () => void; failed: boolean };
   /** The Rev can't be found: only the frame shows. */
   hidden?: boolean;
+  /** A play badge in the middle, on a video Rev. */
   play?: boolean;
   /** A smaller play badge, for a tile in a set. */
   small?: boolean;
+  /** A video's length in the corner. */
+  length?: boolean;
   testId?: string;
 }) {
   const layers = useMemo(() => {
@@ -146,7 +152,14 @@ export function RevPosterFace({
         decoding="async"
         draggable={false}
         onError={poster.onError}
-        style={poster.failed || hidden ? { visibility: 'hidden' } : undefined}
+        data-veiled={document ? undefined : ''}
+        style={
+          poster.failed || hidden
+            ? { visibility: 'hidden' }
+            : document
+              ? undefined
+              : REV_POSTER_VEIL
+        }
       />
       {document && drawn && !hidden ? (
         <Layers aria-hidden data-testid={`${testId}-layers`}>
@@ -159,6 +172,7 @@ export function RevPosterFace({
             }}
             frame={POSTER_FRAME}
             layers={layers}
+            baked={document.baked}
             photoSrc={photoSrc}
             drawingSrc={
               document.drawing
@@ -169,7 +183,7 @@ export function RevPosterFace({
           />
         </Layers>
       ) : null}
-      {play && !hidden ? (
+      {play && !hidden && document?.media.type === 'video' ? (
         <PlayBadge
           aria-hidden
           data-rev-share-play=""
@@ -178,7 +192,10 @@ export function RevPosterFace({
           <PlayArrowRoundedIcon />
         </PlayBadge>
       ) : null}
-      {!hidden && document?.media.type === 'video' && document.durationMs ? (
+      {length &&
+      !hidden &&
+      document?.media.type === 'video' &&
+      document.durationMs ? (
         <Length aria-hidden data-testid={`${testId}-length`}>
           {formatRevDuration(document.durationMs)}
         </Length>

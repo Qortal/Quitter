@@ -170,8 +170,11 @@ import { useRevComposeLink } from '../hooks/useRevComposeLink';
 import { useTorqStandardLink } from '../hooks/useTorqStandardLink';
 import { TorqStandardHost } from './torqStandard/TorqStandardHost';
 import { fetchRevReply } from '../utils/revReplies';
-import { parseRevLinkPath } from '../utils/revQdn';
-import { parseSuperLikeLinkPath } from '../utils/superLikeNotifications';
+import { parseRevLinkPath, revSearchPrefix } from '../utils/revQdn';
+import {
+  parseSuperLikeLinkPath,
+  superLikeTargetPath,
+} from '../utils/superLikeNotifications';
 import { fetchSuperLikeTarget } from '../utils/superLikes';
 import {
   handleFollowUser,
@@ -689,18 +692,25 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
   useEffect(() => {
     if (!revLinkName || !revLinkId) return;
     let alive = true;
-    const open = (name: string, identifier: string, openReplies: boolean) =>
+    const open = (
+      name: string,
+      identifier: string,
+      openReplies: boolean,
+      showReply?: string
+    ) =>
       setRevViewerRequest({
         people: [{ name, revs: [{ name, identifier, created: 0 }] }],
         startIdentifier: identifier,
         fromLink: true,
         openReplies,
+        ...(showReply && { showReply }),
       });
     if (revLinkKind === 'rev-reply') {
       void fetchRevReply(revLinkName, revLinkId).then((reply) => {
         if (!alive) return;
         if (reply) {
-          open(reply.revName, reply.revIdentifier, true);
+          // The replies open at that reply, lit for a moment.
+          open(reply.revName, reply.revIdentifier, true, revLinkId);
         } else {
           showError("This reply isn't available right now.");
           navigate('/', { replace: true });
@@ -721,31 +731,30 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
     navigate,
   ]);
 
-  // A SuperLike alert names the SuperLike; open the post it is on.
+  // A SuperLike alert names the SuperLike; open the post or Rev it is on.
   const superLikeLink = parseSuperLikeLinkPath(location.pathname);
   const superLikeLinkName = superLikeLink?.name ?? '';
   const superLikeLinkId = superLikeLink?.identifier ?? '';
   useEffect(() => {
-    if (!superLikeLinkName || !superLikeLinkId) return;
+    // The Rev prefix needs the identifier tools, which come with Hub.
+    if (!superLikeLinkName || !superLikeLinkId || !identifierOperations) return;
     let alive = true;
-    void fetchSuperLikeTarget(superLikeLinkName, superLikeLinkId).then(
-      (target) => {
-        if (!alive) return;
-        if (target) {
-          navigate(
-            `/post/${encodeURIComponent(target.author)}/${encodeURIComponent(target.postId)}`,
-            { replace: true }
-          );
-        } else {
-          showError("This SuperLike isn't available right now.");
-          navigate('/', { replace: true });
-        }
+    void Promise.all([
+      fetchSuperLikeTarget(superLikeLinkName, superLikeLinkId),
+      revSearchPrefix(identifierOperations).catch(() => ''),
+    ]).then(([target, revPrefix]) => {
+      if (!alive) return;
+      if (target) {
+        navigate(superLikeTargetPath(target, revPrefix), { replace: true });
+      } else {
+        showError("This SuperLike isn't available right now.");
+        navigate('/', { replace: true });
       }
-    );
+    });
     return () => {
       alive = false;
     };
-  }, [superLikeLinkName, superLikeLinkId, navigate]);
+  }, [superLikeLinkName, superLikeLinkId, identifierOperations, navigate]);
 
   // qortal://APP/Torq/rev/new and GO's share sheet: the Rev editor.
   useRevComposeLink({

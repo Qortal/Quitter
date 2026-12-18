@@ -94,6 +94,18 @@ vi.mock('../../utils/qdnAttachments', async (importOriginal) => ({
   waitForQdnResource: vi.fn(async () => true),
 }));
 
+// No one else has SuperLiked these Revs.
+vi.mock('../../utils/superLikes', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../utils/superLikes')>()),
+  loadPostSuperLikes: vi.fn(async () => []),
+}));
+
+// The grid's likes and replies, counted in one go.
+vi.mock('../../utils/revCounts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../utils/revCounts')>()),
+  loadRevCounts: vi.fn(async () => ({})),
+}));
+
 vi.mock('../../utils/revReplies', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../utils/revReplies')>()),
   revReplyPrefix: vi.fn(async () => 'reply-prefix'),
@@ -102,10 +114,12 @@ vi.mock('../../utils/revReplies', async (importOriginal) => ({
 }));
 
 import { showError, showSuccess, useGlobal } from 'qapp-core';
+import { loadRevCounts } from '../../utils/revCounts';
 import { RevViewer } from '../../components/revs/RevViewer';
 import {
   revEditTargetAtom,
   revSeenAtom,
+  revTrayEntriesAtom,
   revViewerAtom,
   type RevViewerRequest,
 } from '../../state/global/revs';
@@ -147,6 +161,7 @@ import {
   revPendingStoreAtom,
   revPendingSummaryAtom,
 } from '../../state/global/revPending';
+import { ownSuperLikesAtom } from '../../state/global/superLikes';
 
 const NOW = Date.now();
 
@@ -186,6 +201,8 @@ const revs: Record<string, ReadyRev> = {
   a1: readyRev('ann', 'a1'),
   a2: readyRev('ann', 'a2'),
   b1: readyRev('bob', 'b1'),
+  // The signed-in viewer's own.
+  v1: readyRev('viewer', 'v1'),
 };
 
 const request: RevViewerRequest = {
@@ -485,7 +502,7 @@ describe('RevViewer', () => {
     renderViewer();
     fireEvent.click(screen.getByRole('button', { name: 'More' }));
     expect(
-      await screen.findByRole('menuitem', { name: 'Copy link' })
+      await screen.findByRole('menuitem', { name: 'Hide ann' })
     ).toBeInTheDocument();
     expect(screen.queryByRole('menuitem', { name: 'Delete Rev' })).toBeNull();
     expect(screen.queryByRole('menuitem', { name: 'Edit Rev' })).toBeNull();
@@ -507,7 +524,7 @@ describe('RevViewer', () => {
 
   it('shares a Rev to the feed as a new post with its card', async () => {
     const store = renderViewer();
-    fireEvent.click(screen.getByRole('button', { name: 'More' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Share' }));
     fireEvent.click(
       await screen.findByRole('menuitem', { name: 'Share to feed' })
     );
@@ -520,7 +537,7 @@ describe('RevViewer', () => {
 
   it('offers no sharing to the feed without a name to post as', async () => {
     renderViewer(request, '');
-    fireEvent.click(screen.getByRole('button', { name: 'More' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Share' }));
     expect(
       await screen.findByRole('menuitem', { name: 'Copy link' })
     ).toBeInTheDocument();
@@ -529,7 +546,7 @@ describe('RevViewer', () => {
     ).toBeNull();
   });
 
-  it('pauses with its button until played again', async () => {
+  it('pauses with a tap in the middle until played again', async () => {
     renderViewer();
     photoShows();
     const stage = screen.getByTestId('rev-viewer-stage');
@@ -537,69 +554,448 @@ describe('RevViewer', () => {
       ({ left: 0, top: 0, width: 300, height: 600 }) as DOMRect;
     const header = screen.getByTestId('rev-viewer-header');
     await pause(60);
+    const tapMiddle = async () => {
+      fireEvent.pointerDown(stage, {
+        pointerId: 1,
+        clientX: 150,
+        clientY: 300,
+      });
+      fireEvent.pointerUp(stage, { pointerId: 1, clientX: 150, clientY: 300 });
+      await pause(320);
+    };
 
-    fireEvent.click(screen.getByRole('button', { name: 'Pause' }));
+    await tapMiddle();
     const held = currentFill().style.transform;
     await pause(250);
     expect(currentFill().style.transform).toBe(held);
+    // It stays on the same Rev, with its line, avatar and name stepped
+    // aside to see it whole; the buttons stay.
+    expect(screen.getByRole('button', { name: 'ann' })).toBeInTheDocument();
     expect(header).not.toHaveAttribute('data-hidden');
-    expect(screen.getByRole('button', { name: 'Play' })).toBeInTheDocument();
+    expect(header).toHaveAttribute('data-clear', 'true');
+    // What steps aside carries the mark the header's style fades.
+    expect(
+      header.querySelector('[data-rev-who] [aria-label="View ann avatar"]')
+    ).not.toBeNull();
 
-    // A tap in the middle plays it on.
-    fireEvent.pointerDown(stage, { pointerId: 1, clientX: 150, clientY: 300 });
-    fireEvent.pointerUp(stage, { pointerId: 1, clientX: 150, clientY: 300 });
+    // A photo Rev shows no play or pause button, in the middle or beside.
+    expect(screen.queryByRole('button', { name: 'Play' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Pause' })).toBeNull();
+
+    // Another tap in the middle plays it on, and Space does both.
+    await tapMiddle();
     await waitFor(() => expect(currentFill().style.transform).not.toBe(held));
-    expect(screen.getByRole('button', { name: 'Pause' })).toBeInTheDocument();
-
-    // So does Space, both ways.
+    expect(header).not.toHaveAttribute('data-clear');
     fireEvent.keyDown(window, { key: ' ' });
-    expect(screen.getByRole('button', { name: 'Play' })).toBeInTheDocument();
+    expect(header).toHaveAttribute('data-clear', 'true');
+    const spaced = currentFill().style.transform;
+    await pause(250);
+    expect(currentFill().style.transform).toBe(spaced);
     fireEvent.keyDown(window, { key: ' ' });
-    expect(screen.getByRole('button', { name: 'Pause' })).toBeInTheDocument();
+    await waitFor(() => expect(currentFill().style.transform).not.toBe(spaced));
+    expect(screen.queryByRole('button', { name: 'Play' })).toBeNull();
   });
 
-  it('pauses with Space with the name and buttons out of the way until the mouse moves', async () => {
+  it('pauses and plays a video Rev from the button beside the sound', async () => {
+    const clip = videoRev('a1');
+    vi.mocked(peekReadyRev).mockImplementation((identifier) =>
+      identifier === 'a1' ? clip : (revs[identifier] ?? null)
+    );
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+    const stopVideo = vi
+      .spyOn(HTMLMediaElement.prototype, 'pause')
+      .mockImplementation(() => {});
+    renderViewer();
+    const corner = screen.getByTestId('rev-viewer-corner');
+    const pauseButton = within(corner).getByRole('button', { name: 'Pause' });
+    // Before the sound, in the corner beside the Rev, not over it.
+    expect(
+      pauseButton.compareDocumentPosition(
+        within(corner).getByRole('button', { name: 'Play sound' })
+      ) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+
+    stopVideo.mockClear();
+    fireEvent.click(pauseButton);
+    await waitFor(() => expect(stopVideo).toHaveBeenCalled());
+    const playButton = within(corner).getByRole('button', { name: 'Play' });
+    expect(screen.getAllByRole('button', { name: 'Play' })).toHaveLength(1);
+
+    fireEvent.click(playButton);
+    expect(
+      within(corner).getByRole('button', { name: 'Pause' })
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Play' })).toBeNull();
+  });
+
+  it('keeps its name and buttons up while it plays, and clears them while held', async () => {
     renderViewer();
     const stage = screen.getByTestId('rev-viewer-stage');
     const header = screen.getByTestId('rev-viewer-header');
-    const bar = screen.getByTestId('rev-viewer-bar');
-    await pause(60);
+    await pause(400);
     expect(header).not.toHaveAttribute('data-hidden');
 
-    fireEvent.keyDown(window, { key: ' ' });
-    const held = currentFill().style.transform;
-    expect(screen.getByRole('button', { name: 'Play' })).toBeInTheDocument();
-    expect(header).toHaveAttribute('data-hidden', 'true');
-    expect(bar).toHaveAttribute('data-hidden', 'true');
-
-    // Moving the mouse brings them back, still paused.
-    fireEvent.pointerMove(stage, { pointerType: 'mouse', clientX: 150 });
-    expect(header).not.toHaveAttribute('data-hidden');
-    expect(bar).not.toHaveAttribute('data-hidden');
-    await pause(150);
-    expect(currentFill().style.transform).toBe(held);
-
-    // Space again plays on, out of the way too.
-    fireEvent.keyDown(window, { key: ' ' });
-    expect(screen.getByRole('button', { name: 'Pause' })).toBeInTheDocument();
-    expect(header).toHaveAttribute('data-hidden', 'true');
-  });
-
-  it('keeps the name and buttons up while the mouse is over them', async () => {
-    renderViewer();
-    const stage = screen.getByTestId('rev-viewer-stage');
-    stage.getBoundingClientRect = () =>
-      ({ left: 0, top: 0, width: 300, height: 600 }) as DOMRect;
-    const header = screen.getByTestId('rev-viewer-header');
-    fireEvent.pointerEnter(header, { pointerType: 'mouse' });
-    // A tap in the middle would hide them otherwise.
     fireEvent.pointerDown(stage, { pointerId: 1, clientX: 150, clientY: 300 });
-    fireEvent.pointerUp(stage, { pointerId: 1, clientX: 150, clientY: 300 });
-    await pause(320);
-    expect(header).not.toHaveAttribute('data-hidden');
-
-    fireEvent.pointerLeave(header, { pointerType: 'mouse' });
+    await pause(300);
     expect(header).toHaveAttribute('data-hidden', 'true');
+    fireEvent.pointerUp(stage, { pointerId: 1, clientX: 150, clientY: 300 });
+    await waitFor(() => expect(header).not.toHaveAttribute('data-hidden'));
+  });
+
+  it('puts its buttons beside the Rev on a desktop and over it on a phone', async () => {
+    renderViewer();
+    const stage = screen.getByTestId('rev-viewer-stage');
+    const actions = screen.getByTestId('rev-viewer-actions');
+    expect(actions).toHaveAttribute('data-layout', 'beside');
+    expect(stage).not.toContainElement(actions);
+    expect(stage).not.toContainElement(
+      screen.getByRole('button', { name: 'Close' })
+    );
+    // The progress, then who made it, at the top of the Rev.
+    const header = screen.getByTestId('rev-viewer-header');
+    expect(stage).toContainElement(header);
+    expect(header.firstElementChild).toBe(screen.getByTestId('rev-progress'));
+    expect(header).toContainElement(
+      screen.getByRole('button', { name: 'View ann avatar' })
+    );
+    expect(header).toContainElement(
+      screen.getByRole('button', { name: 'ann' })
+    );
+    expect(header).not.toContainElement(
+      screen.getByRole('button', { name: 'All Revs' })
+    );
+    // Close sits beside all Revs in the top right corner, last.
+    const corner = screen.getByTestId('rev-viewer-corner');
+    const all = screen.getByRole('button', { name: 'All Revs' });
+    const close = screen.getByRole('button', { name: 'Close' });
+    expect(corner).toContainElement(all);
+    expect(corner.lastElementChild).toBe(close);
+    expect(close.previousElementSibling).toBe(all);
+    await pause(0);
+  });
+
+  it('puts its buttons over the Rev on a phone', async () => {
+    const restore = phoneInGo(['max-width: 1000px']);
+    try {
+      renderViewer();
+      const stage = screen.getByTestId('rev-viewer-stage');
+      const actions = screen.getByTestId('rev-viewer-actions');
+      expect(actions).toHaveAttribute('data-layout', 'over');
+      expect(stage).toContainElement(actions);
+      expect(stage).toContainElement(
+        screen.getByRole('button', { name: 'Close' })
+      );
+      expect(stage).toContainElement(
+        screen.getByRole('button', { name: 'All Revs' })
+      );
+      // At the top: the progress, and under it the name with close and
+      // all Revs beside it.
+      const header = screen.getByTestId('rev-viewer-header');
+      expect(header.firstElementChild).toBe(screen.getByTestId('rev-progress'));
+      for (const name of ['View ann avatar', 'ann', 'All Revs', 'Close']) {
+        expect(header).toContainElement(screen.getByRole('button', { name }));
+      }
+      // A phone moves on with swipes: no step buttons.
+      expect(screen.queryByRole('button', { name: 'Next person' })).toBeNull();
+      await pause(0);
+    } finally {
+      restore();
+    }
+  });
+
+  it('steps down to the next person and up again, with its buttons and keys', async () => {
+    const store = renderViewer();
+    const up = screen.getByRole('button', { name: 'Previous person' });
+    const down = screen.getByRole('button', { name: 'Next person' });
+    expect(up).toBeDisabled();
+
+    fireEvent.click(down);
+    expect(
+      await screen.findByRole('button', { name: 'bob' })
+    ).toBeInTheDocument();
+    await waitFor(() => expect(down).toBeDisabled());
+
+    fireEvent.keyDown(window, { key: 'ArrowUp' });
+    expect(
+      await screen.findByRole('button', { name: 'ann' })
+    ).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'ArrowDown' });
+    expect(
+      await screen.findByRole('button', { name: 'bob' })
+    ).toBeInTheDocument();
+
+    // Down past the last person stays, unlike a tap that plays on past it.
+    fireEvent.keyDown(window, { key: 'ArrowDown' });
+    await pause(100);
+    expect(store.get(revViewerAtom)).not.toBeNull();
+    expect(screen.getByRole('button', { name: 'bob' })).toBeInTheDocument();
+  });
+
+  it('shows every Rev on a grid and plays the one picked', async () => {
+    const store = renderViewer();
+    act(() => store.set(revSeenAtom, { a1: NOW }));
+    fireEvent.click(screen.getByRole('button', { name: 'All Revs' }));
+    const grid = await screen.findByTestId('rev-overview');
+    const playing = within(grid).getByRole('button', {
+      name: 'ann, Rev 1 of 2',
+    });
+    expect(playing).toHaveAttribute('aria-current', 'true');
+    // Not watched yet: marked, as on profiles.
+    expect(
+      within(grid).getByRole('button', { name: 'ann, Rev 2 of 2' })
+    ).toHaveAttribute('data-unseen', 'true');
+
+    // Escape puts the grid away, not the Revs.
+    fireEvent.keyDown(grid, { key: 'Escape' });
+    await waitFor(() =>
+      expect(screen.queryByTestId('rev-overview')).toBeNull()
+    );
+    expect(store.get(revViewerAtom)).not.toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'All Revs' }));
+    fireEvent.click(
+      within(await screen.findByTestId('rev-overview')).getByRole('button', {
+        name: 'bob, Rev 1 of 1',
+      })
+    );
+    expect(
+      await screen.findByRole('button', { name: 'bob' })
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId('rev-overview')).toBeNull();
+  });
+
+  it('goes back to the grid from a Rev picked on it, which only its own close leaves', async () => {
+    const store = renderViewer();
+    // Before a pick the grid puts away to the Rev it opened over.
+    fireEvent.click(screen.getByRole('button', { name: 'All Revs' }));
+    fireEvent.click(
+      within(await screen.findByTestId('rev-overview')).getByRole('button', {
+        name: 'Close all Revs',
+      })
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId('rev-overview')).toBeNull()
+    );
+    expect(store.get(revViewerAtom)).not.toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'All Revs' }));
+    fireEvent.click(
+      within(await screen.findByTestId('rev-overview')).getByRole('button', {
+        name: 'bob, Rev 1 of 1',
+      })
+    );
+    await screen.findByRole('button', { name: 'bob' });
+
+    // Closing the Rev, Escape too, comes back to the grid.
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(await screen.findByTestId('rev-overview')).toBeInTheDocument();
+    expect(store.get(revViewerAtom)).not.toBeNull();
+    fireEvent.click(
+      within(screen.getByTestId('rev-overview')).getByRole('button', {
+        name: 'ann, Rev 2 of 2',
+      })
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId('rev-overview')).toBeNull()
+    );
+    fireEvent.keyDown(screen.getByTestId('rev-viewer'), { key: 'Escape' });
+    expect(await screen.findByTestId('rev-overview')).toBeInTheDocument();
+
+    // Reaching the end comes back too.
+    fireEvent.click(
+      within(screen.getByTestId('rev-overview')).getByRole('button', {
+        name: 'bob, Rev 1 of 1',
+      })
+    );
+    await screen.findByRole('button', { name: 'bob' });
+    fireEvent.keyDown(window, { key: 'ArrowRight' });
+    expect(await screen.findByTestId('rev-overview')).toBeInTheDocument();
+    expect(store.get(revViewerAtom)).not.toBeNull();
+
+    // The grid's own close leaves the Revs.
+    fireEvent.click(
+      within(screen.getByTestId('rev-overview')).getByRole('button', {
+        name: 'Close all Revs',
+      })
+    );
+    await waitFor(() => expect(store.get(revViewerAtom)).toBeNull());
+    // Several Revs open and close in turn: slow under a full run.
+  }, 20_000);
+
+  it('opens on the grid itself, watching nothing until a Rev is picked', async () => {
+    const store = renderViewer({ ...request, openGrid: true });
+    const grid = await screen.findByTestId('rev-overview');
+    await pause(100);
+    expect(store.get(revSeenAtom).a1).toBeUndefined();
+    fireEvent.click(
+      within(grid).getByRole('button', { name: 'bob, Rev 1 of 1' })
+    );
+    await screen.findByRole('button', { name: 'bob' });
+    // Closing the Rev comes back to the grid; the grid's close leaves.
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    fireEvent.click(
+      within(await screen.findByTestId('rev-overview')).getByRole('button', {
+        name: 'Close all Revs',
+      })
+    );
+    await waitFor(() => expect(store.get(revViewerAtom)).toBeNull());
+    // Several Revs open and close in turn: slow under a full run.
+  }, 20_000);
+
+  it('puts your own Revs first on the grid, from the top bar while you watch others', async () => {
+    const store = renderViewer();
+    act(() =>
+      store.set(revTrayEntriesAtom, [
+        {
+          name: 'viewer',
+          revs: [revs.v1.row],
+          newestAt: NOW,
+          followed: false,
+          own: true,
+        },
+      ])
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'All Revs' }));
+    const grid = await screen.findByTestId('rev-overview');
+    const tiles = within(grid).getAllByRole('button', {
+      name: /, Rev \d+ of \d+$/,
+    });
+    expect(tiles.map((tile) => tile.getAttribute('aria-label'))).toEqual([
+      'viewer, Rev 1 of 1',
+      'ann, Rev 1 of 2',
+      'ann, Rev 2 of 2',
+      'bob, Rev 1 of 1',
+    ]);
+    // Picking one plays your Revs, as your own bubble does.
+    fireEvent.click(tiles[0]);
+    expect(store.get(revViewerAtom)).toEqual({
+      people: [{ name: 'viewer', revs: [revs.v1.row] }],
+      startIdentifier: 'v1',
+      backToGrid: true,
+    });
+    expect(
+      await screen.findByRole('button', { name: 'viewer' })
+    ).toBeInTheDocument();
+  });
+
+  it('lists everyone in the top bar on the grid while your own Revs play', async () => {
+    const store = renderViewer({
+      people: [{ name: 'viewer', revs: [revs.v1.row] }],
+    });
+    act(() =>
+      store.set(revTrayEntriesAtom, [
+        {
+          name: 'viewer',
+          revs: [revs.v1.row],
+          newestAt: NOW,
+          followed: false,
+          own: true,
+        },
+        {
+          name: 'bob',
+          revs: [revs.b1.row],
+          newestAt: NOW,
+          followed: false,
+          own: false,
+        },
+        {
+          name: 'ann',
+          revs: [revs.a1.row, revs.a2.row],
+          newestAt: NOW,
+          followed: false,
+          own: false,
+        },
+      ])
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'All Revs' }));
+    const grid = await screen.findByTestId('rev-overview');
+    const tiles = within(grid).getAllByRole('button', {
+      name: /, Rev \d+ of \d+$/,
+    });
+    // Yours first, then the top bar in its order.
+    expect(tiles.map((tile) => tile.getAttribute('aria-label'))).toEqual([
+      'viewer, Rev 1 of 1',
+      'ann, Rev 1 of 2',
+      'ann, Rev 2 of 2',
+      'bob, Rev 1 of 1',
+    ]);
+    // Picking someone else's plays them, then on along the bar, as their
+    // bubble does.
+    fireEvent.click(tiles[2]);
+    expect(store.get(revViewerAtom)).toEqual({
+      people: [
+        { name: 'ann', revs: [revs.a1.row, revs.a2.row] },
+        { name: 'bob', revs: [revs.b1.row] },
+      ],
+      startName: 'ann',
+      startIdentifier: 'a2',
+      backToGrid: true,
+    });
+    expect(
+      await screen.findByRole('button', { name: 'ann' })
+    ).toBeInTheDocument();
+  });
+
+  it('adds the rest of the top bar after the people playing', async () => {
+    const store = renderViewer({
+      people: [{ name: 'bob', revs: [revs.b1.row] }],
+    });
+    act(() =>
+      store.set(revTrayEntriesAtom, [
+        {
+          name: 'ann',
+          revs: [revs.a1.row],
+          newestAt: NOW,
+          followed: false,
+          own: false,
+        },
+        {
+          name: 'bob',
+          revs: [revs.b1.row],
+          newestAt: NOW,
+          followed: false,
+          own: false,
+        },
+      ])
+    );
+    const opened = store.get(revViewerAtom);
+    fireEvent.click(screen.getByRole('button', { name: 'All Revs' }));
+    const grid = await screen.findByTestId('rev-overview');
+    const tiles = within(grid).getAllByRole('button', {
+      name: /, Rev \d+ of \d+$/,
+    });
+    // bob is playing, so he isn't listed twice.
+    expect(tiles.map((tile) => tile.getAttribute('aria-label'))).toEqual([
+      'bob, Rev 1 of 1',
+      'ann, Rev 1 of 1',
+    ]);
+    fireEvent.click(tiles[0]);
+    expect(store.get(revViewerAtom)).toBe(opened);
+  });
+
+  it('moves your own Revs up the grid when they play among others', async () => {
+    const store = renderViewer({
+      people: [
+        { name: 'ann', revs: [revs.a1.row] },
+        { name: 'viewer', revs: [revs.v1.row] },
+      ],
+    });
+    const opened = store.get(revViewerAtom);
+    fireEvent.click(screen.getByRole('button', { name: 'All Revs' }));
+    const grid = await screen.findByTestId('rev-overview');
+    const tiles = within(grid).getAllByRole('button', {
+      name: /, Rev \d+ of \d+$/,
+    });
+    expect(tiles.map((tile) => tile.getAttribute('aria-label'))).toEqual([
+      'viewer, Rev 1 of 1',
+      'ann, Rev 1 of 1',
+    ]);
+    fireEvent.click(tiles[0]);
+    expect(
+      await screen.findByRole('button', { name: 'viewer' })
+    ).toBeInTheDocument();
+    // Played where it is, in the same session.
+    expect(store.get(revViewerAtom)).toBe(opened);
   });
 
   it('opens a link sticker without moving on', async () => {
@@ -803,7 +1199,7 @@ describe('RevViewer', () => {
     expect(
       await screen.findByRole('button', { name: 'cat' })
     ).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Next person' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Next person' })).toBeDisabled();
 
     fireEvent.keyDown(window, { key: 'ArrowLeft' });
     expect(
@@ -1166,35 +1562,21 @@ describe('RevViewer', () => {
     expect(fill.style.transform).toBe(`scaleX(${3 / 9})`);
   });
 
-  it('hides the name and buttons, and brings them back with a tap in the middle', async () => {
+  it('goes back with a tap on the left and on with one on the right', async () => {
     const store = renderViewer();
     const stage = screen.getByTestId('rev-viewer-stage');
     stage.getBoundingClientRect = () =>
       ({ left: 0, top: 0, width: 300, height: 600 }) as DOMRect;
-    const header = screen.getByTestId('rev-viewer-header');
-    const bar = screen.getByTestId('rev-viewer-bar');
-    expect(header).not.toHaveAttribute('data-hidden');
-
     const tapAt = async (x: number) => {
       fireEvent.pointerDown(stage, { pointerId: 1, clientX: x, clientY: 300 });
       fireEvent.pointerUp(stage, { pointerId: 1, clientX: x, clientY: 300 });
       await pause(320);
     };
-    await tapAt(150);
-    expect(header).toHaveAttribute('data-hidden', 'true');
-    expect(bar).toHaveAttribute('data-hidden', 'true');
-    // The middle only shows and hides: it doesn't move on.
-    expect(store.get(revSeenAtom).a2).toBeUndefined();
-
-    await tapAt(150);
-    expect(header).not.toHaveAttribute('data-hidden');
-    expect(bar).not.toHaveAttribute('data-hidden');
-
-    // The right side moves on, the left side goes back.
     await tapAt(280);
     await waitFor(() => expect(store.get(revSeenAtom).a2).toBeDefined());
     await tapAt(20);
     expect(screen.getByRole('button', { name: 'ann' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Play' })).toBeNull();
   });
 
   it('closes with a click around the Rev', async () => {
@@ -2065,7 +2447,7 @@ describe('RevViewer likes', () => {
   it('shows everyone how many people liked it', async () => {
     likeState.count = 12;
     renderViewer();
-    expect(screen.getByTestId('rev-viewer-bar')).toHaveTextContent('12');
+    expect(screen.getByTestId('rev-viewer-actions')).toHaveTextContent('12');
     await pause(0);
   });
 
@@ -2482,5 +2864,680 @@ describe('RevViewer off screen', () => {
     hubShowsTorq(true);
     wait(3000);
     expect(store.get(revSeenAtom).a1).toBeDefined();
+  });
+});
+
+describe('RevViewer hover lists, SuperLikes and the grid', () => {
+  const realMatchMedia = window.matchMedia;
+
+  /** A desktop with a mouse: hover lists show. */
+  function withMouse(mouse: boolean) {
+    window.matchMedia = ((query: string) => ({
+      matches: mouse && query === '(hover: hover) and (pointer: fine)',
+      media: query,
+      onchange: null,
+      addListener() {},
+      removeListener() {},
+      addEventListener() {},
+      removeEventListener() {},
+      dispatchEvent: () => false,
+    })) as typeof window.matchMedia;
+  }
+
+  function hover(kind: 'likes' | 'replies') {
+    const spot = document.querySelector(`[data-peek="${kind}"]`);
+    if (!spot) throw new Error(`No ${kind} button`);
+    fireEvent.pointerEnter(spot, { pointerType: 'mouse' });
+    return spot;
+  }
+
+  let path = '';
+  function Path() {
+    path = useLocation().pathname;
+    return null;
+  }
+
+  beforeEach(() => {
+    vi.mocked(peekReadyRev).mockImplementation(
+      (identifier) => revs[identifier] ?? null
+    );
+    likeState.count = 0;
+    likeState.hasLiked = false;
+    likeState.loading = false;
+    likeState.likers = [];
+    resetRevReplyCache();
+    vi.mocked(fetchRevReplies).mockResolvedValue([]);
+    path = '';
+    withMouse(true);
+  });
+
+  afterEach(() => {
+    window.matchMedia = realMatchMedia;
+  });
+
+  it('shows who liked beside the heart, and their profile from a name', async () => {
+    likeState.count = 2;
+    likeState.likers = [
+      { userName: 'cat', timestamp: NOW },
+      { userName: 'dan', timestamp: NOW },
+    ];
+    const store = renderViewer(request, 'viewer', <Path />);
+    hover('likes');
+    const panel = await screen.findByTestId('rev-peek-likes');
+    expect(panel).toHaveTextContent('Liked by 2 people');
+    expect(within(panel).getByRole('button', { name: 'dan' })).toBeVisible();
+
+    fireEvent.click(within(panel).getByRole('button', { name: 'cat' }));
+    await waitFor(() => expect(store.get(revViewerAtom)).toBeNull());
+    expect(path).toBe('/user/cat');
+  });
+
+  it('lists SuperLikes in gold above the likes', async () => {
+    likeState.count = 1;
+    likeState.likers = [{ userName: 'cat', timestamp: NOW }];
+    const store = renderViewer();
+    act(() =>
+      store.set(ownSuperLikesAtom, {
+        a1: [
+          {
+            name: 'viewer',
+            identifier: 'sl-1',
+            postId: 'a1',
+            author: 'ann',
+            signature: 'sig-1',
+            emoji: '🔥',
+            created: NOW,
+            amount: 5,
+            message: 'So good',
+          },
+        ],
+      })
+    );
+    hover('likes');
+    const panel = await screen.findByTestId('rev-peek-likes');
+    expect(panel).toHaveTextContent('SuperLikes · 5 QORT');
+    expect(within(panel).getByTestId('rev-superlikers')).toHaveTextContent(
+      'viewer🔥 5 QORTSo good'
+    );
+    expect(panel).toHaveTextContent('cat');
+  });
+
+  it('shows the replies beside their button, oldest first, and opens the sheet from one', async () => {
+    vi.mocked(fetchRevReplies).mockResolvedValue([
+      reply('First!', { createdAt: NOW - 50_000 }),
+      reply('Later', { name: 'dan', createdAt: NOW - 10_000 }),
+    ]);
+    renderViewer();
+    const spot = hover('replies');
+    const panel = await screen.findByTestId('rev-peek-replies');
+    expect(await within(panel).findByText('Later')).toBeInTheDocument();
+    expect(panel).toHaveTextContent('2 replies');
+    // A conversation: what came first reads first.
+    expect(panel.textContent?.indexOf('First!')).toBeLessThan(
+      panel.textContent?.indexOf('Later') ?? 0
+    );
+
+    // Moving from the button onto the list keeps it.
+    fireEvent.pointerLeave(spot, { pointerType: 'mouse' });
+    fireEvent.pointerEnter(panel, { pointerType: 'mouse' });
+    await pause(250);
+    expect(screen.getByTestId('rev-peek-replies')).toBeInTheDocument();
+
+    fireEvent.click(within(panel).getByText('First!'));
+    expect(await screen.findByTestId('rev-replies-sheet')).toBeInTheDocument();
+    expect(screen.queryByTestId('rev-peek-replies')).toBeNull();
+  });
+
+  it('writes a reply in the list beside the button, to the Rev or to a reply, and stays while writing', async () => {
+    vi.mocked(fetchRevReplies).mockResolvedValue([reply('First!')]);
+    vi.mocked(publishRevReply).mockImplementation(async ({ rev, text }) => ({
+      name: 'viewer',
+      identifier: `sent-${text}`,
+      revName: rev.name,
+      revIdentifier: rev.identifier,
+      text,
+      createdAt: NOW,
+    }));
+    renderViewer();
+    const spot = hover('replies');
+    const panel = await screen.findByTestId('rev-peek-replies');
+    await within(panel).findByText('First!');
+
+    fireEvent.click(
+      within(panel).getByRole('button', { name: 'Reply to cat' })
+    );
+    expect(within(panel).getByTestId('rev-peek-aiming')).toHaveTextContent(
+      'Replying to cat'
+    );
+    const box = within(panel).getByRole('textbox', { name: 'Reply to cat' });
+    act(() => box.focus());
+    fireEvent.change(box, { target: { value: 'Agreed' } });
+    // Writing: the mouse wandering off leaves the list where it is.
+    fireEvent.pointerLeave(panel, { pointerType: 'mouse' });
+    fireEvent.pointerLeave(spot, { pointerType: 'mouse' });
+    await pause(400);
+    expect(screen.getByTestId('rev-peek-replies')).toBeInTheDocument();
+
+    fireEvent.keyDown(box, { key: 'Enter' });
+    await within(panel).findByText('Agreed');
+    expect(publishRevReply).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        rev: { name: 'ann', identifier: 'a1' },
+        text: 'Agreed',
+        replyTo: { name: 'cat', identifier: 'reply-First!' },
+      })
+    );
+    expect(within(panel).queryByTestId('rev-peek-aiming')).toBeNull();
+  });
+
+  it('puts the list away once the mouse leaves, or on Escape', async () => {
+    renderViewer();
+    const spot = hover('replies');
+    const panel = await screen.findByTestId('rev-peek-replies');
+    expect(panel).toHaveTextContent('No replies yet');
+    expect(
+      within(panel).getByRole('textbox', { name: 'Reply to ann' })
+    ).toBeInTheDocument();
+    fireEvent.pointerLeave(spot, { pointerType: 'mouse' });
+    await waitFor(() =>
+      expect(screen.queryByTestId('rev-peek-replies')).toBeNull()
+    );
+
+    hover('likes');
+    const likes = await screen.findByTestId('rev-peek-likes');
+    expect(likes).toHaveTextContent('No likes yet');
+    fireEvent.keyDown(likes, { key: 'Escape' });
+    await waitFor(() =>
+      expect(screen.queryByTestId('rev-peek-likes')).toBeNull()
+    );
+    expect(screen.getByTestId('rev-viewer')).toBeInTheDocument();
+  });
+
+  it('shows no hover lists without a mouse', async () => {
+    withMouse(false);
+    renderViewer();
+    hover('likes');
+    await pause(300);
+    expect(screen.queryByTestId('rev-peek-likes')).toBeNull();
+  });
+
+  it('keeps SuperLikes out of the ⋯ menu: they come under the heart', async () => {
+    renderViewer();
+    fireEvent.click(screen.getByRole('button', { name: 'More' }));
+    await screen.findByRole('menuitem', { name: 'Hide ann' });
+    expect(screen.queryByRole('menuitem', { name: /SuperLike/ })).toBeNull();
+  });
+
+  it('offers a SuperLike beside the heart once you like the Rev', async () => {
+    renderViewer();
+    await pause(120);
+    expect(screen.queryByRole('button', { name: 'SuperLike' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Like' }));
+    await screen.findByRole('button', { name: 'Unlike' });
+    // It springs in under the heart, before the replies.
+    const superLike = await screen.findByRole('button', { name: 'SuperLike' });
+    expect(superLike).toHaveAttribute('data-entering');
+    const rail = screen.getByTestId('rev-viewer-actions');
+    const buttons = within(rail).getAllByRole('button');
+    expect(buttons.indexOf(superLike)).toBe(
+      buttons.indexOf(screen.getByRole('button', { name: 'Unlike' })) + 1
+    );
+    await waitFor(() => expect(superLike).not.toHaveAttribute('data-entering'));
+    fireEvent.click(superLike);
+    expect(await screen.findByText('To ann')).toBeInTheDocument();
+    expect(screen.getByText('Their Rev')).toBeInTheDocument();
+    expect(
+      screen.getByText(/Shown with your SuperLike on the Rev/)
+    ).toBeInTheDocument();
+  });
+
+  it('shows the SuperLike at once, without springing, on a Rev liked before', async () => {
+    likeState.hasLiked = true;
+    renderViewer();
+    const superLike = await screen.findByRole('button', { name: 'SuperLike' });
+    await pause(50);
+    expect(superLike).not.toHaveAttribute('data-entering');
+  });
+
+  it('keeps a gold SuperLike again once you have SuperLiked the Rev', async () => {
+    const store = renderViewer();
+    await pause(120);
+    act(() =>
+      store.set(ownSuperLikesAtom, {
+        a1: [
+          {
+            name: 'viewer',
+            identifier: 'sl-1',
+            postId: 'a1',
+            author: 'ann',
+            signature: 'sig-1',
+            emoji: '🔥',
+            created: NOW,
+            amount: 5,
+            message: '',
+          },
+        ],
+      })
+    );
+    const again = await screen.findByRole('button', {
+      name: 'SuperLike again',
+    });
+    expect(again).toHaveAttribute('data-super', 'sent');
+  });
+
+  it('offers no SuperLike beside the heart on your own Rev', async () => {
+    likeState.hasLiked = true;
+    likeState.count = 2;
+    renderViewer(request, 'ann');
+    await screen.findByRole('button', { name: 'Likes (2)' });
+    expect(screen.queryByRole('button', { name: 'SuperLike' })).toBeNull();
+  });
+
+  it('dates a Rev opened from a link once it has loaded', async () => {
+    renderViewer({
+      people: [{ name: 'ann', revs: [{ ...revs.a1.row, created: 0 }] }],
+      startIdentifier: 'a1',
+      fromLink: true,
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'All Revs' }));
+    const grid = await screen.findByTestId('rev-overview');
+    // Minutes since the file loaded, however long the run has taken.
+    expect(grid).toHaveTextContent(/ann1· \d+m ago/);
+  });
+
+  it('dates each Rev on the grid and opens a profile from a name', async () => {
+    const store = renderViewer(request, 'viewer', <Path />);
+    fireEvent.click(screen.getByRole('button', { name: 'All Revs' }));
+    const grid = await screen.findByTestId('rev-overview');
+    expect(grid).toHaveTextContent(/ann2· newest \d+m ago/);
+    const tile = within(grid).getByRole('button', { name: 'ann, Rev 1 of 2' });
+    expect(tile).toHaveTextContent(/^\d+mPlaying$/);
+    expect(tile).toHaveAttribute('title');
+
+    fireEvent.click(within(grid).getByRole('button', { name: 'bob' }));
+    await waitFor(() => expect(store.get(revViewerAtom)).toBeNull());
+    expect(path).toBe('/user/bob');
+  });
+
+  const liked = (names: string[]) =>
+    names.map((name, index) => ({ name, at: NOW - index * 1000 }));
+
+  function openGrid() {
+    fireEvent.click(screen.getByRole('button', { name: 'All Revs' }));
+    return screen.findByTestId('rev-overview');
+  }
+
+  /** Unfolds a row's replies under it, from the count after its last Rev. */
+  async function unfold(panel: HTMLElement) {
+    const toggle = within(panel).getByRole('button', { name: /repl(y|ies)$/ });
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    const thread = panel.nextElementSibling as HTMLElement;
+    expect(thread).toHaveAttribute('data-testid', 'rev-row-thread');
+    return thread;
+  }
+
+  it('puts each row’s likes and replies right after its last Rev, folded, and counts each Rev', async () => {
+    vi.mocked(loadRevCounts).mockResolvedValueOnce({
+      a1: { likes: 3, replies: 1, likers: liked(['cat', 'dan', 'eve']) },
+      a2: { likes: 1, replies: 0, likers: liked(['cat']) },
+      b1: { likes: 0, replies: 0, likers: [] },
+    });
+    vi.mocked(fetchRevReplies).mockImplementation(async (_l, _o, rev) =>
+      rev.identifier === 'a1' ? [reply('Lovely!')] : []
+    );
+    renderViewer();
+    const grid = await openGrid();
+
+    // Asked once, for every Rev on the grid.
+    expect(loadRevCounts).toHaveBeenCalledTimes(1);
+    expect(
+      vi.mocked(loadRevCounts).mock.calls[0][0].map((rev) => rev.identifier)
+    ).toEqual(['a1', 'a2', 'b1']);
+
+    const panels = within(grid).getAllByTestId('rev-row-panel');
+    expect(panels).toHaveLength(2);
+    // The panel follows the row's last Rev.
+    expect(panels[0].previousElementSibling).toHaveAccessibleName(
+      /^ann, Rev 2 of 2/
+    );
+    await waitFor(() =>
+      expect(
+        within(panels[0]).getByRole('button', { name: /^4 likes/ })
+      ).toBeEnabled()
+    );
+    const annReplies = within(panels[0]).getByRole('button', {
+      name: '1 reply',
+    });
+    expect(annReplies).toHaveAttribute('aria-expanded', 'false');
+    expect(
+      within(panels[1]).getByRole('button', { name: '0 replies' })
+    ).toHaveAttribute('aria-expanded', 'false');
+
+    // Folded: nothing is read until a row is opened.
+    expect(within(grid).queryByTestId('rev-row-thread')).toBeNull();
+    expect(fetchRevReplies).not.toHaveBeenCalled();
+
+    // Opened, a row's replies go under the whole row, before the next one.
+    const thread = await unfold(panels[1]);
+    expect(
+      await within(thread).findByText(
+        'No replies yet. Be the first to reply to bob.'
+      )
+    ).toBeVisible();
+    expect(fetchRevReplies).toHaveBeenCalledTimes(1);
+    fireEvent.click(
+      within(panels[1]).getByRole('button', { name: '0 replies' })
+    );
+    expect(within(grid).queryByTestId('rev-row-thread')).toBeNull();
+
+    const first = within(grid).getByRole('button', {
+      name: 'ann, Rev 1 of 2, 3 likes, 1 reply',
+    });
+    expect(first).toHaveTextContent(/^\d+m31Playing$/);
+    expect(first.getAttribute('title')).toMatch(/ · 3 likes · 1 reply$/);
+    // No hearts on a Rev no one has liked yet.
+    expect(
+      within(grid).getByRole('button', {
+        name: 'bob, Rev 1 of 1, 0 likes, 0 replies',
+      })
+    ).toHaveTextContent(/^\d+m$/);
+  });
+
+  it('unfolds the replies by Rev, each Rev’s beside a picture of it, and opens a profile or plays the Rev from them', async () => {
+    vi.mocked(fetchRevReplies).mockImplementation(async (_l, _o, rev) =>
+      rev.identifier === 'a1'
+        ? [
+            reply('First!', { createdAt: NOW - 50_000 }),
+            reply('Lovely, @bob', { name: 'dan', createdAt: NOW - 10_000 }),
+          ]
+        : rev.identifier === 'a2'
+          ? [
+              reply('Second one', {
+                name: 'eve',
+                revIdentifier: 'a2',
+                createdAt: NOW - 5_000,
+              }),
+            ]
+          : [reply('Hi bob', { revName: 'bob', revIdentifier: 'b1' })]
+    );
+    const store = renderViewer(request, 'viewer', <Path />);
+    const grid = await openGrid();
+    const [annPanel, bobPanel] = within(grid).getAllByTestId('rev-row-panel');
+    const thread = await unfold(annPanel);
+
+    // In the row's order, each Rev's replies oldest first.
+    const groups = await within(thread).findAllByTestId('rev-row-group');
+    expect(groups).toHaveLength(2);
+    expect(groups[0]).toHaveTextContent(/^On the \d+m Rev · 2 replies/);
+    expect(
+      within(groups[0])
+        .getAllByTestId('rev-row-reply')
+        .map((item) => item.textContent)
+    ).toEqual([
+      // "now" for under a minute, then minutes.
+      expect.stringMatching(/^cat(now|\d+m)ReplyFirst!$/),
+      expect.stringMatching(/^dan(now|\d+m)ReplyLovely, bob$/),
+    ]);
+    expect(groups[1]).toHaveTextContent(/^On the \d+m Rev · 1 reply/);
+    expect(groups[1]).toHaveTextContent('Second one');
+
+    // The mouse on a Rev's replies marks that Rev in the row above.
+    const second = within(grid).getByRole('button', { name: /^ann, Rev 2 / });
+    expect(second).not.toHaveAttribute('data-linked');
+    fireEvent.pointerEnter(groups[1]);
+    expect(second).toHaveAttribute('data-linked', 'true');
+    fireEvent.pointerLeave(groups[1]);
+    expect(second).not.toHaveAttribute('data-linked');
+
+    // One Rev in a row: its replies need no picture of it.
+    const bobThread = await unfold(bobPanel);
+    await within(bobThread).findByText('Hi bob');
+    expect(within(bobThread).queryByTestId('rev-row-group')).toBeNull();
+
+    // The picture plays the Rev.
+    fireEvent.click(
+      within(groups[1]).getByRole('button', { name: /^Play the \d+m Rev$/ })
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId('rev-overview')).toBeNull()
+    );
+    expect(store.get(revViewerAtom)).not.toBeNull();
+
+    // Opened again, the grid starts folded.
+    const again = await openGrid();
+    expect(within(again).queryByTestId('rev-row-thread')).toBeNull();
+    const againThread = await unfold(
+      within(again).getAllByTestId('rev-row-panel')[0]
+    );
+    fireEvent.click(
+      await within(againThread).findByRole('link', { name: '@bob' })
+    );
+    await waitFor(() => expect(store.get(revViewerAtom)).toBeNull());
+    expect(path).toBe('/user/bob');
+  });
+
+  it('sends a reply to the row’s newest Rev, or to the reply answered on its Rev', async () => {
+    vi.mocked(fetchRevReplies).mockImplementation(async (_l, _o, rev) =>
+      rev.identifier === 'a1' ? [reply('First!')] : []
+    );
+    vi.mocked(publishRevReply).mockImplementation(async ({ rev, text }) => ({
+      name: 'viewer',
+      identifier: `sent-${text}`,
+      revName: rev.name,
+      revIdentifier: rev.identifier,
+      text,
+      createdAt: NOW,
+    }));
+    renderViewer();
+    const grid = await openGrid();
+    const thread = await unfold(
+      within(grid).getAllByTestId('rev-row-panel')[0]
+    );
+    await within(thread).findByText('First!');
+
+    const box = within(thread).getByRole('textbox', {
+      name: /^Reply to ann's \d+m Rev$/,
+    });
+    // Writing marks the Rev the reply goes to.
+    act(() => box.focus());
+    expect(
+      within(grid).getByRole('button', { name: /^ann, Rev 2 / })
+    ).toHaveAttribute('data-linked', 'true');
+    fireEvent.change(box, { target: { value: 'So good' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    await within(thread).findByText('So good');
+    expect(publishRevReply).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        userName: 'viewer',
+        rev: { name: 'ann', identifier: 'a2' },
+        text: 'So good',
+      })
+    );
+    expect(box).toHaveValue('');
+    // It joins that Rev's replies.
+    const groups = within(thread).getAllByTestId('rev-row-group');
+    expect(groups[1]).toHaveTextContent('So good');
+
+    // Answering cat's reply goes to the Rev cat replied to, naming the
+    // reply it answers instead of putting @cat in the words.
+    const first = within(thread)
+      .getAllByTestId('rev-row-reply')
+      .find((item) => item.textContent?.endsWith('First!'));
+    fireEvent.click(
+      within(first!).getByRole('button', { name: 'Reply to cat' })
+    );
+    expect(box).toHaveValue('');
+    expect(within(thread).getByTestId('rev-row-aiming')).toHaveTextContent(
+      'Replying to cat'
+    );
+    expect(first).toHaveAttribute('data-target', 'true');
+    fireEvent.change(box, { target: { value: 'agreed' } });
+    fireEvent.click(within(thread).getByRole('button', { name: 'Send reply' }));
+    await within(thread).findByText('agreed', { exact: false });
+    expect(publishRevReply).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        rev: { name: 'ann', identifier: 'a1' },
+        replyTo: { name: 'cat', identifier: 'reply-First!' },
+      })
+    );
+    expect(within(thread).queryByTestId('rev-row-aiming')).toBeNull();
+
+    // A Rev's own Reply aims the box at it.
+    fireEvent.click(
+      within(groups[1]).getByRole('button', { name: /^Reply on the \d+m Rev$/ })
+    );
+    fireEvent.change(box, { target: { value: 'Again' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    await within(thread).findByText('Again');
+    expect(publishRevReply).toHaveBeenLastCalledWith(
+      expect.objectContaining({ rev: { name: 'ann', identifier: 'a2' } })
+    );
+  });
+
+  it('offers Like and Reply on a Rev from a right click or a held finger', async () => {
+    vi.mocked(loadRevCounts).mockResolvedValueOnce({
+      a1: { likes: 0, replies: 0, likers: [] },
+      a2: { likes: 1, replies: 0, likers: [{ name: 'cat', at: NOW }] },
+      b1: { likes: 0, replies: 0, likers: [] },
+    });
+    vi.mocked(likePost).mockClear();
+    renderViewer();
+    const grid = await openGrid();
+    const tile = () =>
+      within(grid).getByRole('button', { name: /^ann, Rev 2 / });
+    await waitFor(() => expect(tile()).toHaveAccessibleName(/1 like,/));
+
+    // A right click: Like asks Qortal at once and counts straight away.
+    fireEvent.contextMenu(tile(), { clientX: 40, clientY: 60 });
+    let menu = await screen.findByRole('menu');
+    fireEvent.click(within(menu).getByRole('menuitem', { name: 'Like' }));
+    expect(likePost).toHaveBeenCalledWith(
+      'a2',
+      expect.anything(),
+      'viewer',
+      undefined
+    );
+    await waitFor(() => expect(tile()).toHaveAccessibleName(/2 likes,/));
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+
+    // Liked now: the menu offers to take it back. Escape closes only it.
+    fireEvent.contextMenu(tile(), { clientX: 40, clientY: 60 });
+    menu = await screen.findByRole('menu');
+    expect(
+      within(menu).getByRole('menuitem', { name: 'Unlike' })
+    ).toBeInTheDocument();
+    fireEvent.keyDown(menu, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+    expect(screen.getByTestId('rev-overview')).toBeInTheDocument();
+
+    // A held finger opens it too, and lifting it doesn't play the Rev.
+    const held = tile();
+    fireEvent.pointerDown(held, {
+      pointerType: 'touch',
+      clientX: 20,
+      clientY: 20,
+    });
+    menu = await screen.findByRole('menu', {}, { timeout: 1500 });
+    fireEvent.pointerUp(held, { pointerType: 'touch' });
+    fireEvent.click(held);
+    expect(screen.getByTestId('rev-overview')).toBeInTheDocument();
+
+    // Reply unfolds the row's replies, aimed at that Rev, ready to write.
+    fireEvent.click(within(menu).getByRole('menuitem', { name: 'Reply' }));
+    const thread = await within(grid).findByTestId('rev-row-thread');
+    const box = within(thread).getByRole('textbox', {
+      name: /^Reply to ann's \d+m Rev$/,
+    });
+    await waitFor(() => expect(box).toHaveFocus());
+    expect(tile()).toHaveAttribute('data-linked', 'true');
+  });
+
+  it('offers only Reply on your own Rev', async () => {
+    renderViewer(request, 'ann');
+    const grid = await openGrid();
+    fireEvent.contextMenu(
+      within(grid).getByRole('button', { name: /^ann, Rev 1 / }),
+      { clientX: 40, clientY: 60 }
+    );
+    const menu = await screen.findByRole('menu');
+    expect(
+      within(menu)
+        .getAllByRole('menuitem')
+        .map((item) => item.textContent)
+    ).toEqual(['Reply']);
+  });
+
+  it('lists who liked or reacted when the mouse rests on the likes', async () => {
+    vi.mocked(loadRevCounts).mockResolvedValueOnce({
+      a1: { likes: 2, replies: 2, likers: liked(['cat', 'dan']) },
+      a2: { likes: 0, replies: 0, likers: [] },
+      b1: { likes: 0, replies: 0, likers: [] },
+    });
+    vi.mocked(fetchRevReplies).mockImplementation(async (_l, _o, rev) =>
+      rev.identifier === 'a1'
+        ? [
+            reply('😍', { name: 'dan', identifier: 'r-dan' }),
+            reply('🔥', { name: 'eve', identifier: 'r-eve' }),
+          ]
+        : []
+    );
+    const store = renderViewer(request, 'viewer', <Path />);
+    const grid = await openGrid();
+    const panel = within(grid).getAllByTestId('rev-row-panel')[0];
+    const likes = await within(panel).findByRole('button', {
+      name: '2 likes. Who reacted',
+    });
+    await waitFor(() => expect(likes).toBeEnabled());
+    expect(fetchRevReplies).not.toHaveBeenCalled();
+
+    // The quick reactions are among the replies, fetched now.
+    fireEvent.pointerEnter(likes, { pointerType: 'mouse' });
+    const card = await screen.findByTestId('rev-row-reactions');
+    await waitFor(() => expect(card).toHaveTextContent('3 people reacted'));
+    expect(
+      within(card)
+        .getAllByRole('button')
+        .map((button) => button.textContent)
+    ).toEqual(['cat', 'dan', 'eve']);
+    expect(within(card).getByLabelText('liked 😍')).toBeVisible();
+    expect(within(card).getByLabelText('🔥')).toBeVisible();
+    // The replies stay folded.
+    expect(within(grid).queryByTestId('rev-row-thread')).toBeNull();
+
+    fireEvent.pointerLeave(likes, { pointerType: 'mouse' });
+    await waitFor(() =>
+      expect(screen.queryByTestId('rev-row-reactions')).toBeNull()
+    );
+
+    // A tap opens it too; a name opens that profile.
+    fireEvent.click(likes);
+    fireEvent.click(
+      within(await screen.findByTestId('rev-row-reactions')).getByRole(
+        'button',
+        { name: 'eve' }
+      )
+    );
+    await waitFor(() => expect(store.get(revViewerAtom)).toBeNull());
+    expect(path).toBe('/user/eve');
+  });
+
+  it('still shows the replies when the likes could not be counted', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.mocked(loadRevCounts).mockRejectedValueOnce(new Error('Offline'));
+    vi.mocked(fetchRevReplies).mockImplementation(async (_l, _o, rev) =>
+      rev.identifier === 'a1' ? [reply('First!')] : []
+    );
+    renderViewer();
+    const grid = await openGrid();
+    await waitFor(() => expect(error).toHaveBeenCalled());
+    const panel = within(grid).getAllByTestId('rev-row-panel')[0];
+    expect(within(panel).queryByRole('button', { name: /likes/ })).toBeNull();
+    const thread = await unfold(panel);
+    await within(thread).findByText('First!');
+    expect(
+      within(grid).getByRole('button', { name: 'ann, Rev 1 of 2' })
+    ).toBeVisible();
+    error.mockRestore();
   });
 });

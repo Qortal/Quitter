@@ -16,13 +16,18 @@ import {
 } from '../../constants/revs';
 import {
   REV_DEFAULT_BACKGROUND,
+  type RevBaked,
   type RevFrame,
   type RevImageLayer,
   type RevLayer,
   type RevMediaType,
   type RevTextLayer,
 } from '../../utils/revLayers';
-import { containSize, revLayerTransform } from '../../utils/revMedia';
+import {
+  containSize,
+  revLayerTransform,
+  revOutsideMediaClip,
+} from '../../utils/revMedia';
 import {
   REV_TEXT_FONTS,
   revTextPaint,
@@ -78,6 +83,11 @@ interface RevStageProps {
   drawingSrc?: string | null;
   /** ...or the editor's live drawing canvas. */
   drawing?: ReactNode;
+  /**
+   * What is drawn into the photo itself: those layers, and the drawing,
+   * show live only where they reach past the photo.
+   */
+  baked?: RevBaked;
   /** Makes links, mentions, tags, and polls tappable (the viewer). */
   actions?: RevStageActions;
   /** Drawn above the layers, in stage pixels. */
@@ -127,6 +137,13 @@ const Drawing = styled('img')({
   inset: 0,
   width: '100%',
   height: '100%',
+  pointerEvents: 'none',
+});
+
+// Covers the whole stage; its clip leaves out the photo.
+const Outside = styled('div')({
+  position: 'absolute',
+  inset: 0,
   pointerEvents: 'none',
 });
 
@@ -309,6 +326,7 @@ export function RevStage({
   photoSrc,
   drawingSrc,
   drawing,
+  baked,
   actions = STILL,
   children,
   className,
@@ -335,6 +353,11 @@ export function RevStage({
   }, []);
 
   const fitted = containSize(media, STAGE);
+  // What the photo holds itself: drawn live only past its edges.
+  const inPhoto =
+    baked && media.type === 'image'
+      ? { layers: new Set(baked.layers), drawing: Boolean(baked.drawing) }
+      : null;
   const blurred = frame.background === REV_DEFAULT_BACKGROUND;
   const backdrop =
     backdropSrc ?? (media.type === 'image' ? media.src : null) ?? null;
@@ -419,9 +442,27 @@ export function RevStage({
                 />
               ))}
           </MediaBox>
-          {drawingSrc && <Drawing src={drawingSrc} alt="" aria-hidden />}
+          {inPhoto ? (
+            <Outside
+              data-rev-outside=""
+              style={{ clipPath: revOutsideMediaClip(fitted, frame.media) }}
+            >
+              {inPhoto.drawing && drawingSrc && (
+                <Drawing src={drawingSrc} alt="" aria-hidden />
+              )}
+              {onTop
+                .filter((layer) => inPhoto.layers.has(layer.id))
+                .map(renderLayer)}
+            </Outside>
+          ) : null}
+          {drawingSrc && !inPhoto?.drawing && (
+            <Drawing src={drawingSrc} alt="" aria-hidden />
+          )}
           {drawing}
-          {onTop.map(renderLayer)}
+          {(inPhoto
+            ? onTop.filter((layer) => !inPhoto.layers.has(layer.id))
+            : onTop
+          ).map(renderLayer)}
           {children}
         </Plane>
       </Frame>

@@ -192,6 +192,25 @@ export type RevLayer =
  */
 export type RevPhotoOwner = { revIdentifier: string } | 'local';
 
+/**
+ * What was drawn into a photo Rev's own picture when it was shared: its
+ * emoji, the photos stuck over it, and its drawing. Whoever opens the
+ * picture itself sees them, so a face covered in Torq stays covered. They
+ * stay in `layers` too: Torq draws them again only outside the photo, and
+ * versions without this draw them over it, where they already are.
+ */
+export interface RevBaked {
+  /** Ids of the layers drawn into the photo where they are now. */
+  layers: string[];
+  /** The drawing is in the photo too. */
+  drawing?: true;
+}
+
+/** A layer that can be drawn into a photo Rev's picture to cover it. */
+export function isRevBakeable(layer: RevLayer): boolean {
+  return layer.type === 'emoji' || (layer.type === 'image' && !layer.behind);
+}
+
 export interface RevDocument {
   version: typeof REV_DOCUMENT_VERSION;
   name: string;
@@ -210,6 +229,8 @@ export interface RevDocument {
    * poster. A like is the same either way.
    */
   likeEmoji?: string;
+  /** Photo Revs only: what is drawn into the photo itself. */
+  baked?: RevBaked;
 }
 
 export const REV_TEXT_MIN_SIZE = 28;
@@ -823,6 +844,15 @@ export function normalizeRevDocument(
           )
         );
 
+  const layers = normalizeRevLayers(
+    source.layers,
+    revIdentifier ? { revIdentifier } : undefined
+  );
+  const baked =
+    media.type === 'image'
+      ? normalizeRevBaked(source.baked, layers, Boolean(drawing))
+      : null;
+
   return {
     version: REV_DOCUMENT_VERSION,
     name: source.name,
@@ -832,13 +862,39 @@ export function normalizeRevDocument(
     frame: normalizeRevFrame(source.frame),
     ...(drawing && { drawing }),
     durationMs,
-    layers: normalizeRevLayers(
-      source.layers,
-      revIdentifier ? { revIdentifier } : undefined
-    ),
+    layers,
     mentions: normalizeRevMentions(source.mentions),
     ...(isRevLikeEmoji(source.likeEmoji) && { likeEmoji: source.likeEmoji }),
+    ...(baked && { baked }),
   };
+}
+
+/**
+ * What a document says is in its photo: only layers it has that can be
+ * drawn in, each once, and the drawing only when it has one.
+ */
+export function normalizeRevBaked(
+  value: unknown,
+  layers: RevLayer[],
+  hasDrawing: boolean
+): RevBaked | null {
+  const source = record(value);
+  if (!source) return null;
+  const bakeable = new Set(
+    layers.filter(isRevBakeable).map((layer) => layer.id)
+  );
+  const ids = Array.isArray(source.layers)
+    ? [
+        ...new Set(
+          source.layers.filter(
+            (id): id is string => typeof id === 'string' && bakeable.has(id)
+          )
+        ),
+      ]
+    : [];
+  const drawing = hasDrawing && source.drawing === true;
+  if (!ids.length && !drawing) return null;
+  return { layers: ids, ...(drawing && { drawing: true as const }) };
 }
 
 // Same two forms posts use: @{name with spaces} and @plainname.

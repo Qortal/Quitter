@@ -21,8 +21,12 @@ import {
   REV_DEFAULT_BACKGROUND,
   REV_PHOTO_BOX,
   REV_PHOTO_START_WIDTH,
+  isRevBakeable,
+  sortRevLayers,
+  type RevEmojiLayer,
   type RevFrame,
   type RevImageLayer,
+  type RevLayer,
   type RevTransform,
 } from './revLayers';
 import { averageColor } from './revText';
@@ -55,6 +59,32 @@ export function revLayerTransform(layer: {
   rotation: number;
 }): string {
   return `translate(-50%, -50%) rotate(${layer.rotation}deg) scale(${layer.scale})`;
+}
+
+/**
+ * A clip for the stage with a hole where the photo is, as the frame turns
+ * and sizes it.
+ */
+export function revOutsideMediaClip(fitted: Size, place: RevTransform) {
+  const turn = (place.rotation * Math.PI) / 180;
+  const cos = Math.cos(turn);
+  const sin = Math.sin(turn);
+  const halfWidth = (fitted.width * place.scale) / 2;
+  const halfHeight = (fitted.height * place.scale) / 2;
+  const corners = [
+    [-halfWidth, -halfHeight],
+    [halfWidth, -halfHeight],
+    [halfWidth, halfHeight],
+    [-halfWidth, halfHeight],
+    [-halfWidth, -halfHeight],
+  ].map(([x, y]) => {
+    const px = place.x + x * cos - y * sin;
+    const py = place.y + x * sin + y * cos;
+    return `${px.toFixed(2)}px ${py.toFixed(2)}px`;
+  });
+  const W = REV_STAGE_WIDTH;
+  const H = REV_STAGE_HEIGHT;
+  return `polygon(evenodd, 0px 0px, ${W}px 0px, ${W}px ${H}px, 0px ${H}px, 0px 0px, ${corners.join(', ')})`;
 }
 
 /** A photo layer's size on the stage at scale 1. */
@@ -368,6 +398,7 @@ function drawCover(
 export interface RevCompositePhoto {
   layer: Pick<RevImageLayer, keyof RevTransform | 'width' | 'height'> & {
     behind?: boolean;
+    id?: string;
   };
   source: CanvasImageSource;
 }
@@ -408,6 +439,147 @@ function drawPhoto(
   });
 }
 
+// As the stage's emoji sticker draws it (RevStickers): 220px, one line high.
+const EMOJI_SIZE = 220;
+const EMOJI_FONT =
+  "'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji', sans-serif";
+
+/**
+ * An emoji where its layer puts it, as the stage draws it: the glyph sits in
+ * a box one line high, centred on the layer's point, with its soft shadow.
+ */
+export function drawRevEmoji(
+  context: CanvasRenderingContext2D,
+  unit: number,
+  layer: Pick<RevEmojiLayer, keyof RevTransform | 'emoji'>
+) {
+  const size = EMOJI_SIZE * unit;
+  drawPlaced(context, unit, layer, { width: 0, height: 0 }, () => {
+    context.font = `${size}px ${EMOJI_FONT}`;
+    context.textAlign = 'center';
+    context.textBaseline = 'alphabetic';
+    const metrics = context.measureText(layer.emoji);
+    const ascent = metrics.fontBoundingBoxAscent ?? size * 0.8;
+    const descent = metrics.fontBoundingBoxDescent ?? size * 0.2;
+    // The line box is `size` high; the glyph's own box sits in its middle.
+    const baseline = -size / 2 + (size - ascent - descent) / 2 + ascent;
+    // Shadows ignore the canvas's scale, so they are scaled by hand.
+    const matrix =
+      typeof context.getTransform === 'function'
+        ? context.getTransform()
+        : null;
+    const shrink = matrix ? Math.hypot(matrix.a, matrix.b) : 1;
+    context.shadowColor = 'rgba(0, 0, 0, 0.25)';
+    context.shadowOffsetY = (8 / EMOJI_SIZE) * size * shrink;
+    context.shadowBlur = (18 / EMOJI_SIZE) * size * shrink;
+    context.fillText(layer.emoji, 0, baseline);
+  });
+}
+
+/**
+ * The emoji and photos stuck over a Rev, in the stage's order. Photos come
+ * from `photos` (by layer id); one not there is left out.
+ */
+function drawRevCovers(
+  context: CanvasRenderingContext2D,
+  unit: number,
+  layers: RevLayer[],
+  photos: RevCompositePhoto[]
+) {
+  for (const layer of sortRevLayers([...layers])) {
+    if (!isRevBakeable(layer)) continue;
+    if (layer.type === 'emoji') {
+      drawRevEmoji(context, unit, layer);
+      continue;
+    }
+    const photo = photos.find((item) => item.layer.id === layer.id);
+    if (photo) drawPhoto(context, unit, photo);
+  }
+}
+
+/**
+ * Turns a canvas holding the photo, at its own pixel size, so the stage's
+ * points land where the Rev's frame shows them on the photo. Whatever is
+ * drawn after, in stage pixels, lands on the photo as the Rev shows it, and
+ * whatever falls outside the photo is cut off.
+ */
+export function stageOntoMedia(
+  context: Pick<CanvasRenderingContext2D, 'translate' | 'scale' | 'rotate'>,
+  media: Size,
+  place: RevTransform
+) {
+  const fitted = containSize(media, STAGE);
+  const scale = (place.scale * fitted.width) / media.width;
+  context.translate(media.width / 2, media.height / 2);
+  context.scale(1 / scale, 1 / scale);
+  context.rotate((-place.rotation * Math.PI) / 180);
+  context.translate(-place.x, -place.y);
+}
+
+/** Where a point of the stage falls on the photo, in its own pixels. */
+export function stagePointOnMedia(
+  point: { x: number; y: number },
+  media: Size,
+  place: RevTransform
+): { x: number; y: number } {
+  const fitted = containSize(media, STAGE);
+  const scale = (place.scale * fitted.width) / media.width;
+  const turn = (-place.rotation * Math.PI) / 180;
+  const dx = point.x - place.x;
+  const dy = point.y - place.y;
+  return {
+    x: media.width / 2 + (dx * Math.cos(turn) - dy * Math.sin(turn)) / scale,
+    y: media.height / 2 + (dx * Math.sin(turn) + dy * Math.cos(turn)) / scale,
+  };
+}
+
+/**
+ * The photo with what covers it drawn in, at its own pixel size: the
+ * drawing (`strokes` over `drawingBase`), then the emoji and photos stuck
+ * over it, each where the Rev shows it. Parts that fall off the photo are
+ * left out; the stage draws those itself. Null when nothing covers it.
+ */
+export function bakeRevPhoto(
+  source: CanvasImageSource,
+  media: Size,
+  frame: RevFrame,
+  layers: RevLayer[],
+  photos: RevCompositePhoto[] = [],
+  strokes: RevStroke[] = [],
+  drawingBase?: CanvasImageSource | null
+): HTMLCanvasElement | null {
+  const covers = layers.filter(isRevBakeable);
+  const inked = hasVisibleStrokes(strokes) || Boolean(drawingBase);
+  if (!covers.length && !inked) return null;
+  const canvas = document.createElement('canvas');
+  canvas.width = media.width;
+  canvas.height = media.height;
+  const context = canvas.getContext('2d');
+  if (!context) throw new FriendlyError("The Rev's picture couldn't be made.");
+  context.drawImage(source, 0, 0, media.width, media.height);
+  context.save();
+  stageOntoMedia(context, media, frame.media);
+  if (inked) {
+    // Drawn as sharp as the photo shows it, at most three times the stage.
+    const fitted = containSize(media, STAGE);
+    const sharp = Math.min(
+      3,
+      Math.max(1, media.width / (fitted.width * frame.media.scale))
+    );
+    const ink = document.createElement('canvas');
+    ink.width = Math.round(REV_STAGE_WIDTH * sharp);
+    ink.height = Math.round(REV_STAGE_HEIGHT * sharp);
+    const inkContext = ink.getContext('2d');
+    if (inkContext) {
+      renderStrokes(inkContext, strokes, sharp, drawingBase);
+      context.drawImage(ink, 0, 0, REV_STAGE_WIDTH, REV_STAGE_HEIGHT);
+    }
+  }
+  drawRevCovers(context, 1, covers, photos);
+  context.restore();
+  return canvas;
+}
+
 /**
  * Draws the photo or video frame as the Rev frames it, over its background,
  * with the drawing on top, into a canvas of the given size. Photo layers go
@@ -422,7 +594,9 @@ export function drawRevComposite(
   strokes: RevStroke[] = [],
   box: Size = { width: REV_POSTER_WIDTH, height: REV_POSTER_HEIGHT },
   photos: RevCompositePhoto[] = [],
-  drawingBase?: CanvasImageSource | null
+  drawingBase?: CanvasImageSource | null,
+  /** Emoji stuck over the Rev, drawn last (posters). */
+  covers: RevLayer[] = []
 ): HTMLCanvasElement {
   const canvas = document.createElement('canvas');
   canvas.width = box.width;
@@ -476,14 +650,18 @@ export function drawRevComposite(
   for (const photo of photos) {
     if (!photo.layer.behind) drawPhoto(context, unit, photo);
   }
+  for (const layer of sortRevLayers([...covers])) {
+    if (layer.type === 'emoji') drawRevEmoji(context, unit, layer);
+  }
   return canvas;
 }
 
 /**
  * The 9:16 poster: background, then the media where the frame puts it, the
- * drawing, and the photo layers. Text and stickers stay off it; screens draw
- * those live over the poster. Grid tiles draw no photo layers of their own,
- * and Torq versions without them still see them here.
+ * drawing, the photo layers and the emoji, so a face covered on the Rev is
+ * covered on its poster too. Text and other stickers stay off it; screens
+ * draw those live over the poster. Grid tiles draw no photo layers of their
+ * own, and Torq versions without them still see them here.
  */
 export async function renderRevPoster(
   source: CanvasImageSource,
@@ -491,7 +669,8 @@ export async function renderRevPoster(
   frame: RevFrame,
   strokes: RevStroke[] = [],
   photos: RevCompositePhoto[] = [],
-  drawingBase?: CanvasImageSource | null
+  drawingBase?: CanvasImageSource | null,
+  layers: RevLayer[] = []
 ): Promise<{ blob: Blob; width: number; height: number }> {
   const box = { width: REV_POSTER_WIDTH, height: REV_POSTER_HEIGHT };
   const canvas = drawRevComposite(
@@ -501,7 +680,8 @@ export async function renderRevPoster(
     strokes,
     box,
     photos,
-    drawingBase
+    drawingBase,
+    layers.filter((layer) => layer.type === 'emoji')
   );
   return { blob: await encodeCanvas(canvas), ...box };
 }

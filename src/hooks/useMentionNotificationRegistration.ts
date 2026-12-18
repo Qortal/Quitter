@@ -24,7 +24,9 @@ import {
 import { TORQ_APP_NAME } from '../utils/quitterCompat';
 import { revSearchPrefix } from '../utils/revQdn';
 import {
+  revReplyAnswerMarker,
   revReplyMarker,
+  revReplyMentionMarker,
   revReplyNotificationPrefix,
 } from '../utils/revReplies';
 import { superLikeAuthorMarker } from '../utils/superLikes';
@@ -49,6 +51,10 @@ const REV_MENTION_NOTIFICATION_ID = (userName: string) =>
   `quitter-rev-mention-${userName}`;
 const REV_REPLY_NOTIFICATION_ID = (userName: string) =>
   `quitter-rev-reply-${userName}`;
+const REV_REPLY_ANSWER_NOTIFICATION_ID = (userName: string) =>
+  `quitter-rev-reply-answer-${userName}`;
+const REV_REPLY_MENTION_NOTIFICATION_ID = (userName: string) =>
+  `quitter-rev-reply-mention-${userName}`;
 const SUPER_LIKE_NOTIFICATION_ID = (userName: string) =>
   `quitter-superlike-${userName}`;
 const SUPER_LIKE_MENTION_NOTIFICATION_ID = (userName: string) =>
@@ -188,6 +194,36 @@ const REV_REPLY_NOTIFICATION_MESSAGE: NotificationMessage = {
   es: '{name} respondió a tu Rev',
   ja: '{name} があなたの Rev に返信しました',
   zh: '{name} 回复了你的 Rev',
+};
+
+const REV_REPLY_ANSWER_NOTIFICATION_MESSAGE: NotificationMessage = {
+  en: '{name} replied to you on a Rev',
+  de: '{name} hat dir bei einem Rev geantwortet',
+  ar: 'رد عليك {name} في Rev',
+  fi: '{name} vastasi sinulle Revissä',
+  it: '{name} ti ha risposto su un Rev',
+  et: '{name} vastas sulle Revis',
+  ru: '{name} ответил(а) вам в Rev',
+  fr: '{name} vous a répondu sur un Rev',
+  pt: '{name} respondeu-te num Rev',
+  es: '{name} te respondió en un Rev',
+  ja: '{name} が Rev であなたに返信しました',
+  zh: '{name} 在 Rev 中回复了你',
+};
+
+const REV_REPLY_MENTION_NOTIFICATION_MESSAGE: NotificationMessage = {
+  en: '{name} mentioned you in a Rev reply',
+  de: '{name} hat dich in einer Rev-Antwort erwähnt',
+  ar: 'ذكرك {name} في رد على Rev',
+  fi: '{name} mainitsi sinut Rev-vastauksessa',
+  it: '{name} ti ha menzionato in una risposta a un Rev',
+  et: '{name} mainis sind Revi vastuses',
+  ru: '{name} упомянул(а) вас в ответе на Rev',
+  fr: '{name} vous a mentionné dans une réponse à un Rev',
+  pt: '{name} mencionou-te numa resposta a um Rev',
+  es: '{name} te mencionó en una respuesta a un Rev',
+  ja: '{name} が Rev への返信であなたをメンションしました',
+  zh: '{name} 在 Rev 回复中提到了你',
 };
 
 const SUPER_LIKE_NOTIFICATION_MESSAGE: NotificationMessage = {
@@ -622,6 +658,33 @@ export function useMentionNotificationRegistration() {
               mode: 'ALL' as const,
             },
           });
+          // Replies on anyone's Rev that answer or @mention you.
+          for (const [notificationId, message, description] of [
+            [
+              REV_REPLY_ANSWER_NOTIFICATION_ID(userName),
+              REV_REPLY_ANSWER_NOTIFICATION_MESSAGE,
+              revReplyAnswerMarker(hashedName),
+            ],
+            [
+              REV_REPLY_MENTION_NOTIFICATION_ID(userName),
+              REV_REPLY_MENTION_NOTIFICATION_MESSAGE,
+              revReplyMentionMarker(hashedName),
+            ],
+          ] as const) {
+            notifications.push({
+              notificationId,
+              link: appLink('rev-reply/{name}/{identifier}'),
+              image: ALERT_IMAGE,
+              message,
+              filters: {
+                service: SERVICE_DOCUMENT,
+                identifier: revReplyPrefix,
+                description,
+                excludeBlocked: true,
+                mode: 'ALL' as const,
+              },
+            });
+          }
         }
 
         if (superLikePrefix) {
@@ -663,7 +726,9 @@ export function useMentionNotificationRegistration() {
         if (!withRevs) {
           staleIds.push(
             REV_MENTION_NOTIFICATION_ID(userName),
-            REV_REPLY_NOTIFICATION_ID(userName)
+            REV_REPLY_NOTIFICATION_ID(userName),
+            REV_REPLY_ANSWER_NOTIFICATION_ID(userName),
+            REV_REPLY_MENTION_NOTIFICATION_ID(userName)
           );
         }
         if (!followedNames) {

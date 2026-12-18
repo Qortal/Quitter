@@ -15,13 +15,14 @@ const SUPER_LIKE_NOTIFICATION_SCAN = 20;
 
 export function superLikeNotificationMessage(
   record: Pick<SuperLikeRecord, 'emoji' | 'amount'>,
-  reply: boolean
+  on: boolean | 'post' | 'reply' | 'Rev'
 ): string {
   const qort =
     record.amount != null
       ? ` · ${formatSuperLikeQort(record.amount)} QORT`
       : '';
-  return `SuperLiked your ${reply ? 'reply' : 'post'} ${record.emoji}${qort}`;
+  const what = on === true ? 'reply' : on === false ? 'post' : on;
+  return `SuperLiked your ${what} ${record.emoji}${qort}`;
 }
 
 /**
@@ -35,6 +36,8 @@ export async function loadSuperLikeNotifications(options: {
   userName: string;
   /** Replies' identifiers start with this, for "your reply". */
   replyPrefix?: string;
+  /** Revs' identifiers start with this: such an alert opens the Rev. */
+  revPrefix?: string;
   hash: HashFn;
   /** Search again even if the last answer is still kept. */
   fresh?: boolean;
@@ -74,20 +77,42 @@ export async function loadSuperLikeNotifications(options: {
     const reply = Boolean(
       options.replyPrefix && record.postId.startsWith(options.replyPrefix)
     );
+    const rev = isRevTarget(record.postId, options.revPrefix);
     return {
       id: `superlike-${record.identifier}`,
       type: 'superlike',
       userName: record.name,
-      message: superLikeNotificationMessage(record, reply),
+      message: superLikeNotificationMessage(
+        record,
+        rev ? 'Rev' : reply ? 'reply' : 'post'
+      ),
       timestamp: record.created,
       unread: true,
       postId: record.postId,
       postName: record.author,
+      ...(rev && { revName: record.author, revIdentifier: record.postId }),
       emoji: record.emoji,
       amount: record.amount,
       superLikeIdentifier: record.identifier,
     } satisfies Notification;
   });
+}
+
+/** Whether a SuperLike was sent to a Rev rather than a post or reply. */
+export function isRevTarget(postId: string, revPrefix?: string): boolean {
+  return Boolean(revPrefix && postId.startsWith(revPrefix));
+}
+
+/** Where a SuperLike's alert or link opens: its Rev, or its post. */
+export function superLikeTargetPath(
+  target: { postId: string; author: string },
+  revPrefix?: string
+): string {
+  const name = encodeURIComponent(target.author);
+  const identifier = encodeURIComponent(target.postId);
+  return isRevTarget(target.postId, revPrefix)
+    ? `/rev/${name}/${identifier}`
+    : `/post/${name}/${identifier}`;
 }
 
 /** `/superlike/<name>/<identifier>`, from a SuperLike alert, out of a path. */

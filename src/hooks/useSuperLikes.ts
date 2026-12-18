@@ -192,6 +192,11 @@ export type SuperLikeStage = 'paying' | 'publishing';
 export interface SendSuperLikeInput {
   postId: string;
   author: string;
+  /**
+   * Post the message as a reply too (the default). Not for a Rev: its
+   * message stays in the SuperLike's own document.
+   */
+  asReply?: boolean;
   amount: number;
   emoji: string;
   message: string;
@@ -384,9 +389,10 @@ export function useSendSuperLike() {
         hash,
       };
       try {
-        const record = input.message.trim()
-          ? await publishWithReply(details)
-          : await publishSuperLike(details);
+        const record =
+          input.message.trim() && input.asReply !== false
+            ? await publishWithReply(details)
+            : await publishSuperLike(details);
         setOwn((current) =>
           addOwnSuperLike(current, { ...record, created: shown.created })
         );

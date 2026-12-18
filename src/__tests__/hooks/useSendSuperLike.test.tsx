@@ -110,6 +110,26 @@ describe('useSendSuperLike', () => {
     });
   });
 
+  it('keeps a Rev’s message in the SuperLike, not in a post reply', async () => {
+    const { result, store } = setup();
+
+    await act(() =>
+      result.current.send({ ...input('Lovely Rev'), asReply: false })
+    );
+
+    expect(actions()).toEqual(['SEND_COIN', 'PUBLISH_QDN_RESOURCE']);
+    expect(publishReply).not.toHaveBeenCalled();
+    expect(store.get(optimisticRepliesAtom)).toEqual([]);
+    const publish = qortalRequest.mock.calls[1][0] as unknown as {
+      data64: string;
+    };
+    expect(JSON.parse(atob(publish.data64))).toMatchObject({
+      postId: 'POST_0',
+      author: 'dave',
+      message: 'Lovely Rev',
+    });
+  });
+
   it('publishes only the SuperLike when there is no message', async () => {
     const { result, store } = setup();
 
@@ -142,10 +162,18 @@ describe('useSendSuperLike', () => {
     const first = setup();
     publishReply.mockRejectedValueOnce(new Error('User declined request'));
     await act(async () => {
-      await expect(first.result.current.send(input('Loved it'))).rejects.toThrow();
+      await expect(
+        first.result.current.send(input('Loved it'))
+      ).rejects.toThrow();
     });
-    const kept = JSON.parse(localStorage.getItem(UNFINISHED_SUPER_LIKES_KEY) || '{}');
-    expect(kept.POST_0).toMatchObject({ signature: SIG, amount: 5, viewer: 'bob' });
+    const kept = JSON.parse(
+      localStorage.getItem(UNFINISHED_SUPER_LIKES_KEY) || '{}'
+    );
+    expect(kept.POST_0).toMatchObject({
+      signature: SIG,
+      amount: 5,
+      viewer: 'bob',
+    });
     first.unmount();
 
     // Ten minutes later, in a new page: too late to count, still not paid again.

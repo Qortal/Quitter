@@ -155,12 +155,34 @@ describe('notification helpers', () => {
     ]);
   });
 
+  it('opens a Rev reply that answers or mentions you by the reply', () => {
+    for (const type of ['rev-reply', 'rev-mention'] as const) {
+      expect(
+        resolveNotificationTarget(
+          note({
+            id: `x-${type}`,
+            type,
+            userName: 'bob',
+            message: 'replied to you on a Rev',
+            revIdentifier: 'REV_1',
+            replyName: 'bob',
+            replyIdentifier: 'REV_REPLY_1',
+          })
+        )
+      ).toEqual({ type: 'rev-reply', name: 'bob', identifier: 'REV_REPLY_1' });
+    }
+  });
+
   it('writes a combined like sentence and marks a new liker unread', () => {
-    expect(likeNotificationParts(['alice']).map((part) => part.text).join('')).toBe(
-      '@alice liked your recent post'
-    );
     expect(
-      likeNotificationParts(['alice', 'bob']).map((part) => part.text).join('')
+      likeNotificationParts(['alice'])
+        .map((part) => part.text)
+        .join('')
+    ).toBe('@alice liked your recent post');
+    expect(
+      likeNotificationParts(['alice', 'bob'])
+        .map((part) => part.text)
+        .join('')
     ).toBe('@alice and @bob liked your recent post');
     expect(
       likeNotificationParts(['alice', 'bob', 'cara'])

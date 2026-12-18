@@ -21,7 +21,6 @@ import FavoriteIcon from '@mui/icons-material/Favorite';
 import HeartBrokenOutlinedIcon from '@mui/icons-material/HeartBrokenOutlined';
 import { useAtomValue, useSetAtom } from 'jotai';
 import { ConfirmDialog } from '../ConfirmDialog';
-import { useQdnImageSrc } from '../../hooks/useQdnImageSrc';
 import { useRevPendingFlush } from '../../hooks/useRevPendingFlush';
 import {
   describeRevPending,
@@ -31,7 +30,7 @@ import {
   revPendingSummaryAtom,
   type PendingRevActions,
 } from '../../state/global/revPending';
-import { revPosterIdentifier } from '../../utils/revQdn';
+import { RevPoster } from './RevPoster';
 import { REV_EASE_OUT, REV_SPRING } from '../../utils/revMotion';
 
 const SAVED_CLOSE_MS = 1400;
@@ -95,18 +94,13 @@ const Row = styled('li')(({ theme }) => ({
 }));
 
 const Thumb = styled('div')(({ theme }) => ({
+  position: 'relative',
   flexShrink: 0,
   width: 30,
   height: 53,
   borderRadius: 6,
   overflow: 'hidden',
   backgroundColor: theme.palette.action.selected,
-  '& img': {
-    display: 'block',
-    width: '100%',
-    height: '100%',
-    objectFit: 'cover',
-  },
 }));
 
 const Mark = styled('span')({
@@ -159,22 +153,9 @@ function Poster({
   name: string;
   revIdentifier: string;
 }) {
-  const poster = useQdnImageSrc(
-    name,
-    'IMAGE',
-    revPosterIdentifier(revIdentifier)
-  );
   return (
     <Thumb aria-hidden>
-      {!poster.failed && (
-        <img
-          src={poster.src}
-          alt=""
-          loading="lazy"
-          draggable={false}
-          onError={poster.onError}
-        />
-      )}
+      <RevPoster row={{ name, identifier: revIdentifier }} />
     </Thumb>
   );
 }

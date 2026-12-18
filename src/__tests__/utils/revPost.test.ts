@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   postAuxiliaryResources,
   publishPost,
@@ -11,6 +11,7 @@ import {
   isRevPostPhoto,
   readRevPostItems,
   revPostDateLine,
+  revIsCovered,
   revPostItemFromRow,
   revPostLinks,
   type RevPostItem,
@@ -27,6 +28,16 @@ vi.mock('qapp-core', () => ({
 // The poster's small copy needs a real image decoder.
 vi.mock('../../utils/revPostCard', () => ({
   makePostThumbnail: async () => 'data:image/webp;base64,UE9TVEVS',
+}));
+
+// Each Rev's document, by identifier: what lies over its photo or video.
+const revLayers = new Map<string, { type: string; behind?: boolean }[]>();
+vi.mock('../../utils/revQdn', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../utils/revQdn')>()),
+  fetchRevDocument: async (_name: string, identifier: string) => {
+    const layers = revLayers.get(identifier);
+    return layers ? { layers } : null;
+  },
 }));
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -165,7 +176,36 @@ describe('revPost', () => {
   });
 });
 
+describe('a covered Rev', () => {
+  it('is one with text, stickers or a drawing over its photo or video', () => {
+    expect(revIsCovered({ layers: [] })).toBe(false);
+    expect(revIsCovered({ layers: [{ type: 'image', behind: true }] })).toBe(
+      false
+    );
+    expect(revIsCovered({ layers: [{ type: 'sticker' }] })).toBe(true);
+    expect(revIsCovered({ layers: [{ type: 'text' }] })).toBe(true);
+    expect(revIsCovered({ layers: [{ type: 'image' }] })).toBe(true);
+    expect(revIsCovered({ layers: [], drawing: { identifier: 'd' } })).toBe(
+      true
+    );
+    // Unread, it can't be shown bare.
+    expect(revIsCovered(null)).toBe(true);
+  });
+
+  it('leaves its photo out of the links other apps see', () => {
+    const links = revPostLinks([photo, video], new Set(['revA']));
+    expect(links.join(' ')).not.toContain('revA_m');
+    expect(links).toContain('qortal://APP/Torq/rev/alice/revA');
+  });
+});
+
 describe('publishing a Rev post', () => {
+  beforeEach(() => {
+    revLayers.clear();
+    revLayers.set('revA', []);
+    revLayers.set('revB', []);
+  });
+
   async function publish(
     extra: Partial<Parameters<typeof publishPost>[0]> = {}
   ) {
@@ -238,6 +278,18 @@ describe('publishing a Rev post', () => {
     expect(post.text).toContain(
       'qortal://use-embed/IMAGE?name=alice&identifier=revA_m'
     );
+    expect(post.text).toContain('qortal://APP/Torq/rev/alice/revA');
+  });
+
+  it('gives covered Revs no photo link or video stub: other apps would show them bare', async () => {
+    revLayers.set('revA', [{ type: 'sticker' }]);
+    revLayers.set('revB', [{ type: 'text' }]);
+    const { resources } = await publish();
+    expect(resources).toHaveLength(1);
+    const post = decode(resources[0].base64 as string) as Post;
+    expect(post.revs).toEqual([photo, video]);
+    expect(post.videos ?? []).toEqual([]);
+    expect(post.text).not.toContain('revA_m');
     expect(post.text).toContain('qortal://APP/Torq/rev/alice/revA');
   });
 

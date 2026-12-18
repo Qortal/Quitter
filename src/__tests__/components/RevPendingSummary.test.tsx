@@ -16,6 +16,11 @@ vi.mock('qapp-core', () =>
 const qortalRequest = vi.fn();
 vi.stubGlobal('qortalRequest', qortalRequest);
 
+// Each Rev's picture reads its document; these tests count Hub's prompts.
+vi.mock('../../components/revs/RevPoster', () => ({
+  RevPoster: () => null,
+}));
+
 import { objectToBase64, useGlobal } from 'qapp-core';
 import { RevPendingSummary } from '../../components/revs/RevPendingSummary';
 import { RevPendingNotice } from '../../components/revs/RevPendingNotice';

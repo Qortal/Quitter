@@ -120,6 +120,7 @@ export function HashtagSuggestions({
   width,
   onSelect,
   onHoverIndex,
+  aboveTop,
 }: {
   id: string;
   query: string;
@@ -131,6 +132,11 @@ export function HashtagSuggestions({
   width: number;
   onSelect: (topic: string) => void;
   onHoverIndex: (index: number) => void;
+  /**
+   * The top of the box being typed in. With no room below it (a reply box
+   * at the foot of the screen), the list opens just above it instead.
+   */
+  aboveTop?: number;
 }) {
   const selectedRef = useRef<HTMLButtonElement | null>(null);
   useEffect(() => {
@@ -145,13 +151,26 @@ export function HashtagSuggestions({
     12,
     Math.min(left, window.innerWidth - popoverWidth - 12)
   );
+  // A phone's keyboard covers the bottom of the window: only what is still
+  // in view counts.
+  const view = window.visualViewport;
+  const viewBottom = view ? view.offsetTop + view.height : window.innerHeight;
+  const openAbove =
+    aboveTop != null && viewBottom - top < 220 && aboveTop > 240;
+  const placement = openAbove
+    ? {
+        top: 'auto',
+        bottom: window.innerHeight - aboveTop + 6,
+        maxHeight: Math.min(380, aboveTop - 18),
+      }
+    : { top };
 
   return createPortal(
     <Popover
       id={id}
       role="listbox"
       aria-label="Hashtag suggestions"
-      sx={{ top, left: clampedLeft, width: popoverWidth }}
+      sx={{ ...placement, left: clampedLeft, width: popoverWidth }}
     >
       <Header>
         <HeaderIcon>

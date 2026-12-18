@@ -2,7 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   loadSuperLikeNotifications,
   parseSuperLikeLinkPath,
+  superLikeTargetPath,
 } from '../../utils/superLikeNotifications';
+import { resolveNotificationTarget } from '../../utils/notifications';
 import {
   resetSuperLikeCaches,
   superLikeDescription,
@@ -131,6 +133,41 @@ describe('loadSuperLikeNotifications', () => {
         superLikeIdentifier: 'Hsuperlike-1',
       },
     ]);
+  });
+});
+
+describe('SuperLikes on Revs', () => {
+  it('says "your Rev" and opens the Rev', async () => {
+    const [notification] = await loadSuperLikeNotifications({
+      userName: 'alice',
+      replyPrefix: 'POST-',
+      revPrefix: 'REPLY-',
+      hash,
+    });
+
+    expect(notification).toMatchObject({
+      message: 'SuperLiked your Rev 🚀 · 5 QORT',
+      postId: 'REPLY-abc',
+      revName: 'alice',
+      revIdentifier: 'REPLY-abc',
+    });
+    expect(resolveNotificationTarget(notification)).toEqual({
+      type: 'rev',
+      name: 'alice',
+      identifier: 'REPLY-abc',
+    });
+  });
+
+  it('sends a SuperLike link to its Rev or its post', () => {
+    expect(
+      superLikeTargetPath({ postId: 'REV-1', author: 'Ann B' }, 'REV-')
+    ).toBe('/rev/Ann%20B/REV-1');
+    expect(
+      superLikeTargetPath({ postId: 'POST-1', author: 'Ann B' }, 'REV-')
+    ).toBe('/post/Ann%20B/POST-1');
+    expect(superLikeTargetPath({ postId: 'REV-1', author: 'ann' })).toBe(
+      '/post/ann/REV-1'
+    );
   });
 });
 

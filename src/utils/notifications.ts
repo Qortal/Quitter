@@ -12,7 +12,9 @@ export type NotificationTarget =
       identifier: string;
       /** Open the Rev with its replies showing. */
       replies?: boolean;
-    };
+    }
+  /** A Rev reply: its Rev opens with the replies showing. */
+  | { type: 'rev-reply'; name: string; identifier: string };
 
 export function formatNotificationTimestamp(timestamp: number): string {
   const diff = Date.now() - timestamp;
@@ -180,11 +182,30 @@ export function resolveNotificationTarget(
   if (notification.type === 'follower' || notification.type === 'unfollow') {
     return { type: 'user', userName: notification.userName };
   }
+  // A SuperLike sent to a Rev opens the Rev.
+  if (
+    notification.type === 'superlike' &&
+    notification.revName &&
+    notification.revIdentifier
+  ) {
+    return {
+      type: 'rev',
+      name: notification.revName,
+      identifier: notification.revIdentifier,
+    };
+  }
   if (
     notification.type === 'rev-mention' ||
     notification.type === 'rev-reply'
   ) {
-    const { revName, revIdentifier } = notification;
+    const { replyName, replyIdentifier, revName, revIdentifier } = notification;
+    if (replyName && replyIdentifier) {
+      return {
+        type: 'rev-reply',
+        name: replyName,
+        identifier: replyIdentifier,
+      };
+    }
     if (!revName || !revIdentifier) return null;
     return notification.type === 'rev-reply'
       ? { type: 'rev', name: revName, identifier: revIdentifier, replies: true }

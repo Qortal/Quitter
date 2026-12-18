@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -139,6 +140,45 @@ describe('RevShareCard', () => {
     // Its captions are drawn on the poster too.
     expect(within(card).getByTestId('rev-share-layers')).toBeInTheDocument();
     expect(fetchRevDocument).toHaveBeenCalledWith('ann', 'rev_1');
+  });
+
+  it('opens All Revs from its Rev mark, not the Rev', async () => {
+    const store = renderCard();
+    await screen.findByTestId('rev-share-caption');
+    fireEvent.click(screen.getByRole('button', { name: 'All Revs' }));
+    expect(store.get(revViewerAtom)).toMatchObject({
+      people: [{ name: 'ann', revs: [{ identifier: 'rev_1' }] }],
+      startIdentifier: 'rev_1',
+      openGrid: true,
+    });
+  });
+
+  it('offers Watch on a video Rev and Full screen on a photo one', async () => {
+    renderCard();
+    const card = screen.getByTestId('rev-share-card');
+    await within(card).findByTestId('rev-share-caption');
+    expect(card).toHaveTextContent('Watch');
+    expect(card).not.toHaveTextContent('Full screen');
+    cleanup();
+
+    vi.mocked(fetchRevDocument).mockResolvedValue(
+      revDocument({
+        media: {
+          type: 'image',
+          service: 'IMAGE',
+          identifier: 'rev_1_m',
+          mimeType: 'image/jpeg',
+          width: 1080,
+          height: 1920,
+        },
+      } as Partial<RevDocument>)
+    );
+    resetRevArchives();
+    renderCard();
+    const photo = screen.getByTestId('rev-share-card');
+    await within(photo).findByTestId('rev-share-caption');
+    expect(photo).toHaveTextContent('Full screen');
+    expect(photo).not.toHaveTextContent('Watch');
   });
 
   it.each([

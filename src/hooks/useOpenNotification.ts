@@ -48,6 +48,11 @@ export function useOpenNotification(
         const path = `/rev/${encodeURIComponent(target.name)}/${encodeURIComponent(target.identifier)}`;
         navigate?.(target.replies ? `${path}?replies=1` : path);
       }
+      if (target?.type === 'rev-reply') {
+        navigate?.(
+          `/rev-reply/${encodeURIComponent(target.name)}/${encodeURIComponent(target.identifier)}`
+        );
+      }
     },
     [auth?.name, navigate, onPostClick, onUserClick, setNotifications]
   );

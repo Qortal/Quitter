@@ -25,10 +25,10 @@ import {
   type CalendarDay,
   type CalendarMonth,
 } from '../../utils/revCalendar';
-import { useQdnImageSrc } from '../../hooks/useQdnImageSrc';
 import { REV_GOLD, REV_GOLD_DARK, REV_GOLD_LIGHT } from '../../styles/revRing';
 import { lastInPlayOrder } from '../../utils/revOrder';
-import { revPosterIdentifier, type RevRow } from '../../utils/revQdn';
+import type { RevRow } from '../../utils/revQdn';
+import { RevPoster } from './RevPoster';
 
 /** A sideways swipe at least this long changes the month. */
 const SWIPE_PX = 50;
@@ -344,13 +344,11 @@ const RevDay = styled('button')(({ theme }) => {
     boxShadow: `0 0 0 2px ${paper}, 0 0 0 4px ${gold}`,
     transition: 'transform 160ms ease',
     WebkitTapHighlightColor: 'transparent',
-    '& > img': {
+    '& > .cover': {
       position: 'absolute',
       inset: 0,
-      width: '100%',
-      height: '100%',
       borderRadius: '50%',
-      objectFit: 'cover',
+      overflow: 'hidden',
     },
     // Keeps the day's number readable on any poster.
     '&::after': {
@@ -445,23 +443,12 @@ function dayLabel(date: Date, revs: number, watched: boolean): string {
   return `${dayLabelFormat.format(date)}: ${count}${seen}`;
 }
 
-/** A day's last poster, fetched again if this node didn't have it yet. */
+/** A day's last Rev, as it was published. */
 function DayCover({ row }: { row: RevRow }) {
-  const poster = useQdnImageSrc(
-    row.name,
-    'IMAGE',
-    revPosterIdentifier(row.identifier)
-  );
   return (
-    <img
-      src={poster.src}
-      alt=""
-      loading="lazy"
-      decoding="async"
-      draggable={false}
-      onError={poster.onError}
-      style={poster.failed ? { display: 'none' } : undefined}
-    />
+    <span className="cover">
+      <RevPoster row={row} />
+    </span>
   );
 }
 
