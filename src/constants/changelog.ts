@@ -29,6 +29,107 @@ export function releaseSections(release: TorqRelease): TorqReleaseSection[] {
 
 export const TORQ_CHANGELOG: TorqRelease[] = [
   {
+    version: '2.0.4',
+    date: '18 December 2026',
+    title: 'A new Rev player, comments that come with a link, and tips',
+    summary:
+      'Revs play in a new player, with All Revs, likes and replies at a glance, SuperLikes and reply conversations. Paste a link and its comments come with your post, tip SubWire authors from their comments, and GIF avatars keep moving.',
+    sections: [
+      {
+        title: 'A new Rev player',
+        notes: [
+          'On a computer the Rev stands in the middle of the screen with like, replies, Share and ⋯ beside it, and sound, All Revs and close at the top right. On a phone the same buttons sit over the Rev.',
+          'Its progress, who made it and when run along the top of the Rev. The buttons stay while it plays; hold the Rev still to clear them.',
+          'A tap in the middle or Space pauses and plays, and video Revs also have a pause button beside the sound. While a Rev is paused, everything over it fades so the whole Rev shows.',
+          'The up and down steps on the right, or the arrow keys, move to the previous or next person or day.',
+          'Share holds Share to feed and Copy link. The ⋯ menu keeps edit, delete and hide.',
+        ],
+      },
+      {
+        title: 'All Revs',
+        notes: [
+          'The grid button in the player opens All Revs: every Rev, by person or by day. Your own Revs come first, then whoever is playing, then everyone else in the top bar. Unwatched Revs show in gold.',
+          'Each Rev says when it was posted, with the full date on hover, and a name opens that person’s profile.',
+          'Each row shows how many likes and replies its Revs have. Tap the replies to unfold them under the row, Rev by Rev, and answer from the box at the foot. Hover or tap the likes to see who reacted.',
+          'Right click a Rev on the grid, or hold it on a phone, to like it or reply to it from there.',
+          'Once you pick a Rev on the grid, closing it, or reaching the end, brings you back to the grid.',
+        ],
+      },
+      {
+        title: 'Likes, replies and SuperLikes on Revs',
+        notes: [
+          'On a computer, rest the mouse on a Rev’s heart or replies button to see who liked it or what they wrote, and reply right there. The Rev waits while the list is open.',
+          'Like someone’s Rev and a gold SuperLike button springs in under the heart, as on posts. A Rev’s SuperLikes show in gold above its likes, and its maker’s alert says SuperLiked your Rev and opens it.',
+          'Rev replies read oldest first, as a conversation. Each reply has Reply, and an answer sits under the reply it answers, with Replying to and the person’s name.',
+          'Reply boxes on Revs suggest people and Q-Apps after @ and the tags people use after #. Names in replies show with the person’s picture, and Q-Apps as their icon and title, as in posts.',
+          'A reply that answers or @mentions someone now tells them, in Torq’s alerts and in Hub’s, on anyone’s Rev. The alert opens the Rev’s replies at that reply.',
+        ],
+      },
+      {
+        title: 'Rev posts',
+        notes: [
+          'A post that is one Rev and nothing else is that Rev: its likes, SuperLikes and replies are the Rev’s, so the counts match the player, and the replies button opens the Rev’s replies. Likes and replies made on such a post itself before no longer show.',
+          'Rev posts have a new REV mark with a small red light. Tap it to open All Revs.',
+          'A Rev post of only photos has a Full screen button instead of Play, and only video Revs show a play badge.',
+        ],
+      },
+      {
+        title: 'Covered faces stay covered',
+        notes: [
+          'The emoji, photos and drawing on a photo Rev are now drawn into the photo itself when it is shared, so a face you covered in Torq stays covered in every app. Saving an edit to an older photo Rev draws them in too.',
+          'Small pictures of a Rev, on All Revs, profile calendars and elsewhere, show it as published, with its text and stickers, never the bare photo.',
+          'A post no longer hands other apps the bare photo or video of a Rev with something over it. They get a link that opens it in Torq.',
+        ],
+      },
+      {
+        title: 'Comments that come with a link',
+        notes: [
+          'Paste a link to a SubWire article, a Q-Tube or Subscreen film, series or playlist, or another app’s card that has comments, and its comments come with your post. Replies under your post are its comments, so its own app shows them too, and comments written there show under your post.',
+          'While you write, the card’s comment pill says In your post. Tap it to leave the comments out, or tap another card’s pill to bring that one’s in instead.',
+          'Posts already published with such a link carry its comments too. Replies written there before stay under the post.',
+          'A Q-Tube video works as before: With comments & likes brings its conversation in, Just the video leaves it on Q-Tube.',
+          'A comment written in another app shows that app’s name beside its time. Tap the name to open the article, video or app it was written in.',
+        ],
+      },
+      {
+        title: 'Tips on SubWire articles',
+        notes: [
+          'A SubWire article’s comments, on its card and in the reader, have a Tip button. Pay the author 1, 5 or 10 QORT or another amount, with a few words if you like. SubWire shows the tip among the article’s supporters and in its comments, as if it was sent there.',
+          'A tipped comment shows its amount in a small badge, with a light tint, once the payment is found on the chain. A tip still being checked shows grey for up to 30 minutes.',
+          'Editing a tipped comment keeps its tip. If publishing stops after the payment went out, a row at the top of the comments finishes it without paying again.',
+        ],
+      },
+      {
+        title: 'Writing @ and #',
+        notes: [
+          'Put @ in front of a word you already wrote and the list looks that word up. The person, Q-App or website you pick takes its place. This works in the post box, SuperLike messages and Rev captions.',
+          'Writing a #tag in a post offers the tags people use, closest first, with how many mentions each has. Enter on a tag exactly as written still starts a new line.',
+        ],
+      },
+      {
+        title: 'Avatars',
+        notes: [
+          'GIF avatars keep moving. Before, they stopped after the first time they showed.',
+          'A reply’s Replying to line shows the person with their picture and name. The name opens their profile.',
+        ],
+      },
+      {
+        title: 'SubWire articles',
+        notes: [
+          'Articles written in SubWire’s editor read as they do in SubWire: escaped characters, strikethrough, rules and underlined headings, task boxes, nested lists, and numbered lists that keep their numbers.',
+          'Comments an article’s author hid, pinned or closed are hidden, pinned and closed in Torq too, however long their lists are.',
+          'A comment you edit or delete no longer flips back to its old words for a moment while search catches up.',
+        ],
+      },
+      {
+        title: 'Torq Standard',
+        notes: [
+          'The Torq Standard guide in Settings has a new Tips section, and says how a post’s links bring their comments in.',
+        ],
+      },
+    ],
+  },
+  {
     version: '2.0.3',
     date: '14 December 2026',
     title: 'Reply chains, Q-Tube reply editing, and longer Revs',

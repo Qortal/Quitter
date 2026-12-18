@@ -177,13 +177,13 @@ describe('SettingsPage', () => {
     renderSettings();
 
     expect(screen.queryByText('First Torq')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Torq 2.0.3' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Torq 2.0.4' }));
     // Loaded on first open, not with Settings.
     const dialog = await screen.findByRole('dialog', {
       name: /What's new in Torq/,
     });
-    expect(dialog).toHaveTextContent('You are on Torq 2.0.3');
-    expect(screen.getAllByTestId('changelog-release')).toHaveLength(26);
+    expect(dialog).toHaveTextContent('You are on Torq 2.0.4');
+    expect(screen.getAllByTestId('changelog-release')).toHaveLength(27);
     // The logo is part of the code, with nothing to download or fail.
     screen.getAllByTestId('changelog-release').forEach((release) => {
       expect(release.querySelector('img')?.getAttribute('src')).toMatch(
@@ -195,13 +195,15 @@ describe('SettingsPage', () => {
     expect(
       screen.getByText('Cards, side panel, and replies')
     ).toBeInTheDocument();
-    expect(screen.getByText('Latest · 2.0.3')).toBeInTheDocument();
+    expect(screen.getByText('Latest · 2.0.4')).toBeInTheDocument();
     // The newest release is open.
     expect(
-      screen.getByText(/A SuperLike keeps its payment and still counts/)
+      screen.getByText(
+        /so a face you covered in Torq stays covered in every app/
+      )
     ).toBeInTheDocument();
     expect(
-      screen.getByText('Conversations in posts, Q-Tube cards, and undo')
+      screen.getByText('Reply chains, Q-Tube reply editing, and longer Revs')
     ).toBeInTheDocument();
     expect(
       screen.getByText('Rev posts, Revs on profiles, and a faster Torq')
@@ -244,7 +246,7 @@ describe('SettingsPage', () => {
 
   it('keeps older releases short until you open them', async () => {
     renderSettings();
-    fireEvent.click(screen.getByRole('button', { name: 'Torq 2.0.3' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Torq 2.0.4' }));
 
     const note = /Photos that showed in Quitter now load in Torq/;
     const release = (
