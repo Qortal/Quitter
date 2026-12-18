@@ -38,6 +38,7 @@ import { revReplyMarker } from '../../utils/revReplies';
 const MENTION = encodeURIComponent('~@HASHalice~');
 const REPLY_MARKER = revReplyMarker('HASHalice');
 const REPLY = encodeURIComponent(REPLY_MARKER);
+const ANSWER = encodeURIComponent('~rtoHASHalice~');
 
 type Row = {
   name: string;
@@ -51,6 +52,8 @@ function setup({
   postRows = [] as Row[],
   revReplyRows = [] as Row[],
   postReplyRows = [] as Row[],
+  answerRows = [] as Row[],
+  replyMentionRows = [] as Row[],
   revSearchesFail = false,
 } = {}) {
   const global = makeGlobalMock({ authName: 'alice' });
@@ -63,6 +66,8 @@ function setup({
     [`REV:ROOT ${MENTION}`]: revRows,
     [`REPLY: ${REPLY}`]: postReplyRows,
     [`REV_REPLY: ${REPLY}`]: revReplyRows,
+    [`REV_REPLY: ${ANSWER}`]: answerRows,
+    [`REV_REPLY: ${MENTION}`]: replyMentionRows,
   };
   global.lists.fetchResourcesResultsOnly.mockImplementation(
     async (params: { identifier?: string; description?: string }) => {
@@ -242,6 +247,70 @@ describe('useNotifications Revs', () => {
       userName: 'bob',
       revName: 'alice',
       revIdentifier: 'rev-1',
+    });
+    unmount();
+  });
+
+  it("tells you of Rev replies that answer or mention you, on anyone's Rev", async () => {
+    const global = setup({
+      answerRows: [
+        replyRow(
+          'bob',
+          'REV_REPLY:a1',
+          1000,
+          '~rplyHASHgus~,~rvrev-9~,~rtoHASHalice~'
+        ),
+        // Your own reply is not news.
+        replyRow('alice', 'REV_REPLY:a2', 1500, '~rvrev-9~,~rtoHASHalice~'),
+      ],
+      replyMentionRows: [
+        replyRow(
+          'carol',
+          'REV_REPLY:m1',
+          2000,
+          '~rplyHASHgus~,~rvrev-9~,~@HASHalice~'
+        ),
+        // Already told as an answer.
+        replyRow('bob', 'REV_REPLY:a1', 1000, '~rvrev-9~,~rtoHASHalice~'),
+        // Without its Rev there is nothing to open.
+        replyRow('dave', 'REV_REPLY:m2', 3000, '~@HASHalice~'),
+      ],
+    });
+    const { store, unmount } = renderNotifications();
+
+    await waitFor(() => expect(store.get(notificationsAtom)).toHaveLength(2));
+
+    expect(global.lists.fetchResourcesResultsOnly).toHaveBeenCalledWith({
+      service: 'DOCUMENT',
+      identifier: 'REV_REPLY:',
+      description: ANSWER,
+      includeMetadata: true,
+      limit: 20,
+      reverse: true,
+      mode: 'ALL',
+    });
+    const [mention, answer] = store.get(notificationsAtom);
+    expect(mention).toEqual({
+      id: 'rev-reply-mention-REV_REPLY:m1',
+      type: 'rev-mention',
+      userName: 'carol',
+      message: 'mentioned you in a Rev reply',
+      timestamp: 2000,
+      unread: true,
+      revIdentifier: 'rev-9',
+      replyName: 'carol',
+      replyIdentifier: 'REV_REPLY:m1',
+    });
+    expect(answer).toEqual({
+      id: 'rev-answer-REV_REPLY:a1',
+      type: 'rev-reply',
+      userName: 'bob',
+      message: 'replied to you on a Rev',
+      timestamp: 1000,
+      unread: true,
+      revIdentifier: 'rev-9',
+      replyName: 'bob',
+      replyIdentifier: 'REV_REPLY:a1',
     });
     unmount();
   });

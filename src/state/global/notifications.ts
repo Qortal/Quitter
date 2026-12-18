@@ -31,6 +31,12 @@ export interface Notification {
   /** The Rev a rev-mention, rev-reply or SuperLike on a Rev opens. */
   revName?: string;
   revIdentifier?: string;
+  /**
+   * A Rev reply that answers or mentions you: it opens its Rev with the
+   * replies showing (the Rev's poster is read from the reply).
+   */
+  replyName?: string;
+  replyIdentifier?: string;
   /** A SuperLike's emoji, QORT and document (its message is read on demand). */
   emoji?: string;
   amount?: number;

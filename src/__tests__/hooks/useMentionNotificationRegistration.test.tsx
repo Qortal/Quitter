@@ -90,7 +90,12 @@ function actions() {
   return qortalRequest.mock.calls.map(([request]) => request.action);
 }
 
-const REV_IDS = ['quitter-rev-mention-alice', 'quitter-rev-reply-alice'];
+const REV_IDS = [
+  'quitter-rev-mention-alice',
+  'quitter-rev-reply-alice',
+  'quitter-rev-reply-answer-alice',
+  'quitter-rev-reply-mention-alice',
+];
 const FOLLOWING_POSTS_ID = 'quitter-following-posts-alice';
 
 describe('useMentionNotificationRegistration', () => {
@@ -141,6 +146,8 @@ describe('useMentionNotificationRegistration', () => {
       'quitter-group-reply-alice',
       'quitter-rev-mention-alice',
       'quitter-rev-reply-alice',
+      'quitter-rev-reply-answer-alice',
+      'quitter-rev-reply-mention-alice',
       'quitter-superlike-alice',
     ]);
 
@@ -178,6 +185,37 @@ describe('useMentionNotificationRegistration', () => {
         mode: 'ALL',
       },
     });
+    // Replies on anyone's Rev that answer or mention you, opened the same way.
+    for (const [id, en, description] of [
+      [
+        'quitter-rev-reply-answer-alice',
+        '{name} replied to you on a Rev',
+        '~rtoHASHalice~',
+      ],
+      [
+        'quitter-rev-reply-mention-alice',
+        '{name} mentioned you in a Rev reply',
+        '~@HASHalice~',
+      ],
+    ]) {
+      const alert = byId(notifications, id)!;
+      expect(alert).toEqual({
+        notificationId: id,
+        link: 'qortal://APP/Torq/rev-reply/{name}/{identifier}',
+        image: IMAGE,
+        message: expect.objectContaining({ en }),
+        filters: {
+          service: 'DOCUMENT',
+          identifier: 'REV_REPLY:',
+          description,
+          excludeBlocked: true,
+          mode: 'ALL',
+        },
+      });
+      expect(Object.keys(alert.message).sort()).toEqual(
+        Object.keys(postMention.message).sort()
+      );
+    }
     expect(Object.keys(revMention.message).sort()).toEqual(
       Object.keys(postMention.message).sort()
     );
@@ -221,6 +259,8 @@ describe('useMentionNotificationRegistration', () => {
       'quitter-group-reply-alice',
       'quitter-rev-mention-alice',
       'quitter-rev-reply-alice',
+      'quitter-rev-reply-answer-alice',
+      'quitter-rev-reply-mention-alice',
       'quitter-superlike-alice',
       'quitter-following-posts-alice',
     ]);
@@ -330,6 +370,8 @@ describe('useMentionNotificationRegistration', () => {
       'quitter-group-reply-alice',
       'quitter-rev-mention-alice',
       'quitter-rev-reply-alice',
+      'quitter-rev-reply-answer-alice',
+      'quitter-rev-reply-mention-alice',
       'quitter-superlike-alice',
     ]);
     await waitFor(() =>
@@ -380,6 +422,8 @@ describe('useMentionNotificationRegistration', () => {
       'quitter-group-reply-alice',
       'quitter-rev-mention-alice',
       'quitter-rev-reply-alice',
+      'quitter-rev-reply-answer-alice',
+      'quitter-rev-reply-mention-alice',
       'quitter-superlike-alice',
     ]);
     await waitFor(() =>
@@ -569,8 +613,15 @@ describe('useMentionNotificationRegistration', () => {
 
   // Without its prefix, a Rev filter would match the post alerts' resources.
   it.each([
-    ['REV', 'quitter-rev-reply-alice'],
-    ['REV_REPLY', 'quitter-rev-mention-alice'],
+    [
+      'REV',
+      [
+        'quitter-rev-reply-alice',
+        'quitter-rev-reply-answer-alice',
+        'quitter-rev-reply-mention-alice',
+      ],
+    ],
+    ['REV_REPLY', ['quitter-rev-mention-alice']],
   ])(
     'skips only the alert whose %s prefix is missing',
     async (entity, kept) => {
@@ -590,7 +641,7 @@ describe('useMentionNotificationRegistration', () => {
         'torq-comment-reply-alice',
         'torq-comment-mention-alice',
         'quitter-group-reply-alice',
-        kept,
+        ...kept,
         'quitter-superlike-alice',
       ]);
     }
@@ -688,6 +739,8 @@ describe('useMentionNotificationRegistration against Hub', () => {
         'quitter-group-reply-alice',
         'quitter-rev-mention-alice',
         'quitter-rev-reply-alice',
+        'quitter-rev-reply-answer-alice',
+        'quitter-rev-reply-mention-alice',
         'quitter-superlike-alice',
       ],
     ],

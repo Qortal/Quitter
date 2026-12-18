@@ -288,6 +288,45 @@ describe('RevRepliesSheet order', () => {
     expect(onOpenLink).toHaveBeenCalledWith('qortal://APP/Q-Tube');
   });
 
+  it("scrolls to an alert's reply once it loads, and lights it", () => {
+    const scrolled = vi.fn();
+    const before = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (this: Element) {
+      scrolled(this.getAttribute('data-reply-id'));
+    };
+    try {
+      const { list, rerender } = renderSheet({
+        replies: null,
+        loading: true,
+        showReply: 'reply-2',
+      });
+      expect(scrolled).not.toHaveBeenCalled();
+
+      rerender({
+        replies: [reply('cat', 'Lovely!', 1), reply('dan', 'So good', 2)],
+        loading: false,
+      });
+      expect(scrolled).toHaveBeenCalledTimes(1);
+      expect(scrolled).toHaveBeenCalledWith('reply-2');
+      expect(
+        list.querySelector('[data-shown="true"]')?.getAttribute('data-reply-id')
+      ).toBe('reply-2');
+
+      // Only once: new replies coming in don't pull the list back.
+      rerender({
+        replies: [
+          reply('cat', 'Lovely!', 1),
+          reply('dan', 'So good', 2),
+          reply('eve', 'Wow', 3),
+        ],
+        loading: false,
+      });
+      expect(scrolled).toHaveBeenCalledTimes(1);
+    } finally {
+      Element.prototype.scrollIntoView = before;
+    }
+  });
+
   it('opens each tab at its top', () => {
     const { list, rerender } = renderSheet({
       likers: [{ userName: 'eve' } as RevRepliesSheetProps['likers'][number]],

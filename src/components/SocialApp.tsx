@@ -692,18 +692,25 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
   useEffect(() => {
     if (!revLinkName || !revLinkId) return;
     let alive = true;
-    const open = (name: string, identifier: string, openReplies: boolean) =>
+    const open = (
+      name: string,
+      identifier: string,
+      openReplies: boolean,
+      showReply?: string
+    ) =>
       setRevViewerRequest({
         people: [{ name, revs: [{ name, identifier, created: 0 }] }],
         startIdentifier: identifier,
         fromLink: true,
         openReplies,
+        ...(showReply && { showReply }),
       });
     if (revLinkKind === 'rev-reply') {
       void fetchRevReply(revLinkName, revLinkId).then((reply) => {
         if (!alive) return;
         if (reply) {
-          open(reply.revName, reply.revIdentifier, true);
+          // The replies open at that reply, lit for a moment.
+          open(reply.revName, reply.revIdentifier, true, revLinkId);
         } else {
           showError("This reply isn't available right now.");
           navigate('/', { replace: true });

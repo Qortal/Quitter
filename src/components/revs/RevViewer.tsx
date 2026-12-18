@@ -2661,6 +2661,11 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
             likeEmoji={likeEmoji}
             superLikers={superLikes.supporters}
             focusComposer={sheet.focus}
+            showReply={
+              sheet.identifier === request.startIdentifier
+                ? request.showReply
+                : undefined
+            }
             closing={sheetClosing}
             onRequestClose={closeSheet}
             onClosed={() => {

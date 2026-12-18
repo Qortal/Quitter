@@ -179,6 +179,8 @@ export interface RevViewerRequest {
   openGrid?: boolean;
   /** Open the replies sheet straight away (from a reply notification). */
   openReplies?: boolean;
+  /** With openReplies: the reply to scroll to and light up. */
+  showReply?: string;
   /**
    * Open the replies or likes sheet straight away, such as from a tile's
    * counts; `focus` puts the cursor in the reply box.

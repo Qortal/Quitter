@@ -4,7 +4,9 @@
  * a Rev's replies. Its description carries `~rply<hash>~` for the Rev's
  * poster and the Rev's identifier, so the poster can be told about it.
  * A reply to another reply names it in `replyTo` (added later: older
- * replies, and older Torq, leave it out and answer the Rev).
+ * replies, and older Torq, leave it out and answer the Rev). Later still,
+ * the description tells the others a reply concerns: `~rto<hash>~` for the
+ * person answered and `~@hash~` for each person @mentioned, while they fit.
  */
 import { EnumCollisionStrength, objectToBase64 } from 'qapp-core';
 import { ENTITY_REV_REPLY } from '../constants/qdn';
@@ -17,6 +19,8 @@ import {
 import { cleanRevText, isRevIdentifier, isRevMentionName } from './revLayers';
 import type { RevIdentifierOperations } from './revQdn';
 import { FriendlyError } from './friendlyError';
+import { mentionedNames } from './mentionMarkers';
+import { QDN_DESCRIPTION_MAX_BYTES } from './hashtagSearch';
 
 declare const qortalRequest: (
   params: Record<string, unknown>
@@ -85,6 +89,43 @@ export async function revReplyNotificationPrefix(
 /** The marker a Rev's poster searches for to find replies to their Revs. */
 export function revReplyMarker(posterHash: string): string {
   return `~rply${posterHash}~`;
+}
+
+/** The marker the person a reply answers searches for. */
+export function revReplyAnswerMarker(hash: string): string {
+  return `~rto${hash}~`;
+}
+
+/** The marker each person a reply @mentions searches for, as in posts. */
+export function revReplyMentionMarker(hash: string): string {
+  return `~@${hash}~`;
+}
+
+const sameName = (a: string, b: string) =>
+  a.trim().toLowerCase() === b.trim().toLowerCase();
+
+/**
+ * Who else a reply concerns, each told once: the person it answers, then
+ * the people it mentions. Its writer and the Rev's poster are left out (the
+ * poster's `~rply~` mark tells them already).
+ */
+export function revReplyTold(
+  reply: Pick<RevReply, 'name' | 'revName' | 'text' | 'replyTo'>
+): { answered?: string; mentioned: string[] } {
+  const skip = [reply.name, reply.revName];
+  const answered =
+    reply.replyTo && !skip.some((name) => sameName(name, reply.replyTo!.name))
+      ? reply.replyTo.name
+      : undefined;
+  if (answered) skip.push(answered);
+  const mentioned: string[] = [];
+  for (const name of mentionedNames(reply.text)) {
+    if (!isRevMentionName(name)) continue;
+    if (skip.some((other) => sameName(other, name))) continue;
+    skip.push(name);
+    mentioned.push(name);
+  }
+  return { answered, mentioned };
 }
 
 /** The Rev a reply belongs to, read back from its description. */
@@ -270,12 +311,30 @@ export async function buildRevReplyResource({
     rev.name,
     EnumCollisionStrength.HIGH
   );
-  const description = [
+  let description = [
     posterHash ? revReplyMarker(posterHash) : '',
     `~rv${rev.identifier}~`,
   ]
     .filter(Boolean)
     .join(',');
+  // Then whoever else it concerns, while they fit in Qortal's 240 bytes.
+  const { answered, mentioned } = revReplyTold(reply);
+  const encoder = new TextEncoder();
+  const people: Array<[string, (hash: string) => string]> = mentioned.map(
+    (name) => [name, revReplyMentionMarker]
+  );
+  if (answered) people.unshift([answered, revReplyAnswerMarker]);
+  for (const [name, marker] of people) {
+    const hash = await cachedHashString(
+      identifierOperations as Parameters<typeof cachedHashString>[0],
+      name,
+      EnumCollisionStrength.HIGH
+    );
+    if (!hash) continue;
+    const next = `${description},${marker(hash)}`;
+    if (encoder.encode(next).length > QDN_DESCRIPTION_MAX_BYTES) break;
+    description = next;
+  }
   return {
     reply,
     resource: {

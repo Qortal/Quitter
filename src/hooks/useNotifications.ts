@@ -45,12 +45,15 @@ import {
   replyNotificationSearch,
   revMentionNotificationSearch,
   revReplyNotificationSearch,
+  revReplyToYouNotificationSearch,
   superLikeMentionNotificationSearch,
 } from '../utils/notificationQueries';
 import { accountMentionKinds, torqSearchPrefix } from '../utils/mentionMarkers';
 import { revSearchPrefix } from '../utils/revQdn';
 import {
   revIdentifierFromDescription,
+  revReplyAnswerMarker,
+  revReplyMentionMarker,
   revReplyNotificationPrefix,
 } from '../utils/revReplies';
 import { unfollowsFromFollowRows } from '../utils/followerNotifications';
@@ -547,6 +550,70 @@ export function useNotifications(): {
           } catch (err) {
             console.error('Error fetching Rev replies:', err);
             keepPrevious(err, 'rev-reply');
+          }
+        }
+
+        // Rev replies, on anyone's Rev, that answer you or @mention you.
+        if (hashedName && !revsHiddenRef.current) {
+          tried += 1;
+          try {
+            const revReplyPrefix =
+              await revReplyNotificationPrefix(identifierOperations);
+            const kinds = [
+              {
+                marker: revReplyAnswerMarker(hashedName),
+                id: 'rev-answer-',
+                type: 'rev-reply' as const,
+                message: 'replied to you on a Rev',
+              },
+              {
+                marker: revReplyMentionMarker(hashedName),
+                id: 'rev-reply-mention-',
+                type: 'rev-mention' as const,
+                message: 'mentioned you in a Rev reply',
+              },
+            ];
+            const found = await Promise.all(
+              kinds.map(
+                async ({ marker }) =>
+                  (await searchMarks(
+                    revReplyToYouNotificationSearch(revReplyPrefix, marker)
+                  )) as NotificationResource[]
+              )
+            );
+            // A reply that answers you and names you too is told once.
+            const told = new Set<string>();
+            for (const [index, kind] of kinds.entries()) {
+              for (const reply of found[index]) {
+                if (!reply?.name || !reply.identifier) continue;
+                if (isOwnReply(reply.name, auth.name)) continue;
+                if (told.has(reply.identifier)) continue;
+                const revIdentifier = revIdentifierFromDescription(
+                  reply.metadata?.description
+                );
+                if (!revIdentifier) continue;
+                told.add(reply.identifier);
+                const notificationId = `${kind.id}${reply.identifier}`;
+                const existingNotification =
+                  existingNotificationsMap.get(notificationId);
+                allNotifications.push({
+                  id: notificationId,
+                  type: kind.type,
+                  userName: reply.name,
+                  message: kind.message,
+                  timestamp: reply.updated || reply.created || 0,
+                  unread: existingNotification
+                    ? existingNotification.unread
+                    : true,
+                  revIdentifier,
+                  replyName: reply.name,
+                  replyIdentifier: reply.identifier,
+                });
+              }
+            }
+          } catch (err) {
+            console.error('Error fetching Rev replies to you:', err);
+            keepPreviousIds(err, 'rev-answer-', 'rev-reply-mention-');
           }
         }
 

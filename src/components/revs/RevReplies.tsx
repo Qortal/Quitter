@@ -108,6 +108,12 @@ const rise = keyframes({
   to: { opacity: 1, transform: 'none' },
 });
 
+// The reply an alert was about glows for a moment once it's in view.
+const glow = keyframes({
+  '0%, 40%': { backgroundColor: 'rgba(124, 196, 255, 0.22)' },
+  '100%': { backgroundColor: 'rgba(124, 196, 255, 0)' },
+});
+
 const fly = keyframes({
   '0%': { opacity: 0, transform: 'translate(-50%, 0) scale(0.6)' },
   '15%': { opacity: 1, transform: 'translate(-50%, -14px) scale(1.25)' },
@@ -210,6 +216,9 @@ const Row = styled('div')({
   '&[data-target="true"]': {
     backgroundColor: 'rgba(124, 196, 255, 0.1)',
     boxShadow: 'inset 3px 0 0 #7cc4ff',
+  },
+  '&[data-shown="true"]': {
+    animation: `${rise} 0.24s cubic-bezier(0.22, 1, 0.36, 1) both, ${glow} 2.4s ease-out 0.3s both`,
   },
   '@media (prefers-reduced-motion: reduce)': { animation: 'none' },
 });
@@ -565,6 +574,8 @@ export interface RevRepliesSheetProps {
   superLikers?: SuperLiker[];
   /** Put the cursor in the reply box once open. */
   focusComposer?: boolean;
+  /** A reply to scroll to and light up once loaded (from an alert). */
+  showReply?: string;
   /** Set by the viewer to slide the sheet away; onClosed follows. */
   closing: boolean;
   onRequestClose: () => void;
@@ -600,6 +611,7 @@ export function RevRepliesSheet({
   likeEmoji,
   superLikers = NO_SUPERLIKERS,
   focusComposer = false,
+  showReply,
   closing,
   onRequestClose,
   onClosed,
@@ -709,6 +721,20 @@ export function RevRepliesSheet({
       .find((row) => row.getAttribute('data-reply-id') === sentNewest)
       ?.scrollIntoView?.({ block: 'nearest' });
   }, [sentNewest]);
+
+  // An alert's reply comes into view once, when it has loaded.
+  const shownReply = useRef<string | null>(null);
+  const showReady = Boolean(
+    showReply && lines?.some(({ reply }) => reply.identifier === showReply)
+  );
+  useLayoutEffect(() => {
+    if (!showReply || !showReady || shownReply.current === showReply) return;
+    shownReply.current = showReply;
+    const rows = scrollRef.current?.querySelectorAll('[data-reply-id]') ?? [];
+    Array.from(rows)
+      .find((row) => row.getAttribute('data-reply-id') === showReply)
+      ?.scrollIntoView?.({ block: 'center' });
+  }, [showReply, showReady]);
 
   // The reply being answered went away (deleted): answer the Rev instead.
   const target =
@@ -1149,6 +1175,9 @@ export function RevRepliesSheet({
                   data-pending={reply.pending ? 'true' : undefined}
                   data-target={
                     target?.identifier === reply.identifier ? 'true' : undefined
+                  }
+                  data-shown={
+                    showReply === reply.identifier ? 'true' : undefined
                   }
                   style={{
                     animationDelay: `${Math.min(index, 8) * 25}ms`,

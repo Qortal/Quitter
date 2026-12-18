@@ -131,6 +131,25 @@ export function revReplyNotificationSearch(
   };
 }
 
+/**
+ * Rev replies that answer you (`~rto~`) or @mention you (`~@~`), on anyone's
+ * Rev. The metadata holds the description that names the Rev.
+ */
+export function revReplyToYouNotificationSearch(
+  revReplyPrefix: string,
+  marker: string
+): QdnSearchParams {
+  return {
+    service: 'DOCUMENT',
+    identifier: revReplyPrefix,
+    description: encodeURIComponent(marker),
+    includeMetadata: true,
+    limit: 20,
+    reverse: true,
+    mode: 'ALL',
+  };
+}
+
 /** A reply you wrote on your own post is not a notification. */
 export function isOwnReply(
   authorName: string | undefined,

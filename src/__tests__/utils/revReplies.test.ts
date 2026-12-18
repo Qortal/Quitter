@@ -103,6 +103,62 @@ describe('Rev reply replyTo', () => {
   });
 });
 
+describe('who a Rev reply tells', () => {
+  const operations = {
+    buildIdentifier: vi.fn(async () => 'reply-told'),
+    buildSearchPrefix: vi.fn(async () => 'prefix'),
+    hashString: vi.fn(async (value: string) => `h${value.replace(/\W/g, '')}`),
+  } as unknown as PublishRevReplyParams['identifierOperations'];
+  const build = (
+    text: string,
+    replyTo?: { name: string; identifier: string }
+  ) =>
+    buildRevReplyResource({
+      userName: 'fay',
+      identifierOperations: operations,
+      rev: { name: 'gus', identifier: 'rev-told' },
+      text,
+      replyTo,
+    }).then(({ resource }) => resource.description.split(','));
+
+  it('marks the person answered and each person mentioned', async () => {
+    expect(
+      await build('Yes @hal and @{Ivy Lee}, see you', {
+        name: 'jo',
+        identifier: 'reply-3',
+      })
+    ).toEqual([
+      '~rplyhgus~',
+      '~rvrev-told~',
+      '~rtohjo~',
+      '~@hhal~',
+      '~@hIvyLee~',
+    ]);
+  });
+
+  it("leaves out the writer, the Rev's poster and anyone told already", async () => {
+    expect(
+      await build('@fay @gus @jo @Jo @hal @hal', {
+        name: 'gus',
+        identifier: 'reply-4',
+      })
+    ).toEqual(['~rplyhgus~', '~rvrev-told~', '~@hjo~', '~@hhal~']);
+    expect(
+      await build('Thanks @jo', { name: 'jo', identifier: 'reply-5' })
+    ).toEqual(['~rplyhgus~', '~rvrev-told~', '~rtohjo~']);
+  });
+
+  it('stops at what fits in 240 bytes', async () => {
+    const many = Array.from({ length: 30 }, (_, i) => `@person${i}`).join(' ');
+    const description = (await build(many)).join(',');
+    expect(new TextEncoder().encode(description).length).toBeLessThanOrEqual(
+      240
+    );
+    expect(description).toContain('~@hperson0~');
+    expect(description).not.toContain('~@hperson29~');
+  });
+});
+
 describe('threadRevReplies', () => {
   it('lists the first reply on top', () => {
     expect(order([reply('c', 3), reply('a', 1), reply('b', 2)])).toEqual([
