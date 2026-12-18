@@ -1042,7 +1042,7 @@ describe('ReplyThread', () => {
     // The first reply hangs off its parent's toggle; a later one names it.
     expect(screen.queryByTestId('reply-to-c4')).not.toBeInTheDocument();
     expect(screen.getByTestId('reply-to-c4b')).toHaveTextContent(
-      'Replying to @carol'
+      'Replying to carol'
     );
     // No rail runs through a capped row, so none is there to click.
     expect(

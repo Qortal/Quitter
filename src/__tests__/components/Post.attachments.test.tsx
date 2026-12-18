@@ -486,7 +486,10 @@ describe('Post attachments', () => {
       text: 'The photo is in the reply',
       location: { name: '', identifier: 'POST_PARENT', service: 'DOCUMENT' },
     });
-    expect(screen.getByText(/@Juan Qortal/)).toBeInTheDocument();
+    // The person answered shows with their picture, as a mention does.
+    expect(
+      screen.getByRole('link', { name: '@Juan Qortal' })
+    ).toHaveTextContent('Juan Qortal');
     expect(screen.queryByText('Replying to a post')).not.toBeInTheDocument();
   });
 
