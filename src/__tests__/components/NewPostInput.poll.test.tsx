@@ -130,6 +130,49 @@ describe('NewPostInput poll', () => {
     ]);
   });
 
+  it('holds the question back, with the reason, while the poll is incomplete', () => {
+    const onPost = vi.fn();
+    showError.mockClear();
+    renderComposer(onPost);
+    const field = screen.getByTestId('new-post-composer');
+    field.textContent = 'Coffee or tea?';
+    fireEvent.input(field);
+
+    fireEvent.click(screen.getByTitle('Add poll'));
+    fireEvent.change(screen.getByLabelText('Poll option 1'), {
+      target: { value: 'Coffee' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Post' }));
+    expect(onPost).not.toHaveBeenCalled();
+    expect(showError).toHaveBeenCalledWith(
+      'Fill in at least 2 poll choices, or take the poll off.'
+    );
+
+    fireEvent.change(screen.getByLabelText('Poll option 2'), {
+      target: { value: ' coffee ' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Post' }));
+    expect(onPost).not.toHaveBeenCalled();
+    expect(showError).toHaveBeenLastCalledWith(
+      'Give the poll choices different words.'
+    );
+
+    fireEvent.change(screen.getByLabelText('Poll option 2'), {
+      target: { value: 'Tea' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Post' }));
+    expect(onPost).toHaveBeenCalledWith(
+      expect.objectContaining({
+        poll: {
+          options: [
+            { id: 'opt_1', text: 'Coffee' },
+            { id: 'opt_2', text: 'Tea' },
+          ],
+        },
+      })
+    );
+  });
+
   it('publishes who can vote and minter weight with the poll', async () => {
     const onPost = vi.fn();
     renderComposer(onPost);

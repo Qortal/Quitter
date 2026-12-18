@@ -8,6 +8,7 @@ import {
   isValidPoll,
   nextPollOptionId,
   normalizePoll,
+  pollDraftProblem,
   pollEndsAt,
   pollHasImages,
   pollImageChars,
@@ -276,5 +277,32 @@ describe('who can vote and minter weight', () => {
         voterRules: { minLevel: 1 },
       })
     ).toMatchObject({ anonymous: true, voterRules: { minLevel: 1 } });
+  });
+});
+
+describe('pollDraftProblem', () => {
+  const draft = (...texts: string[]) =>
+    texts.map((text, index) => ({ id: `opt_${index + 1}`, text }));
+
+  it('says nothing about a poll that can go out', () => {
+    expect(pollDraftProblem(draft('Yes', 'No'))).toBe('');
+    expect(
+      pollDraftProblem(draft('Yes', 'No'), {
+        anonymous: true,
+        voteKey: createAnonVoteKey(),
+      })
+    ).toBe('');
+  });
+
+  it('names what keeps a poll from going out', () => {
+    expect(pollDraftProblem(draft('Yes', ' '))).toBe(
+      'Fill in at least 2 poll choices, or take the poll off.'
+    );
+    expect(pollDraftProblem(draft('Yes', 'yes '))).toBe(
+      'Give the poll choices different words.'
+    );
+    expect(
+      pollDraftProblem(draft('Yes', 'No'), { anonymous: true, voteKey: null })
+    ).toBe('The Anon Poll key is missing. Turn Anon Poll off and on again.');
   });
 });

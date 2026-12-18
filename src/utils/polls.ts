@@ -135,6 +135,31 @@ export function normalizePoll(
   return { options: unique, anonymous: true, voteKey, ...extras };
 }
 
+/**
+ * Why an open poll can't go out as it stands, or '' when it can. The
+ * composer used to publish the words alone when normalizePoll gave up,
+ * so the writer saw their question go out with no poll under it.
+ */
+export function pollDraftProblem(
+  options: PollDraftOption[],
+  settings?: { anonymous?: boolean; voteKey?: string | null }
+): string {
+  const filled = options
+    .map((option) => option.text.trim().slice(0, MAX_POLL_OPTION_LENGTH))
+    .filter(Boolean);
+  if (filled.length < MIN_POLL_OPTIONS) {
+    return `Fill in at least ${MIN_POLL_OPTIONS} poll choices, or take the poll off.`;
+  }
+  const unique = new Set(filled.map((text) => text.toLowerCase()));
+  if (unique.size < MIN_POLL_OPTIONS) {
+    return 'Give the poll choices different words.';
+  }
+  if (settings?.anonymous && !isAnonVoteKey(settings.voteKey?.trim() || '')) {
+    return 'The Anon Poll key is missing. Turn Anon Poll off and on again.';
+  }
+  return '';
+}
+
 function readVoterRules(value: unknown): PollVoterRules | null {
   if (!value || typeof value !== 'object') return null;
   const record = value as {

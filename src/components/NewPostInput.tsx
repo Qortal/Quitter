@@ -147,13 +147,14 @@ import {
 } from '../utils/subscreenLinks';
 import { PollComposer } from './PollComposer';
 import PollIcon from '@mui/icons-material/Poll';
-import { createAnonVoteKey } from '../utils/anonPoll';
+import { createAnonVoteKey, isAnonVoteKey } from '../utils/anonPoll';
 import {
   createEmptyPollDraft,
   draftFromPoll,
   isAnonymousPoll,
   isValidPoll,
   normalizePoll,
+  pollDraftProblem,
   pollEndsAt,
   pollVoterRules,
   pollWeighting,
@@ -1545,7 +1546,23 @@ export function NewPostInput({
         weighting: pollWeighs,
       })
     : null;
+  // Why the open poll can't go out yet. Posting is held back with this
+  // reason: going out without the poll would leave the question bare.
+  const pollProblem = pollOptions
+    ? pollDraftProblem(pollOptions, {
+        anonymous: pollAnonymous,
+        voteKey: pollVoteKey,
+      })
+    : '';
   const pollModeLocked = Boolean(initialPoll && isValidPoll(initialPoll));
+  // An Anon Poll needs its key. The switch makes one, but the switch can
+  // also come on another way (a kept draft, a reset), and without a key
+  // the poll would not be valid.
+  useEffect(() => {
+    if (pollOptions && pollAnonymous && !isAnonVoteKey(pollVoteKey)) {
+      setPollVoteKey(createAnonVoteKey());
+    }
+  }, [pollAnonymous, pollOptions, pollVoteKey]);
   const pollOpen = pollOptions !== null;
   const pollOpenRef = useRef(pollOpen);
   pollOpenRef.current = pollOpen;
@@ -2291,6 +2308,10 @@ export function NewPostInput({
       afterText,
       cardGaps.map((gap) => gap.text)
     );
+    if (pollProblem) {
+      showError(pollProblem);
+      return;
+    }
     if (
       publishText.trim() ||
       media.length > 0 ||
