@@ -193,11 +193,13 @@ const ViewerDialog = styled(Dialog)({
     overflow: 'hidden',
     boxShadow: 'none',
     perspective: 1400,
-    // On a desktop the Rev stands in the middle, as tall as the window
-    // lets it, with room on its right for its buttons and the up and down
-    // steps at the window's edge.
+    // On a desktop the Rev stands left of the middle, as tall as the window
+    // lets it, so its buttons and the lists of likes and replies they open
+    // have room on its right before the up and down steps at the edge.
     '--rev-col-w':
       'min(calc((var(--torq-app-height) - 28px) * 9 / 16), calc(100vw - 320px))',
+    '--rev-col-left':
+      'clamp(24px, calc(40vw - var(--rev-col-w) / 2), calc(50vw - var(--rev-col-w) / 2))',
     // A press around the Rev mustn't select the blurred picture behind it,
     // which browsers tint blue.
     userSelect: 'none',
@@ -247,6 +249,9 @@ const Column = styled('div')({
   '@media (min-width: 1001px)': {
     top: 14,
     bottom: 14,
+    left: 'var(--rev-col-left)',
+    right: 'auto',
+    margin: 0,
     width: 'var(--rev-col-w)',
     boxShadow: '0 20px 60px rgba(0, 0, 0, 0.6)',
   },
@@ -352,7 +357,7 @@ const Rail = styled('div')({
   transition:
     'opacity 0.22s ease, transform 0.3s cubic-bezier(0.22, 1, 0.36, 1)',
   '&[data-layout="beside"]': {
-    left: 'calc(50% + var(--rev-col-w) / 2 + 14px)',
+    left: 'calc(var(--rev-col-left) + var(--rev-col-w) + 14px)',
     bottom: 14,
   },
   '&[data-layout="over"]': {
