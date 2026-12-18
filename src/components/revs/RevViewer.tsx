@@ -28,6 +28,7 @@ import GridViewOutlinedIcon from '@mui/icons-material/GridViewOutlined';
 import KeyboardArrowDownRoundedIcon from '@mui/icons-material/KeyboardArrowDownRounded';
 import KeyboardArrowUpRoundedIcon from '@mui/icons-material/KeyboardArrowUpRounded';
 import MoreHorizIcon from '@mui/icons-material/MoreHoriz';
+import PauseRoundedIcon from '@mui/icons-material/PauseRounded';
 import PlayArrowRoundedIcon from '@mui/icons-material/PlayArrowRounded';
 import ShareOutlinedIcon from '@mui/icons-material/ShareOutlined';
 import VolumeOffOutlinedIcon from '@mui/icons-material/VolumeOffOutlined';
@@ -449,14 +450,35 @@ const Header = styled('div')({
   top: 0,
   zIndex: 3,
   padding: '10px 12px 40px',
-  background: 'linear-gradient(rgba(0, 0, 0, 0.5), transparent)',
   pointerEvents: 'none',
   transition: 'opacity 0.2s ease',
+  // The shade sits apart, so a pause can fade it with the name and line.
+  '&::before': {
+    content: '""',
+    position: 'absolute',
+    inset: 0,
+    zIndex: -1,
+    background: 'linear-gradient(rgba(0, 0, 0, 0.5), transparent)',
+    transition: 'opacity 0.25s ease',
+  },
   '&[data-layout="over"]': {
     padding: 'max(8px, env(safe-area-inset-top)) 8px 36px',
   },
   '&[data-hidden="true"]': { opacity: 0 },
   '&[data-hidden="true"] *': { pointerEvents: 'none' },
+  // Paused to look at it: the progress line, avatar and name step aside;
+  // a phone's buttons stay, to play on or close.
+  '& > [data-testid="rev-progress"], & [data-rev-who]': {
+    transition: 'opacity 0.25s ease',
+  },
+  '&[data-clear="true"]::before, &[data-clear="true"] > [data-testid="rev-progress"], &[data-clear="true"] [data-rev-who]':
+    { opacity: 0 },
+  '&[data-clear="true"] [data-rev-who]': { pointerEvents: 'none' },
+  '@media (prefers-reduced-motion: reduce)': {
+    '&::before, & > [data-testid="rev-progress"], & [data-rev-who]': {
+      transition: 'none',
+    },
+  },
 });
 
 const HeadRow = styled('div')({
@@ -524,24 +546,6 @@ const When = styled('span')({
   fontSize: 13.5,
   opacity: 0.78,
   textShadow: '0 1px 3px rgba(0, 0, 0, 0.5)',
-});
-
-// Paused with a tap in the middle or Space: a tap on it plays on.
-const PlayButton = styled(IconButton)({
-  position: 'absolute',
-  left: '50%',
-  top: '50%',
-  zIndex: 4,
-  width: 72,
-  height: 72,
-  marginLeft: -36,
-  marginTop: -36,
-  color: '#fff',
-  backgroundColor: 'rgba(0, 0, 0, 0.45)',
-  animation: `${iconPop} 0.28s cubic-bezier(0.34, 1.56, 0.64, 1)`,
-  '&:hover': { backgroundColor: 'rgba(0, 0, 0, 0.6)' },
-  '& svg': { fontSize: 44 },
-  '@media (prefers-reduced-motion: reduce)': { animation: 'none' },
 });
 
 /** A round speech bubble, as Q-Tube draws its comments button. */
@@ -813,7 +817,14 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
     author: string;
   } | null>(null);
   // Every Rev here on a grid, to pick one.
-  const [gridOpen, setGridOpen] = useState(false);
+  const [gridOpen, setGridOpen] = useState(Boolean(request.openGrid));
+  // Once a Rev is picked on the grid, the grid is home: closing a Rev, or
+  // reaching the end, goes back to it, as a feed does after a story.
+  const [gridHome, setGridHome] = useState(
+    Boolean(request.backToGrid || request.openGrid)
+  );
+  const gridHomeRef = useRef(gridHome);
+  gridHomeRef.current = gridHome;
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [avatarOpen, setAvatarOpen] = useState(false);
   const [avatarSource, setAvatarSource] = useState(0);
@@ -1099,6 +1110,17 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
   const closeAnimated = useCallback(
     (after?: () => void, release?: Release) => {
       if (closingRef.current) return;
+      // Picked on the grid: back to it, the Rev waiting behind. A close that
+      // goes somewhere (a profile, the editor) still leaves.
+      if (gridHomeRef.current && !after) {
+        const column = columnRef.current;
+        if (column) {
+          column.style.transform = '';
+          column.style.borderRadius = '';
+        }
+        setGridOpen(true);
+        return;
+      }
       closingRef.current = true;
       const finish = () => {
         onClose();
@@ -1176,6 +1198,18 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
     },
     [onClose, people, days, request.origin, phone]
   );
+
+  // The grid's close, Escape or Back: back to the Rev it was opened over,
+  // or, once it is home, out of the Revs altogether.
+  const leaveGrid = () => {
+    if (!gridHomeRef.current) {
+      setGridOpen(false);
+      return;
+    }
+    if (closingRef.current) return;
+    closingRef.current = true;
+    onClose();
+  };
 
   // How much of the Rev on screen has been seen, from 0 to 1.
   const progressNow = useCallback((): number => {
@@ -1402,7 +1436,10 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
     else if (confirmDelete) setConfirmDelete(false);
     else if (menuAnchor) setMenuAnchor(null);
     else if (shareAnchor) setShareAnchor(null);
-    else if (gridOpen) setGridOpen(false);
+    else if (gridOpen && gridHomeRef.current) {
+      leaveGrid();
+      return;
+    } else if (gridOpen) setGridOpen(false);
     else if (sheetOpen) closeSheet();
     else {
       closeAnimated();
@@ -1506,10 +1543,11 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
     return () => window.clearTimeout(timer);
   }, [unavailable, sheetOpen, onScreen, next]);
 
-  // One that arrives off screen counts as watched once it is back on.
+  // One that arrives off screen counts as watched once it is back on. One
+  // waiting behind the grid isn't watched yet (All Revs opened on its own).
   useEffect(() => {
-    if (current && onScreen) markSeen(current.row.identifier);
-  }, [current, onScreen, markSeen]);
+    if (current && onScreen && !gridOpen) markSeen(current.row.identifier);
+  }, [current, onScreen, gridOpen, markSeen]);
 
   // Progress, written straight to the bar so nothing re-renders per frame.
   useEffect(() => {
@@ -2080,7 +2118,8 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
     const rev = current?.row ?? (unavailable ? row : null);
     if (!rev) return;
     void removeRev(rev, current?.document);
-    closeAnimated();
+    // Leaves even from the grid, which would still show the deleted Rev.
+    closeAnimated(() => {});
   };
 
   const openProfile = (name: string) =>
@@ -2124,7 +2163,6 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
   });
 
   const openSuperLike = () => {
-    setMenuAnchor(null);
     if (!row) return;
     setSuperLikeTarget({ postId: row.identifier, author: row.name });
     setSuperLikeOpen(true);
@@ -2248,6 +2286,18 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
 
   const soundAndGrid = (
     <>
+      {/* Videos pause and play from here, beside the sound, with nothing
+          over the Rev. A photo Rev shows no button: its line just stops. */}
+      {media?.type === 'video' && (
+        <RoundButton
+          key={stopped ? 'stopped' : 'playing'}
+          data-pop
+          aria-label={stopped ? 'Play' : 'Pause'}
+          onClick={() => setStopped((value) => !value)}
+        >
+          {stopped ? <PlayArrowRoundedIcon /> : <PauseRoundedIcon />}
+        </RoundButton>
+      )}
       {media?.type === 'video' && (
         <RoundButton
           key={muted ? 'muted' : 'sound'}
@@ -2379,7 +2429,7 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
       // Escape puts the grid or the replies away first, then the Rev.
       onClose={() => {
         if (peek) closePeek();
-        else if (gridOpen) setGridOpen(false);
+        else if (gridOpen) leaveGrid();
         else if (sheetOpen) closeSheet();
         else closeAnimated();
       }}
@@ -2506,15 +2556,10 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
 
         <RevHeartBursts bursts={bursts} />
 
-        {stopped && !held && (
-          <PlayButton aria-label="Play" onClick={() => setStopped(false)}>
-            <PlayArrowRoundedIcon />
-          </PlayButton>
-        )}
-
         <Header
           data-layout={layout}
           data-hidden={overHidden ? 'true' : undefined}
+          data-clear={stopped && !overHidden ? 'true' : undefined}
           data-testid="rev-viewer-header"
         >
           <Segments aria-hidden data-testid="rev-progress">
@@ -2536,7 +2581,7 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
             ))}
           </Segments>
           <HeadRow>
-            <Who>
+            <Who data-rev-who>
               <ButtonBase
                 aria-label={`View ${person.name} avatar`}
                 onClick={() => {
@@ -2666,9 +2711,6 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
             Delete Rev
           </MenuItem>
         )}
-        {!own && me && current && !unavailable && (
-          <MenuItem onClick={openSuperLike}>Send SuperLike</MenuItem>
-        )}
         {!own && <MenuItem onClick={hideUser}>Hide {person.name}</MenuItem>}
       </Menu>
 
@@ -2736,6 +2778,7 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
           me={me}
           onPick={(index, rev) => {
             setGridOpen(false);
+            setGridHome(true);
             // One of your own, brought in from the top bar: your Revs play
             // from it, as from your own bubble.
             if (index === OWN_FROM_TRAY) {
@@ -2744,6 +2787,7 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
                 playRevs({
                   people: [{ name: trayOwn.name, revs: trayOwn.revs }],
                   startIdentifier: pick.identifier,
+                  backToGrid: true,
                 });
               }
               return;
@@ -2761,6 +2805,7 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
                   })),
                   startName: user.name,
                   startIdentifier: pick.identifier,
+                  backToGrid: true,
                 });
               }
               return;
@@ -2769,7 +2814,7 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
             if (index === at.person && rev === at.rev) return;
             moveTo({ person: index, rev }, undefined, false);
           }}
-          onClose={() => setGridOpen(false)}
+          onClose={leaveGrid}
           onOpenProfile={(name) => {
             setGridOpen(false);
             openProfile(name);

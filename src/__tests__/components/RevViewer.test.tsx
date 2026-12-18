@@ -568,23 +568,63 @@ describe('RevViewer', () => {
     const held = currentFill().style.transform;
     await pause(250);
     expect(currentFill().style.transform).toBe(held);
-    // It stays on the same Rev, its name and buttons still up.
+    // It stays on the same Rev, with its line, avatar and name stepped
+    // aside to see it whole; the buttons stay.
     expect(screen.getByRole('button', { name: 'ann' })).toBeInTheDocument();
     expect(header).not.toHaveAttribute('data-hidden');
+    expect(header).toHaveAttribute('data-clear', 'true');
+    // What steps aside carries the mark the header's style fades.
+    expect(
+      header.querySelector('[data-rev-who] [aria-label="View ann avatar"]')
+    ).not.toBeNull();
 
-    // The button in the middle plays it on.
-    fireEvent.click(screen.getByRole('button', { name: 'Play' }));
+    // A photo Rev shows no play or pause button, in the middle or beside.
+    expect(screen.queryByRole('button', { name: 'Play' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Pause' })).toBeNull();
+
+    // Another tap in the middle plays it on, and Space does both.
+    await tapMiddle();
     await waitFor(() => expect(currentFill().style.transform).not.toBe(held));
+    expect(header).not.toHaveAttribute('data-clear');
+    fireEvent.keyDown(window, { key: ' ' });
+    expect(header).toHaveAttribute('data-clear', 'true');
+    const spaced = currentFill().style.transform;
+    await pause(250);
+    expect(currentFill().style.transform).toBe(spaced);
+    fireEvent.keyDown(window, { key: ' ' });
+    await waitFor(() => expect(currentFill().style.transform).not.toBe(spaced));
     expect(screen.queryByRole('button', { name: 'Play' })).toBeNull();
+  });
 
-    // So do another tap in the middle, and Space, both ways.
-    await tapMiddle();
-    expect(screen.getByRole('button', { name: 'Play' })).toBeInTheDocument();
-    await tapMiddle();
-    expect(screen.queryByRole('button', { name: 'Play' })).toBeNull();
-    fireEvent.keyDown(window, { key: ' ' });
-    expect(screen.getByRole('button', { name: 'Play' })).toBeInTheDocument();
-    fireEvent.keyDown(window, { key: ' ' });
+  it('pauses and plays a video Rev from the button beside the sound', async () => {
+    const clip = videoRev('a1');
+    vi.mocked(peekReadyRev).mockImplementation((identifier) =>
+      identifier === 'a1' ? clip : (revs[identifier] ?? null)
+    );
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+    const stopVideo = vi
+      .spyOn(HTMLMediaElement.prototype, 'pause')
+      .mockImplementation(() => {});
+    renderViewer();
+    const corner = screen.getByTestId('rev-viewer-corner');
+    const pauseButton = within(corner).getByRole('button', { name: 'Pause' });
+    // Before the sound, in the corner beside the Rev, not over it.
+    expect(
+      pauseButton.compareDocumentPosition(
+        within(corner).getByRole('button', { name: 'Play sound' })
+      ) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+
+    stopVideo.mockClear();
+    fireEvent.click(pauseButton);
+    await waitFor(() => expect(stopVideo).toHaveBeenCalled());
+    const playButton = within(corner).getByRole('button', { name: 'Play' });
+    expect(screen.getAllByRole('button', { name: 'Play' })).toHaveLength(1);
+
+    fireEvent.click(playButton);
+    expect(
+      within(corner).getByRole('button', { name: 'Pause' })
+    ).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Play' })).toBeNull();
   });
 
@@ -724,6 +764,84 @@ describe('RevViewer', () => {
     expect(screen.queryByTestId('rev-overview')).toBeNull();
   });
 
+  it('goes back to the grid from a Rev picked on it, which only its own close leaves', async () => {
+    const store = renderViewer();
+    // Before a pick the grid puts away to the Rev it opened over.
+    fireEvent.click(screen.getByRole('button', { name: 'All Revs' }));
+    fireEvent.click(
+      within(await screen.findByTestId('rev-overview')).getByRole('button', {
+        name: 'Close all Revs',
+      })
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId('rev-overview')).toBeNull()
+    );
+    expect(store.get(revViewerAtom)).not.toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'All Revs' }));
+    fireEvent.click(
+      within(await screen.findByTestId('rev-overview')).getByRole('button', {
+        name: 'bob, Rev 1 of 1',
+      })
+    );
+    await screen.findByRole('button', { name: 'bob' });
+
+    // Closing the Rev, Escape too, comes back to the grid.
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(await screen.findByTestId('rev-overview')).toBeInTheDocument();
+    expect(store.get(revViewerAtom)).not.toBeNull();
+    fireEvent.click(
+      within(screen.getByTestId('rev-overview')).getByRole('button', {
+        name: 'ann, Rev 2 of 2',
+      })
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId('rev-overview')).toBeNull()
+    );
+    fireEvent.keyDown(screen.getByTestId('rev-viewer'), { key: 'Escape' });
+    expect(await screen.findByTestId('rev-overview')).toBeInTheDocument();
+
+    // Reaching the end comes back too.
+    fireEvent.click(
+      within(screen.getByTestId('rev-overview')).getByRole('button', {
+        name: 'bob, Rev 1 of 1',
+      })
+    );
+    await screen.findByRole('button', { name: 'bob' });
+    fireEvent.keyDown(window, { key: 'ArrowRight' });
+    expect(await screen.findByTestId('rev-overview')).toBeInTheDocument();
+    expect(store.get(revViewerAtom)).not.toBeNull();
+
+    // The grid's own close leaves the Revs.
+    fireEvent.click(
+      within(screen.getByTestId('rev-overview')).getByRole('button', {
+        name: 'Close all Revs',
+      })
+    );
+    await waitFor(() => expect(store.get(revViewerAtom)).toBeNull());
+    // Several Revs open and close in turn: slow under a full run.
+  }, 20_000);
+
+  it('opens on the grid itself, watching nothing until a Rev is picked', async () => {
+    const store = renderViewer({ ...request, openGrid: true });
+    const grid = await screen.findByTestId('rev-overview');
+    await pause(100);
+    expect(store.get(revSeenAtom).a1).toBeUndefined();
+    fireEvent.click(
+      within(grid).getByRole('button', { name: 'bob, Rev 1 of 1' })
+    );
+    await screen.findByRole('button', { name: 'bob' });
+    // Closing the Rev comes back to the grid; the grid's close leaves.
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    fireEvent.click(
+      within(await screen.findByTestId('rev-overview')).getByRole('button', {
+        name: 'Close all Revs',
+      })
+    );
+    await waitFor(() => expect(store.get(revViewerAtom)).toBeNull());
+    // Several Revs open and close in turn: slow under a full run.
+  }, 20_000);
+
   it('puts your own Revs first on the grid, from the top bar while you watch others', async () => {
     const store = renderViewer();
     act(() =>
@@ -753,6 +871,7 @@ describe('RevViewer', () => {
     expect(store.get(revViewerAtom)).toEqual({
       people: [{ name: 'viewer', revs: [revs.v1.row] }],
       startIdentifier: 'v1',
+      backToGrid: true,
     });
     expect(
       await screen.findByRole('button', { name: 'viewer' })
@@ -810,6 +929,7 @@ describe('RevViewer', () => {
       ],
       startName: 'ann',
       startIdentifier: 'a2',
+      backToGrid: true,
     });
     expect(
       await screen.findByRole('button', { name: 'ann' })
@@ -2898,17 +3018,11 @@ describe('RevViewer hover lists, SuperLikes and the grid', () => {
     expect(screen.queryByTestId('rev-peek-likes')).toBeNull();
   });
 
-  it('sends a SuperLike from the ⋯ menu, but not on your own Rev', async () => {
+  it('keeps SuperLikes out of the ⋯ menu: they come under the heart', async () => {
     renderViewer();
     fireEvent.click(screen.getByRole('button', { name: 'More' }));
-    fireEvent.click(
-      await screen.findByRole('menuitem', { name: 'Send SuperLike' })
-    );
-    expect(await screen.findByText('To ann')).toBeInTheDocument();
-    expect(screen.getByText('Their Rev')).toBeInTheDocument();
-    expect(
-      screen.getByText(/Shown with your SuperLike on the Rev/)
-    ).toBeInTheDocument();
+    await screen.findByRole('menuitem', { name: 'Hide ann' });
+    expect(screen.queryByRole('menuitem', { name: /SuperLike/ })).toBeNull();
   });
 
   it('offers a SuperLike beside the heart once you like the Rev', async () => {
@@ -2929,6 +3043,9 @@ describe('RevViewer hover lists, SuperLikes and the grid', () => {
     fireEvent.click(superLike);
     expect(await screen.findByText('To ann')).toBeInTheDocument();
     expect(screen.getByText('Their Rev')).toBeInTheDocument();
+    expect(
+      screen.getByText(/Shown with your SuperLike on the Rev/)
+    ).toBeInTheDocument();
   });
 
   it('shows the SuperLike at once, without springing, on a Rev liked before', async () => {
@@ -2971,15 +3088,6 @@ describe('RevViewer hover lists, SuperLikes and the grid', () => {
     renderViewer(request, 'ann');
     await screen.findByRole('button', { name: 'Likes (2)' });
     expect(screen.queryByRole('button', { name: 'SuperLike' })).toBeNull();
-  });
-
-  it('has no SuperLike for your own Rev', async () => {
-    renderViewer(request, 'ann');
-    fireEvent.click(screen.getByRole('button', { name: 'More' }));
-    await screen.findByRole('menuitem', { name: 'Delete Rev' });
-    expect(
-      screen.queryByRole('menuitem', { name: 'Send SuperLike' })
-    ).toBeNull();
   });
 
   it('dates a Rev opened from a link once it has loaded', async () => {

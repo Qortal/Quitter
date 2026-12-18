@@ -167,6 +167,16 @@ export interface RevViewerRequest {
   startIdentifier?: string;
   /** Opened from a qortal://APP/Torq/rev/… link: closing goes back Home. */
   fromLink?: boolean;
+  /**
+   * Picked on the All Revs grid: closing a Rev, or reaching the end, goes
+   * back to the grid, and only the grid's own close leaves the Revs.
+   */
+  backToGrid?: boolean;
+  /**
+   * Open on the All Revs grid itself (the Rev mark on a post): the grid is
+   * home from the start, and nothing plays until a Rev is picked.
+   */
+  openGrid?: boolean;
   /** Open the replies sheet straight away (from a reply notification). */
   openReplies?: boolean;
   /**
