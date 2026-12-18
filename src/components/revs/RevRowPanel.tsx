@@ -384,6 +384,8 @@ export interface RevRowPanelProps {
   replyRequest?: { identifier: string } | null;
   /** Opens a #tag's page, from a tag in a reply. */
   onOpenTag?: (tag: string) => void;
+  /** Opens a qortal:// link in a reply. */
+  onOpenLink?: (url: string) => void;
 }
 
 /**
@@ -404,6 +406,7 @@ export function RevRowPanel({
   onLink,
   replyRequest,
   onOpenTag,
+  onOpenLink,
 }: RevRowPanelProps) {
   const canHover = useMediaQuery('(hover: hover) and (pointer: fine)');
   const threadId = useId();
@@ -683,20 +686,13 @@ export function RevRowPanel({
             </Small>
           )}
         </Meta>
-        {to && (
-          <ReplyingTo>
-            <ReplyRoundedIcon aria-hidden />
-            Replying to{' '}
-            <button type="button" onClick={() => onOpenProfile(to)}>
-              @{to}
-            </button>
-          </ReplyingTo>
-        )}
+        {to && <ReplyingTo name={to} onOpenProfile={onOpenProfile} />}
         <Said>
           <ReplyText
             text={reply.text}
             onMention={onOpenProfile}
             onTag={onOpenTag}
+            onLink={onOpenLink}
           />
         </Said>
       </div>

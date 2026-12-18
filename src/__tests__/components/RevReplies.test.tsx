@@ -154,7 +154,7 @@ describe('RevRepliesSheet order', () => {
     ]);
     const thanks = list.querySelector('[data-reply-id="reply-3"]')!;
     expect(thanks).toHaveAttribute('data-depth', '1');
-    expect(thanks).toHaveTextContent('Replying to @cat');
+    expect(thanks).toHaveTextContent('Replying to cat');
     expect(list.querySelector('[data-reply-id="reply-1"]')).toHaveAttribute(
       'data-depth',
       '0'
@@ -173,7 +173,7 @@ describe('RevRepliesSheet order', () => {
 
     const row = list.querySelector('[data-reply-id="reply-2"]')!;
     expect(row).toHaveAttribute('data-depth', '0');
-    expect(row).toHaveTextContent('Replying to @cat');
+    expect(row).toHaveTextContent('Replying to cat');
   });
 
   it('rests at its top as the replies load', () => {
@@ -258,10 +258,34 @@ describe('RevRepliesSheet order', () => {
       onOpenTag,
     });
 
-    fireEvent.click(screen.getByRole('button', { name: '@Simon James' }));
+    // As in posts: the person's picture and name, not the braces.
+    const mention = screen.getByRole('link', { name: '@Simon James' });
+    expect(mention).toHaveAttribute('data-torq-mention', 'Simon James');
+    expect(screen.queryByText(/@\{/)).toBeNull();
+    fireEvent.click(mention);
     expect(onOpenProfile).toHaveBeenCalledWith('Simon James');
     fireEvent.click(screen.getByRole('button', { name: '#qortal' }));
     expect(onOpenTag).toHaveBeenCalledWith('qortal');
+  });
+
+  it('shows a Q-App or website picked after @ as its chip, opening it', () => {
+    const onOpenLink = vi.fn();
+    renderSheet({
+      replies: [
+        reply('cat', 'Try qortal://APP/Q-Tube and qortal://WEBSITE/Shop.', 1),
+      ],
+      onOpenLink,
+    });
+
+    const app = screen.getByRole('link', { name: /^Open Q-Tube/ });
+    expect(app).toHaveAttribute('data-torq-inline-app', 'app');
+    expect(screen.getByRole('link', { name: /^Open Shop/ })).toHaveAttribute(
+      'data-torq-inline-app',
+      'website'
+    );
+    expect(screen.queryByText(/qortal:\/\//)).toBeNull();
+    fireEvent.click(app);
+    expect(onOpenLink).toHaveBeenCalledWith('qortal://APP/Q-Tube');
   });
 
   it('opens each tab at its top', () => {

@@ -809,6 +809,8 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
   const peekRef = useRef(peek);
   peekRef.current = peek;
   const peekTimer = useRef(0);
+  // A reply being written in the list: it stays when the mouse leaves.
+  const peekHeld = useRef(false);
   // Sending QORT with a SuperLike to the Rev it was opened on. Kept once
   // used, so Hub's answer still lands after it closes.
   const [superLikeOpen, setSuperLikeOpen] = useState(false);
@@ -2128,6 +2130,16 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
     closeAnimated(() =>
       navigate(`/search/hashtags?q=${encodeURIComponent(tag)}`)
     );
+  const openLink = (url: string) => {
+    // A Torq post opens right here, its reply in focus, as a profile does.
+    const post = parseTorqPostLink(url);
+    if (post) {
+      closeAnimated(() => navigate(revPostPath(post)));
+      return;
+    }
+    setLinkOpened(true);
+    void openContentLink(url, auth?.address ?? undefined);
+  };
 
   // A mouse resting on the like or replies button shows its list beside it;
   // moving onto the list keeps it, and leaving both puts it away. Phones
@@ -2148,6 +2160,7 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
   const keepPeek = () => window.clearTimeout(peekTimer.current);
   const leavePeek = () => {
     window.clearTimeout(peekTimer.current);
+    if (peekHeld.current) return;
     peekTimer.current = window.setTimeout(() => setPeek(null), PEEK_CLOSE_MS);
   };
   const closePeek = () => {
@@ -2183,16 +2196,7 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
     own,
     onMention: openProfile,
     onTag: openTag,
-    onLink: (url) => {
-      // A Torq post opens right here, its reply in focus, as a profile does.
-      const post = parseTorqPostLink(url);
-      if (post) {
-        closeAnimated(() => navigate(revPostPath(post)));
-        return;
-      }
-      setLinkOpened(true);
-      void openContentLink(url, auth?.address ?? undefined);
-    },
+    onLink: openLink,
     onBusy: stickerBusy,
   };
   const createdAt = current?.document.createdAt || row.created;
@@ -2660,6 +2664,7 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
             }}
             onOpenProfile={openProfile}
             onOpenTag={openTag}
+            onOpenLink={openLink}
           />
         )}
 
@@ -2747,13 +2752,26 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
           replyCount={replyCount}
           repliesFailed={replies.failed}
           onRetry={() => void replies.reload()}
+          onSend={replies.send}
           onOpenProfile={(name) => {
             closePeek();
             openProfile(name);
           }}
+          onOpenTag={(tag) => {
+            closePeek();
+            openTag(tag);
+          }}
+          onOpenLink={(url) => {
+            closePeek();
+            openLink(url);
+          }}
           onOpenSheet={openSheet}
           onPointerEnter={keepPeek}
           onPointerLeave={leavePeek}
+          onHold={(held) => {
+            peekHeld.current = held;
+            if (held) window.clearTimeout(peekTimer.current);
+          }}
         />
       )}
 
@@ -2825,6 +2843,7 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
             setGridOpen(false);
             openTag(tag);
           }}
+          onOpenLink={openLink}
         />
       )}
 

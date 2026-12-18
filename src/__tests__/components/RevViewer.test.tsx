@@ -2988,13 +2988,55 @@ describe('RevViewer hover lists, SuperLikes and the grid', () => {
     expect(screen.queryByTestId('rev-peek-replies')).toBeNull();
   });
 
+  it('writes a reply in the list beside the button, to the Rev or to a reply, and stays while writing', async () => {
+    vi.mocked(fetchRevReplies).mockResolvedValue([reply('First!')]);
+    vi.mocked(publishRevReply).mockImplementation(async ({ rev, text }) => ({
+      name: 'viewer',
+      identifier: `sent-${text}`,
+      revName: rev.name,
+      revIdentifier: rev.identifier,
+      text,
+      createdAt: NOW,
+    }));
+    renderViewer();
+    const spot = hover('replies');
+    const panel = await screen.findByTestId('rev-peek-replies');
+    await within(panel).findByText('First!');
+
+    fireEvent.click(
+      within(panel).getByRole('button', { name: 'Reply to cat' })
+    );
+    expect(within(panel).getByTestId('rev-peek-aiming')).toHaveTextContent(
+      'Replying to cat'
+    );
+    const box = within(panel).getByRole('textbox', { name: 'Reply to cat' });
+    act(() => box.focus());
+    fireEvent.change(box, { target: { value: 'Agreed' } });
+    // Writing: the mouse wandering off leaves the list where it is.
+    fireEvent.pointerLeave(panel, { pointerType: 'mouse' });
+    fireEvent.pointerLeave(spot, { pointerType: 'mouse' });
+    await pause(400);
+    expect(screen.getByTestId('rev-peek-replies')).toBeInTheDocument();
+
+    fireEvent.keyDown(box, { key: 'Enter' });
+    await within(panel).findByText('Agreed');
+    expect(publishRevReply).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        rev: { name: 'ann', identifier: 'a1' },
+        text: 'Agreed',
+        replyTo: { name: 'cat', identifier: 'reply-First!' },
+      })
+    );
+    expect(within(panel).queryByTestId('rev-peek-aiming')).toBeNull();
+  });
+
   it('puts the list away once the mouse leaves, or on Escape', async () => {
     renderViewer();
     const spot = hover('replies');
     const panel = await screen.findByTestId('rev-peek-replies');
     expect(panel).toHaveTextContent('No replies yet');
     expect(
-      within(panel).getByRole('button', { name: 'Reply to ann' })
+      within(panel).getByRole('textbox', { name: 'Reply to ann' })
     ).toBeInTheDocument();
     fireEvent.pointerLeave(spot, { pointerType: 'mouse' });
     await waitFor(() =>
@@ -3235,7 +3277,7 @@ describe('RevViewer hover lists, SuperLikes and the grid', () => {
     ).toEqual([
       // "now" for under a minute, then minutes.
       expect.stringMatching(/^cat(now|\d+m)ReplyFirst!$/),
-      expect.stringMatching(/^dan(now|\d+m)ReplyLovely, @bob$/),
+      expect.stringMatching(/^dan(now|\d+m)ReplyLovely, bob$/),
     ]);
     expect(groups[1]).toHaveTextContent(/^On the \d+m Rev · 1 reply/);
     expect(groups[1]).toHaveTextContent('Second one');
@@ -3269,7 +3311,7 @@ describe('RevViewer hover lists, SuperLikes and the grid', () => {
       within(again).getAllByTestId('rev-row-panel')[0]
     );
     fireEvent.click(
-      await within(againThread).findByRole('button', { name: '@bob' })
+      await within(againThread).findByRole('link', { name: '@bob' })
     );
     await waitFor(() => expect(store.get(revViewerAtom)).toBeNull());
     expect(path).toBe('/user/bob');

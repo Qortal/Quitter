@@ -1,6 +1,21 @@
-import { ButtonBase, CircularProgress, Popper } from '@mui/material';
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from 'react';
+import {
+  ButtonBase,
+  CircularProgress,
+  IconButton,
+  InputBase,
+  Popper,
+} from '@mui/material';
 import { keyframes, styled } from '@mui/system';
+import ArrowUpwardIcon from '@mui/icons-material/ArrowUpward';
 import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutline';
+import CloseIcon from '@mui/icons-material/Close';
 import FavoriteIcon from '@mui/icons-material/Favorite';
 import ReplyRoundedIcon from '@mui/icons-material/ReplyRounded';
 import { QortalAvatar } from '../QortalAvatar';
@@ -8,6 +23,12 @@ import { ReplyText, ReplyingTo, type RevSheetTab } from './RevReplies';
 import { RevSuperLikers } from './RevSuperLikers';
 import type { Liker } from '../../hooks/useLikes';
 import type { RevReplyItem } from '../../hooks/useRevReplies';
+import { useTextFieldSuggestions } from '../../hooks/useTextFieldSuggestions';
+import {
+  REV_REPLY_MAX_CHARS,
+  type RevReplyTarget,
+} from '../../utils/revReplies';
+import { showFailure } from '../../utils/showFailure';
 import { replyDateTitle, threadRevReplies } from '../../utils/revReplyThreads';
 import { formatNotificationTimestamp } from '../../utils/notifications';
 import { formatSuperLikeQort, type SuperLiker } from '../../utils/superLikes';
@@ -99,6 +120,69 @@ const Row = styled('div')({
   '&[data-pending="true"]': { opacity: 0.6 },
   // An answer to a reply sits under it.
   '&[data-depth="1"]': { paddingLeft: 56 },
+  // The reply being answered stands out while you write.
+  '&[data-target="true"]': {
+    backgroundColor: 'rgba(124, 196, 255, 0.1)',
+    boxShadow: 'inset 3px 0 0 #7cc4ff',
+  },
+});
+
+const ReplyButton = styled(ButtonBase)({
+  flexShrink: 0,
+  padding: '1px 6px',
+  borderRadius: 6,
+  fontSize: 12.5,
+  fontWeight: 700,
+  color: 'rgba(255, 255, 255, 0.7)',
+  '&:hover': { color: '#fff', backgroundColor: 'rgba(255, 255, 255, 0.08)' },
+});
+
+const Aiming = styled('div')({
+  display: 'flex',
+  alignItems: 'center',
+  gap: 6,
+  margin: '6px 10px 0',
+  padding: '2px 3px 2px 10px',
+  borderRadius: 999,
+  fontSize: 12.5,
+  color: 'rgba(255, 255, 255, 0.75)',
+  backgroundColor: 'rgba(124, 196, 255, 0.12)',
+  '& b': { color: '#fff' },
+  '& .MuiIconButton-root': { padding: 2, color: 'rgba(255, 255, 255, 0.7)' },
+});
+
+const Composer = styled('form')({
+  flexShrink: 0,
+  display: 'flex',
+  alignItems: 'flex-end',
+  gap: 4,
+  margin: '8px 10px 10px',
+  padding: '2px 3px 2px 12px',
+  borderRadius: 20,
+  border: '1.5px solid rgba(255, 255, 255, 0.2)',
+  '&:focus-within': {
+    borderColor: 'rgba(255, 255, 255, 0.5)',
+    backgroundColor: 'rgba(255, 255, 255, 0.05)',
+  },
+  '& .MuiInputBase-root': { flex: 1, color: '#fff', fontSize: 13.5 },
+  '& textarea': { padding: '6px 0', lineHeight: 1.3 },
+  '& textarea::placeholder': { color: 'rgba(255, 255, 255, 0.55)', opacity: 1 },
+});
+
+const Send = styled(IconButton)({
+  flexShrink: 0,
+  width: 28,
+  height: 28,
+  marginBottom: 1,
+  color: '#0b0b0c',
+  backgroundColor: '#fff',
+  '&:hover': { backgroundColor: '#e8e8e8' },
+  '&.Mui-disabled': {
+    color: '#0b0b0c',
+    backgroundColor: '#fff',
+    opacity: 0.25,
+  },
+  '& svg': { fontSize: 17 },
 });
 
 const Name = styled(ButtonBase)({
@@ -195,16 +279,25 @@ export interface RevPeekProps {
   replyCount: number | null;
   repliesFailed: boolean;
   onRetry: () => void;
+  /** Sends a reply to the Rev, or to one of its replies (`replyTo`). */
+  onSend: (text: string, replyTo?: RevReplyTarget) => Promise<void>;
   onOpenProfile: (name: string) => void;
+  onOpenTag?: (tag: string) => void;
+  onOpenLink?: (url: string) => void;
   onOpenSheet: (tab: RevSheetTab, focus: boolean) => void;
   onPointerEnter: () => void;
   onPointerLeave: () => void;
+  /**
+   * True while a reply is being written here (the box has the keyboard or
+   * words in it): the list then stays when the mouse leaves it.
+   */
+  onHold?: (held: boolean) => void;
 }
 
 /**
  * Who liked a Rev, or its replies, in a panel to the right of the button the
- * mouse is over. A desktop has room there, beside the Rev; the sheet stays
- * for phones and for writing a reply.
+ * mouse is over. A desktop has room there, beside the Rev, and a reply can
+ * be written there too; the sheet is for phones.
  */
 export function RevPeek(props: RevPeekProps) {
   const { kind, anchor, container, onPointerEnter, onPointerLeave } = props;
@@ -321,9 +414,33 @@ function Replies({
   replyCount,
   repliesFailed,
   onRetry,
+  onSend,
   onOpenProfile,
+  onOpenTag,
+  onOpenLink,
   onOpenSheet,
+  onHold,
 }: RevPeekProps) {
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const [text, setText] = useState('');
+  const [focused, setFocused] = useState(false);
+  // The reply being answered; none answers the Rev.
+  const [replyingTo, setReplyingTo] = useState<RevReplyItem | null>(null);
+  const suggestions = useTextFieldSuggestions({
+    onChange: setText,
+    maxLength: REV_REPLY_MAX_CHARS,
+  });
+  const inputRef = suggestions.fieldRef;
+
+  // Writing keeps the list open when the mouse wanders off it.
+  const held = focused || text.trim().length > 0;
+  const onHoldRef = useRef(onHold);
+  onHoldRef.current = onHold;
+  useEffect(() => {
+    onHoldRef.current?.(held);
+  }, [held]);
+  useEffect(() => () => onHoldRef.current?.(false), []);
+
   // A conversation: the first reply on top, answers under what they answer.
   const ordered = replies ? threadRevReplies(replies) : null;
   const count = ordered ? ordered.length : replyCount;
@@ -332,6 +449,83 @@ function Replies({
       ? '1 reply'
       : `${count} replies`
     : 'Replies';
+
+  // The reply being answered went away (deleted): answer the Rev instead.
+  const target =
+    replyingTo &&
+    replies?.some((reply) => reply.identifier === replyingTo.identifier)
+      ? replyingTo
+      : null;
+
+  // What you send shows where it lands.
+  const sentNewest =
+    ordered?.reduce<RevReplyItem | null>(
+      (newest, { reply }) =>
+        reply.pending &&
+        !reply.waiting &&
+        (!newest || reply.createdAt >= newest.createdAt)
+          ? reply
+          : newest,
+      null
+    )?.identifier ?? null;
+  useLayoutEffect(() => {
+    if (!sentNewest) return;
+    const rows = listRef.current?.querySelectorAll('[data-reply-id]') ?? [];
+    Array.from(rows)
+      .find((row) => row.getAttribute('data-reply-id') === sentNewest)
+      ?.scrollIntoView?.({ block: 'nearest' });
+  }, [sentNewest]);
+
+  const submit = () => {
+    const value = text.trim();
+    if (!value) return;
+    const to = target;
+    setText('');
+    setReplyingTo(null);
+    onSend(
+      value,
+      to ? { name: to.name, identifier: to.identifier } : undefined
+    ).catch((error: unknown) => {
+      // Put the words back so nothing typed is lost.
+      setText((current) => (current ? current : value));
+      setReplyingTo((current) => current ?? to);
+      showFailure(
+        error,
+        "Your reply couldn't be sent. Try again.",
+        'Rev reply'
+      );
+    });
+  };
+
+  const answer = (reply: RevReplyItem) => {
+    setReplyingTo(reply);
+    inputRef.current?.focus({ preventScroll: true });
+  };
+
+  const onKeyDown = (event: ReactKeyboardEvent) => {
+    // An open @ or # list takes its keys first.
+    suggestions.onKeyDown(event);
+    if (event.defaultPrevented) return;
+    if (event.key === 'Escape' && target) {
+      // Back to answering the Rev, with the list left open.
+      event.stopPropagation();
+      setReplyingTo(null);
+    } else if (
+      event.key === 'Enter' &&
+      !event.shiftKey &&
+      !event.nativeEvent.isComposing
+    ) {
+      event.preventDefault();
+      submit();
+    }
+  };
+
+  const placeholder = target
+    ? `Reply to ${target.name}…`
+    : own
+      ? 'Reply…'
+      : `Reply to ${revName}…`;
+
   return (
     <>
       <Head>
@@ -359,16 +553,24 @@ function Replies({
           </Quiet>
         )
       ) : ordered.length ? (
-        <List data-sheet-scroll>
+        <List ref={listRef} data-sheet-scroll>
           {ordered.map(({ reply, depth, to }) => (
             <Row
               key={reply.identifier}
               data-open=""
+              data-reply-id={reply.identifier}
               data-depth={depth}
               data-pending={reply.pending ? 'true' : undefined}
+              data-target={
+                target?.identifier === reply.identifier ? 'true' : undefined
+              }
               onClick={(event) => {
-                // The name, or a mention in the reply, opens that profile.
-                if ((event.target as HTMLElement).closest('button')) return;
+                // The name, a mention, a chip or Reply does its own thing.
+                if (
+                  (event.target as HTMLElement).closest('button, [role="link"]')
+                ) {
+                  return;
+                }
                 onOpenSheet('replies', false);
               }}
             >
@@ -390,18 +592,23 @@ function Replies({
                           ? formatNotificationTimestamp(reply.createdAt)
                           : ''}
                   </span>
+                  {canReply && !reply.pending && !reply.waiting && (
+                    <ReplyButton
+                      aria-label={`Reply to ${reply.name}`}
+                      onClick={() => answer(reply)}
+                    >
+                      Reply
+                    </ReplyButton>
+                  )}
                 </Meta>
-                {to && (
-                  <ReplyingTo>
-                    <ReplyRoundedIcon aria-hidden />
-                    Replying to{' '}
-                    <button type="button" onClick={() => onOpenProfile(to)}>
-                      @{to}
-                    </button>
-                  </ReplyingTo>
-                )}
+                {to && <ReplyingTo name={to} onOpenProfile={onOpenProfile} />}
                 <Said>
-                  <ReplyText text={reply.text} onMention={onOpenProfile} />
+                  <ReplyText
+                    text={reply.text}
+                    onMention={onOpenProfile}
+                    onTag={onOpenTag}
+                    onLink={onOpenLink}
+                  />
                 </Said>
               </div>
             </Row>
@@ -413,11 +620,60 @@ function Replies({
           {!own && <span>Be the first to reply to {revName}.</span>}
         </Quiet>
       )}
-      {!own && canReply && (
-        <Prompt onClick={() => onOpenSheet('replies', true)}>
-          Reply to {revName}
-        </Prompt>
+      {canReply && target && (
+        <Aiming data-testid="rev-peek-aiming">
+          <ReplyRoundedIcon
+            aria-hidden
+            sx={{ fontSize: 16, transform: 'scaleX(-1)' }}
+          />
+          <span style={{ flex: 1, minWidth: 0 }}>
+            Replying to <b>{target.name}</b>
+          </span>
+          <IconButton
+            aria-label="Reply to the Rev instead"
+            data-close-x="plain"
+            size="small"
+            onClick={() => setReplyingTo(null)}
+          >
+            <CloseIcon sx={{ fontSize: 16 }} />
+          </IconButton>
+        </Aiming>
       )}
+      {canReply && (
+        <Composer
+          onSubmit={(event) => {
+            event.preventDefault();
+            submit();
+          }}
+        >
+          <InputBase
+            inputRef={inputRef}
+            multiline
+            maxRows={3}
+            value={text}
+            onChange={(event) => {
+              setText(
+                Array.from(event.target.value)
+                  .slice(0, REV_REPLY_MAX_CHARS)
+                  .join('')
+              );
+              suggestions.follow();
+            }}
+            onKeyDown={onKeyDown}
+            onFocus={() => setFocused(true)}
+            onBlur={() => setFocused(false)}
+            placeholder={placeholder}
+            inputProps={{
+              ...suggestions.inputProps,
+              'aria-label': placeholder.replace('…', ''),
+            }}
+          />
+          <Send type="submit" aria-label="Send reply" disabled={!text.trim()}>
+            <ArrowUpwardIcon />
+          </Send>
+        </Composer>
+      )}
+      {suggestions.menu}
     </>
   );
 }

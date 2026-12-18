@@ -437,6 +437,7 @@ export function RevOverview({
   onClose,
   onOpenProfile,
   onOpenTag,
+  onOpenLink,
 }: {
   groups: RevOverviewGroup[];
   days: boolean;
@@ -449,6 +450,8 @@ export function RevOverview({
   onOpenProfile: (name: string) => void;
   /** Opens a #tag's page, from a tag in a reply. */
   onOpenTag?: (tag: string) => void;
+  /** Opens a qortal:// link in a reply. */
+  onOpenLink?: (url: string) => void;
 }) {
   const currentRef = useRef<HTMLButtonElement | null>(null);
   const [panelNode, setPanelNode] = useState<HTMLDivElement | null>(null);
@@ -636,6 +639,7 @@ export function RevOverview({
                   onPlay={(rev) => onPick(group.index, rev)}
                   onOpenProfile={onOpenProfile}
                   onOpenTag={onOpenTag}
+                  onOpenLink={onOpenLink}
                   replyRequest={
                     replyAsk?.group === group.index ? replyAsk : null
                   }

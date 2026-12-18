@@ -6,6 +6,7 @@ import {
   useState,
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import {
@@ -23,6 +24,7 @@ import FavoriteIcon from '@mui/icons-material/Favorite';
 import ReplyRoundedIcon from '@mui/icons-material/ReplyRounded';
 import { showError } from 'qapp-core';
 import { ConfirmDialog } from '../ConfirmDialog';
+import { InlineAppChip, InlineMention } from '../InlineMentions';
 import { QortalAvatar } from '../QortalAvatar';
 import type { RevReplyItem } from '../../hooks/useRevReplies';
 import { useTextFieldSuggestions } from '../../hooks/useTextFieldSuggestions';
@@ -42,6 +44,8 @@ import {
 } from '../../utils/revReplies';
 import { replyDateTitle, threadRevReplies } from '../../utils/revReplyThreads';
 import { splitRevText } from '../../utils/revText';
+import { inlineAppLink } from '../../utils/appMentions';
+import { openContentLink } from '../../utils/openContentLink';
 import {
   REV_EASE_IN,
   REV_EASE_OUT,
@@ -211,24 +215,40 @@ const Row = styled('div')({
 });
 
 /** "Replying to @name" over an answer to a reply. */
-export const ReplyingTo = styled('div')({
+const ReplyingToLine = styled('div')({
   display: 'flex',
   alignItems: 'center',
   gap: 3,
   marginTop: 1,
   fontSize: 12.5,
   color: 'rgba(255, 255, 255, 0.55)',
-  '& svg': { fontSize: 15, transform: 'scaleX(-1)' },
-  '& button': {
-    font: 'inherit',
-    fontWeight: 650,
-    color: '#7cc4ff',
-    padding: 0,
-    border: 0,
-    background: 'none',
-    cursor: 'pointer',
-  },
+  '& > svg': { fontSize: 15, transform: 'scaleX(-1)' },
+  '& [data-torq-mention]': { color: '#7cc4ff' },
+  '& [data-torq-mention]:hover': { color: '#a9d8ff' },
 });
+
+/** "Replying to" and the person answered, with their picture, as posts do. */
+export function ReplyingTo({
+  name,
+  onOpenProfile,
+}: {
+  name: string;
+  onOpenProfile: (name: string) => void;
+}) {
+  return (
+    <ReplyingToLine>
+      <ReplyRoundedIcon aria-hidden />
+      Replying to{' '}
+      <InlineMention
+        name={name}
+        onClick={(event) => {
+          event.stopPropagation();
+          onOpenProfile(name);
+        }}
+      />
+    </ReplyingToLine>
+  );
+}
 
 const ReplyButton = styled(ButtonBase)({
   marginLeft: 2,
@@ -295,6 +315,18 @@ const Text = styled('p')({
     border: 0,
     background: 'none',
     cursor: 'pointer',
+    overflowWrap: 'anywhere',
+  },
+  // The post chips, in colours that read on the dark replies whatever
+  // theme Hub has.
+  '& [data-torq-mention]': { color: '#7cc4ff' },
+  '& [data-torq-mention]:hover': { color: '#a9d8ff' },
+  '& [data-torq-inline-app]': {
+    color: '#7cc4ff',
+    backgroundColor: 'rgba(124, 196, 255, 0.14)',
+  },
+  '& [data-torq-inline-app]:hover, & [data-torq-inline-app]:focus-visible': {
+    backgroundColor: 'rgba(124, 196, 255, 0.24)',
   },
 });
 
@@ -430,31 +462,76 @@ interface ReplyTextProps {
   onMention: (name: string) => void;
   /** Opens a #tag's page; without it tags are plain words. */
   onTag?: (tag: string) => void;
+  /** Opens a qortal:// link; without it the link opens in a new tab. */
+  onLink?: (url: string) => void;
 }
 
-export function ReplyText({ text, onMention, onTag }: ReplyTextProps) {
-  return (
-    <Text>
-      {splitRevText(text).map((segment, index) =>
-        segment.kind === 'mention' ? (
-          // `@{Simon James}` reads as @Simon James.
-          <button
-            key={index}
-            type="button"
-            onClick={() => onMention(segment.name)}
-          >
-            @{segment.name}
-          </button>
-        ) : segment.kind === 'tag' && onTag ? (
-          <button key={index} type="button" onClick={() => onTag(segment.tag)}>
-            {segment.value}
-          </button>
-        ) : (
-          <Fragment key={index}>{segment.value}</Fragment>
-        )
-      )}
-    </Text>
-  );
+// qortal:// links: an @ pick of a Q-App, website or widget goes in as one.
+const QORTAL_LINK = /qortal:\/\/[^\s<>"']+/gi;
+
+/**
+ * A reply's words, written as posts show them: @name with the person's
+ * picture, a Q-App, website or widget with its icon and title, #tags.
+ */
+export function ReplyText({ text, onMention, onTag, onLink }: ReplyTextProps) {
+  const open = (url: string) =>
+    onLink ? onLink(url) : void openContentLink(url);
+  const words = (part: string, key: string) =>
+    splitRevText(part).map((segment, index) =>
+      segment.kind === 'mention' ? (
+        <InlineMention
+          key={`${key}-${index}`}
+          name={segment.name}
+          onClick={(event) => {
+            event.stopPropagation();
+            onMention(segment.name);
+          }}
+        />
+      ) : segment.kind === 'tag' && onTag ? (
+        <button
+          key={`${key}-${index}`}
+          type="button"
+          onClick={() => onTag(segment.tag)}
+        >
+          {segment.value}
+        </button>
+      ) : (
+        <Fragment key={`${key}-${index}`}>{segment.value}</Fragment>
+      )
+    );
+  const nodes: ReactNode[] = [];
+  let last = 0;
+  for (const match of text.matchAll(QORTAL_LINK)) {
+    const start = match.index ?? 0;
+    if (start > last) nodes.push(...words(text.slice(last, start), `w${last}`));
+    const app = inlineAppLink(match[0]);
+    if (app) {
+      nodes.push(
+        <InlineAppChip
+          key={`a${start}`}
+          url={app.url}
+          name={app.name}
+          service={app.service}
+          identifier={app.identifier}
+          onOpen={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            open(app.url);
+          }}
+        />
+      );
+      if (app.trail) nodes.push(app.trail);
+    } else {
+      nodes.push(
+        <button key={`l${start}`} type="button" onClick={() => open(match[0])}>
+          {match[0]}
+        </button>
+      );
+    }
+    last = start + match[0].length;
+  }
+  if (last < text.length) nodes.push(...words(text.slice(last), `w${last}`));
+  return <Text>{nodes}</Text>;
 }
 
 const NO_SUPERLIKERS: SuperLiker[] = [];
@@ -495,6 +572,8 @@ export interface RevRepliesSheetProps {
   onOpenProfile: (name: string) => void;
   /** Opens a #tag's page. */
   onOpenTag?: (tag: string) => void;
+  /** Opens a qortal:// link in a reply. */
+  onOpenLink?: (url: string) => void;
 }
 
 /**
@@ -526,6 +605,7 @@ export function RevRepliesSheet({
   onClosed,
   onOpenProfile,
   onOpenTag,
+  onOpenLink,
 }: RevRepliesSheetProps) {
   const sheetRef = useRef<HTMLElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -1113,18 +1193,13 @@ export function RevRepliesSheet({
                       )}
                     </Meta>
                     {to && (
-                      <ReplyingTo>
-                        <ReplyRoundedIcon aria-hidden />
-                        Replying to{' '}
-                        <button type="button" onClick={() => onOpenProfile(to)}>
-                          @{to}
-                        </button>
-                      </ReplyingTo>
+                      <ReplyingTo name={to} onOpenProfile={onOpenProfile} />
                     )}
                     <ReplyText
                       text={reply.text}
                       onMention={onOpenProfile}
                       onTag={onOpenTag}
+                      onLink={onOpenLink}
                     />
                   </Body>
                   {reply.waiting && onCancelWaiting && (
