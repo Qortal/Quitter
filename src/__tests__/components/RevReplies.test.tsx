@@ -506,6 +506,9 @@ describe('RevRepliesSheet dragging', () => {
     expect(row).not.toBeInTheDocument();
     touchMove(row, [100, 340]);
     expect(sheet.style.transform).toBe('translateY(40px)');
+    // Held still before letting go, so the release isn't read as a flick
+    // however long the rerender above took.
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 120)));
     touchEnd(row, [100, 340]);
 
     expect(sheet.style.transform).toBe('');
