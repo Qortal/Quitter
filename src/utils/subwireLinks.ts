@@ -194,6 +194,36 @@ export function isSubwireArticleLink(url: string): boolean {
   return parseSubwireArticleLink(url) !== null;
 }
 
+/**
+ * A SubWire article opened where Torq expects a post. A comment's thread
+ * names what it is on, and for a comment on an article that is the article
+ * itself, so a comment alert can open the article as its first post. The
+ * article has a title and content but no post text, so it showed as an
+ * empty post. As a post that holds its link, it shows as the article's card.
+ * Anything else comes back as it is.
+ */
+export function subwireArticleAsPost(
+  ref: { service: string; name: string; identifier: string },
+  data: unknown
+): unknown {
+  if (
+    ref.service !== 'DOCUMENT' ||
+    !ref.identifier.startsWith(SUBWIRE_ARTICLE_ID_PREFIX) ||
+    !isRecord(data) ||
+    typeof data.text === 'string' ||
+    (typeof data.title !== 'string' && typeof data.content !== 'string')
+  ) {
+    return data;
+  }
+  const name = safeString(data.name) || ref.name;
+  const timestamp = safeNumber(data.timestamp);
+  return {
+    text: `qortal://APP/SubWire/article/${encodeURIComponent(name)}/${encodeURIComponent(ref.identifier)}`,
+    name,
+    ...(timestamp !== null ? { timestamp } : {}),
+  };
+}
+
 function embeddedImageDataUrl(value: unknown): string {
   const source = safeString(value).replace(/\s+/g, '');
   if (!source) {

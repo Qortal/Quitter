@@ -101,6 +101,49 @@ describe('fetchPublishJson', () => {
     expect(urls.some((url) => url.includes('encoding=base64'))).toBe(false);
   });
 
+  it('reads a SubWire article opened as a post as a post holding its link', async () => {
+    const article = {
+      service: 'DOCUMENT',
+      name: 'Qortal Builders',
+      identifier: '7l1NGsWiY0SgPb-FJVWQM-T60ZadsfPsbLTh-ylRz8o7dIxz31Yu-v1',
+    };
+    fetchMock.mockImplementation(async (url: string) =>
+      url.startsWith('/arbitrary/resources/search')
+        ? json([{ ...meta, ...article }])
+        : json({
+            title: 'SubWire',
+            subtitle: 'What is in the release',
+            content: '## Writing',
+            timestamp: 1797532342000,
+            name: 'Qortal Builders',
+            type: 'article',
+          })
+    );
+
+    const result = await fetchPublishJson(article);
+
+    // The article's card, not an empty post.
+    expect(result.resource?.data).toEqual({
+      text: `qortal://APP/SubWire/article/Qortal%20Builders/${article.identifier}`,
+      name: 'Qortal Builders',
+      timestamp: 1797532342000,
+    });
+  });
+
+  it('leaves a post with text alone, even under a SubWire-like identifier', async () => {
+    const post = { text: 'A post', title: 'Its title' };
+    fetchMock.mockImplementation(async (url: string) =>
+      url.startsWith('/arbitrary/resources/search') ? json([meta]) : json(post)
+    );
+
+    const result = await fetchPublishJson({
+      ...ref,
+      identifier: '7l1NGsWiY0SgPb-post',
+    });
+
+    expect(result.resource?.data).toEqual(post);
+  });
+
   it('reads a deleted post (a 32-byte placeholder) or a missing one as gone', async () => {
     fetchMock.mockResolvedValueOnce(json([{ ...meta, size: 32 }]));
     expect(await fetchPublishJson(ref)).toEqual({
