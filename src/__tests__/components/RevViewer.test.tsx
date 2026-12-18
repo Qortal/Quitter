@@ -2962,7 +2962,7 @@ describe('RevViewer hover lists, SuperLikes and the grid', () => {
     expect(panel).toHaveTextContent('cat');
   });
 
-  it('shows the replies beside their button, newest first, and opens the sheet from one', async () => {
+  it('shows the replies beside their button, oldest first, and opens the sheet from one', async () => {
     vi.mocked(fetchRevReplies).mockResolvedValue([
       reply('First!', { createdAt: NOW - 50_000 }),
       reply('Later', { name: 'dan', createdAt: NOW - 10_000 }),
@@ -2972,8 +2972,9 @@ describe('RevViewer hover lists, SuperLikes and the grid', () => {
     const panel = await screen.findByTestId('rev-peek-replies');
     expect(await within(panel).findByText('Later')).toBeInTheDocument();
     expect(panel).toHaveTextContent('2 replies');
-    expect(panel.textContent?.indexOf('Later')).toBeLessThan(
-      panel.textContent?.indexOf('First!') ?? 0
+    // A conversation: what came first reads first.
+    expect(panel.textContent?.indexOf('First!')).toBeLessThan(
+      panel.textContent?.indexOf('Later') ?? 0
     );
 
     // Moving from the button onto the list keeps it.
@@ -3223,7 +3224,7 @@ describe('RevViewer hover lists, SuperLikes and the grid', () => {
     const [annPanel, bobPanel] = within(grid).getAllByTestId('rev-row-panel');
     const thread = await unfold(annPanel);
 
-    // In the row's order, each Rev's replies newest first.
+    // In the row's order, each Rev's replies oldest first.
     const groups = await within(thread).findAllByTestId('rev-row-group');
     expect(groups).toHaveLength(2);
     expect(groups[0]).toHaveTextContent(/^On the \d+m Rev · 2 replies/);
@@ -3233,8 +3234,8 @@ describe('RevViewer hover lists, SuperLikes and the grid', () => {
         .map((item) => item.textContent)
     ).toEqual([
       // "now" for under a minute, then minutes.
-      expect.stringMatching(/^dan(now|\d+m)ReplyLovely, @bob$/),
       expect.stringMatching(/^cat(now|\d+m)ReplyFirst!$/),
+      expect.stringMatching(/^dan(now|\d+m)ReplyLovely, @bob$/),
     ]);
     expect(groups[1]).toHaveTextContent(/^On the \d+m Rev · 1 reply/);
     expect(groups[1]).toHaveTextContent('Second one');
@@ -3274,7 +3275,7 @@ describe('RevViewer hover lists, SuperLikes and the grid', () => {
     expect(path).toBe('/user/bob');
   });
 
-  it('sends a reply to the row’s newest Rev, or to the Rev of the reply answered', async () => {
+  it('sends a reply to the row’s newest Rev, or to the reply answered on its Rev', async () => {
     vi.mocked(fetchRevReplies).mockImplementation(async (_l, _o, rev) =>
       rev.identifier === 'a1' ? [reply('First!')] : []
     );
@@ -3316,20 +3317,29 @@ describe('RevViewer hover lists, SuperLikes and the grid', () => {
     const groups = within(thread).getAllByTestId('rev-row-group');
     expect(groups[1]).toHaveTextContent('So good');
 
-    // Answering cat's reply goes to the Rev cat replied to.
+    // Answering cat's reply goes to the Rev cat replied to, naming the
+    // reply it answers instead of putting @cat in the words.
     const first = within(thread)
       .getAllByTestId('rev-row-reply')
       .find((item) => item.textContent?.endsWith('First!'));
     fireEvent.click(
       within(first!).getByRole('button', { name: 'Reply to cat' })
     );
-    expect(box).toHaveValue('@cat ');
-    fireEvent.change(box, { target: { value: '@cat agreed' } });
+    expect(box).toHaveValue('');
+    expect(within(thread).getByTestId('rev-row-aiming')).toHaveTextContent(
+      'Replying to cat'
+    );
+    expect(first).toHaveAttribute('data-target', 'true');
+    fireEvent.change(box, { target: { value: 'agreed' } });
     fireEvent.click(within(thread).getByRole('button', { name: 'Send reply' }));
     await within(thread).findByText('agreed', { exact: false });
     expect(publishRevReply).toHaveBeenLastCalledWith(
-      expect.objectContaining({ rev: { name: 'ann', identifier: 'a1' } })
+      expect.objectContaining({
+        rev: { name: 'ann', identifier: 'a1' },
+        replyTo: { name: 'cat', identifier: 'reply-First!' },
+      })
     );
+    expect(within(thread).queryByTestId('rev-row-aiming')).toBeNull();
 
     // A Rev's own Reply aims the box at it.
     fireEvent.click(

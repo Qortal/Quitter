@@ -2124,6 +2124,10 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
 
   const openProfile = (name: string) =>
     closeAnimated(() => navigate(`/user/${encodeURIComponent(name)}`));
+  const openTag = (tag: string) =>
+    closeAnimated(() =>
+      navigate(`/search/hashtags?q=${encodeURIComponent(tag)}`)
+    );
 
   // A mouse resting on the like or replies button shows its list beside it;
   // moving onto the list keeps it, and leaving both puts it away. Phones
@@ -2178,10 +2182,7 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
     revIdentifier: row.identifier,
     own,
     onMention: openProfile,
-    onTag: (tag) =>
-      closeAnimated(() =>
-        navigate(`/search/hashtags?q=${encodeURIComponent(tag)}`)
-      ),
+    onTag: openTag,
     onLink: (url) => {
       // A Torq post opens right here, its reply in focus, as a profile does.
       const post = parseTorqPostLink(url);
@@ -2658,6 +2659,7 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
               setSheetClosing(false);
             }}
             onOpenProfile={openProfile}
+            onOpenTag={openTag}
           />
         )}
 
@@ -2818,6 +2820,10 @@ export function RevViewerSession({ request, onClose }: ViewerSessionProps) {
           onOpenProfile={(name) => {
             setGridOpen(false);
             openProfile(name);
+          }}
+          onOpenTag={(tag) => {
+            setGridOpen(false);
+            openTag(tag);
           }}
         />
       )}

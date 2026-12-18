@@ -15,6 +15,7 @@ import {
   revReplyPrefix,
   type PublishRevReplyParams,
   type RevReply,
+  type RevReplyTarget,
 } from '../utils/revReplies';
 import { searchQdnResources } from '../utils/qdnResourceSearch';
 import { revPendingAtom } from '../state/global/revPending';
@@ -233,9 +234,12 @@ export function useRevReplies(rev: RevKey | null, load: boolean) {
     if (load && replies === null && !loading && !failed) void reload();
   }, [load, replies, loading, failed, reload]);
 
-  /** Sends a reply. Throws if it couldn't be published, so the text stays. */
+  /**
+   * Sends a reply, to the Rev or to one of its replies. Throws if it
+   * couldn't be published, so the text stays.
+   */
   const send = useCallback(
-    async (text: string) => {
+    async (text: string, replyTo?: RevReplyTarget) => {
       if (!auth?.name) throw new Error('A Qortal name is required to reply');
       if (!name || !identifier) return;
       const revIdentifier = identifier;
@@ -250,6 +254,7 @@ export function useRevReplies(rev: RevKey | null, load: boolean) {
         text: text.trim(),
         createdAt: Date.now(),
         pending: true,
+        ...(replyTo && { replyTo }),
       };
       setReplies((previous) => [...(previous ?? []), placeholder]);
       try {
@@ -259,6 +264,7 @@ export function useRevReplies(rev: RevKey | null, load: boolean) {
             identifierOperations as unknown as PublishRevReplyParams['identifierOperations'],
           rev: { name, identifier: revIdentifier },
           text,
+          replyTo,
         });
         sent.set(revIdentifier, [...(sent.get(revIdentifier) ?? []), reply]);
         if (current.current !== revIdentifier) return;
@@ -378,9 +384,12 @@ export function useRevRowReplies(revs: RevKey[], load: boolean) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fetched, failed, sending, sentChanges, key]);
 
-  /** Sends a reply to one of the row's Revs. Throws if it couldn't be. */
+  /**
+   * Sends a reply to one of the row's Revs, or to one of its replies.
+   * Throws if it couldn't be.
+   */
   const send = useCallback(
-    async (rev: RevKey, text: string) => {
+    async (rev: RevKey, text: string, replyTo?: RevReplyTarget) => {
       if (!auth?.name) throw new Error('A Qortal name is required to reply');
       const placeholder: RevReplyItem = {
         name: auth.name,
@@ -390,6 +399,7 @@ export function useRevRowReplies(revs: RevKey[], load: boolean) {
         text: text.trim(),
         createdAt: Date.now(),
         pending: true,
+        ...(replyTo && { replyTo }),
       };
       setSending((previous) => [...previous, placeholder]);
       try {
@@ -399,6 +409,7 @@ export function useRevRowReplies(revs: RevKey[], load: boolean) {
             identifierOperations as unknown as PublishRevReplyParams['identifierOperations'],
           rev,
           text,
+          replyTo,
         });
         rememberSentRevReply(reply);
       } finally {

@@ -2,11 +2,13 @@ import { ButtonBase, CircularProgress, Popper } from '@mui/material';
 import { keyframes, styled } from '@mui/system';
 import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutline';
 import FavoriteIcon from '@mui/icons-material/Favorite';
+import ReplyRoundedIcon from '@mui/icons-material/ReplyRounded';
 import { QortalAvatar } from '../QortalAvatar';
-import { ReplyText, type RevSheetTab } from './RevReplies';
+import { ReplyText, ReplyingTo, type RevSheetTab } from './RevReplies';
 import { RevSuperLikers } from './RevSuperLikers';
 import type { Liker } from '../../hooks/useLikes';
-import { newestFirst, type RevReplyItem } from '../../hooks/useRevReplies';
+import type { RevReplyItem } from '../../hooks/useRevReplies';
+import { replyDateTitle, threadRevReplies } from '../../utils/revReplyThreads';
 import { formatNotificationTimestamp } from '../../utils/notifications';
 import { formatSuperLikeQort, type SuperLiker } from '../../utils/superLikes';
 
@@ -95,6 +97,8 @@ const Row = styled('div')({
   '&[data-open]': { cursor: 'pointer' },
   '&[data-open]:hover': { backgroundColor: 'rgba(255, 255, 255, 0.06)' },
   '&[data-pending="true"]': { opacity: 0.6 },
+  // An answer to a reply sits under it.
+  '&[data-depth="1"]': { paddingLeft: 56 },
 });
 
 const Name = styled(ButtonBase)({
@@ -320,7 +324,8 @@ function Replies({
   onOpenProfile,
   onOpenSheet,
 }: RevPeekProps) {
-  const ordered = replies ? newestFirst(replies) : null;
+  // A conversation: the first reply on top, answers under what they answer.
+  const ordered = replies ? threadRevReplies(replies) : null;
   const count = ordered ? ordered.length : replyCount;
   const title = count
     ? count === 1
@@ -355,10 +360,11 @@ function Replies({
         )
       ) : ordered.length ? (
         <List data-sheet-scroll>
-          {ordered.map((reply) => (
+          {ordered.map(({ reply, depth, to }) => (
             <Row
               key={reply.identifier}
               data-open=""
+              data-depth={depth}
               data-pending={reply.pending ? 'true' : undefined}
               onClick={(event) => {
                 // The name, or a mention in the reply, opens that profile.
@@ -372,7 +378,10 @@ function Replies({
                   <Name onClick={() => onOpenProfile(reply.name)}>
                     {reply.name}
                   </Name>
-                  <span className="when">
+                  <span
+                    className="when"
+                    title={replyDateTitle(reply.createdAt)}
+                  >
                     {reply.waiting
                       ? 'Waiting for approval'
                       : reply.pending
@@ -382,6 +391,15 @@ function Replies({
                           : ''}
                   </span>
                 </Meta>
+                {to && (
+                  <ReplyingTo>
+                    <ReplyRoundedIcon aria-hidden />
+                    Replying to{' '}
+                    <button type="button" onClick={() => onOpenProfile(to)}>
+                      @{to}
+                    </button>
+                  </ReplyingTo>
+                )}
                 <Said>
                   <ReplyText text={reply.text} onMention={onOpenProfile} />
                 </Said>

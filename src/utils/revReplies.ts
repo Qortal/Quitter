@@ -3,6 +3,8 @@
  * identifier buildIdentifier(REV_REPLY, revIdentifier), so one search lists
  * a Rev's replies. Its description carries `~rply<hash>~` for the Rev's
  * poster and the Rev's identifier, so the poster can be told about it.
+ * A reply to another reply names it in `replyTo` (added later: older
+ * replies, and older Torq, leave it out and answer the Rev).
  */
 import { EnumCollisionStrength, objectToBase64 } from 'qapp-core';
 import { ENTITY_REV_REPLY } from '../constants/qdn';
@@ -26,6 +28,12 @@ const REV_REPLY_VERSION = 1;
 
 type Lists = Parameters<typeof searchQdnResources>[0];
 
+/** The reply another one answers: who wrote it, and its identifier. */
+export interface RevReplyTarget {
+  name: string;
+  identifier: string;
+}
+
 export interface RevReply {
   name: string;
   identifier: string;
@@ -33,6 +41,18 @@ export interface RevReply {
   revIdentifier: string;
   text: string;
   createdAt: number;
+  /** The reply this one answers; missing when it answers the Rev. */
+  replyTo?: RevReplyTarget;
+}
+
+/** A `replyTo` as published, or undefined when it isn't one. */
+export function normalizeRevReplyTarget(
+  value: unknown
+): RevReplyTarget | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const { name, identifier } = value as Record<string, unknown>;
+  if (!isRevMentionName(name) || !isRevIdentifier(identifier)) return undefined;
+  return { name, identifier };
 }
 
 /** Search prefix for one Rev's replies. */
@@ -102,7 +122,11 @@ export function normalizeRevReply(
     typeof source.createdAt === 'number' && Number.isFinite(source.createdAt)
       ? source.createdAt
       : 0;
-  return { name, identifier, revName, revIdentifier, text, createdAt };
+  const replyTo = normalizeRevReplyTarget(source.replyTo);
+  // A reply can't answer itself.
+  return replyTo && replyTo.identifier !== identifier
+    ? { name, identifier, revName, revIdentifier, text, createdAt, replyTo }
+    : { name, identifier, revName, revIdentifier, text, createdAt };
 }
 
 function decode(response: unknown): unknown {
@@ -198,6 +222,8 @@ export interface PublishRevReplyParams {
   };
   rev: { name: string; identifier: string };
   text: string;
+  /** The reply this one answers, if any. */
+  replyTo?: RevReplyTarget;
   now?: number;
 }
 
@@ -207,6 +233,7 @@ export async function buildRevReplyResource({
   identifierOperations,
   rev,
   text,
+  replyTo,
   now = Date.now(),
 }: PublishRevReplyParams): Promise<{
   reply: RevReply;
@@ -236,6 +263,8 @@ export async function buildRevReplyResource({
     text: clean,
     createdAt: now,
   };
+  const target = normalizeRevReplyTarget(replyTo);
+  if (target) reply.replyTo = target;
   const posterHash = await cachedHashString(
     identifierOperations as Parameters<typeof cachedHashString>[0],
     rev.name,
@@ -260,6 +289,7 @@ export async function buildRevReplyResource({
         revIdentifier: reply.revIdentifier,
         text: reply.text,
         createdAt: reply.createdAt,
+        ...(reply.replyTo && { replyTo: reply.replyTo }),
       }),
       title: REV_REPLY_TITLE,
       description,

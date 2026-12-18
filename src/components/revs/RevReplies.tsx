@@ -20,10 +20,12 @@ import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutline';
 import CloseIcon from '@mui/icons-material/Close';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import FavoriteIcon from '@mui/icons-material/Favorite';
+import ReplyRoundedIcon from '@mui/icons-material/ReplyRounded';
 import { showError } from 'qapp-core';
 import { ConfirmDialog } from '../ConfirmDialog';
 import { QortalAvatar } from '../QortalAvatar';
-import { newestFirst, type RevReplyItem } from '../../hooks/useRevReplies';
+import type { RevReplyItem } from '../../hooks/useRevReplies';
+import { useTextFieldSuggestions } from '../../hooks/useTextFieldSuggestions';
 import type { Liker } from '../../hooks/useLikes';
 import type { SuperLiker } from '../../utils/superLikes';
 import { RevSuperLikers } from './RevSuperLikers';
@@ -33,7 +35,12 @@ import {
   shouldDismissSheet,
 } from '../../hooks/useBottomSheetDrag';
 import { formatNotificationTimestamp } from '../../utils/notifications';
-import { REV_REPLY_MAX_CHARS, type RevReply } from '../../utils/revReplies';
+import {
+  REV_REPLY_MAX_CHARS,
+  type RevReply,
+  type RevReplyTarget,
+} from '../../utils/revReplies';
+import { replyDateTitle, threadRevReplies } from '../../utils/revReplyThreads';
 import { splitRevText } from '../../utils/revText';
 import {
   REV_EASE_IN,
@@ -180,7 +187,71 @@ const Row = styled('div')({
   padding: '9px 14px',
   animation: `${rise} 0.24s cubic-bezier(0.22, 1, 0.36, 1) both`,
   '&[data-pending="true"]': { opacity: 0.6 },
+  // An answer to a reply sits under it, with a line back to it.
+  '&[data-depth="1"]': {
+    position: 'relative',
+    padding: '6px 14px 6px 58px',
+    '&::before': {
+      content: '""',
+      position: 'absolute',
+      left: 30,
+      top: 0,
+      bottom: 0,
+      width: 2,
+      borderRadius: 1,
+      backgroundColor: 'rgba(255, 255, 255, 0.12)',
+    },
+  },
+  // The reply being answered stands out while you write.
+  '&[data-target="true"]': {
+    backgroundColor: 'rgba(124, 196, 255, 0.1)',
+    boxShadow: 'inset 3px 0 0 #7cc4ff',
+  },
   '@media (prefers-reduced-motion: reduce)': { animation: 'none' },
+});
+
+/** "Replying to @name" over an answer to a reply. */
+export const ReplyingTo = styled('div')({
+  display: 'flex',
+  alignItems: 'center',
+  gap: 3,
+  marginTop: 1,
+  fontSize: 12.5,
+  color: 'rgba(255, 255, 255, 0.55)',
+  '& svg': { fontSize: 15, transform: 'scaleX(-1)' },
+  '& button': {
+    font: 'inherit',
+    fontWeight: 650,
+    color: '#7cc4ff',
+    padding: 0,
+    border: 0,
+    background: 'none',
+    cursor: 'pointer',
+  },
+});
+
+const ReplyButton = styled(ButtonBase)({
+  marginLeft: 2,
+  padding: '1px 6px',
+  borderRadius: 6,
+  fontSize: 12.5,
+  fontWeight: 700,
+  color: 'rgba(255, 255, 255, 0.7)',
+  '&:hover': { color: '#fff', backgroundColor: 'rgba(255, 255, 255, 0.08)' },
+});
+
+const Aiming = styled('div')({
+  display: 'flex',
+  alignItems: 'center',
+  gap: 6,
+  margin: '6px 12px 0',
+  padding: '3px 4px 3px 12px',
+  borderRadius: 999,
+  fontSize: 13,
+  color: 'rgba(255, 255, 255, 0.75)',
+  backgroundColor: 'rgba(124, 196, 255, 0.12)',
+  '& b': { color: '#fff' },
+  '& .MuiIconButton-root': { padding: 3, color: 'rgba(255, 255, 255, 0.7)' },
 });
 
 const Body = styled('div')({ flex: 1, minWidth: 0 });
@@ -357,18 +428,25 @@ const Note = styled('p')({
 interface ReplyTextProps {
   text: string;
   onMention: (name: string) => void;
+  /** Opens a #tag's page; without it tags are plain words. */
+  onTag?: (tag: string) => void;
 }
 
-export function ReplyText({ text, onMention }: ReplyTextProps) {
+export function ReplyText({ text, onMention, onTag }: ReplyTextProps) {
   return (
     <Text>
       {splitRevText(text).map((segment, index) =>
         segment.kind === 'mention' ? (
+          // `@{Simon James}` reads as @Simon James.
           <button
             key={index}
             type="button"
             onClick={() => onMention(segment.name)}
           >
+            @{segment.name}
+          </button>
+        ) : segment.kind === 'tag' && onTag ? (
+          <button key={index} type="button" onClick={() => onTag(segment.tag)}>
             {segment.value}
           </button>
         ) : (
@@ -392,7 +470,8 @@ export interface RevRepliesSheetProps {
   loading: boolean;
   failed: boolean;
   onRetry: () => void;
-  onSend: (text: string) => Promise<void>;
+  /** Sends a reply to the Rev, or to one of its replies (`replyTo`). */
+  onSend: (text: string, replyTo?: RevReplyTarget) => Promise<void>;
   /**
    * A quick reaction. When given, it waits to be approved with your likes
    * instead of asking Hub straight away.
@@ -414,6 +493,8 @@ export interface RevRepliesSheetProps {
   onRequestClose: () => void;
   onClosed: () => void;
   onOpenProfile: (name: string) => void;
+  /** Opens a #tag's page. */
+  onOpenTag?: (tag: string) => void;
 }
 
 /**
@@ -444,11 +525,18 @@ export function RevRepliesSheet({
   onRequestClose,
   onClosed,
   onOpenProfile,
+  onOpenTag,
 }: RevRepliesSheetProps) {
   const sheetRef = useRef<HTMLElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
-  const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const [text, setText] = useState('');
+  // The reply being answered; none answers the Rev.
+  const [replyingTo, setReplyingTo] = useState<RevReplyItem | null>(null);
+  const suggestions = useTextFieldSuggestions({
+    onChange: setText,
+    maxLength: REV_REPLY_MAX_CHARS,
+  });
+  const inputRef = suggestions.fieldRef;
   const [flying, setFlying] = useState<
     { id: number; emoji: string; left: number; drift: number }[]
   >([]);
@@ -514,29 +602,53 @@ export function RevRepliesSheet({
       inputRef.current?.focus({ preventScroll: true })
     );
     return () => cancelAnimationFrame(frame);
-  }, [focusComposer, tab]);
+  }, [focusComposer, inputRef, tab]);
 
-  const ordered = replies ? newestFirst(replies) : null;
+  // A conversation: the first reply on top, answers under what they answer.
+  const lines = replies ? threadRevReplies(replies) : null;
 
   // Each tab opens at its top, where a downward drag puts the sheet away.
   useLayoutEffect(() => {
     if (scrollRef.current) scrollRef.current.scrollTop = 0;
   }, [tab]);
 
-  // What you send lands at the top: the list goes back up to show it.
-  const sentTop = ordered?.[0]?.pending ? ordered[0].identifier : null;
+  // What you send shows where it lands: at the foot, or under the reply it
+  // answers.
+  const sentNewest =
+    lines?.reduce<RevReplyItem | null>(
+      (newest, { reply }) =>
+        reply.pending && (!newest || reply.createdAt >= newest.createdAt)
+          ? reply
+          : newest,
+      null
+    )?.identifier ?? null;
   useLayoutEffect(() => {
-    if (sentTop && scrollRef.current) scrollRef.current.scrollTop = 0;
-  }, [sentTop]);
+    if (!sentNewest) return;
+    const rows = scrollRef.current?.querySelectorAll('[data-reply-id]') ?? [];
+    Array.from(rows)
+      .find((row) => row.getAttribute('data-reply-id') === sentNewest)
+      ?.scrollIntoView?.({ block: 'nearest' });
+  }, [sentNewest]);
 
-  const send = async (value: string) => {
+  // The reply being answered went away (deleted): answer the Rev instead.
+  const target =
+    replyingTo &&
+    replies?.some((reply) => reply.identifier === replyingTo.identifier)
+      ? replyingTo
+      : null;
+
+  const send = async (value: string, to: RevReplyItem | null) => {
     const clean = value.trim();
     if (!clean) return;
     try {
-      await onSend(clean);
+      await onSend(
+        clean,
+        to ? { name: to.name, identifier: to.identifier } : undefined
+      );
     } catch (error) {
       // Put the words back so nothing typed is lost.
       setText((current) => (current ? current : value));
+      setReplyingTo((current) => current ?? to);
       showFailure(
         error,
         "Your reply couldn't be sent. Try again.",
@@ -549,7 +661,13 @@ export function RevRepliesSheet({
     const value = text;
     if (!value.trim()) return;
     setText('');
-    void send(value);
+    setReplyingTo(null);
+    void send(value, target);
+  };
+
+  const answer = (reply: RevReplyItem) => {
+    setReplyingTo(reply);
+    inputRef.current?.focus({ preventScroll: true });
   };
 
   const react = (emoji: string, button: HTMLElement) => {
@@ -560,7 +678,7 @@ export function RevRepliesSheet({
     const drift = Math.round((Math.random() - 0.5) * 60);
     setFlying((items) => [...items, { id, emoji, left, drift }]);
     if (onReact) onReact(emoji);
-    else void send(emoji);
+    else void send(emoji, null);
   };
 
   const onKeyDown = (event: ReactKeyboardEvent) => {
@@ -571,6 +689,15 @@ export function RevRepliesSheet({
   };
 
   const onComposerKeyDown = (event: ReactKeyboardEvent) => {
+    // An open @ or # list takes its keys first.
+    suggestions.onKeyDown(event);
+    if (event.defaultPrevented) return;
+    if (event.key === 'Escape' && target) {
+      // Back to answering the Rev, with the sheet left open.
+      event.stopPropagation();
+      setReplyingTo(null);
+      return;
+    }
     if (
       event.key === 'Enter' &&
       !event.shiftKey &&
@@ -898,7 +1025,7 @@ export function RevRepliesSheet({
               </span>
             </Empty>
           )
-        ) : ordered === null ? (
+        ) : lines === null ? (
           failed ? (
             <Empty>
               <strong>Replies didn't load</strong>
@@ -933,11 +1060,16 @@ export function RevRepliesSheet({
                 <ButtonBase onClick={onRetry}>Try again</ButtonBase>
               </LoadFailed>
             )}
-            {ordered.length ? (
-              ordered.map((reply, index) => (
+            {lines.length ? (
+              lines.map(({ reply, depth, to }, index) => (
                 <Row
                   key={reply.identifier}
+                  data-reply-id={reply.identifier}
+                  data-depth={depth}
                   data-pending={reply.pending ? 'true' : undefined}
+                  data-target={
+                    target?.identifier === reply.identifier ? 'true' : undefined
+                  }
                   style={{
                     animationDelay: `${Math.min(index, 8) * 25}ms`,
                   }}
@@ -946,7 +1078,11 @@ export function RevRepliesSheet({
                     name={reply.name}
                     alt=""
                     aria-hidden
-                    sx={{ width: 34, height: 34, fontSize: 15 }}
+                    sx={
+                      depth
+                        ? { width: 26, height: 26, fontSize: 12 }
+                        : { width: 34, height: 34, fontSize: 15 }
+                    }
                   >
                     {reply.name[0]?.toUpperCase()}
                   </QortalAvatar>
@@ -958,7 +1094,7 @@ export function RevRepliesSheet({
                       {reply.name === revName && (
                         <AuthorChip>Author</AuthorChip>
                       )}
-                      <span>
+                      <span title={replyDateTitle(reply.createdAt)}>
                         {reply.waiting
                           ? 'Waiting for approval'
                           : reply.pending
@@ -967,8 +1103,29 @@ export function RevRepliesSheet({
                               ? formatNotificationTimestamp(reply.createdAt)
                               : ''}
                       </span>
+                      {me && !reply.pending && !reply.waiting && (
+                        <ReplyButton
+                          aria-label={`Reply to ${reply.name}`}
+                          onClick={() => answer(reply)}
+                        >
+                          Reply
+                        </ReplyButton>
+                      )}
                     </Meta>
-                    <ReplyText text={reply.text} onMention={onOpenProfile} />
+                    {to && (
+                      <ReplyingTo>
+                        <ReplyRoundedIcon aria-hidden />
+                        Replying to{' '}
+                        <button type="button" onClick={() => onOpenProfile(to)}>
+                          @{to}
+                        </button>
+                      </ReplyingTo>
+                    )}
+                    <ReplyText
+                      text={reply.text}
+                      onMention={onOpenProfile}
+                      onTag={onOpenTag}
+                    />
                   </Body>
                   {reply.waiting && onCancelWaiting && (
                     <IconButton
@@ -1046,6 +1203,25 @@ export function RevRepliesSheet({
                 ))}
               </Reactions>
             )}
+            {target && (
+              <Aiming data-testid="rev-reply-aiming">
+                <ReplyRoundedIcon
+                  aria-hidden
+                  sx={{ fontSize: 17, transform: 'scaleX(-1)' }}
+                />
+                <span style={{ flex: 1, minWidth: 0 }}>
+                  Replying to <b>{target.name}</b>
+                </span>
+                <IconButton
+                  aria-label="Reply to the Rev instead"
+                  data-close-x="plain"
+                  size="small"
+                  onClick={() => setReplyingTo(null)}
+                >
+                  <CloseIcon fontSize="small" />
+                </IconButton>
+              </Aiming>
+            )}
             <Composer
               onSubmit={(event) => {
                 event.preventDefault();
@@ -1066,16 +1242,27 @@ export function RevRepliesSheet({
                   multiline
                   maxRows={4}
                   value={text}
-                  onChange={(event) =>
+                  onChange={(event) => {
                     setText(
                       Array.from(event.target.value)
                         .slice(0, REV_REPLY_MAX_CHARS)
                         .join('')
-                    )
-                  }
+                    );
+                    suggestions.follow();
+                  }}
                   onKeyDown={onComposerKeyDown}
-                  placeholder={own ? 'Reply…' : `Reply to ${revName}…`}
-                  inputProps={{ 'aria-label': 'Reply', enterKeyHint: 'send' }}
+                  placeholder={
+                    target
+                      ? `Reply to ${target.name}…`
+                      : own
+                        ? 'Reply…'
+                        : `Reply to ${revName}…`
+                  }
+                  inputProps={{
+                    ...suggestions.inputProps,
+                    'aria-label': 'Reply',
+                    enterKeyHint: 'send',
+                  }}
                 />
                 {remaining <= 40 && (
                   <Remaining data-low={remaining <= 10 ? 'true' : undefined}>
@@ -1092,6 +1279,8 @@ export function RevRepliesSheet({
               </Field>
             </Composer>
             <Note>Replies are public on QDN.</Note>
+            {/* Inside the sheet, so the list's taps stop where the sheet's do. */}
+            {suggestions.menu}
           </>
         ) : (
           <Note sx={{ pt: 1.5 }}>Sign in with a Qortal name to reply.</Note>

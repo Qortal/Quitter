@@ -124,24 +124,56 @@ function touchDrag(target: Element, from: Point, to: Point) {
 }
 
 describe('RevRepliesSheet order', () => {
-  it('lists the newest reply first, with yours still on their way above the rest', () => {
+  it('lists replies as a conversation: first on top, answers under what they answer', () => {
     const { list } = renderSheet({
       replies: [
-        reply('cat', 'Lovely!', 1),
-        reply('dan', 'So good', 2),
         reply('eve', 'Wow', 9),
+        reply('cat', 'Lovely!', 1),
+        {
+          ...reply('dan', 'So good', 2),
+          replyTo: { name: 'eve', identifier: 'reply-9' },
+        },
+        {
+          ...reply('ann', 'Thanks!', 3),
+          replyTo: { name: 'cat', identifier: 'reply-1' },
+        },
         sending('On its way', 5),
         { ...sending('🔥', 6), identifier: 'waiting-w1', waiting: 'w1' },
       ],
     });
 
+    // dan answered eve before eve's reply's time, as clocks differ: answers
+    // still sit under what they answer.
     expect(shownTexts(list)).toEqual([
-      '🔥',
+      'Lovely!',
+      'Thanks!',
       'On its way',
+      '🔥',
       'Wow',
       'So good',
-      'Lovely!',
     ]);
+    const thanks = list.querySelector('[data-reply-id="reply-3"]')!;
+    expect(thanks).toHaveAttribute('data-depth', '1');
+    expect(thanks).toHaveTextContent('Replying to @cat');
+    expect(list.querySelector('[data-reply-id="reply-1"]')).toHaveAttribute(
+      'data-depth',
+      '0'
+    );
+  });
+
+  it('says whom a reply answered when that reply is gone', () => {
+    const { list } = renderSheet({
+      replies: [
+        {
+          ...reply('dan', 'Agreed', 2),
+          replyTo: { name: 'cat', identifier: 'reply-deleted' },
+        },
+      ],
+    });
+
+    const row = list.querySelector('[data-reply-id="reply-2"]')!;
+    expect(row).toHaveAttribute('data-depth', '0');
+    expect(row).toHaveTextContent('Replying to @cat');
   });
 
   it('rests at its top as the replies load', () => {
@@ -153,24 +185,83 @@ describe('RevRepliesSheet order', () => {
       loading: false,
     });
 
-    expect(shownTexts(list)).toEqual(['So good', 'Lovely!']);
+    expect(shownTexts(list)).toEqual(['Lovely!', 'So good']);
     expect(list.scrollTop).toBe(0);
   });
 
-  it('goes back up to show a reply you send, but stays put for others’', () => {
-    const replies = [reply('cat', 'Lovely!', 1), reply('dan', 'So good', 2)];
-    const { list, rerender } = renderSheet({ replies });
-    makeListTall(list);
-    scrollListTo(list, 300);
+  it('scrolls to a reply you send, but stays put for others’', () => {
+    const scrolled = vi.fn();
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (this: Element) {
+      scrolled(this.getAttribute('data-reply-id'));
+    };
+    try {
+      const replies = [reply('cat', 'Lovely!', 1), reply('dan', 'So good', 2)];
+      const { list, rerender } = renderSheet({ replies });
+      makeListTall(list);
+      scrollListTo(list, 300);
 
-    rerender({ replies: [...replies, reply('eve', 'Wow', 3)] });
-    expect(list.scrollTop).toBe(300);
+      rerender({ replies: [...replies, reply('eve', 'Wow', 3)] });
+      expect(list.scrollTop).toBe(300);
+      expect(scrolled).not.toHaveBeenCalled();
 
-    rerender({
-      replies: [...replies, reply('eve', 'Wow', 3), sending('Me too', 4)],
+      rerender({
+        replies: [...replies, reply('eve', 'Wow', 3), sending('Me too', 4)],
+      });
+      expect(shownTexts(list).at(-1)).toBe('Me too');
+      expect(scrolled).toHaveBeenCalledWith('pending-4');
+    } finally {
+      Element.prototype.scrollIntoView = original;
+    }
+  });
+
+  it('answers a reply from its Reply button, and back to the Rev with ×', async () => {
+    const onSend = vi.fn(() => Promise.resolve());
+    renderSheet({ onSend });
+    const input = screen.getByRole('textbox', { name: 'Reply' });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reply to cat' }));
+    expect(screen.getByTestId('rev-reply-aiming')).toHaveTextContent(
+      'Replying to cat'
+    );
+    expect(input).toHaveAttribute('placeholder', 'Reply to cat…');
+    expect(
+      screen.getByText('Lovely!').closest('[data-reply-id]')
+    ).toHaveAttribute('data-target', 'true');
+    fireEvent.change(input, { target: { value: 'Same here' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send reply' }));
+    await waitFor(() =>
+      expect(onSend).toHaveBeenCalledWith('Same here', {
+        name: 'cat',
+        identifier: 'reply-1',
+      })
+    );
+    expect(screen.queryByTestId('rev-reply-aiming')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reply to dan' }));
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Reply to the Rev instead' })
+    );
+    fireEvent.change(input, { target: { value: 'Nice Rev' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send reply' }));
+    await waitFor(() =>
+      expect(onSend).toHaveBeenLastCalledWith('Nice Rev', undefined)
+    );
+  });
+
+  it('shows a mention with spaces as @name and opens tags', () => {
+    const onOpenProfile = vi.fn();
+    const onOpenTag = vi.fn();
+    renderSheet({
+      replies: [reply('cat', 'Hi @{Simon James} see #qortal', 1)],
+      onOpenProfile,
+      onOpenTag,
     });
-    expect(shownTexts(list)[0]).toBe('Me too');
-    expect(list.scrollTop).toBe(0);
+
+    fireEvent.click(screen.getByRole('button', { name: '@Simon James' }));
+    expect(onOpenProfile).toHaveBeenCalledWith('Simon James');
+    fireEvent.click(screen.getByRole('button', { name: '#qortal' }));
+    expect(onOpenTag).toHaveBeenCalledWith('qortal');
   });
 
   it('opens each tab at its top', () => {

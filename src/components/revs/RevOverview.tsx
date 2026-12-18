@@ -436,6 +436,7 @@ export function RevOverview({
   onPick,
   onClose,
   onOpenProfile,
+  onOpenTag,
 }: {
   groups: RevOverviewGroup[];
   days: boolean;
@@ -446,6 +447,8 @@ export function RevOverview({
   onPick: (person: number, rev: number) => void;
   onClose: () => void;
   onOpenProfile: (name: string) => void;
+  /** Opens a #tag's page, from a tag in a reply. */
+  onOpenTag?: (tag: string) => void;
 }) {
   const currentRef = useRef<HTMLButtonElement | null>(null);
   const [panelNode, setPanelNode] = useState<HTMLDivElement | null>(null);
@@ -632,6 +635,7 @@ export function RevOverview({
                   }
                   onPlay={(rev) => onPick(group.index, rev)}
                   onOpenProfile={onOpenProfile}
+                  onOpenTag={onOpenTag}
                   replyRequest={
                     replyAsk?.group === group.index ? replyAsk : null
                   }

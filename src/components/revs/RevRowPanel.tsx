@@ -18,17 +18,25 @@ import {
 import { keyframes, styled } from '@mui/system';
 import ArrowUpwardIcon from '@mui/icons-material/ArrowUpward';
 import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutline';
+import CloseIcon from '@mui/icons-material/Close';
+import ReplyRoundedIcon from '@mui/icons-material/ReplyRounded';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import FavoriteIcon from '@mui/icons-material/Favorite';
 import { QortalAvatar } from '../QortalAvatar';
 import { RevPoster } from './RevPoster';
-import { ReplyText } from './RevReplies';
+import { ReplyText, ReplyingTo } from './RevReplies';
 import { useRevRowReplies, type RevReplyItem } from '../../hooks/useRevReplies';
+import { useTextFieldSuggestions } from '../../hooks/useTextFieldSuggestions';
 import { compactCount } from '../../utils/compactCount';
 import { formatNotificationTimestamp } from '../../utils/notifications';
 import type { RevCounts } from '../../utils/revCounts';
 import type { RevRow } from '../../utils/revQdn';
 import { REV_REPLY_MAX_CHARS } from '../../utils/revReplies';
+import {
+  replyDateTitle,
+  threadRevReplies,
+  type RevReplyLine,
+} from '../../utils/revReplyThreads';
 import { showFailure } from '../../utils/showFailure';
 
 /** The grid's narrow layout, as on a phone (as in RevOverview). */
@@ -190,6 +198,28 @@ const Item = styled('div')({
   padding: '5px 10px',
   '[data-grouped] &': { padding: '5px 0' },
   '&[data-pending="true"]': { opacity: 0.6 },
+  // An answer to a reply sits under it.
+  '&[data-depth="1"]': { marginLeft: 34 },
+  // The reply being answered stands out while you write.
+  '&[data-target="true"]': {
+    borderRadius: 8,
+    backgroundColor: 'rgba(124, 196, 255, 0.1)',
+    boxShadow: 'inset 3px 0 0 #7cc4ff',
+  },
+});
+
+const Aiming = styled('div')({
+  display: 'flex',
+  alignItems: 'center',
+  gap: 6,
+  margin: '4px 8px 0',
+  padding: '2px 3px 2px 10px',
+  borderRadius: 999,
+  fontSize: 12.5,
+  color: 'rgba(255, 255, 255, 0.75)',
+  backgroundColor: 'rgba(124, 196, 255, 0.12)',
+  '& b': { color: '#fff' },
+  '& .MuiIconButton-root': { padding: 2, color: 'rgba(255, 255, 255, 0.7)' },
 });
 
 const Meta = styled('div')({
@@ -352,6 +382,8 @@ export interface RevRowPanelProps {
    * replies with the box aimed at that Rev. A new object asks again.
    */
   replyRequest?: { identifier: string } | null;
+  /** Opens a #tag's page, from a tag in a reply. */
+  onOpenTag?: (tag: string) => void;
 }
 
 /**
@@ -371,18 +403,25 @@ export function RevRowPanel({
   onOpenProfile,
   onLink,
   replyRequest,
+  onOpenTag,
 }: RevRowPanelProps) {
   const canHover = useMediaQuery('(hover: hover) and (pointer: fine)');
   const threadId = useId();
   const owner = revs[0]?.name ?? '';
   const own = Boolean(me && me === owner);
   const threadRef = useRef<HTMLDivElement | null>(null);
-  const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const [open, setOpen] = useState(false);
   // Replies load once wanted: unfolded, or to list who reacted.
   const [wanted, setWanted] = useState(false);
   const [text, setText] = useState('');
+  const suggestions = useTextFieldSuggestions({
+    onChange: setText,
+    maxLength: REV_REPLY_MAX_CHARS,
+  });
+  const inputRef = suggestions.fieldRef;
   const [target, setTarget] = useState<string | null>(null);
+  // The reply being answered; none answers the Rev.
+  const [answering, setAnswering] = useState<RevReplyItem | null>(null);
   const [pointedAt, setPointedAt] = useState<string | null>(null);
   const [writing, setWriting] = useState(false);
   // The box takes the keyboard once it is on screen.
@@ -435,7 +474,15 @@ export function RevRowPanel({
   }
   if (replies) replyTotal = replies.filter((reply) => !reply.pending).length;
 
-  // Each Rev's replies, newest first, in the order the row shows the Revs.
+  // The reply being answered went away (deleted): answer its Rev instead.
+  const answered =
+    answering &&
+    replies?.some((reply) => reply.identifier === answering.identifier)
+      ? answering
+      : null;
+
+  // Each Rev's replies as a conversation (first on top, answers under what
+  // they answer), in the order the row shows the Revs.
   const groups = useMemo(() => {
     if (!replies) return null;
     const byRev = new Map<string, RevReplyItem[]>();
@@ -446,7 +493,9 @@ export function RevRowPanel({
     }
     return revs.flatMap((row, index) => {
       const list = byRev.get(row.identifier);
-      return list ? [{ row, index, replies: list }] : [];
+      return list
+        ? [{ row, index, replies: list, lines: threadRevReplies(list) }]
+        : [];
     });
   }, [replies, revs]);
 
@@ -511,6 +560,7 @@ export function RevRowPanel({
     setWanted(true);
     setOpen(true);
     setTarget(replyRequest.identifier);
+    setAnswering(null);
     setFocusWanted(true);
   }, [replyRequest]);
 
@@ -522,26 +572,40 @@ export function RevRowPanel({
     setFocusWanted(false);
     input.focus({ preventScroll: true });
     input.scrollIntoView?.({ block: 'nearest' });
-  }, [focusWanted, open]);
+  }, [focusWanted, inputRef, open]);
 
   const submit = () => {
     const value = text.trim();
     if (!value || !aimed) return;
+    const to = answered;
     setText('');
-    send({ name: aimed.name, identifier: aimed.identifier }, value).catch(
-      (error: unknown) => {
-        // Put the words back so nothing typed is lost.
-        setText((current) => (current ? current : value));
-        showFailure(
-          error,
-          "Your reply couldn't be sent. Try again.",
-          'Rev reply'
-        );
-      }
-    );
+    setAnswering(null);
+    send(
+      { name: aimed.name, identifier: aimed.identifier },
+      value,
+      to ? { name: to.name, identifier: to.identifier } : undefined
+    ).catch((error: unknown) => {
+      // Put the words back so nothing typed is lost.
+      setText((current) => (current ? current : value));
+      setAnswering((current) => current ?? to);
+      showFailure(
+        error,
+        "Your reply couldn't be sent. Try again.",
+        'Rev reply'
+      );
+    });
   };
 
   const onKeyDown = (event: ReactKeyboardEvent) => {
+    // An open @ or # list takes its keys first.
+    suggestions.onKeyDown(event);
+    if (event.defaultPrevented) return;
+    if (event.key === 'Escape' && answered) {
+      // Back to answering the Rev, with the grid left open.
+      event.stopPropagation();
+      setAnswering(null);
+      return;
+    }
     if (
       event.key === 'Enter' &&
       !event.shiftKey &&
@@ -560,33 +624,33 @@ export function RevRowPanel({
 
   const replyTo = (reply: RevReplyItem) => {
     setTarget(reply.revIdentifier);
-    if (reply.name !== me) {
-      setText((current) =>
-        current.includes(`@${reply.name}`)
-          ? current
-          : `@${reply.name} ${current}`
-      );
-    }
+    setAnswering(reply);
     write();
   };
 
   const placeholder = !aimed
     ? 'Reply…'
-    : several
-      ? own
-        ? `Reply on your ${revLabel(aimed)} Rev…`
-        : `Reply to ${owner}'s ${revLabel(aimed)} Rev…`
-      : own
-        ? 'Reply…'
-        : `Reply to ${owner}…`;
+    : answered
+      ? `Reply to ${answered.name}…`
+      : several
+        ? own
+          ? `Reply on your ${revLabel(aimed)} Rev…`
+          : `Reply to ${owner}'s ${revLabel(aimed)} Rev…`
+        : own
+          ? 'Reply…'
+          : `Reply to ${owner}…`;
 
   const likesLabel = plural(likeTotal, 'like', 'likes');
   const repliesLabel = plural(replyTotal, 'reply', 'replies');
 
-  const replyItem = (reply: RevReplyItem) => (
+  const replyItem = ({ reply, depth, to }: RevReplyLine<RevReplyItem>) => (
     <Item
       key={reply.identifier}
+      data-depth={depth}
       data-pending={reply.pending ? 'true' : undefined}
+      data-target={
+        answered?.identifier === reply.identifier ? 'true' : undefined
+      }
       data-testid="rev-row-reply"
     >
       <QortalAvatar
@@ -594,14 +658,18 @@ export function RevRowPanel({
         alt=""
         aria-hidden
         revRing={false}
-        sx={{ width: 26, height: 26, fontSize: 12, mt: '2px' }}
+        sx={
+          depth
+            ? { width: 22, height: 22, fontSize: 11, mt: '2px' }
+            : { width: 26, height: 26, fontSize: 12, mt: '2px' }
+        }
       >
         {reply.name[0]?.toUpperCase()}
       </QortalAvatar>
       <div style={{ flex: 1, minWidth: 0 }}>
         <Meta>
           <Name onClick={() => onOpenProfile(reply.name)}>{reply.name}</Name>
-          <span>
+          <span title={replyDateTitle(reply.createdAt)}>
             {reply.pending
               ? 'Sending…'
               : formatNotificationTimestamp(reply.createdAt)}
@@ -615,8 +683,21 @@ export function RevRowPanel({
             </Small>
           )}
         </Meta>
+        {to && (
+          <ReplyingTo>
+            <ReplyRoundedIcon aria-hidden />
+            Replying to{' '}
+            <button type="button" onClick={() => onOpenProfile(to)}>
+              @{to}
+            </button>
+          </ReplyingTo>
+        )}
         <Said>
-          <ReplyText text={reply.text} onMention={onOpenProfile} />
+          <ReplyText
+            text={reply.text}
+            onMention={onOpenProfile}
+            onTag={onOpenTag}
+          />
         </Said>
       </div>
     </Item>
@@ -791,6 +872,7 @@ export function RevRowPanel({
                               aria-label={`Reply on the ${label} Rev`}
                               onClick={() => {
                                 setTarget(group.row.identifier);
+                                setAnswering(null);
                                 write();
                               }}
                             >
@@ -798,13 +880,13 @@ export function RevRowPanel({
                             </Small>
                           )}
                         </GroupHead>
-                        {group.replies.map(replyItem)}
+                        {group.lines.map(replyItem)}
                       </div>
                     </Group>
                   );
                 })
               ) : (
-                groups.flatMap((group) => group.replies.map(replyItem))
+                groups.flatMap((group) => group.lines.map(replyItem))
               )
             ) : failed ? (
               <Quiet>
@@ -827,6 +909,25 @@ export function RevRowPanel({
               </Quiet>
             )}
           </List>
+          {me && aimed && answered && (
+            <Aiming data-testid="rev-row-aiming">
+              <ReplyRoundedIcon
+                aria-hidden
+                sx={{ fontSize: 16, transform: 'scaleX(-1)' }}
+              />
+              <span style={{ flex: 1, minWidth: 0 }}>
+                Replying to <b>{answered.name}</b>
+              </span>
+              <IconButton
+                aria-label="Reply to the Rev instead"
+                data-close-x="plain"
+                size="small"
+                onClick={() => setAnswering(null)}
+              >
+                <CloseIcon sx={{ fontSize: 16 }} />
+              </IconButton>
+            </Aiming>
+          )}
           {me && aimed && (
             <Composer
               onSubmit={(event) => {
@@ -839,18 +940,22 @@ export function RevRowPanel({
                 multiline
                 maxRows={3}
                 value={text}
-                onChange={(event) =>
+                onChange={(event) => {
                   setText(
                     Array.from(event.target.value)
                       .slice(0, REV_REPLY_MAX_CHARS)
                       .join('')
-                  )
-                }
+                  );
+                  suggestions.follow();
+                }}
                 onKeyDown={onKeyDown}
                 onFocus={() => setWriting(true)}
                 onBlur={() => setWriting(false)}
                 placeholder={placeholder}
-                inputProps={{ 'aria-label': placeholder.replace('…', '') }}
+                inputProps={{
+                  ...suggestions.inputProps,
+                  'aria-label': placeholder.replace('…', ''),
+                }}
               />
               <Send
                 type="submit"
@@ -861,6 +966,7 @@ export function RevRowPanel({
               </Send>
             </Composer>
           )}
+          {suggestions.menu}
         </Thread>
       )}
     </>
