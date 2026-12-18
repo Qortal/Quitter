@@ -29,6 +29,78 @@ export function releaseSections(release: TorqRelease): TorqReleaseSection[] {
 
 export const TORQ_CHANGELOG: TorqRelease[] = [
   {
+    version: '2.0.3',
+    date: '14 December 2026',
+    title: 'Reply chains, Q-Tube reply editing, and longer Revs',
+    summary:
+      'A reply shows what it answers, all the way up to the first post. Your own comments and SuperLike messages in a post that carries a Q-Tube video can be edited right there, video Revs can run up to 3 minutes, and SubWire articles bring their comments into a post.',
+    sections: [
+      {
+        title: 'Editing replies from Q-Tube',
+        notes: [
+          'In a post that carries a Q-Tube video, your own comments and SuperLike messages have Edit in their ⋯ menu, whether you wrote them in Torq or in Q-Tube. Change the words where they are and Save.',
+          'Only the words change. A SuperLike keeps its payment and still counts, and a comment stays where it was, with its pictures and its app label. A comment in Q-Tube’s older format keeps to Q-Tube’s 200 characters.',
+          'Your Torq Standard comments there have Delete too, after a check. They go from the conversation in every app, Q-Tube included, and answers to them stay. Q-Tube’s older comments and SuperLike messages have no Delete: Q-Tube can’t show those as deleted, and a SuperLike’s message holds its payment’s proof.',
+          'The comments of a Q-Tube or Subscreen card have the same Edit, beside Reply: on your comments, your comments in Q-Tube’s older format, and your SuperLike messages.',
+        ],
+      },
+      {
+        title: 'What a reply answers',
+        notes: [
+          'A reply opened from an alert, or from anywhere, shows what it answers above it, all the way up to the first post. The page opens at the first post, then glides down to the reply, which glows for a moment so you can see which one you opened. A long chain folds its middle: tap Show more replies to see it all.',
+          'An answer written in Q-Tube to your comment or SuperLike on a video opens under it, with the video at the top, instead of on its own.',
+        ],
+      },
+      {
+        title: 'Longer Rev videos',
+        notes: [
+          'A video Rev can now be up to 3 minutes long, up from 1 minute. It still has to be 100 MB or less, since everyone who watches it downloads the whole video first.',
+          'A long phone video at full quality can be over 100 MB. Record it at a lower resolution to fit.',
+        ],
+      },
+      {
+        title: 'Arrow keys on Revs',
+        notes: [
+          'In Hub, after liking a Rev with the heart or voting in a poll on one, the arrow keys and Space work on the Revs again straight away. Before, they went to Hub after its Accept prompt until you clicked the Rev.',
+        ],
+      },
+      {
+        title: 'Pasting lists',
+        notes: [
+          'A numbered list with blank lines between its items keeps its numbers when pasted: 1, 2, 3 and on, not 1 every time.',
+          'Lines pasted next to a list stay on their own lines, and the blank lines between them stay too.',
+        ],
+      },
+      {
+        title: 'Scores on cards',
+        notes: [
+          'Subscreen ratings on a card count every rater, not just the newest hundred, and leave out a rating its rater took back, as Subscreen does.',
+          'Q-Mintership cards count every vote and comment on a busy nomination or decision, not just the newest hundred.',
+        ],
+      },
+      {
+        title: 'SubWire comments',
+        notes: [
+          'A public SubWire article’s card has a comments pill, as Q-Tube and Subscreen cards do, and the article reader has one beside the like. It shows how many comments there are and opens them, with SubWire’s comments labelled as SubWire’s.',
+          'While you write a post, the pill on a SubWire card brings the article’s comments in: replies under your post then go to the article’s comments, where SubWire shows them, and comments written in SubWire show under your post.',
+          'Group articles have no comments pill, since comments are public.',
+        ],
+      },
+      {
+        title: 'SubWire test copies',
+        notes: [
+          'A link to an article in a test copy of SubWire, such as GsB, shows the same card and reader as a SubWire link, with a small “test” label beside SubWire. Open goes to the copy the link names, so testers stay in the version they are testing.',
+        ],
+      },
+      {
+        title: 'Mouse buttons',
+        notes: [
+          'The back and forward buttons on a mouse go back and forward through the pages you opened in Torq, in step with Hub’s Back.',
+        ],
+      },
+    ],
+  },
+  {
     version: '2.0.2',
     date: '12 December 2026',
     title: 'Conversations in posts, Q-Tube cards, and undo',
