@@ -18,6 +18,7 @@ import { HOVER_MEDIA } from '../styles/pressable';
 import { LikeHeart } from './LikeHeart';
 import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutline';
 import RepeatIcon from '@mui/icons-material/Repeat';
+import ReplyRoundedIcon from '@mui/icons-material/ReplyRounded';
 import ShareIcon from '@mui/icons-material/Share';
 import MoreHorizIcon from '@mui/icons-material/MoreHoriz';
 import EditIcon from '@mui/icons-material/Edit';
@@ -3082,11 +3083,27 @@ export function Post({
                 : handleReplyToClick
             }
           >
+            <ReplyRoundedIcon
+              aria-hidden
+              sx={{ fontSize: 16, transform: 'scaleX(-1)' }}
+            />
             <Typography variant="caption" sx={{ fontWeight: 500 }}>
               {replyToName ? (
                 <>
                   Replying to{' '}
-                  <QortalDisplayName name={replyToName} prefix="@" />
+                  {/* With their picture, as in posts' text; the name opens
+                      their profile, the rest of the line the post. */}
+                  <InlineMention
+                    name={replyToName}
+                    onClick={
+                      onUserClick
+                        ? (event) => {
+                            event.stopPropagation();
+                            onUserClick(replyToName);
+                          }
+                        : undefined
+                    }
+                  />
                 </>
               ) : (
                 'Replying to a post'

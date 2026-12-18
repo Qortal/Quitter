@@ -14,6 +14,7 @@ import {
 import { alpha } from '@mui/material/styles';
 import { keyframes, styled } from '@mui/system';
 import CloseIcon from '@mui/icons-material/Close';
+import { InlineMention } from './InlineMentions';
 import { PostWrapper } from './PostWrapper';
 import { RenderBoundary } from './RenderBoundary';
 import { PollChoicePost } from './PollChoiceMark';
@@ -1050,7 +1051,20 @@ function ReplyNode(props: ReplyNodeProps) {
                               $color={railColor}
                               data-testid={`reply-to-${child.qortalMetadata?.identifier || index}`}
                             >
-                              <span>Replying to @{author}</span>
+                              <span>
+                                Replying to{' '}
+                                <InlineMention
+                                  name={author}
+                                  onClick={
+                                    props.onUserClick
+                                      ? (event) => {
+                                          event.stopPropagation();
+                                          props.onUserClick?.(author);
+                                        }
+                                      : undefined
+                                  }
+                                />
+                              </span>
                             </ReplyToTag>
                           </ReplyToRow>
                         ) : null
