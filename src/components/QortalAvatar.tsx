@@ -9,6 +9,7 @@ import { useRevRing } from '../hooks/useRevRing';
 import { revOriginOf } from '../state/global/revs';
 import {
   rememberLoadedAvatar,
+  useAvatarMoves,
   useAvatarStorePending,
   useLoadedAvatar,
 } from '../utils/loadedAvatar';
@@ -151,6 +152,8 @@ export function QortalAvatar({
   const [stepIndex, setStepIndex] = useState(0);
   const [knockedSrc, setKnockedSrc] = useState<string | undefined>();
   const cachedSrc = useLoadedAvatar(name);
+  // A see-through copy is one still frame: a moving avatar keeps moving.
+  const moves = useAvatarMoves(transparentBackground ? name : undefined);
   // At the start of an open, wait a moment for this device's copy.
   const storePending = useAvatarStorePending();
   const waitForCopy =
@@ -169,7 +172,9 @@ export function QortalAvatar({
 
   // Off screen, a lazy avatar shows only a picture already loaded elsewhere.
   const currentSrc =
-    knockedSrc || cachedSrc || (inView && !waitForCopy ? resolved : undefined);
+    (!moves && knockedSrc) ||
+    cachedSrc ||
+    (inView && !waitForCopy ? resolved : undefined);
 
   return (
     <Avatar
@@ -210,7 +215,7 @@ export function QortalAvatar({
             event.currentTarget.currentSrc,
             event.currentTarget
           );
-          if (!transparentBackground) return;
+          if (!transparentBackground || moves) return;
           const next = knockOutNearBlackFromImage(event.currentTarget);
           if (next) setKnockedSrc(next);
         },

@@ -5,6 +5,7 @@ import {
   noteAvatarShown,
   resetAvatarStore,
   storeAvatarFrom,
+  storedAvatarMoves,
   storedAvatarUrl,
   subscribeStoredAvatars,
 } from './avatarStore';
@@ -111,6 +112,15 @@ export function useLoadedAvatar(name: string | undefined): string | undefined {
     if (fromDevice) noteAvatarShown(name);
   }, [fromDevice, name]);
   return src;
+}
+
+/** True once this device knows the name's avatar moves (a GIF, say). */
+export function useAvatarMoves(name: string | undefined): boolean {
+  return useSyncExternalStore(
+    subscribeStoredAvatars,
+    () => storedAvatarMoves(name),
+    () => false
+  );
 }
 
 /**

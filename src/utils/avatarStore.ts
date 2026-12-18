@@ -3,13 +3,15 @@
  * headers, so every open downloaded each avatar again, some of them
  * 853 × 1280 photos decoded for a 40 px circle. Each thumbnail that loads is
  * kept here as a small copy (160 px on its short side, WebP) and shows at
- * once on the next open. One search per screen of names checks the copies
- * shown, at most every 15 minutes: a changed avatar is downloaded again and
- * a removed one dropped.
+ * once on the next open. A picture that moves (a GIF, an animated WebP or
+ * PNG) is kept as it is instead: a small copy would keep only one frame.
+ * One search per screen of names checks the copies shown, at most every
+ * 15 minutes: a changed avatar is downloaded again and a removed one dropped.
  */
 import { AVATAR_STORE, readAllFrom, writeTo } from './deviceCache';
 import { qortalAvatarUrl } from './mentionSearch';
 import { avatarNameKey, searchAvatarVersions } from './missingAvatars';
+import { pictureMayMove, pictureMoves, pictureType } from './movingPicture';
 
 export type StoredAvatar = {
   /** The name, trimmed and in lower case. */
@@ -21,11 +23,19 @@ export type StoredAvatar = {
   /** The avatar's version (its latest signature) when a search last said. */
   version?: string;
   checkedAt?: number;
+  /**
+   * True for a picture that moves, kept as it is; false for a small copy.
+   * Unset on copies kept before moving pictures were: those are looked at
+   * once when they show.
+   */
+  animated?: boolean;
 };
 
 /** Enough for an 80 px profile avatar on a 2× screen. */
 export const AVATAR_SIDE = 160;
 export const AVATAR_STORE_MAX_BYTES = 10 * 1024 * 1024;
+/** Moving pictures are larger (up to 500 KB): they have room of their own. */
+export const AVATAR_STORE_MAX_MOVING_BYTES = 10 * 1024 * 1024;
 export const AVATAR_STORE_MAX_COUNT = 1500;
 /** How often a copy shown is checked against the node. */
 export const AVATAR_CHECK_GAP_MS = 15 * 60_000;
@@ -33,6 +43,10 @@ export const AVATAR_CHECK_GAP_MS = 15 * 60_000;
 export const AVATAR_STORE_WAIT_MS = 500;
 const QUALITY = 0.8;
 const MAX_COPY_BYTES = 150 * 1024;
+// Enough of a file's start to say whether it may move.
+const HEAD_BYTES = 4096;
+// Files read at once to see whether they move.
+const MAX_LOOKS = 3;
 // Names shown together (a screen of posts) are checked in one search.
 const CHECK_WAIT_MS = 1500;
 const CHECK_BATCH = 40;
@@ -48,6 +62,9 @@ const saving = new Set<string>();
 const toCheck = new Set<string>();
 const checkedThisOpen = new Set<string>();
 const alwaysCheck = new Set<string>();
+const lookedAtThisOpen = new Set<string>();
+const waitingLooks: Array<() => void> = [];
+let looking = 0;
 let state: 'off' | 'loading' | 'ready' = 'off';
 let waitedEnough = false;
 let loading: Promise<void> | null = null;
@@ -96,6 +113,12 @@ export function storedAvatarUrl(name: string | undefined): string | undefined {
     madeUrls.add(item.url);
   }
   return item.url;
+}
+
+/** True when this device keeps the name's avatar as a picture that moves. */
+export function storedAvatarMoves(name: string | undefined): boolean {
+  const key = usableKey(name);
+  return Boolean(key && kept.get(key)?.entry.animated);
 }
 
 /** A URL this store made, such as an img reporting it loaded. */
@@ -185,6 +208,52 @@ async function shrink(
   );
 }
 
+/** A few at a time, so a screen of new avatars doesn't crowd the node. */
+async function fewAtATime<T>(task: () => Promise<T>): Promise<T> {
+  if (looking >= MAX_LOOKS) {
+    await new Promise<void>((go) => waitingLooks.push(go));
+  }
+  looking += 1;
+  try {
+    return await task();
+  } finally {
+    looking -= 1;
+    waitingLooks.shift()?.();
+  }
+}
+
+async function readBytes(
+  url: string,
+  init?: RequestInit
+): Promise<{ bytes: Uint8Array; whole: boolean }> {
+  const response = await fetch(url, init);
+  if (!response.ok) throw new Error(`avatar ${response.status}`);
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  // A node that ignores the range sends the whole file.
+  return { bytes, whole: response.status !== 206 };
+}
+
+/**
+ * The picture at `url` as it is, when it moves; null when it is a still;
+ * undefined when the node couldn't say. Only the file's start is read
+ * first: most avatars are stills, and only a GIF needs all of it.
+ */
+function movingOriginal(url: string): Promise<Blob | null | undefined> {
+  return fewAtATime(async () => {
+    const head = await readBytes(url, {
+      headers: { Range: `bytes=0-${HEAD_BYTES - 1}` },
+    });
+    let bytes = head.bytes;
+    if (!head.whole) {
+      if (!pictureMayMove(bytes)) return null;
+      // The img just downloaded it: the browser's copy will do.
+      bytes = (await readBytes(url, { cache: 'force-cache' })).bytes;
+    }
+    if (!pictureMoves(bytes)) return null;
+    return new Blob([bytes as BlobPart], { type: pictureType(bytes) });
+  }).catch(() => undefined);
+}
+
 function drop(key: string) {
   const item = kept.get(key);
   if (!item) return;
@@ -192,30 +261,55 @@ function drop(key: string) {
   if (item.url) revokeLater(item.url);
 }
 
+type Room = 'small' | 'moving';
+
+function roomOf(entry: StoredAvatar): Room {
+  return entry.animated ? 'moving' : 'small';
+}
+
+const ROOM_BYTES: Record<Room, number> = {
+  small: AVATAR_STORE_MAX_BYTES,
+  moving: AVATAR_STORE_MAX_MOVING_BYTES,
+};
+
 /** Drops the oldest copies over the limits; their keys, to delete. */
 function overLimits(): string[] {
-  let bytes = 0;
-  for (const { entry } of kept.values()) bytes += entry.blob.size;
-  const over = () =>
-    bytes > AVATAR_STORE_MAX_BYTES || kept.size > AVATAR_STORE_MAX_COUNT;
-  if (!over()) return [];
+  const bytes: Record<Room, number> = { small: 0, moving: 0 };
+  for (const { entry } of kept.values()) {
+    bytes[roomOf(entry)] += entry.blob.size;
+  }
+  const tooMany = () => kept.size > AVATAR_STORE_MAX_COUNT;
+  const tooBig = (room: Room) => bytes[room] > ROOM_BYTES[room];
+  if (!tooMany() && !tooBig('small') && !tooBig('moving')) return [];
   const oldestFirst = [...kept.values()]
     .map(({ entry }) => entry)
     .sort((a, b) => lastSeen(a) - lastSeen(b));
   const removed: string[] = [];
   for (const entry of oldestFirst) {
-    if (!over()) break;
-    bytes -= entry.blob.size;
+    const room = roomOf(entry);
+    if (!tooMany() && !tooBig(room)) continue;
+    bytes[room] -= entry.blob.size;
     drop(entry.key);
     removed.push(entry.key);
   }
   return removed;
 }
 
+/** Keeps this copy, in place of any before it; settles once it is written. */
+function keep(entry: StoredAvatar): Promise<boolean> {
+  const previous = kept.get(entry.key);
+  kept.set(entry.key, { entry });
+  if (previous?.url) revokeLater(previous.url);
+  const removed = overLimits();
+  emit();
+  return writeTo(AVATAR_STORE, [entry], removed);
+}
+
 /**
- * Keeps a small copy of a thumbnail that just loaded, unless this device has
- * it already (a version says it is a newer one). True when a copy is on its
- * way, so the full picture needn't be held in memory.
+ * Keeps a copy of a thumbnail that just loaded, unless this device has it
+ * already (a version says it is a newer one): small, or as it is when it
+ * moves. True when a copy is on its way, so the full picture needn't be held
+ * in memory.
  */
 export function storeAvatarFrom(
   name: string | undefined,
@@ -229,29 +323,61 @@ export function storeAvatarFrom(
   const height = image.naturalHeight;
   if (!width || !height) return false;
   saving.add(key);
-  void shrink(image, width, height)
-    .then(async (blob) => {
-      if (!blob || !blob.size || blob.size > MAX_COPY_BYTES) return;
+  // The small copy is taken now, while the img still shows this picture.
+  const small = shrink(image, width, height).catch(() => null);
+  const url = image.currentSrc || image.src || qortalAvatarUrl(name);
+  void movingOriginal(url)
+    .then(async (moving) => {
+      // When the node couldn't say, a small copy might stop a GIF: none is
+      // kept, and the next time the picture loads asks again.
+      if (moving === undefined) return;
+      const blob = moving ?? (await small);
+      if (!blob || !blob.size) return;
+      if (!moving && blob.size > MAX_COPY_BYTES) return;
       const now = Date.now();
-      const entry: StoredAvatar = {
+      const written = keep({
         key,
         name: name.trim(),
         blob,
         savedAt: now,
+        animated: Boolean(moving),
         ...(version === undefined ? {} : { version, checkedAt: now }),
-      };
-      const previous = kept.get(key);
-      kept.set(key, { entry });
-      if (previous?.url) revokeLater(previous.url);
-      const removed = overLimits();
-      emit();
+      });
       // Its version comes from the next search, with the others on screen.
       if (version === undefined) queueCheck(key);
-      await writeTo(AVATAR_STORE, [entry], removed);
+      await written;
     })
     .catch(() => undefined)
     .finally(() => saving.delete(key));
   return true;
+}
+
+/**
+ * A copy kept before moving pictures were may be one frame of a GIF: the
+ * first time it shows, the node is asked whether the avatar moves.
+ */
+function lookForMovement(entry: StoredAvatar) {
+  if (entry.animated !== undefined || lookedAtThisOpen.has(entry.key)) return;
+  lookedAtThisOpen.add(entry.key);
+  void movingOriginal(qortalAvatarUrl(entry.name))
+    .then(async (moving) => {
+      if (moving === undefined) return; // asked again next open
+      const item = kept.get(entry.key);
+      // A picture kept meanwhile was looked at already.
+      if (!item || item.entry.blob !== entry.blob) return;
+      if (!moving) {
+        item.entry = { ...item.entry, animated: false };
+        await writeTo(AVATAR_STORE, [item.entry]);
+        return;
+      }
+      await keep({
+        ...item.entry,
+        blob: moving,
+        animated: true,
+        savedAt: Date.now(),
+      });
+    })
+    .catch(() => undefined);
 }
 
 function downloadAgain(entry: StoredAvatar, version: string) {
@@ -316,9 +442,10 @@ function queueCheck(key: string) {
 /** A copy is on screen: has the avatar changed since it was checked? */
 export function noteAvatarShown(name: string | undefined): void {
   const key = usableKey(name);
-  if (!key || checkedThisOpen.has(key)) return;
-  const item = kept.get(key);
-  if (!item) return;
+  const item = key ? kept.get(key) : undefined;
+  if (!key || !item) return;
+  lookForMovement(item.entry);
+  if (checkedThisOpen.has(key)) return;
   const { checkedAt } = item.entry;
   const due =
     alwaysCheck.has(key) ||
@@ -344,6 +471,9 @@ export function resetAvatarStore(): void {
   toCheck.clear();
   checkedThisOpen.clear();
   alwaysCheck.clear();
+  lookedAtThisOpen.clear();
+  waitingLooks.length = 0;
+  looking = 0;
   if (checkTimer) clearTimeout(checkTimer);
   checkTimer = null;
   state = 'off';
