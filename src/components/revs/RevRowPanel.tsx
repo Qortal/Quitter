@@ -138,12 +138,18 @@ const Toggle = styled(ButtonBase)({
   },
 });
 
-// The replies, unfolded under the whole row.
+const stillMotion = () =>
+  typeof window.matchMedia === 'function' &&
+  window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+// The replies, unfolded under the row: a reading width, not the row's.
 const Thread = styled('div')({
   gridColumn: '1 / -1',
   display: 'flex',
   flexDirection: 'column',
   minWidth: 0,
+  width: '100%',
+  maxWidth: 640,
   borderRadius: 12,
   backgroundColor: 'rgba(255, 255, 255, 0.06)',
   border: '1px solid rgba(255, 255, 255, 0.09)',
@@ -152,7 +158,8 @@ const Thread = styled('div')({
 });
 
 const List = styled('div')({
-  maxHeight: 'min(440px, 60vh)',
+  // Short enough that the reply box under it fits on screen too.
+  maxHeight: 'min(400px, 48vh)',
   overflowY: 'auto',
   overscrollBehavior: 'contain',
   padding: '2px 0',
@@ -284,6 +291,8 @@ const Quiet = styled('div')({
 
 const Composer = styled('form')({
   flexShrink: 0,
+  // Scrolled to, it keeps a little room under it.
+  scrollMarginBottom: 16,
   display: 'flex',
   alignItems: 'center',
   gap: 4,
@@ -413,6 +422,7 @@ export function RevRowPanel({
   const owner = revs[0]?.name ?? '';
   const own = Boolean(me && me === owner);
   const threadRef = useRef<HTMLDivElement | null>(null);
+  const composerRef = useRef<HTMLFormElement | null>(null);
   const [open, setOpen] = useState(false);
   // Replies load once wanted: unfolded, or to list who reacted.
   const [wanted, setWanted] = useState(false);
@@ -545,17 +555,17 @@ export function RevRowPanel({
   const mouse = (event: ReactPointerEvent) =>
     canHover && event.pointerType === 'mouse';
 
-  // Unfolded at the foot of the grid, the replies are scrolled up into view.
+  // Unfolded at the foot of the grid, the replies are scrolled up into view,
+  // down to the reply box at their foot: once on unfolding, and again when
+  // the replies come in and make the section taller.
+  const loaded = replies !== null;
   useEffect(() => {
     if (!open) return;
-    const still =
-      typeof window.matchMedia === 'function' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    threadRef.current?.scrollIntoView?.({
+    (composerRef.current ?? threadRef.current)?.scrollIntoView?.({
       block: 'nearest',
-      behavior: still ? 'auto' : 'smooth',
+      behavior: stillMotion() ? 'auto' : 'smooth',
     });
-  }, [open]);
+  }, [open, loaded]);
 
   // Reply, from a tile's menu: unfold, aim at that Rev, and start writing.
   useEffect(() => {
@@ -574,7 +584,7 @@ export function RevRowPanel({
     if (!input) return;
     setFocusWanted(false);
     input.focus({ preventScroll: true });
-    input.scrollIntoView?.({ block: 'nearest' });
+    (composerRef.current ?? input).scrollIntoView?.({ block: 'nearest' });
   }, [focusWanted, inputRef, open]);
 
   const submit = () => {
@@ -623,7 +633,15 @@ export function RevRowPanel({
     }
   };
 
-  const write = () => requestAnimationFrame(() => inputRef.current?.focus());
+  // Reply on a reply: the box (and the bar over it) come into view to write.
+  const write = () =>
+    requestAnimationFrame(() => {
+      inputRef.current?.focus({ preventScroll: true });
+      composerRef.current?.scrollIntoView?.({
+        block: 'nearest',
+        behavior: stillMotion() ? 'auto' : 'smooth',
+      });
+    });
 
   const replyTo = (reply: RevReplyItem) => {
     setTarget(reply.revIdentifier);
@@ -926,6 +944,7 @@ export function RevRowPanel({
           )}
           {me && aimed && (
             <Composer
+              ref={composerRef}
               onSubmit={(event) => {
                 event.preventDefault();
                 submit();
