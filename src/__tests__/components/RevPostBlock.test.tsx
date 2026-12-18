@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  cleanup,
   act,
   fireEvent,
   render,
@@ -159,6 +160,20 @@ describe('RevPostBlock', () => {
     ]);
   });
 
+  it('opens photos full screen and plays only sets with a video', () => {
+    renderWith(<RevPostBlock items={[item(0)]} />);
+    expect(screen.getByText('Full screen')).toBeInTheDocument();
+    expect(screen.queryByText('Watch')).toBeNull();
+    cleanup();
+
+    renderWith(<RevPostBlock items={[item(0), item(2)]} />);
+    expect(screen.getByText('View all 2')).toBeInTheDocument();
+    cleanup();
+
+    renderWith(<RevPostBlock items={[item(1)]} />);
+    expect(screen.getByText('Watch')).toBeInTheDocument();
+  });
+
   it('still shows and plays with Revs hidden in Settings', async () => {
     const store = renderWith(<RevPostBlock items={[item(0)]} />, [
       [revsHiddenAtom, true],
@@ -189,7 +204,8 @@ describe('RevPostBlock', () => {
     const store = renderWith(
       <RevPostBlock items={[item(0), item(1), item(2)]} />
     );
-    expect(await screen.findByText('Play all 2')).toBeInTheDocument();
+    // The video has gone: two photos are left, to open full screen.
+    expect(await screen.findByText('View all 2')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Watch Rev 3 of 3' }));
     expect(
       store.get(revViewerAtom)?.people[0].revs.map((row) => row.identifier)
@@ -232,6 +248,24 @@ describe('RevPostRibbon', () => {
     expect(ribbon).toHaveTextContent('Rev');
     expect(ribbon).toHaveTextContent(/2 Revs shared on .*2026/);
     expect(ribbon).toHaveTextContent(/made /);
+  });
+
+  it('opens All Revs from its Rev mark on a post, not in the composer', () => {
+    const store = renderWith(
+      <RevPostRibbon items={[item(0), item(1)]} sharedAt={SHARED} />
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'All Revs' }));
+    expect(store.get(revViewerAtom)).toMatchObject({
+      people: [{ name: 'ann' }],
+      startIdentifier: 'rev_0',
+      openGrid: true,
+    });
+    cleanup();
+
+    renderWith(
+      <RevPostRibbon items={[item(0)]} sharedAt={SHARED} place="composer" />
+    );
+    expect(screen.queryByRole('button', { name: 'All Revs' })).toBeNull();
   });
 });
 

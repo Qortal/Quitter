@@ -29,6 +29,7 @@ import { compactCount } from '../../utils/compactCount';
 import { peekReadyRev } from '../../utils/revReadiness';
 import { RevPoster } from './RevPoster';
 import { RevRowPanel } from './RevRowPanel';
+import { RevMark } from './RevMark';
 import { withShownLikes, type RevCounts } from '../../utils/revCounts';
 import { formatNotificationTimestamp } from '../../utils/notifications';
 import type { RevRow } from '../../utils/revQdn';
@@ -504,7 +505,10 @@ export function RevOverview({
             <span className="of">'s Revs</span>
           </h2>
         ) : (
-          <h2>Revs</h2>
+          // All Revs is a place of its own: its mark heads it, as an app's.
+          <h2 aria-label="All Revs">
+            <RevMark size={14} aria-hidden />
+          </h2>
         )}
         <CloseButton
           aria-label="Close all Revs"

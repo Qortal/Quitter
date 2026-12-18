@@ -11,16 +11,18 @@ import {
 import { useSetAtom } from 'jotai';
 import { keyframes, styled } from '@mui/system';
 import CheckRoundedIcon from '@mui/icons-material/CheckRounded';
+import OpenInFullRoundedIcon from '@mui/icons-material/OpenInFullRounded';
 import PlayArrowRoundedIcon from '@mui/icons-material/PlayArrowRounded';
 import { EmbedDismissButton } from '../EmbedDismissButton';
 import { useIntersectionObserver } from '../../hooks/useIntersectionObserver';
 import { useQdnImageSrc } from '../../hooks/useQdnImageSrc';
 import { useRevDocumentStatus } from '../../hooks/useUserRevArchive';
 import { revOriginOf, revViewerAtom } from '../../state/global/revs';
-import { REV_GOLD, REV_GOLD_DARK, REV_GOLD_LIGHT } from '../../styles/revRing';
+import { REV_GOLD, REV_GOLD_LIGHT } from '../../styles/revRing';
 import { revPosterIdentifier, type RevRow } from '../../utils/revQdn';
 import { revPostDateParts, type RevPostItem } from '../../utils/revPost';
 import { preloadRevViewer } from './revChunks';
+import { RevMark } from './RevMark';
 import { REV_GOLD_FRAME, RevPosterFace } from './RevPosterFace';
 
 const EASE = 'cubic-bezier(0.2, 0.8, 0.2, 1)';
@@ -89,31 +91,6 @@ const Ribbon = styled('div')(({ theme }) => {
   };
 });
 
-const RibbonBadge = styled('span')({
-  flexShrink: 0,
-  display: 'inline-flex',
-  alignItems: 'center',
-  gap: 4,
-  height: 20,
-  padding: '0 8px 0 6px',
-  borderRadius: 999,
-  color: '#2b1f06',
-  fontSize: 11,
-  fontWeight: 850,
-  letterSpacing: '0.07em',
-  textTransform: 'uppercase',
-  background: `linear-gradient(135deg, ${REV_GOLD_LIGHT}, ${REV_GOLD} 55%, #c39a48)`,
-  boxShadow: '0 2px 8px rgba(212, 172, 79, 0.35)',
-  '&::before': {
-    content: '""',
-    width: 8,
-    height: 8,
-    borderRadius: '50%',
-    border: `2px solid ${REV_GOLD_DARK}`,
-    boxSizing: 'border-box',
-  },
-});
-
 const RibbonWords = styled('span')({ flex: '1 1 auto', minWidth: 0 });
 const RibbonDate = styled('strong')({ fontWeight: 800, whiteSpace: 'nowrap' });
 // On a narrow card "made …" goes to a line of its own, never half of it.
@@ -134,6 +111,21 @@ export function RevPostRibbon({
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const seen = useIntersectionObserver(ref, { threshold: 0.6 });
+  const openViewer = useSetAtom(revViewerAtom);
+  const first = items[0];
+  // The mark opens All Revs, with this post's Revs waiting behind it.
+  const openAll =
+    place === 'post' && first
+      ? (event: MouseEvent<HTMLElement>) => {
+          event.stopPropagation();
+          openViewer({
+            people: [{ name: first.name, revs: revPostRows(items) }],
+            startName: first.name,
+            startIdentifier: first.identifier,
+            openGrid: true,
+          });
+        }
+      : undefined;
   const parts = revPostDateParts(
     items.length,
     sharedAt,
@@ -146,7 +138,11 @@ export function RevPostRibbon({
       data-shine={seen ? '' : undefined}
       data-testid="rev-post-ribbon"
     >
-      <RibbonBadge>Rev</RibbonBadge>
+      <RevMark
+        size={11}
+        onOpenAll={openAll}
+        onPointerEnter={openAll ? preloadRevViewer : undefined}
+      />
       <RibbonWords>
         {parts.lead} <RibbonDate>{parts.date}</RibbonDate>
         {parts.made ? <RibbonMade> · {parts.made}</RibbonMade> : null}
@@ -358,6 +354,8 @@ const WatchButton = styled('button')({
   boxShadow: '0 4px 14px rgba(212, 172, 79, 0.35)',
   transition: 'transform 160ms ease, filter 160ms ease',
   '& svg': { fontSize: 22 },
+  // The expand arrows look bigger than the play triangle at one size.
+  '& svg.expand': { fontSize: 17, margin: '0 3px' },
   '@media (hover: hover)': {
     '&:hover': { filter: 'brightness(1.06)', transform: 'scale(1.03)' },
   },
@@ -509,6 +507,8 @@ export function RevPostBlock({
   const count = items.length;
   const playable = items.filter((item) => !gone.has(item.identifier));
   const firstPlayable = items.findIndex((item) => !gone.has(item.identifier));
+  // Photos open full screen; only a set with a video in it plays.
+  const photosOnly = playable.every((item) => item.type !== 'video');
 
   const play = (index: number, element: HTMLElement | null) => {
     const start = items[index];
@@ -586,8 +586,18 @@ export function RevPostBlock({
               play(firstPlayable, tile);
             }}
           >
-            <PlayArrowRoundedIcon />
-            {playable.length > 1 ? `Play all ${playable.length}` : 'Watch'}
+            {photosOnly ? (
+              <OpenInFullRoundedIcon className="expand" />
+            ) : (
+              <PlayArrowRoundedIcon />
+            )}
+            {photosOnly
+              ? playable.length > 1
+                ? `View all ${playable.length}`
+                : 'Full screen'
+              : playable.length > 1
+                ? `Play all ${playable.length}`
+                : 'Watch'}
           </WatchButton>
         </Footer>
       ) : null}
