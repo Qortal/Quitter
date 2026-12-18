@@ -157,7 +157,10 @@ import { useNavigateIfRouted } from './chain/cardHelpers';
 import { useBlockedNames } from '../hooks/useBlockedNames';
 import { useIsFollowingFromList } from '../hooks/useFollows';
 import { useRevRing } from '../hooks/useRevRing';
-import { revOriginOf } from '../state/global/revs';
+import { revOriginOf, revViewerAtom } from '../state/global/revs';
+import { useRevLike } from '../hooks/useRevLike';
+import { useRevReplies } from '../hooks/useRevReplies';
+import { preloadRevViewer } from './revs/revChunks';
 import { WithRevRing } from './WithRevRing';
 import { usePostBookmark } from '../hooks/useBookmarks';
 import { BookmarkFolderPickerButton } from './BookmarkFolderPicker';
@@ -193,6 +196,7 @@ import { findQdnImageEmbeds } from '../utils/qdnImageEmbeds';
 import {
   isRevPostPhoto,
   isRevPostRev,
+  loneRevOf,
   readRevPostItems,
 } from '../utils/revPost';
 import { parseRevShareLink } from '../utils/revShareLinks';
@@ -201,7 +205,7 @@ import {
   isTqc1Reply,
   rememberConversationRoot,
 } from '../utils/tqc1Replies';
-import { RevPostBlock, RevPostRibbon } from './revs/RevPostBlock';
+import { RevPostBlock, RevPostRibbon, revPostRows } from './revs/RevPostBlock';
 import { isValidPoll, type PostPoll as PostPollData } from '../utils/polls';
 import {
   cardEmbedTextParts,
@@ -999,6 +1003,22 @@ export function Post({
     );
   }
 
+  // A post that is one of its author's Revs and nothing else is that Rev
+  // (utils/revPost): its likes, replies and SuperLikes are the Rev's, the
+  // same as in the player. A repost of it carries the Rev too.
+  const loneRev = useMemo(
+    () =>
+      post.data
+        ? loneRevOf({
+            ...post.data,
+            name:
+              post.data.repostMetadata?.originalPostName ||
+              post.qortalMetadata.name,
+          })
+        : null,
+    [post.data, post.qortalMetadata.name]
+  );
+
   // Only fetch counts when post becomes visible
   const {
     count: replyCount,
@@ -1007,16 +1027,22 @@ export function Post({
   } = useReplies(
     post.qortalMetadata.identifier,
     post.data?.groupId,
-    isVisible && replyCountOverride == null,
+    isVisible && replyCountOverride == null && !loneRev,
     carriedSubject
   );
   const rememberedReplies = useReplyCountSnapshot(
     post.qortalMetadata.identifier
   );
-  const shownReplyCount = Math.max(
-    replyCountOverride ?? replyCount ?? 0,
-    rememberedReplies.count
+  // Only the count: the replies themselves open with the Rev.
+  const revReplies = useRevReplies(
+    loneRev && isVisible
+      ? { name: loneRev.name, identifier: loneRev.identifier }
+      : null,
+    false
   );
+  const shownReplyCount = loneRev
+    ? (revReplies.count ?? 0)
+    : Math.max(replyCountOverride ?? replyCount ?? 0, rememberedReplies.count);
   const [replyPeekOpen, setReplyPeekOpen] = useState(false);
   const {
     comments: replyComments,
@@ -1025,12 +1051,13 @@ export function Post({
   } = useReplyThread(
     post.qortalMetadata.identifier,
     post.data?.groupId,
-    inlineReplyThreadEnabled(
-      repliesBelow,
-      isVisible,
-      replyPeekOpen,
-      shownReplyCount
-    ),
+    !loneRev &&
+      inlineReplyThreadEnabled(
+        repliesBelow,
+        isVisible,
+        replyPeekOpen,
+        shownReplyCount
+      ),
     carriedSubject
   );
 
@@ -1218,11 +1245,26 @@ export function Post({
   );
   const repostRelease = useDidTurnOff(hasAlreadyReposted);
 
-  // For reposts, use the original post identifier for likes
-  const likeIdentifier = isRepost
-    ? post.data.repostMetadata?.originalPostIdentifier ||
-      post.qortalMetadata.identifier
-    : post.qortalMetadata.identifier;
+  // For reposts, use the original post identifier for likes; a post that is
+  // a Rev likes, and is SuperLiked, as the Rev.
+  const likeIdentifier = loneRev
+    ? loneRev.identifier
+    : isRepost
+      ? post.data.repostMetadata?.originalPostIdentifier ||
+        post.qortalMetadata.identifier
+      : post.qortalMetadata.identifier;
+  const revLike = useRevLike();
+  const playRevs = useSetAtom(revViewerAtom);
+  // The Rev's replies, in the player, as from its replies button there.
+  const openRevReplies = (focus: boolean) => {
+    if (!loneRev) return;
+    playRevs({
+      people: [{ name: loneRev.name, revs: revPostRows([loneRev]) }],
+      startName: loneRev.name,
+      startIdentifier: loneRev.identifier,
+      openSheet: { tab: 'replies', focus },
+    });
+  };
   const pollChoices = useAtomEntry(publishedPollChoicesAtom, likeIdentifier);
 
   // Check if the current user has liked this post (or the original post for reposts) (only when visible)
@@ -1499,6 +1541,13 @@ export function Post({
   };
   const pressLike = () => {
     if (cannotLike) return;
+    if (loneRev) {
+      void revLike.now(
+        { name: loneRev.name, identifier: loneRev.identifier },
+        hasLiked
+      );
+      return;
+    }
     // Liked on Torq before: that like is taken back. Otherwise the video's.
     if (!hasLiked && qtubeStats && !qtube.likeBlocked) {
       void qtube.toggleLike();
@@ -3606,7 +3655,7 @@ export function Post({
                 isLoading={isLoadingReplies && shownReplyCount === 0}
                 comments={replyCommentsReady ? replyComments : null}
                 commentsLoading={isLoadingReplyComments}
-                showPreview={!isReplyInThread && !repliesBelow}
+                showPreview={!isReplyInThread && !repliesBelow && !loneRev}
                 alsoLiked={likers}
                 alsoReposted={repostUsers}
                 pollChoices={pollChoices}
@@ -3615,6 +3664,10 @@ export function Post({
                 superLikes={superLikeReplyMarks}
                 onOpenChange={setReplyPeekOpen}
                 onOpenThread={() => {
+                  if (loneRev) {
+                    openRevReplies(false);
+                    return;
+                  }
                   if (onOpenReply && isReplyInThread) {
                     openHoveredReply(
                       post.qortalMetadata.identifier,
@@ -3631,7 +3684,8 @@ export function Post({
                   openHoveredReply(comment.identifier, comment.userName)
                 }
                 onQuickReply={() => {
-                  if (!cannotReply) {
+                  if (loneRev) openRevReplies(true);
+                  else if (!cannotReply) {
                     onReply(
                       post.qortalMetadata.identifier,
                       post.qortalMetadata.name,
@@ -3653,9 +3707,12 @@ export function Post({
               >
                 <ActionButton
                   size="small"
+                  // A post that is a Rev: its replies open in the player.
+                  onPointerEnter={loneRev ? preloadRevViewer : undefined}
                   onClick={(e) => {
                     e.stopPropagation();
-                    if (!cannotReply) {
+                    if (loneRev) openRevReplies(true);
+                    else if (!cannotReply) {
                       onReply(
                         post.qortalMetadata.identifier,
                         post.qortalMetadata.name,
@@ -3841,6 +3898,7 @@ export function Post({
                 .replace(/\s+/g, ' ')
                 .slice(0, 120),
               isReply: Boolean(readReplyLocation(post.data)),
+              isRev: Boolean(loneRev),
             }}
             onClose={() => setSuperLikeOpen(false)}
           />

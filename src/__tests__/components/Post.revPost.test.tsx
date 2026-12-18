@@ -1,6 +1,6 @@
 import type { MouseEvent } from 'react';
 import { beforeEach, describe, it, expect, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ThemeProvider, createTheme } from '@mui/material/styles';
 
 vi.mock('qapp-core', () => ({
@@ -32,7 +32,23 @@ vi.mock('../../hooks/useHasLiked', () => ({
   useHasLiked: () => ({ hasLiked: false, isLoading: false }),
 }));
 vi.mock('../../hooks/useLikes', () => ({
-  useLikes: () => ({ count: 0, likers: [], isLoading: false }),
+  useLikes: vi.fn((identifier: string) => ({
+    count: identifier === 'revA' ? 5 : 0,
+    likers: [],
+    isLoading: false,
+  })),
+}));
+vi.mock('../../hooks/useRevReplies', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../hooks/useRevReplies')>()),
+  useRevReplies: vi.fn((rev: { identifier: string } | null) => ({
+    count: rev?.identifier === 'revA' ? 3 : null,
+    replies: null,
+    loading: false,
+    failed: false,
+    reload: vi.fn(),
+    send: vi.fn(),
+    remove: vi.fn(),
+  })),
 }));
 vi.mock('../../hooks/useVideoMetadata', () => ({
   useVideoMetadata: vi.fn(() => ({ videosWithMetadata: [], isLoading: false })),
@@ -100,6 +116,8 @@ import { makeGlobalMock } from '../../test/qappCoreMock';
 import { createTestStore, jotaiWrapper } from '../../test/jotaiTestHelpers';
 import { bookmarksLoadedForAtom } from '../../state/global/bookmarks';
 import { Post, PostData } from '../../components/Post';
+import { useLikes } from '../../hooks/useLikes';
+import { revViewerAtom } from '../../state/global/revs';
 
 import { resetRevArchives } from '../../hooks/useUserRevArchive';
 
@@ -149,13 +167,14 @@ function renderPost(data: Partial<PostData['data']>) {
       created: SHARED,
     } as any,
   };
-  return render(
+  const view = render(
     <Wrapper>
       <ThemeProvider theme={createTheme()}>
         <Post post={post} onClick={vi.fn()} />
       </ThemeProvider>
     </Wrapper>
   );
+  return { ...view, store };
 }
 
 describe('a Rev post in the feed', () => {
@@ -196,6 +215,38 @@ describe('a Rev post in the feed', () => {
     await waitFor(() =>
       expect(screen.getAllByText("This Rev isn't available")).toHaveLength(2)
     );
+  });
+
+  it('is the Rev when it holds only one Rev: its likes and replies are the Rev’s', () => {
+    const { store } = renderPost({
+      revs: [revs[0]],
+      text: `${PHOTO_LINK}\n\n${REV_LINK}`,
+    } as Partial<PostData['data']>);
+    const likesAsked = vi.mocked(useLikes).mock.calls.map((call) => call[0]);
+    expect(likesAsked).toContain('revA');
+    expect(likesAsked).not.toContain('POST_REV_1');
+    const actions = document.querySelector('[data-post-actions]')!;
+    expect(actions).toHaveTextContent('3');
+    expect(actions).toHaveTextContent('5');
+
+    // The replies button opens the Rev's replies in the player.
+    const reply = screen
+      .getByTestId('ChatBubbleOutlineIcon')
+      .closest('button')!;
+    fireEvent.click(reply);
+    expect(store.get(revViewerAtom)).toMatchObject({
+      people: [{ name: 'bob', revs: [{ identifier: 'revA' }] }],
+      startIdentifier: 'revA',
+      openSheet: { tab: 'replies', focus: true },
+    });
+  });
+
+  it('stays a post of its own with words of its own', () => {
+    vi.mocked(useLikes).mockClear();
+    renderPost({ revs: [revs[0]] } as Partial<PostData['data']>);
+    const likesAsked = vi.mocked(useLikes).mock.calls.map((call) => call[0]);
+    expect(likesAsked).toContain('POST_REV_1');
+    expect(likesAsked).not.toContain('revA');
   });
 
   it('is a plain post when its Revs aren’t its author’s', () => {
