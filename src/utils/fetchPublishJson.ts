@@ -5,6 +5,7 @@ import {
   isBroughtReply,
   isTqc1Reply,
 } from './tqc1Replies';
+import { subwireArticleAsPost } from './subwireLinks';
 
 /**
  * A QDN JSON document, such as a post, with its search metadata: what
@@ -107,7 +108,10 @@ export async function fetchPublishJson(
     );
     return {
       hasResource,
-      resource: { qortalMetadata: metadata, data },
+      resource: {
+        qortalMetadata: metadata,
+        data: subwireArticleAsPost(ref, data),
+      },
       error: null,
     };
   } catch {
