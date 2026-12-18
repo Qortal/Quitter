@@ -15,7 +15,8 @@ import {
 } from './revLayers';
 import { REV_BATCH_ID_PATTERN } from './revOrder';
 import { revFilename, revMediaIdentifier, type RevRow } from './revQdn';
-import { buildRevShareLink } from './revShareLinks';
+import { parseTorqPostLink } from './quitterCompat';
+import { buildRevShareLink, parseRevShareLink } from './revShareLinks';
 
 /** The most Revs one post holds: a whole set. */
 export const REV_POST_MAX = REV_MAX_BATCH;
@@ -166,6 +167,73 @@ export function isRevPost(post: Parameters<typeof readRevPostItems>[0]) {
   return readRevPostItems(post).length > 0;
 }
 
+const PHOTO_LINK_START = 'qortal://use-embed/IMAGE?';
+
+/**
+ * The Rev a post is, when it holds one of its author's Revs and nothing
+ * else: no words, poll, photos, files, GIFs or videos of its own, only the
+ * links it carries for other apps. Such a post is the Rev: its likes,
+ * replies and SuperLikes are the Rev's, and so are a repost's of it. A post
+ * with anything more, a set of Revs or a private group post stays a post of
+ * its own.
+ */
+export function loneRevOf(
+  post:
+    | {
+        name?: unknown;
+        revs?: unknown;
+        text?: unknown;
+        poll?: unknown;
+        images?: unknown;
+        gifs?: unknown;
+        attachments?: unknown;
+        videos?: unknown;
+        groupId?: unknown;
+        encryptedContent?: unknown;
+      }
+    | null
+    | undefined
+): RevPostItem | null {
+  if (!post || post.groupId || post.encryptedContent) return null;
+  if (post.poll) return null;
+  const items = readRevPostItems(post);
+  if (items.length !== 1) return null;
+  const item = items[0];
+  const some = (value: unknown) => Array.isArray(value) && value.length > 0;
+  if (some(post.images) || some(post.gifs) || some(post.attachments)) {
+    return null;
+  }
+  // A video Rev's post points at it through a stub of its own.
+  if (
+    Array.isArray(post.videos) &&
+    post.videos.some(
+      (video) =>
+        !isRevPostVideoIdentifier(
+          (video as { identifier?: unknown } | null)?.identifier
+        )
+    )
+  ) {
+    return null;
+  }
+  const words = String(typeof post.text === 'string' ? post.text : '')
+    .split(/\s+/)
+    .filter(Boolean)
+    .filter((word) => {
+      if (word.startsWith(PHOTO_LINK_START)) {
+        const params = new URLSearchParams(word.slice(PHOTO_LINK_START.length));
+        return !isRevPostPhoto(items, {
+          name: params.get('name') ?? '',
+          identifier: params.get('identifier') ?? '',
+        });
+      }
+      const rev = parseRevShareLink(word);
+      if (rev) return !isRevPostRev(items, rev);
+      // The link back into Torq that posts carry for other apps.
+      return !parseTorqPostLink(word);
+    });
+  return words.length ? null : item;
+}
+
 /** A Rev photo's link in a post: where the Rev keeps its picture. */
 export function revPhotoEmbedLink(item: RevPostItem): string {
   const params = new URLSearchParams({
@@ -175,7 +243,7 @@ export function revPhotoEmbedLink(item: RevPostItem): string {
   if (item.mimeType?.startsWith('image/')) {
     params.set('mimeType', item.mimeType);
   }
-  return `qortal://use-embed/IMAGE?${params.toString()}`;
+  return `${PHOTO_LINK_START}${params.toString()}`;
 }
 
 /**

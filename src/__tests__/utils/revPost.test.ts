@@ -9,6 +9,7 @@ import {
   REV_POST_MAX,
   buildRevVideoMetadata,
   isRevPostPhoto,
+  loneRevOf,
   readRevPostItems,
   revPostDateLine,
   revIsCovered,
@@ -173,6 +174,67 @@ describe('revPost', () => {
       type: 'video',
       durationMs: 5000,
     });
+  });
+});
+
+describe('a post that is one Rev', () => {
+  const links = (items: RevPostItem[]) => revPostLinks(items).join('\n\n');
+  const lone = (extra: Record<string, unknown> = {}) => ({
+    name: 'alice',
+    revs: [photo],
+    text: links([photo]),
+    ...extra,
+  });
+
+  it('is the Rev when the post holds only it and the links it carries', () => {
+    expect(loneRevOf(lone())?.identifier).toBe('revA');
+    // With the link back into Torq, or the photo link's parts reordered.
+    expect(
+      loneRevOf(
+        lone({
+          text: `${links([photo])}\nqortal://APP/Torq/post/alice/p1`,
+        })
+      )?.identifier
+    ).toBe('revA');
+    expect(
+      loneRevOf(
+        lone({
+          text: 'qortal://use-embed/IMAGE?identifier=revA_m&name=alice\nqortal://APP/Torq/rev/alice/revA',
+        })
+      )?.identifier
+    ).toBe('revA');
+    // A video Rev, pointed at through its stub.
+    expect(
+      loneRevOf({
+        name: 'alice',
+        revs: [video],
+        text: links([video]),
+        videos: [{ identifier: 'torq_revpost_x', name: 'alice' }],
+      })?.identifier
+    ).toBe('revB');
+  });
+
+  it('stays a post of its own with anything more', () => {
+    expect(
+      loneRevOf(lone({ text: `${links([photo])}\nLook at this` }))
+    ).toBeNull();
+    expect(
+      loneRevOf(lone({ revs: [photo, video], text: links([photo, video]) }))
+    ).toBeNull();
+    expect(loneRevOf(lone({ poll: { options: [] } }))).toBeNull();
+    expect(loneRevOf(lone({ images: [{ src: 'x' }] }))).toBeNull();
+    expect(loneRevOf(lone({ attachments: [{}] }))).toBeNull();
+    expect(
+      loneRevOf(lone({ videos: [{ identifier: 'clip', name: 'alice' }] }))
+    ).toBeNull();
+    expect(
+      loneRevOf(
+        lone({ text: `${links([photo])}\nqortal://APP/Torq/rev/bob/revZ` })
+      )
+    ).toBeNull();
+    expect(loneRevOf(lone({ groupId: 7 }))).toBeNull();
+    // Someone else's Rev isn't a Rev post at all.
+    expect(loneRevOf(lone({ name: 'bob' }))).toBeNull();
   });
 });
 

@@ -27,6 +27,8 @@ import { ReplyThread } from './ReplyThread';
 import { PollChoicePost } from './PollChoiceMark';
 import { expandParentsForPreview } from '../hooks/replyThread';
 import { replyDraftKey } from '../utils/composerDrafts';
+import { loneRevOf } from '../utils/revPost';
+import { RevPostReplies } from './revs/RevPostReplies';
 
 function hashReplyId(): string | null {
   if (typeof window === 'undefined') return null;
@@ -361,8 +363,20 @@ export function PostPage({
   const ownNames = useOwnNames();
   const showHiddenRepliesOnMyPost = isOwnName(heroName, ownNames);
 
+  // A post that is one Rev has the Rev's replies, not a thread of its own.
+  const heroRev = useMemo(
+    () =>
+      heroPost?.data
+        ? loneRevOf({
+            ...heroPost.data,
+            name: heroPost.data.repostMetadata?.originalPostName || heroName,
+          })
+        : null,
+    [heroPost?.data, heroName]
+  );
+
   const thread = useConversationThread(heroId, groupId, {
-    enabled: Boolean(heroPost && conversation.hasResource),
+    enabled: Boolean(heroPost && conversation.hasResource && !heroRev),
     focusId,
     expandParentIds,
   });
@@ -552,7 +566,9 @@ export function PostPage({
           )}
         </MainPostContainer>
 
-        {auth?.name && heroPost && !heroRemoved ? (
+        {heroRev && !heroRemoved ? <RevPostReplies rev={heroRev} /> : null}
+
+        {auth?.name && heroPost && !heroRemoved && !heroRev ? (
           <ReplyInputContainer data-post-reply-composer="">
             <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
               Reply to this post
@@ -571,9 +587,9 @@ export function PostPage({
           </ReplyInputContainer>
         ) : null}
 
-        <Divider />
+        {heroRev ? null : <Divider />}
 
-        <RepliesContainer>
+        <RepliesContainer style={heroRev ? { display: 'none' } : undefined}>
           <Typography variant="h6" fontWeight={700} sx={{ px: 2, mb: 2 }}>
             Replies
           </Typography>
