@@ -160,6 +160,35 @@ describe('RevPostBlock', () => {
     ]);
   });
 
+  it('puts a play badge on a video Rev only, not on a photo', async () => {
+    vi.mocked(fetchRevDocument).mockImplementation(async (_name, id) => {
+      const doc = revDocument(id);
+      return id === 'rev_0'
+        ? ({
+            ...doc,
+            media: {
+              type: 'image',
+              service: 'IMAGE',
+              identifier: `${id}_m`,
+              mimeType: 'image/jpeg',
+              width: 1080,
+              height: 1920,
+            },
+          } as RevDocument)
+        : doc;
+    });
+    renderWith(<RevPostBlock items={[item(0)]} />);
+    const block = screen.getByTestId('rev-post-block');
+    await within(block).findByTestId('rev-post-layers');
+    expect(block.querySelector('[data-rev-share-play]')).toBeNull();
+    cleanup();
+
+    renderWith(<RevPostBlock items={[item(1)]} />);
+    const video = screen.getByTestId('rev-post-block');
+    await within(video).findByTestId('rev-post-layers');
+    expect(video.querySelector('[data-rev-share-play]')).not.toBeNull();
+  });
+
   it('opens photos full screen and plays only sets with a video', () => {
     renderWith(<RevPostBlock items={[item(0)]} />);
     expect(screen.getByText('Full screen')).toBeInTheDocument();
