@@ -95,6 +95,9 @@ import type { Tqc1CommentsTarget } from './Tqc1CommentsButton';
 import { StandardReplyEditor } from './StandardReplyEditor';
 import { SubwireTipSheet } from './SubwireTipSheet';
 import { TipBadge, type TipBadgeState } from './TipBadge';
+import { WrittenInLabel } from '../WrittenInLabel';
+import { openContentLink } from '../../utils/openContentLink';
+import { writtenInLink } from '../../utils/writtenInLink';
 import { formatTipQort, TIP_TINT_ALPHA } from './tipStyle';
 
 /** Shown once per device, the first time a comment grows too long for the chain. */
@@ -250,6 +253,8 @@ interface ItemContext {
   commentTips: Map<string, CommentTip>;
   /** Who the thread's tips go to: the subject's publisher. */
   tipPublisher: string | null;
+  /** The thread's subject: where a comment from another app opens there. */
+  subject: string;
   /** The comments your own tips from here came with (ownTipKey). */
   ownTipKeys: Set<string>;
   olderTexts: Map<string, string>;
@@ -310,14 +315,17 @@ function CommentHeader({
   created,
   note,
   app,
+  ctx,
   badge,
 }: {
   name: string;
   /** Null when unknown: no time is shown. */
   created: number | null;
   note?: string;
-  /** The app an older comment was written in. */
+  /** The app a comment was written in, when it isn't Torq. */
   app?: string;
+  /** Where its label opens it, in that app. */
+  ctx?: Pick<ItemContext, 'subject' | 'tipPublisher'>;
   /** Shown after the time, such as a SuperLike's amount. */
   badge?: ReactNode;
 }) {
@@ -331,22 +339,11 @@ function CommentHeader({
         {note}
       </Typography>
       {app ? (
-        <Typography
-          component="span"
-          sx={{
-            border: 1,
-            borderColor: 'divider',
-            borderRadius: 999,
-            color: 'text.secondary',
-            fontSize: 11,
-            fontWeight: 650,
-            lineHeight: 1.6,
-            px: 0.75,
-            whiteSpace: 'nowrap',
-          }}
-        >
-          {app}
-        </Typography>
+        <WrittenInLabel
+          app={app}
+          link={ctx ? writtenInLink(app, ctx.subject, ctx.tipPublisher) : null}
+          onOpen={(_event, link) => void openContentLink(link)}
+        />
       ) : null}
       {badge}
     </Box>
@@ -589,6 +586,7 @@ function CommentItem({
             created={node.created}
             note={`${node.updated && !node.deleted ? ' · edited' : ''}${pinned ? ' · pinned' : ''}`}
             app={otherAppOf(node)}
+            ctx={ctx}
             badge={
               shownTip ? (
                 <TipBadge
@@ -733,6 +731,7 @@ function OlderItem({
             created={comment.created}
             note={comment.updated || edited !== undefined ? ' · edited' : ''}
             app={comment.app}
+            ctx={ctx}
           />
           {editing ? (
             // Q-Tube can't delete these, but it reads new words.
@@ -1412,6 +1411,7 @@ export default function Tqc1CommentsPanel({
       texts,
       commentTips,
       tipPublisher,
+      subject: target.subject,
       ownTipKeys,
       olderTexts,
       olderTextsLoaded,
@@ -1467,6 +1467,7 @@ export default function Tqc1CommentsPanel({
       texts,
       commentTips,
       tipPublisher,
+      target.subject,
       ownTipKeys,
       olderTexts,
       olderTextsLoaded,

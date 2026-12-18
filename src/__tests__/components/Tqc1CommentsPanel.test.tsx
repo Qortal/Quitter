@@ -296,6 +296,27 @@ describe('comments on a linked Q-Tube video', () => {
     expect(within(panel).getByText('Comments · 3')).toBeVisible();
   });
 
+  it('opens the video in Q-Tube from a Q-Tube comment’s label', async () => {
+    await seedThread();
+    renderButton();
+    fireEvent.click(await screen.findByTestId('tqc1-comments-button'));
+    const panel = await screen.findByTestId('tqc1-comments-panel');
+    const older = await within(panel).findByTestId('older-comment');
+    const label = within(older).getByRole('button', {
+      name: 'Written in Q-Tube. Open it in Q-Tube',
+    });
+    request.mockClear();
+    fireEvent.click(label);
+    await waitFor(() =>
+      expect(request).toHaveBeenCalledWith({
+        action: 'OPEN_NEW_TAB',
+        qortalLink: `qortal://APP/Q-Tube/video/WINNER/${VIDEO}`,
+      })
+    );
+    // The panel stays open.
+    expect(screen.getByTestId('tqc1-comments-panel')).toBeVisible();
+  });
+
   it('answers a Q-Tube comment in tqc1, pointing at it', async () => {
     const { S, qtubeId } = await seedThread();
     renderButton();

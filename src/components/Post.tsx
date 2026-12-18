@@ -125,6 +125,7 @@ import {
   QTUBE_SUPERLIKE_EMOJI,
   readBroughtSuperLike,
   writtenInApp,
+  writtenInAppLink,
 } from '../utils/carriedReactions';
 import { repostBusyAtom } from '../state/global/reposts';
 import { useUnrepost } from '../hooks/useUnrepost';
@@ -1177,6 +1178,7 @@ export function Post({
     isTqc1Reply(post.qortalMetadata.identifier) ||
     isBroughtReply(post.qortalMetadata.identifier);
   const writtenIn = isStandardComment ? writtenInApp(post.data) : null;
+  const writtenInLink = writtenIn ? writtenInAppLink(post.data) : null;
   const broughtSuperLike = isBroughtReply(post.qortalMetadata.identifier)
     ? readBroughtSuperLike(post.data)
     : null;
@@ -2941,7 +2943,13 @@ export function Post({
                 >
                   {formatTimestamp(post.qortalMetadata.created)}
                 </Typography>
-                {writtenIn ? <WrittenInLabel app={writtenIn} /> : null}
+                {writtenIn ? (
+                  <WrittenInLabel
+                    app={writtenIn}
+                    link={writtenInLink}
+                    onOpen={handleQortalLinkClick}
+                  />
+                ) : null}
                 <EditHistoryButton
                   created={post.qortalMetadata.created}
                   updated={post.qortalMetadata.updated}
@@ -3151,7 +3159,13 @@ export function Post({
             >
               · {formatTimestamp(post.qortalMetadata.created)}
             </Typography>
-            {writtenIn ? <WrittenInLabel app={writtenIn} /> : null}
+            {writtenIn ? (
+              <WrittenInLabel
+                app={writtenIn}
+                link={writtenInLink}
+                onOpen={handleQortalLinkClick}
+              />
+            ) : null}
             <EditHistoryButton
               created={post.qortalMetadata.created}
               updated={post.qortalMetadata.updated}
