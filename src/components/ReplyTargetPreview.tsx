@@ -25,7 +25,7 @@ import { gifsFromPostSources } from '../utils/libraryGifs';
 import { findQdnImageEmbeds } from '../utils/qdnImageEmbeds';
 import { postImageDisplayUrls } from '../utils/postImageUrl';
 import { visiblePostText } from '../utils/quitterCompat';
-import { isValidPoll } from '../utils/polls';
+import { isValidPoll, pollOptionLabel } from '../utils/polls';
 import { backgroundVideoPostContext } from '../utils/backgroundVideos';
 import type { PostData } from './Post';
 
@@ -374,7 +374,9 @@ export function ReplyTargetPreview({
                       Poll
                     </Typography>
                     {poll.options.map((option) => (
-                      <PollOption key={option.id}>{option.text}</PollOption>
+                      <PollOption key={option.id}>
+                        {pollOptionLabel(option, poll.options)}
+                      </PollOption>
                     ))}
                   </PollOptions>
                 ) : null}

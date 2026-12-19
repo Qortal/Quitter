@@ -7,7 +7,10 @@ import {
   isPollClosed,
   isValidPoll,
   nextPollOptionId,
+  labelPollOptions,
   normalizePoll,
+  pollDraftProblem,
+  pollOptionLabel,
   pollEndsAt,
   pollHasImages,
   pollImageChars,
@@ -276,5 +279,96 @@ describe('who can vote and minter weight', () => {
         voterRules: { minLevel: 1 },
       })
     ).toMatchObject({ anonymous: true, voterRules: { minLevel: 1 } });
+  });
+});
+
+describe('pollDraftProblem', () => {
+  const draft = (...texts: string[]) =>
+    texts.map((text, index) => ({ id: `opt_${index + 1}`, text }));
+
+  it('says nothing about a poll that can go out', () => {
+    expect(pollDraftProblem(draft('Yes', 'No'))).toBe('');
+    expect(
+      pollDraftProblem(draft('Yes', 'No'), {
+        anonymous: true,
+        voteKey: createAnonVoteKey(),
+      })
+    ).toBe('');
+  });
+
+  it('names what keeps a poll from going out', () => {
+    expect(pollDraftProblem(draft('Yes', ' '))).toBe(
+      'Give the poll at least 2 choices (words, a photo, or both), or take the poll off.'
+    );
+    expect(pollDraftProblem(draft('Yes', 'yes '))).toBe(
+      'Two poll choices are the same. Change one or take it off.'
+    );
+    expect(
+      pollDraftProblem(draft('Yes', 'No'), { anonymous: true, voteKey: null })
+    ).toBe('The Anon Poll key is missing. Turn Anon Poll off and on again.');
+  });
+});
+
+describe('photo-only poll choices', () => {
+  const photo = (src: string) => ({ src });
+
+  it('keeps a choice that is a photo with no words', () => {
+    const poll = normalizePoll([
+      { id: 'opt_1', text: '', image: photo('AAA') },
+      { id: 'opt_2', text: ' ', image: photo('BBB') },
+      { id: 'opt_3', text: '' },
+    ]);
+    expect(poll).toEqual({
+      options: [
+        { id: 'opt_1', text: '', image: photo('AAA') },
+        { id: 'opt_2', text: '', image: photo('BBB') },
+      ],
+    });
+    expect(isValidPoll(poll)).toBe(true);
+    expect(pollDraftProblem(poll!.options)).toBe('');
+    expect(draftFromPoll(poll!)).toEqual(poll!.options);
+  });
+
+  it('treats the same photo with no words as the same choice', () => {
+    const options = [
+      { id: 'opt_1', text: '', image: photo('AAA') },
+      { id: 'opt_2', text: '', image: photo('AAA') },
+    ];
+    expect(normalizePoll(options)).toBeNull();
+    expect(pollDraftProblem(options)).toBe(
+      'Two poll choices are the same. Change one or take it off.'
+    );
+  });
+
+  it('still turns down a choice with neither words nor a photo', () => {
+    expect(
+      isValidPoll({
+        options: [
+          { id: 'opt_1', text: '', image: photo('AAA') },
+          { id: 'opt_2', text: '' },
+        ],
+      })
+    ).toBe(false);
+  });
+
+  it('labels photo-only choices for readers without changing the poll', () => {
+    const poll = {
+      options: [
+        { id: 'opt_1', text: 'Red' },
+        { id: 'opt_2', text: '', image: photo('BBB') },
+      ],
+    };
+    expect(labelPollOptions(poll).options.map((option) => option.text)).toEqual(
+      ['Red', 'Picture 2']
+    );
+    expect(poll.options[1].text).toBe('');
+    expect(pollOptionLabel(poll.options[1], poll.options)).toBe('Picture 2');
+    const worded = {
+      options: [
+        { id: 'opt_1', text: 'A' },
+        { id: 'opt_2', text: 'B' },
+      ],
+    };
+    expect(labelPollOptions(worded)).toBe(worded);
   });
 });

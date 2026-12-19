@@ -25,6 +25,7 @@ import { PollResultsSummary } from './PollResultsSummary';
 import { PollGroupAvatar } from './PollVoterRulesFields';
 import {
   isAnonymousPoll,
+  labelPollOptions,
   pollEndsAt,
   pollHasImages,
   pollOptionImageUrl,
@@ -386,7 +387,7 @@ function VoterRulesNote({
 
 function PostPollContent({
   postId,
-  poll,
+  poll: publishedPoll,
   isAuthor = false,
   shouldFetch = true,
   groupId,
@@ -399,6 +400,8 @@ function PostPollContent({
   groupId?: number;
   onUserClick?: (userName: string) => void;
 }) {
+  // Photo-only choices read "Picture N" on their buttons and results.
+  const poll = useMemo(() => labelPollOptions(publishedPoll), [publishedPoll]);
   const theme = useTheme();
   const anonymous = isAnonymousPoll(poll);
   const endsAt = pollEndsAt(poll);

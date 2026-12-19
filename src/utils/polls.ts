@@ -47,6 +47,46 @@ export interface PollDraftOption {
   image?: PollImage;
 }
 
+/** A choice is its words, its photo, or both: a photo alone is enough. */
+function hasChoice(option: { text?: unknown; image?: { src?: unknown } }) {
+  const text = typeof option.text === 'string' ? option.text.trim() : '';
+  const src =
+    typeof option.image?.src === 'string' ? option.image.src.trim() : '';
+  return Boolean(text || src);
+}
+
+/** Two choices are the same when they have the same words, or no words and the same photo. */
+function choiceKey(option: { text: string; image?: PollImage }) {
+  const text = option.text.trim().toLowerCase();
+  return text ? `text:${text}` : `image:${option.image?.src.trim() || ''}`;
+}
+
+/**
+ * What a reader sees for a choice: its words, or "Picture N" for a photo
+ * with no words, so its button, result and "voted for" line aren't blank.
+ */
+export function pollOptionLabel(
+  option: { id: string; text?: unknown },
+  options: Array<{ id: string }>
+): string {
+  const text = typeof option.text === 'string' ? option.text.trim() : '';
+  if (text) return text;
+  const index = options.findIndex((item) => item.id === option.id);
+  return `Picture ${index >= 0 ? index + 1 : 1}`;
+}
+
+/** The poll with every photo-only choice labelled for display. Not published. */
+export function labelPollOptions<T extends PostPoll>(poll: T): T {
+  if (poll.options.every((option) => option.text?.trim())) return poll;
+  return {
+    ...poll,
+    options: poll.options.map((option) => ({
+      ...option,
+      text: pollOptionLabel(option, poll.options),
+    })),
+  };
+}
+
 function keptImage(image: PollImage | undefined): { image?: PollImage } {
   const src = typeof image?.src === 'string' ? image.src.trim() : '';
   return src ? { image: { src } } : {};
@@ -78,10 +118,10 @@ export function draftFromPoll(poll: PostPoll): PollDraftOption[] {
   const options = poll.options
     .map((option, index) => ({
       id: option.id || createPollOptionId(index),
-      text: option.text,
+      text: typeof option.text === 'string' ? option.text : '',
       ...keptImage(option.image),
     }))
-    .filter((option) => option.text.trim());
+    .filter(hasChoice);
   while (options.length < MIN_POLL_OPTIONS) {
     options.push({ id: nextPollOptionId(options), text: '' });
   }
@@ -104,7 +144,7 @@ export function normalizePoll(
       text: option.text.trim().slice(0, MAX_POLL_OPTION_LENGTH),
       ...keptImage(option.image),
     }))
-    .filter((option) => option.text);
+    .filter(hasChoice);
 
   if (cleaned.length < MIN_POLL_OPTIONS) {
     return null;
@@ -113,7 +153,7 @@ export function normalizePoll(
   const seen = new Set<string>();
   const unique: PollOption[] = [];
   for (const option of cleaned) {
-    const key = option.text.toLowerCase();
+    const key = choiceKey(option);
     if (seen.has(key)) continue;
     seen.add(key);
     unique.push(option);
@@ -133,6 +173,34 @@ export function normalizePoll(
   const voteKey = settings.voteKey?.trim() || '';
   if (!isAnonVoteKey(voteKey)) return null;
   return { options: unique, anonymous: true, voteKey, ...extras };
+}
+
+/**
+ * Why an open poll can't go out as it stands, or '' when it can. The
+ * composer used to publish the words alone when normalizePoll gave up,
+ * so the writer saw their question go out with no poll under it.
+ */
+export function pollDraftProblem(
+  options: PollDraftOption[],
+  settings?: { anonymous?: boolean; voteKey?: string | null }
+): string {
+  const filled = options
+    .map((option) => ({
+      text: option.text.trim().slice(0, MAX_POLL_OPTION_LENGTH),
+      ...keptImage(option.image),
+    }))
+    .filter(hasChoice);
+  if (filled.length < MIN_POLL_OPTIONS) {
+    return `Give the poll at least ${MIN_POLL_OPTIONS} choices (words, a photo, or both), or take the poll off.`;
+  }
+  const unique = new Set(filled.map(choiceKey));
+  if (unique.size < MIN_POLL_OPTIONS) {
+    return 'Two poll choices are the same. Change one or take it off.';
+  }
+  if (settings?.anonymous && !isAnonVoteKey(settings.voteKey?.trim() || '')) {
+    return 'The Anon Poll key is missing. Turn Anon Poll off and on again.';
+  }
+  return '';
 }
 
 function readVoterRules(value: unknown): PollVoterRules | null {
@@ -269,7 +337,7 @@ export function isValidPoll(poll: unknown): poll is PostPoll {
       typeof option.id === 'string' &&
       option.id.trim() &&
       typeof option.text === 'string' &&
-      option.text.trim()
+      hasChoice(option)
   );
   if (!optionsOk) return false;
   const record = poll as PostPoll;

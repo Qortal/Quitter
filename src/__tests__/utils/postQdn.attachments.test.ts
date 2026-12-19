@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { createAnonVoteKey } from '../../utils/anonPoll';
 import { publishPost, publishReply, updatePost } from '../../utils/postQdn';
 
 vi.mock('qapp-core', () => ({
@@ -688,6 +689,58 @@ describe('formatting under a card embed', () => {
     const [post, reply] = encrypted.map((b64) => JSON.parse(atob(b64)));
     expect(post.richTextAfter).toBe('Under the <i>card</i>');
     expect(reply.richTextAfter).toBe('Under the <b>card</b>');
+  });
+
+  it('encrypts a group post with its anon poll, voting held to another group', async () => {
+    const encrypted: string[] = [];
+    (globalThis as unknown as { qortalRequest: unknown }).qortalRequest = vi.fn(
+      async (params: { action: string; base64?: string }) => {
+        if (params.action === 'ENCRYPT_QORTAL_GROUP_DATA') {
+          encrypted.push(params.base64 || '');
+          return 'cipher-text';
+        }
+        return true;
+      }
+    );
+    type Resources = Array<Record<string, unknown>>;
+    const publishMultipleResources = vi.fn(
+      async (_resources: Resources) => undefined
+    );
+    const poll = {
+      options: [
+        { id: 'opt_1', text: 'Yes' },
+        { id: 'opt_2', text: 'No' },
+      ],
+      anonymous: true,
+      voteKey: createAnonVoteKey(),
+      voterRules: { groupId: 9, groupName: 'Voters' },
+    };
+
+    await publishPost({
+      text: 'Ship it?',
+      media: [],
+      identifierOperations: {
+        buildIdentifier: async () => 'GROUP_POST',
+        hashString: async () => 'hash',
+      },
+      addNewResources: vi.fn(),
+      userName: 'alice',
+      publishMultipleResources,
+      updateNewResources: vi.fn(),
+      groupId: 7,
+      poll,
+    });
+
+    // The poll travels inside the encryption, the post outside holds none.
+    const inside = JSON.parse(atob(encrypted[0]));
+    expect(inside.poll).toEqual(poll);
+    expect(inside.text).toContain('Ship it?');
+    const postResource = publishMultipleResources.mock.calls[0][0].find(
+      (item) => item.identifier === 'GROUP_POST'
+    );
+    const post = JSON.parse(atob(String(postResource?.base64)));
+    expect(post).toMatchObject({ groupId: 7, text: '' });
+    expect(post).not.toHaveProperty('poll');
   });
 
   it('re-encrypts the continuation formatting when a group post is edited', async () => {
