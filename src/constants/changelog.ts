@@ -29,6 +29,18 @@ export function releaseSections(release: TorqRelease): TorqReleaseSection[] {
 
 export const TORQ_CHANGELOG: TorqRelease[] = [
   {
+    version: '2.0.5',
+    date: '19 December 2026',
+    title: 'Polls of pictures',
+    summary:
+      'A poll choice can be just a photo, and a poll never goes missing from a post: if it can’t go out yet, Torq says why.',
+    notes: [
+      'A poll choice can be words, a photo, or both. A poll of logos or pictures needs no words: each picture shows as Picture 1, Picture 2 and so on, under it and in the results.',
+      'A poll whose choices were only photos used to be left out without a word, so the post, in a group too, went out as the question alone. Now Post stays put and says what the poll still needs, such as a second choice.',
+      'A SubWire article opened from a comment alert shows as its card, above its comments, instead of an empty post.',
+    ],
+  },
+  {
     version: '2.0.4',
     date: '18 December 2026',
     title: 'A new Rev player, comments that come with a link, and tips',
