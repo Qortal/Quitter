@@ -31,6 +31,13 @@ vi.mock('../../utils/pageScroll', async (importOriginal) => ({
   holdElementAboveKeyboard,
 }));
 
+// A picked photo becomes its file name, so each choice's photo is known.
+vi.mock('../../utils/postQdn', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../utils/postQdn')>()),
+  compressImage: async (file: File) => file,
+  fileToBase64: async (file: File) => btoa(file.name),
+}));
+
 import { isAnonVoteKey } from '../../utils/anonPoll';
 import { NewPostInput } from '../../components/NewPostInput';
 import { createTestStore, jotaiWrapper } from '../../test/jotaiTestHelpers';
@@ -145,7 +152,7 @@ describe('NewPostInput poll', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Post' }));
     expect(onPost).not.toHaveBeenCalled();
     expect(showError).toHaveBeenCalledWith(
-      'Fill in at least 2 poll choices, or take the poll off.'
+      'Give the poll at least 2 choices (words, a photo, or both), or take the poll off.'
     );
 
     fireEvent.change(screen.getByLabelText('Poll option 2'), {
@@ -154,7 +161,7 @@ describe('NewPostInput poll', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Post' }));
     expect(onPost).not.toHaveBeenCalled();
     expect(showError).toHaveBeenLastCalledWith(
-      'Give the poll choices different words.'
+      'Two poll choices are the same. Change one or take it off.'
     );
 
     fireEvent.change(screen.getByLabelText('Poll option 2'), {
@@ -167,6 +174,50 @@ describe('NewPostInput poll', () => {
           options: [
             { id: 'opt_1', text: 'Coffee' },
             { id: 'opt_2', text: 'Tea' },
+          ],
+        },
+      })
+    );
+  });
+
+  it('publishes a poll whose choices are photos with no words', async () => {
+    const onPost = vi.fn();
+    showError.mockClear();
+    const { container } = renderComposer(onPost);
+    const field = screen.getByTestId('new-post-composer');
+    field.textContent = 'Which logo?';
+    fireEvent.input(field);
+
+    fireEvent.click(screen.getByTitle('Add poll'));
+    const pick = async (choice: number, name: string) => {
+      fireEvent.click(
+        screen.getByRole('button', { name: `Add a photo to choice ${choice}` })
+      );
+      const input = container.querySelector<HTMLInputElement>(
+        'input[type="file"][accept^="image"]'
+      )!;
+      fireEvent.change(input, {
+        target: { files: [new File(['x'], name, { type: 'image/png' })] },
+      });
+      await waitFor(() =>
+        expect(
+          screen.queryByRole('button', {
+            name: `Add a photo to choice ${choice}`,
+          })
+        ).not.toBeInTheDocument()
+      );
+    };
+    await pick(1, 'a.png');
+    await pick(2, 'b.png');
+    fireEvent.click(screen.getByRole('button', { name: 'Post' }));
+
+    expect(showError).not.toHaveBeenCalled();
+    expect(onPost).toHaveBeenCalledWith(
+      expect.objectContaining({
+        poll: {
+          options: [
+            { id: 'opt_1', text: '', image: { src: btoa('a.png') } },
+            { id: 'opt_2', text: '', image: { src: btoa('b.png') } },
           ],
         },
       })

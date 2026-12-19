@@ -266,7 +266,7 @@ export function PollComposer({
         <Typography sx={{ color: 'text.secondary', fontSize: 12, mt: 0.25 }}>
           {anonymous
             ? 'Votes are encrypted. People see anonymous votes, counts, and percentages.'
-            : `Add ${MIN_POLL_OPTIONS}–${MAX_POLL_OPTIONS} choices, with a photo if you like. People can pick one.`}
+            : `Add ${MIN_POLL_OPTIONS}–${MAX_POLL_OPTIONS} choices: words, a photo, or both. People can pick one.`}
         </Typography>
         <Box
           sx={{

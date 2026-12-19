@@ -96,6 +96,26 @@ describe('PostPoll with pictures', () => {
     expect(vote).toHaveBeenCalledWith('opt_2');
   });
 
+  it('names photo-only choices by their place, before and after voting', () => {
+    const photosOnly: PostPollData = {
+      options: [
+        { id: 'opt_1', text: '', image: { src: PNG } },
+        { id: 'opt_2', text: '', image: { src: PNG } },
+      ],
+    };
+    const { unmount } = renderPoll(photosOnly);
+    fireEvent.click(screen.getByRole('radio', { name: 'Vote for Picture 2' }));
+    expect(vote).toHaveBeenCalledWith('opt_2');
+    expect(screen.getByText('Picture 1')).toBeInTheDocument();
+    unmount();
+
+    pollVotesState.myOptionId = 'opt_1';
+    renderPoll(photosOnly);
+    expect(
+      screen.getByRole('button', { name: /^Picture 1, \d+ percent$/ })
+    ).toBeInTheDocument();
+  });
+
   it('lays the picture choices out in a grid, all in view, not a row to scroll', () => {
     renderPoll(picturePoll());
 
