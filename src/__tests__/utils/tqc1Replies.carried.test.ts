@@ -383,6 +383,27 @@ describe('a post that carries a Q-Tube video’s conversation', () => {
     ).toBe(false);
   });
 
+  it('keeps the Q-Apps a Q-Tube comment names in its words', async () => {
+    const said = olderTexts[OLDER_ANSWER];
+    olderTexts[OLDER_ANSWER] = 'Agreed, qortal://APP/NewPipe shows it too';
+    try {
+      await threads();
+      rememberConversationRoot(POSTER, POST, CARRIED);
+      await tqc1RepliesUnder(POST);
+      await tqc1RepliesUnder(OLDER);
+      const answer = await fetchBroughtReplyPublish({
+        name: 'carol',
+        identifier: OLDER_ANSWER,
+      });
+      expect(answer.resource?.data).toMatchObject({
+        text: 'Agreed, qortal://APP/NewPipe shows it too',
+        plainLinks: ['qortal://APP/NewPipe'],
+      });
+    } finally {
+      olderTexts[OLDER_ANSWER] = said;
+    }
+  });
+
   it('says where a reply goes, for the post and for each kind of comment', async () => {
     const { dave } = await threads();
     rememberConversationRoot(POSTER, POST, CARRIED);

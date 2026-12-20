@@ -198,6 +198,36 @@ describe('tqc1Replies', () => {
     expect(qortalRequest).not.toHaveBeenCalled();
   });
 
+  it('keeps the Q-Apps a comment names in its words, not as cards', async () => {
+    const t = await thread();
+    const words =
+      'qortal://APP/Subscreen and qortal://APP/NewPipe do differ. ' +
+      'This one: qortal://APP/Q-Share/file/abc';
+    rows = [
+      await t.row('bob', t.onPost, 2000, words),
+      await t.row('dan', t.gone, 2100, 'Nice post'),
+    ];
+    rememberConversationRoot('Alice', POST);
+    await tqc1RepliesUnder(POST);
+
+    const read = await fetchTqc1ReplyPublish({
+      name: 'bob',
+      identifier: t.onPost,
+    });
+    expect(read.resource?.data).toMatchObject({
+      text: words,
+      // A deep link, such as one Q-Share file, is still a card.
+      plainLinks: ['qortal://APP/Subscreen', 'qortal://APP/NewPipe'],
+    });
+    // Nothing to keep as text: no field.
+    const plain = await fetchTqc1ReplyPublish({
+      name: 'dan',
+      identifier: t.gone,
+    });
+    expect(plain.resource?.data).toMatchObject({ text: 'Nice post' });
+    expect(plain.resource?.data).not.toHaveProperty('plainLinks');
+  });
+
   it('reads a comment as a reply to where it goes', async () => {
     const t = await thread();
     rows = [await t.row('bob', t.answer, 2100, 'Me again', 'bob')];
