@@ -587,6 +587,7 @@ export function RevTextTool({
             >
               {draft.text && (
                 <RevText
+                  raw
                   layer={{
                     ...PREVIEW_PLACE,
                     ...draft,

@@ -18,6 +18,7 @@ import {
   type RevPostItem,
 } from '../../utils/revPost';
 import { parseQdnImageEmbed } from '../../utils/qdnImageEmbeds';
+import { packHashtagKeywords } from '../../utils/hashtagSearch';
 import { parseRevShareLink } from '../../utils/revShareLinks';
 
 vi.mock('qapp-core', () => ({
@@ -32,7 +33,10 @@ vi.mock('../../utils/revPostCard', () => ({
 }));
 
 // Each Rev's document, by identifier: what lies over its photo or video.
-const revLayers = new Map<string, { type: string; behind?: boolean }[]>();
+const revLayers = new Map<
+  string,
+  { type: string; behind?: boolean; text?: string }[]
+>();
 vi.mock('../../utils/revQdn', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../utils/revQdn')>()),
   fetchRevDocument: async (_name: string, identifier: string) => {
@@ -353,6 +357,48 @@ describe('publishing a Rev post', () => {
     expect(post.videos ?? []).toEqual([]);
     expect(post.text).not.toContain('revA_m');
     expect(post.text).toContain('qortal://APP/Torq/rev/alice/revA');
+  });
+
+  it('carries the #tags written on its Revs, so the post is found under them', async () => {
+    revLayers.set('revA', [
+      { type: 'text', text: '@{Biohackers Corner}\n#BESTSELLER' },
+    ]);
+    revLayers.set('revB', [{ type: 'text', text: 'Late #hills light' }]);
+    const { resources } = await publish({ text: 'Out on the #hills' });
+    const description = String(resources[0].description);
+    expect(description).toContain(
+      packHashtagKeywords(['#hills', '#BESTSELLER'])
+    );
+
+    // An edit keeps them.
+    const published = decode(resources[0].base64 as string) as Post;
+    const publishMultipleResources = vi.fn(async () => undefined);
+    await updatePost(
+      'alice',
+      'POST_1',
+      'Out again',
+      {},
+      vi.fn(),
+      {
+        qortalMetadata: {
+          name: 'alice',
+          service: 'DOCUMENT',
+          identifier: 'POST_1',
+          created: SHARED,
+        },
+        data: published,
+      } as never,
+      publishMultipleResources,
+      []
+    );
+    const edited = (
+      publishMultipleResources.mock.calls[0] as unknown as [
+        Array<Record<string, unknown>>,
+      ]
+    )[0].find((resource) => resource.identifier === 'POST_1');
+    expect(String(edited?.description)).toContain(
+      packHashtagKeywords(['#BESTSELLER', '#hills'])
+    );
   });
 
   it('keeps someone else’s Revs out of your post', async () => {

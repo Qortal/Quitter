@@ -204,14 +204,32 @@ const TextAction = styled('span')({
   textUnderlineOffset: '0.12em',
 });
 
-/** In the viewer, @names and #tags in a caption can be tapped. */
-function CaptionText({ text }: { text: string }) {
+/**
+ * A caption's words. A name with spaces is written @{Simon James}, and reads
+ * @Simon James, as in posts, wherever the Rev shows. In the viewer, @names
+ * and #tags can be tapped.
+ */
+function CaptionText({ text, raw }: { text: string; raw?: boolean }) {
   const { interactive, onMention, onTag } = useContext(RevStageContext);
-  if (!interactive) return <>{text}</>;
+  if (raw) return <>{text}</>;
+  const segments = splitRevText(text);
+  if (!interactive) {
+    return (
+      <>
+        {segments
+          .map((segment) =>
+            segment.kind === 'mention' ? `@${segment.name}` : segment.value
+          )
+          .join('')}
+      </>
+    );
+  }
   return (
     <>
-      {splitRevText(text).map((segment, index) => {
-        if (segment.kind === 'mention' && onMention) {
+      {segments.map((segment, index) => {
+        if (segment.kind === 'mention') {
+          const label = `@${segment.name}`;
+          if (!onMention) return <span key={index}>{label}</span>;
           return (
             <TextAction
               key={index}
@@ -223,7 +241,7 @@ function CaptionText({ text }: { text: string }) {
                 onMention(segment.name);
               }}
             >
-              {segment.value}
+              {label}
             </TextAction>
           );
         }
@@ -249,7 +267,17 @@ function CaptionText({ text }: { text: string }) {
   );
 }
 
-export function RevText({ layer }: { layer: RevTextLayer }) {
+/**
+ * One caption as it shows on the Rev. `raw` draws the words exactly as
+ * typed, for the text tool, which types in an invisible box over them.
+ */
+export function RevText({
+  layer,
+  raw,
+}: {
+  layer: RevTextLayer;
+  raw?: boolean;
+}) {
   const paint = revTextPaint(layer);
   const highlighted = Boolean(paint.backgroundColor);
   return (
@@ -267,7 +295,7 @@ export function RevText({ layer }: { layer: RevTextLayer }) {
           padding: highlighted ? '0.1em 0.36em' : undefined,
         }}
       >
-        <CaptionText text={layer.text} />
+        <CaptionText text={layer.text} raw={raw} />
       </TextRun>
     </TextBlock>
   );

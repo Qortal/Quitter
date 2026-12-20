@@ -274,6 +274,37 @@ describe('RevStage stickers', () => {
     expect(pollVote).toHaveBeenCalledWith('b');
   });
 
+  it('writes a name with spaces as posts do, on a still Rev and in the viewer', () => {
+    const layers = [
+      caption({
+        id: 'c',
+        text: '@{Biohackers Corner}\n#BESTSELLER',
+        background: 'none',
+      }),
+    ];
+    const { container, unmount } = render(
+      <RevStage media={photo} frame={blurFrame} layers={layers} />
+    );
+    expect(container.textContent).toContain('@Biohackers Corner');
+    expect(container.textContent).not.toContain('{');
+    unmount();
+
+    const onMention = vi.fn();
+    const onTag = vi.fn();
+    render(
+      <RevStage
+        media={photo}
+        frame={blurFrame}
+        layers={layers}
+        actions={{ interactive: true, onMention, onTag }}
+      />
+    );
+    fireEvent.click(screen.getByRole('button', { name: '@Biohackers Corner' }));
+    expect(onMention).toHaveBeenCalledWith('Biohackers Corner');
+    fireEvent.click(screen.getByRole('button', { name: '#BESTSELLER' }));
+    expect(onTag).toHaveBeenCalledWith('BESTSELLER');
+  });
+
   it('draws a posted drawing over the media', () => {
     const { container } = render(
       <RevStage

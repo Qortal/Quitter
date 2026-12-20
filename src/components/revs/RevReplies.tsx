@@ -1,12 +1,10 @@
 import {
-  Fragment,
   useEffect,
   useLayoutEffect,
   useRef,
   useState,
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
-  type ReactNode,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import {
@@ -24,13 +22,14 @@ import FavoriteIcon from '@mui/icons-material/Favorite';
 import ReplyRoundedIcon from '@mui/icons-material/ReplyRounded';
 import { showError } from 'qapp-core';
 import { ConfirmDialog } from '../ConfirmDialog';
-import { InlineAppChip, InlineMention } from '../InlineMentions';
+import { InlineMention } from '../InlineMentions';
 import { QortalAvatar } from '../QortalAvatar';
 import type { RevReplyItem } from '../../hooks/useRevReplies';
 import { useTextFieldSuggestions } from '../../hooks/useTextFieldSuggestions';
 import type { Liker } from '../../hooks/useLikes';
 import type { SuperLiker } from '../../utils/superLikes';
 import { RevSuperLikers } from './RevSuperLikers';
+import { RevWords, type RevWordsProps } from './RevWords';
 import { useQortalFullScreen } from '../../hooks/useQortalFullScreen';
 import {
   releaseSpeed,
@@ -43,9 +42,6 @@ import {
   type RevReplyTarget,
 } from '../../utils/revReplies';
 import { replyDateTitle, threadRevReplies } from '../../utils/revReplyThreads';
-import { splitRevText } from '../../utils/revText';
-import { inlineAppLink } from '../../utils/appMentions';
-import { openContentLink } from '../../utils/openContentLink';
 import {
   REV_EASE_IN,
   REV_EASE_OUT,
@@ -466,81 +462,16 @@ const Note = styled('p')({
   textAlign: 'center',
 });
 
-interface ReplyTextProps {
-  text: string;
-  onMention: (name: string) => void;
-  /** Opens a #tag's page; without it tags are plain words. */
-  onTag?: (tag: string) => void;
-  /** Opens a qortal:// link; without it the link opens in a new tab. */
-  onLink?: (url: string) => void;
-}
-
-// qortal:// links: an @ pick of a Q-App, website or widget goes in as one.
-const QORTAL_LINK = /qortal:\/\/[^\s<>"']+/gi;
-
 /**
  * A reply's words, written as posts show them: @name with the person's
  * picture, a Q-App, website or widget with its icon and title, #tags.
  */
-export function ReplyText({ text, onMention, onTag, onLink }: ReplyTextProps) {
-  const open = (url: string) =>
-    onLink ? onLink(url) : void openContentLink(url);
-  const words = (part: string, key: string) =>
-    splitRevText(part).map((segment, index) =>
-      segment.kind === 'mention' ? (
-        <InlineMention
-          key={`${key}-${index}`}
-          name={segment.name}
-          onClick={(event) => {
-            event.stopPropagation();
-            onMention(segment.name);
-          }}
-        />
-      ) : segment.kind === 'tag' && onTag ? (
-        <button
-          key={`${key}-${index}`}
-          type="button"
-          onClick={() => onTag(segment.tag)}
-        >
-          {segment.value}
-        </button>
-      ) : (
-        <Fragment key={`${key}-${index}`}>{segment.value}</Fragment>
-      )
-    );
-  const nodes: ReactNode[] = [];
-  let last = 0;
-  for (const match of text.matchAll(QORTAL_LINK)) {
-    const start = match.index ?? 0;
-    if (start > last) nodes.push(...words(text.slice(last, start), `w${last}`));
-    const app = inlineAppLink(match[0]);
-    if (app) {
-      nodes.push(
-        <InlineAppChip
-          key={`a${start}`}
-          url={app.url}
-          name={app.name}
-          service={app.service}
-          identifier={app.identifier}
-          onOpen={(event) => {
-            event.preventDefault();
-            event.stopPropagation();
-            open(app.url);
-          }}
-        />
-      );
-      if (app.trail) nodes.push(app.trail);
-    } else {
-      nodes.push(
-        <button key={`l${start}`} type="button" onClick={() => open(match[0])}>
-          {match[0]}
-        </button>
-      );
-    }
-    last = start + match[0].length;
-  }
-  if (last < text.length) nodes.push(...words(text.slice(last), `w${last}`));
-  return <Text>{nodes}</Text>;
+export function ReplyText(props: RevWordsProps) {
+  return (
+    <Text>
+      <RevWords {...props} />
+    </Text>
+  );
 }
 
 const NO_SUPERLIKERS: SuperLiker[] = [];
