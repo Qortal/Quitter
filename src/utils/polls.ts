@@ -511,3 +511,16 @@ export function pollEndedLabel(endsAt: number, now = Date.now()): string {
     ...(sameYear ? {} : { year: 'numeric' }),
   })}`;
 }
+
+/** The least width a long choice keeps beside its votes, in px. */
+const CHOICE_TEXT_WIDTH = 140;
+
+/**
+ * How much room a choice's words ask for beside its votes. Short ones ask only
+ * for their own length and stay on one line with the votes; when a long one
+ * can't have its share (a phone, a poll in a repost), the votes go under it.
+ */
+export function pollChoiceTextBasis(text: string, checked: boolean): string {
+  const own = `${text.length}ch${checked ? ' + 24px' : ''}`;
+  return `min(${CHOICE_TEXT_WIDTH}px, calc(${own}))`;
+}

@@ -84,6 +84,27 @@ describe('PostPoll', () => {
     expect(vote).not.toHaveBeenCalled();
   });
 
+  it('lets the votes go under a long choice when both do not fit', () => {
+    render(
+      <ThemeProvider theme={createTheme()}>
+        <PostPoll
+          postId="post-1"
+          poll={{
+            options: [
+              { id: 'opt_1', text: 'Yes' },
+              {
+                id: 'opt_2',
+                text: 'No. Two accounts run by one person count as one too many.',
+              },
+            ],
+          }}
+        />
+      </ThemeProvider>
+    );
+    const long = screen.getByTestId('poll-choice-opt_2');
+    expect(getComputedStyle(long.parentElement!).flexWrap).toBe('wrap');
+  });
+
   it('colors every choice that has votes, including the larger share', () => {
     pollVotesState.counts = { opt_1: 1, opt_2: 5 };
     pollVotesState.total = 6;

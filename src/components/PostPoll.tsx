@@ -26,6 +26,7 @@ import { PollGroupAvatar } from './PollVoterRulesFields';
 import {
   isAnonymousPoll,
   labelPollOptions,
+  pollChoiceTextBasis,
   pollEndsAt,
   pollHasImages,
   pollOptionImageUrl,
@@ -654,21 +655,33 @@ function PostPollContent({
             <Box
               sx={{
                 alignItems: 'center',
+                columnGap: 1,
                 display: 'flex',
-                gap: 1,
+                flexWrap: 'wrap',
                 justifyContent: 'space-between',
                 minHeight: 44,
                 pointerEvents: 'none',
                 px: { xs: 1.25, sm: 1.5 },
                 py: 1,
                 position: 'relative',
+                rowGap: 0.75,
                 zIndex: 1,
               }}
             >
               <Box
+                data-testid={`poll-choice-${option.id}`}
+                style={{
+                  flexBasis: showResults
+                    ? pollChoiceTextBasis(option.text, selected)
+                    : '100%',
+                }}
                 sx={{
                   alignItems: 'flex-start',
                   display: 'flex',
+                  flexGrow: 1,
+                  flexShrink: 1,
+                  // The basis counts in letters of this size.
+                  fontSize: 14,
                   gap: 0.75,
                   minWidth: 0,
                 }}
@@ -701,6 +714,7 @@ function PostPollContent({
                     display: 'flex',
                     flexShrink: 0,
                     gap: 0.75,
+                    ml: 'auto',
                   }}
                 >
                   <Box sx={{ pointerEvents: 'auto' }}>
