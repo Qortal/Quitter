@@ -2,14 +2,16 @@ import { cached, searchCore, textField, type SearchRow } from './qappData';
 
 /**
  * Bookie and Bookie Pro (two apps by different authors that read the same
- * data, checked against the builds published 2026-12-07). Neither opens a
+ * data, checked against the builds live on 2026-12-23). Neither opens a
  * game from a link, so a card shows the lines open right now.
  *
- * A bookmaker is any name that publishes lines: JSON `bookie-line-<ms>`, an
- * array with one line, one side of one game. A bettor pays the bookmaker in
- * QORT and the bookmaker pays winners by hand; nothing is held in escrow. A
- * bookmaker can close a line early with a CHAIN_COMMENT
- * `bookie-close-<the line's number>`.
+ * A bookmaker is any name that publishes lines: one side of one game each, as
+ * JSON `bookie-line-<ms>` holding an array with one line, or, for a game's
+ * sides published together (since 2026-12-22), `bookie-line-<ms>-<n>` holding
+ * the line itself. A bettor pays the bookmaker in QORT and the bookmaker pays
+ * winners by hand; nothing is held in escrow. A bookmaker can close a line
+ * early with a CHAIN_COMMENT `bookie-close-<the line's number>`; closing one
+ * side of a set (`-<n>`) closes the whole set, as in Bookie.
  */
 
 export type BookieApp = 'Bookie' | 'Bookie Pro';
@@ -69,8 +71,9 @@ export function parseBookieLine(
   identifier: string,
   data: unknown
 ): BookieLine | null {
-  if (!Array.isArray(data) || data.length !== 1) return null;
-  const line = data[0] as Record<string, unknown> | null;
+  const entries: unknown[] = Array.isArray(data) ? data : [data];
+  if (entries.length !== 1) return null;
+  const line = entries[0] as Record<string, unknown> | null;
   if (!line || typeof line !== 'object') return null;
   const time = finite(line.time);
   const odds = finite(line.odds);
@@ -112,9 +115,12 @@ export function parseBookieLine(
   };
 }
 
-/** "1796763579290" of `bookie-line-1796763579290`, or null for older ids. */
+/**
+ * "1796763579290" of `bookie-line-1796763579290` and of
+ * `bookie-line-1796763579290-1`, or null for older ids.
+ */
 function lineNumber(identifier: string): string | null {
-  const match = /^bookie-line-(\d+)$/.exec(identifier);
+  const match = /^bookie-line-(\d+)(?:-\d+)?$/.exec(identifier);
   return match ? match[1] : null;
 }
 
@@ -125,7 +131,7 @@ function lineNumber(identifier: string): string | null {
 export function bookieClosings(rows: SearchRow[]): Map<string, number> {
   const closed = new Map<string, number>();
   for (const row of rows) {
-    const match = /^bookie-close-(\d+)$/.exec(row.identifier || '');
+    const match = /^bookie-close-(\d+)(?:-\d+)?$/.exec(row.identifier || '');
     const at = Number(row.created) || 0;
     if (!match || !row.name || !at) continue;
     const key = `${row.name}|${match[1]}`;
@@ -244,8 +250,11 @@ async function lineJson(name: string, identifier: string): Promise<unknown> {
   }
 }
 
-/** The newest lines: the open ones are always among them. */
-const LINES_READ = 30;
+/**
+ * The newest lines, enough to hold every open one: up to 59 were open at once
+ * in the weeks before 2026-12-23.
+ */
+const LINES_READ = 80;
 const PARALLEL = 6;
 const DAY_MS = 86_400_000;
 
@@ -289,6 +298,10 @@ export function loadBookieBoard(app: BookieApp): Promise<BookieBoard> {
           )
       );
       for (const line of batch) if (line) lines.push(line);
+    }
+    // Lines are there but none could be read: that isn't "no lines are open".
+    if (wanted.length && !lines.length) {
+      throw new Error('No Bookie line could be read');
     }
     return openBookieGames(lines, bookieClosings(closeRows), app, now);
   });
