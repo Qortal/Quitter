@@ -184,6 +184,60 @@ describe('NewPostInput post link paste', () => {
     }
   );
 
+  it('lets a link kept as text be edited key by key without a card coming back', async () => {
+    const onPost = vi.fn().mockResolvedValue(undefined);
+    renderComposer(onPost);
+    const editor = screen.getByTestId('new-post-composer');
+    const link = 'qortal://APP/Q-Tube/channel/Dane%20Wigington/videos';
+    editor.textContent = `Look ${link}`;
+    fireEvent.input(editor);
+
+    expect(await screen.findByTestId('qtube-channel-card')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: EMBED_DISMISS_NOTE }));
+    await waitFor(() => {
+      expect(
+        screen.queryByTestId('qtube-channel-card')
+      ).not.toBeInTheDocument();
+    });
+    // The link comes back on its own line under the words.
+    const lead = (editor.textContent || '').slice(
+      0,
+      (editor.textContent || '').indexOf(link)
+    );
+    expect(lead.trim()).toBe('Look');
+
+    // Take "/videos" off one letter at a time, then type "/shorts" back.
+    const steps: string[] = [];
+    for (let cut = 1; cut <= '/videos'.length; cut++) {
+      steps.push(link.slice(0, link.length - cut));
+    }
+    const base = link.slice(0, link.length - '/videos'.length);
+    for (let typed = 1; typed <= '/shorts'.length; typed++) {
+      steps.push(base + '/shorts'.slice(0, typed));
+    }
+    for (const step of steps) {
+      editor.textContent = `${lead}${step}`;
+      fireEvent.input(editor);
+      // Give the card effect its turn before checking nothing came back.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(
+        screen.queryByTestId('qtube-channel-card')
+      ).not.toBeInTheDocument();
+      expect(editor.textContent).toBe(`${lead}${step}`);
+    }
+
+    const edited = `${base}/shorts`;
+    fireEvent.click(screen.getByRole('button', { name: 'Post' }));
+    await waitFor(() => {
+      expect(onPost).toHaveBeenCalledWith(
+        expect.objectContaining({
+          text: `${lead}${edited}`,
+          plainLinks: [edited],
+        })
+      );
+    });
+  });
+
   it('publishes an embedded Qortal link with the post when the card stays', async () => {
     const onPost = vi.fn().mockResolvedValue(undefined);
     renderComposer(onPost, true);

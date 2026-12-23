@@ -179,6 +179,7 @@ import { findQortalAppOrWebsiteLinks } from '../utils/qortalAppLinks';
 import { findQTubeChannelLinks } from '../utils/qtubeLinks';
 import { findSubwireArticleLinks } from '../utils/subwireLinks';
 import {
+  followEditedPlainLinks,
   isPlainQortalLink,
   prunePlainQortalLinks,
   rememberPlainQortalLink,
@@ -3166,16 +3167,28 @@ export function NewPostInput({
     }
   }, [cardGaps, wantedCardGaps]);
 
+  /**
+   * A link kept as text stays text while it is edited (see
+   * followEditedPlainLinks); returns the list the field's cards go by now.
+   */
+  const followPlainLinkEdit = (before: string, after: string): string[] => {
+    const next = followEditedPlainLinks(plainLinks, before, after);
+    if (next !== plainLinks) setPlainLinks(next);
+    return next;
+  };
+
   const handleGapInput = (id: number, element: HTMLDivElement) => {
     adoptInlineImages(element);
     const plain = elementToPlainText(element);
     const at = cardGaps.findIndex((gap) => gap.id === id);
+    const keptAsText =
+      at >= 0 ? followPlainLinkEdit(cardGaps[at].text, plain) : plainLinks;
     const split =
       at >= 0 &&
       plain.includes('qortal://') &&
       !isComposingRef.current &&
       !typingMentionAtCaret(element)
-        ? splitBetweenCardEmbeds(plain, { plainLinks })
+        ? splitBetweenCardEmbeds(plain, { plainLinks: keptAsText })
         : null;
     if (!split?.urls.length) {
       setCardGaps((current) =>
@@ -3561,6 +3574,7 @@ export function NewPostInput({
     const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
 
     const plainText = extractPlainText(contentEditableRef.current);
+    followPlainLinkEdit(text, plainText);
     skipDomSyncRef.current = true;
     setText(plainText);
 
@@ -4543,8 +4557,10 @@ export function NewPostInput({
         const element = afterEditorRef.current;
         if (!element) return;
         adoptInlineImages(element);
+        const plain = elementToPlainText(element);
+        followPlainLinkEdit(afterText, plain);
         skipAfterDomSyncRef.current = true;
-        setAfterText(elementToPlainText(element));
+        setAfterText(plain);
         syncFieldMention('after', element);
       }}
       onKeyDown={handleListKeys}
