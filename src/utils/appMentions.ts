@@ -100,6 +100,21 @@ export function inlineAppLink(raw: string): {
   return { url, name, service: 'WIDGET', identifier, trail };
 }
 
+/**
+ * The links in a text that open a Q-App, website or widget itself, as
+ * `inlineAppLink` reads them, each once. A comment from the Torq Standard
+ * can't say which links its writer kept as text, so these are the ones read
+ * as part of its words: an @-picked Q-App is written as just such a link.
+ */
+export function inlineAppLinksIn(text: string): string[] {
+  const found: string[] = [];
+  for (const [raw] of String(text || '').matchAll(/qortal:\/\/[^\s<>"']+/gi)) {
+    const app = inlineAppLink(raw);
+    if (app && !found.includes(app.url)) found.push(app.url);
+  }
+  return found;
+}
+
 /** Post text with app links read as their names, for one-line previews. */
 export function appLinksAsNames(text: string): string {
   return String(text || '').replace(/qortal:\/\/[^\s<>"']+/gi, (raw) => {

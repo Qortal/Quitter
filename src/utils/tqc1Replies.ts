@@ -54,6 +54,7 @@ import {
 // Q-Tube's own parts load only for a post that carries a video.
 import type { OlderComment, OlderThread } from './olderComments';
 import { writtenInLink } from './writtenInLink';
+import { inlineAppLinksIn } from './appMentions';
 import type { QTubeSuperLike } from './qtubeStats';
 import { COMMENT_BASE, SUPER_LIKE_BASE } from '../constants/qdn';
 
@@ -1062,6 +1063,7 @@ function replyPost(place: Placement, body: Tqc1Body | null) {
     ...mediaLinks(body?.media, node.name),
     ...(itemLink ? [itemLink] : []),
   ];
+  const plainLinks = inlineAppLinksIn(text);
   const app = otherAppOf(node);
   const appLink = app
     ? writtenInLink(app, place.subject, place.subjectName ?? place.publisher)
@@ -1076,6 +1078,9 @@ function replyPost(place: Placement, body: Tqc1Body | null) {
     text: [text, ...links].filter(Boolean).join('\n\n'),
     timestamp: node.created,
     name: node.name,
+    // Q-Apps, websites and widgets the words name show in the sentence, not
+    // as cards: a comment keeps no list of links meant as text.
+    ...(plainLinks.length ? { plainLinks } : {}),
     // Written in another app: Torq says which, and opens it there.
     ...(app ? { app } : {}),
     ...(appLink ? { appLink } : {}),
@@ -1183,6 +1188,7 @@ export async function fetchBroughtReplyPublish(ref: {
     if (!found) return { hasResource: true, resource: null, error: null };
     text = found;
   }
+  const plainLinks = inlineAppLinksIn(text);
   return {
     hasResource: true,
     resource: {
@@ -1197,6 +1203,8 @@ export async function fetchBroughtReplyPublish(ref: {
         text: [text, item.itemLink].filter(Boolean).join('\n\n'),
         timestamp: item.created,
         name: item.name,
+        // As in replyPost: Q-Apps the words name stay in the sentence.
+        ...(plainLinks.length ? { plainLinks } : {}),
         app: 'Q-Tube',
         appLink: writtenInLink('Q-Tube', item.subject, item.publisher),
         ...(item.itemVideo

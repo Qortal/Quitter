@@ -7,6 +7,7 @@ import {
   clearAppMentionCache,
   fetchAppMentionSuggestions,
   inlineAppLink,
+  inlineAppLinksIn,
   mentionRows,
   parseAppMentionResults,
   rankAppMentions,
@@ -57,6 +58,23 @@ describe('app mentions', () => {
     expect(inlineAppLink('qortal://APP/Q-Share/file/abc')).toBeNull();
     expect(inlineAppLink('qortal://VIDEO/alice/clip')).toBeNull();
     expect(inlineAppLink('https://example.com')).toBeNull();
+  });
+
+  it('lists the links in a text that open an app, website or widget itself', () => {
+    expect(
+      inlineAppLinksIn(
+        'qortal://APP/Subscreen and qortal://APP/NewPipe do differ. See ' +
+          'qortal://APP/Q-Share/file/abc, qortal://WEBSITE/My%20Site. and ' +
+          'qortal://APP/Simon%20James?identifier=go-widget-news or ' +
+          'qortal://APP/NewPipe again, https://example.com'
+      )
+    ).toEqual([
+      'qortal://APP/Subscreen',
+      'qortal://APP/NewPipe',
+      'qortal://WEBSITE/My%20Site',
+      'qortal://APP/Simon%20James?identifier=go-widget-news',
+    ]);
+    expect(inlineAppLinksIn('')).toEqual([]);
   });
 
   it('shows app links as names in one-line previews', () => {
