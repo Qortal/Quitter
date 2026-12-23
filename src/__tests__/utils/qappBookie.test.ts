@@ -91,6 +91,52 @@ describe('Bookie lines', () => {
     ).toBeNull();
   });
 
+  it('reads a line published as part of a set, which is no longer in a list', () => {
+    expect(
+      parseBookieLine('Bookie 1', 'bookie-line-1797969102995-1', {
+        time: 1797997200000,
+        win: 'Golden State Warriors',
+        push: '',
+        line: 0,
+        odds: -145,
+        minimum: 1,
+        maximum: 362,
+        open: 1797969060000,
+        close: 1797997200000,
+        game_id: '579feb8412bfc62b1689f8f81b86796d',
+        sport_title: 'NBA',
+        home_team: 'Golden State Warriors',
+        lose: 'Dallas Mavericks',
+      })
+    ).toMatchObject({
+      win: 'Golden State Warriors',
+      lose: 'Dallas Mavericks',
+      odds: -145,
+      maximum: 362,
+      sport: 'NBA',
+      proReady: true,
+    });
+    expect(parseBookieLine('B', 'bookie-line-1-0', null)).toBeNull();
+    expect(parseBookieLine('B', 'bookie-line-1-0', 'x')).toBeNull();
+  });
+
+  it('closes a whole set early, whichever way the bookmaker closed it', () => {
+    const set = (number: number, publisher?: string) => [
+      line(`bookie-line-${number}-0`, { win: 'A', lose: 'B' }, publisher),
+      line(`bookie-line-${number}-1`, { win: 'B', lose: 'A' }, publisher),
+    ];
+    const closings = bookieClosings([
+      { name: 'Bookie 1', identifier: 'bookie-close-21', created: NOW - 5 },
+      { name: 'Bookie 1', identifier: 'bookie-close-22-0', created: NOW - 5 },
+    ]);
+    const open = (lines: BookieLine[]) =>
+      openBookieGames(lines, closings, 'Bookie', NOW).openLines;
+    expect(open(set(21))).toBe(0);
+    expect(open(set(22))).toBe(0);
+    expect(open(set(23))).toBe(2);
+    expect(open(set(21, 'Someone else'))).toBe(2);
+  });
+
   it('groups open sides into games, the soonest first', () => {
     const lines = [
       line('bookie-line-11', {
@@ -224,7 +270,7 @@ describe('loadBookieBoard', () => {
       });
       if (url.includes('service=JSON')) {
         expect(url).toContain('identifier=bookie-line-');
-        expect(url).toContain('limit=30');
+        expect(url).toContain('limit=80');
         return json([
           { name: 'Bookie 1', identifier: 'bookie-line-3' },
           { name: 'Bookie 1', identifier: 'bookie-line-2' },
@@ -246,5 +292,27 @@ describe('loadBookieBoard', () => {
       'Hawks',
     ]);
     vi.restoreAllMocks();
+  });
+
+  it('does not call it "no open lines" when none could be read', async () => {
+    fetchMock.mockImplementation(async (url: string) => ({
+      ok: url.includes('/resources/search'),
+      json: async () =>
+        url.includes('service=JSON')
+          ? [{ name: 'Bookie 1', identifier: 'bookie-line-3' }]
+          : [],
+    }));
+    await expect(loadBookieBoard('Bookie')).rejects.toThrow();
+
+    // With no lines published at all, there are none open.
+    resetRichQAppCache();
+    fetchMock.mockImplementation(async () => ({
+      ok: true,
+      json: async () => [],
+    }));
+    await expect(loadBookieBoard('Bookie')).resolves.toEqual({
+      openLines: 0,
+      games: [],
+    });
   });
 });
