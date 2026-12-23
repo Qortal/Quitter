@@ -8,6 +8,7 @@ import {
   isValidPoll,
   nextPollOptionId,
   labelPollOptions,
+  pollChoiceTextBasis,
   normalizePoll,
   pollDraftProblem,
   pollOptionLabel,
@@ -370,5 +371,17 @@ describe('photo-only poll choices', () => {
       ],
     };
     expect(labelPollOptions(worded)).toBe(worded);
+  });
+});
+
+describe('pollChoiceTextBasis', () => {
+  it('asks for a short choice’s own length, and at most a set width for a long one', () => {
+    expect(pollChoiceTextBasis('Yes', false)).toBe('min(140px, calc(3ch))');
+    expect(pollChoiceTextBasis('Yes', true)).toBe(
+      'min(140px, calc(3ch + 24px))'
+    );
+    expect(pollChoiceTextBasis('x'.repeat(80), false)).toBe(
+      'min(140px, calc(80ch))'
+    );
   });
 });
