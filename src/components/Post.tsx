@@ -161,8 +161,7 @@ import { useIsFollowingFromList } from '../hooks/useFollows';
 import { useRevRing } from '../hooks/useRevRing';
 import { revOriginOf, revViewerAtom } from '../state/global/revs';
 import { useRevLike } from '../hooks/useRevLike';
-import { useRevReplies } from '../hooks/useRevReplies';
-import { preloadRevViewer } from './revs/revChunks';
+import { useRevReplies, useWaitingRevReplies } from '../hooks/useRevReplies';
 import { WithRevRing } from './WithRevRing';
 import { usePostBookmark } from '../hooks/useBookmarks';
 import { BookmarkFolderPickerButton } from './BookmarkFolderPicker';
@@ -208,6 +207,7 @@ import {
   rememberConversationRoot,
 } from '../utils/tqc1Replies';
 import { RevPostBlock, RevPostRibbon, revPostRows } from './revs/RevPostBlock';
+import { useRevRepliesHover } from './revs/RevRepliesHover';
 import { isValidPoll, type PostPoll as PostPollData } from '../utils/polls';
 import {
   cardEmbedTextParts,
@@ -1035,12 +1035,18 @@ export function Post({
   const rememberedReplies = useReplyCountSnapshot(
     post.qortalMetadata.identifier
   );
-  // Only the count: the replies themselves open with the Rev.
+  // The count, and the replies themselves once the mouse rests on the
+  // replies button (they list above it, as beside the player's).
+  const [revRepliesShown, setRevRepliesShown] = useState(false);
   const revReplies = useRevReplies(
     loneRev && isVisible
       ? { name: loneRev.name, identifier: loneRev.identifier }
       : null,
-    false
+    revRepliesShown
+  );
+  const waitingRevReplies = useWaitingRevReplies(
+    loneRev?.identifier ?? '',
+    auth?.name
   );
   const shownReplyCount = loneRev
     ? (revReplies.count ?? 0)
@@ -1268,6 +1274,16 @@ export function Post({
       openSheet: { tab: 'replies', focus },
     });
   };
+  const revRepliesHover = useRevRepliesHover({
+    rev: loneRev,
+    me: auth?.name,
+    replies: revReplies,
+    waiting: waitingRevReplies,
+    onOpenChange: setRevRepliesShown,
+    onOpenAll: openRevReplies,
+    onOpenProfile: (name) => onUserClick?.(name),
+    onOpenTag: onHashtagClick,
+  });
   const pollChoices = useAtomEntry(publishedPollChoicesAtom, likeIdentifier);
 
   // Check if the current user has liked this post (or the original post for reposts) (only when visible)
@@ -3738,8 +3754,8 @@ export function Post({
               >
                 <ActionButton
                   size="small"
-                  // A post that is a Rev: its replies open in the player.
-                  onPointerEnter={loneRev ? preloadRevViewer : undefined}
+                  // A Rev: a resting mouse lists its replies, a tap plays.
+                  {...revRepliesHover.spot}
                   onClick={(e) => {
                     e.stopPropagation();
                     if (loneRev) openRevReplies(true);
@@ -3765,6 +3781,7 @@ export function Post({
                   ) : null}
                 </ActionButton>
               </ReactionUsers>
+              {revRepliesHover.panel}
             </ActionGroup>
 
             {/* Hide repost button entirely for encrypted posts */}

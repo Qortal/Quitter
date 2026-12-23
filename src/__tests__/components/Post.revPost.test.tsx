@@ -117,6 +117,7 @@ import { createTestStore, jotaiWrapper } from '../../test/jotaiTestHelpers';
 import { bookmarksLoadedForAtom } from '../../state/global/bookmarks';
 import { Post, PostData } from '../../components/Post';
 import { useLikes } from '../../hooks/useLikes';
+import { useRevReplies } from '../../hooks/useRevReplies';
 import { revViewerAtom } from '../../state/global/revs';
 
 import { resetRevArchives } from '../../hooks/useUserRevArchive';
@@ -239,6 +240,41 @@ describe('a Rev post in the feed', () => {
       startIdentifier: 'revA',
       openSheet: { tab: 'replies', focus: true },
     });
+  });
+
+  it('lists the Rev’s replies above its replies button when the mouse rests there', async () => {
+    await import('../../components/revs/RevPeek');
+    const { store } = renderPost({
+      revs: [revs[0]],
+      text: `${PHOTO_LINK}\n\n${REV_LINK}`,
+    } as Partial<PostData['data']>);
+    const reply = screen
+      .getByTestId('ChatBubbleOutlineIcon')
+      .closest('button')!;
+    // Nothing is fetched until it opens.
+    expect(vi.mocked(useRevReplies).mock.lastCall?.[1]).toBe(false);
+    fireEvent.pointerEnter(reply, { pointerType: 'mouse' });
+    const panel = await screen.findByTestId('rev-peek-replies');
+    expect(panel).toHaveTextContent('3 replies');
+    expect(vi.mocked(useRevReplies).mock.lastCall).toEqual([
+      { name: 'bob', identifier: 'revA' },
+      true,
+    ]);
+    // The player isn't opened by resting there.
+    expect(store.get(revViewerAtom)).toBeNull();
+  });
+
+  it('keeps a finger’s tap for the player, with no list', async () => {
+    renderPost({
+      revs: [revs[0]],
+      text: `${PHOTO_LINK}\n\n${REV_LINK}`,
+    } as Partial<PostData['data']>);
+    const reply = screen
+      .getByTestId('ChatBubbleOutlineIcon')
+      .closest('button')!;
+    fireEvent.pointerEnter(reply, { pointerType: 'touch' });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(screen.queryByTestId('rev-peek-replies')).toBeNull();
   });
 
   it('stays a post of its own with words of its own', () => {

@@ -265,6 +265,11 @@ export interface RevPeekProps {
   anchor: HTMLElement;
   /** Inside the viewer's dialog, so its focus trap leaves the panel alone. */
   container: HTMLElement | null;
+  /**
+   * Where it opens: beside the button in the player (the default), above
+   * it in the feed, where the post's other buttons sit to its right.
+   */
+  placement?: 'beside' | 'above';
   own: boolean;
   /** Whoever made the Rev. */
   revName: string;
@@ -300,20 +305,33 @@ export interface RevPeekProps {
  * be written there too; the sheet is for phones.
  */
 export function RevPeek(props: RevPeekProps) {
-  const { kind, anchor, container, onPointerEnter, onPointerLeave } = props;
+  const {
+    kind,
+    anchor,
+    container,
+    placement = 'beside',
+    onPointerEnter,
+    onPointerLeave,
+  } = props;
+  const above = placement === 'above';
   return (
     <Popper
       open
       anchorEl={anchor}
       container={container}
-      placement="right-end"
+      placement={above ? 'top-start' : 'right-end'}
       modifiers={[
-        { name: 'offset', options: { offset: [0, 14] } },
+        { name: 'offset', options: { offset: above ? [0, 8] : [0, 14] } },
         {
           name: 'preventOverflow',
           options: { padding: 12, altAxis: true, tether: false },
         },
-        { name: 'flip', options: { fallbackPlacements: ['left-end'] } },
+        {
+          name: 'flip',
+          options: {
+            fallbackPlacements: above ? ['bottom-start'] : ['left-end'],
+          },
+        },
       ]}
       style={{ zIndex: 30 }}
     >
