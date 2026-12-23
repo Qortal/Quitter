@@ -112,7 +112,16 @@ export function MediaEmbedCard({
         {brandIcon}
         <Typography
           component="span"
-          sx={{ fontSize: 13, fontWeight: 750, letterSpacing: '0.01em' }}
+          noWrap
+          sx={{
+            // The name keeps its one line; the words after it are cut first.
+            flexShrink: kicker ? 0 : 1,
+            fontSize: 13,
+            fontWeight: 750,
+            letterSpacing: '0.01em',
+            maxWidth: kicker ? '70%' : undefined,
+            minWidth: 0,
+          }}
         >
           {brand}
         </Typography>
