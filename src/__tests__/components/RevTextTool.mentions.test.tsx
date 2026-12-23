@@ -107,4 +107,15 @@ describe('RevTextTool names', () => {
     fireEvent.click(screen.getByRole('option', { name: /Q-Tube/ }));
     expect(field.value).toBe('watch @Q-Tube now');
   });
+
+  it('draws a name with spaces as typed under the field, so the caret stays on its letters', () => {
+    const field = renderTool();
+    type(field, 'hi @{Biohackers Corner}');
+    // The drawn words under the invisible field match it letter for letter.
+    const drawn = Array.from((field.parentElement as HTMLElement).children)
+      .filter((element) => element !== field)
+      .map((element) => element.textContent)
+      .join('');
+    expect(drawn).toContain('hi @{Biohackers Corner}');
+  });
 });

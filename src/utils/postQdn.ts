@@ -65,6 +65,7 @@ import {
   type RevPostItem,
 } from './revPost';
 import { fetchRevDocument, revPosterIdentifier } from './revQdn';
+import { extractRevHashtags } from './revLayers';
 import Compressor from 'compressorjs';
 import ShortUniqueId from 'short-unique-id';
 import { FriendlyError } from './friendlyError';
@@ -778,19 +779,29 @@ async function revVideoPoster(item: RevPostItem): Promise<string | undefined> {
 }
 
 /**
- * The Revs with text, stickers or a drawing over their photo or video (or
- * whose document can't be read). Other apps would show those bare, so the
- * post gives them no photo link or video stub of their own.
+ * What a Rev post needs from its Revs' documents, each read once:
+ * - `covered`: the Revs with text, stickers or a drawing over their photo or
+ *   video (or whose document can't be read). Other apps would show those
+ *   bare, so the post gives them no photo link or video stub of their own.
+ * - `hashtags`: the #tags their captions carry, so the post is found under
+ *   those tags as the Revs are.
  */
-async function coveredRevs(items: RevPostItem[]): Promise<Set<string>> {
-  const covered = await Promise.all(
-    items.map(async (item) =>
-      revIsCovered(await fetchRevDocument(item.name, item.identifier))
-        ? [item.identifier]
-        : []
-    )
+async function readPostRevs(
+  items: RevPostItem[]
+): Promise<{ covered: Set<string>; hashtags: string[] }> {
+  const documents = await Promise.all(
+    items.map((item) => fetchRevDocument(item.name, item.identifier))
   );
-  return new Set(covered.flat());
+  return {
+    covered: new Set(
+      items
+        .filter((_, index) => revIsCovered(documents[index]))
+        .map((item) => item.identifier)
+    ),
+    hashtags: extractRevHashtags(
+      documents.flatMap((document) => document?.layers ?? [])
+    ),
+  };
 }
 
 /**
@@ -1121,7 +1132,7 @@ export async function publishPost({
 
     // A Rev post points at each Rev's own video; nothing is uploaded again.
     // A covered Rev's video would play bare in other apps: it gets none.
-    const covered = await coveredRevs(revItems);
+    const { covered, hashtags: revHashtags } = await readPostRevs(revItems);
     const revVideos = await prepareRevPostVideos(
       revItems.filter((item) => !covered.has(item.identifier)),
       userName
@@ -1248,8 +1259,11 @@ export async function publishPost({
 
     // Extract hashtags from post text. Packed after the marks so they fit.
     // A group post's description is public: it would give away what the
-    // encrypted post says, so it carries no hashtags or mentions.
-    const hashtagMatches = groupId ? [] : (text.match(/#\w+/g) ?? []);
+    // encrypted post says, so it carries no hashtags or mentions. A Rev
+    // post adds the tags written on its Revs, so it is found under them.
+    const hashtagMatches = groupId
+      ? []
+      : [...(text.match(/#\w+/g) ?? []), ...revHashtags];
 
     // Who it concerns: the first person it mentions (only that one, so
     // hashtags still fit), and whoever owns the Q-App and website it opens.
@@ -2573,6 +2587,7 @@ export async function updatePost(
     // A Rev post keeps its Revs: their videos and links never reach the
     // composer, so they go back in here.
     const editedRevs = post.data.groupId ? [] : readRevPostItems(post.data);
+    const postRevs = await readPostRevs(editedRevs);
     if (editedRevs.length) {
       const kept = new Set((videos || []).map((video) => video.identifier));
       const revVideos = (post.data.videos || []).filter(
@@ -2599,7 +2614,7 @@ export async function updatePost(
       attachmentCount: resolvedAttachments.length,
       sourceUrls: [
         ...publishedEmbedSourceUrls(newMedia, resolvedAttachments),
-        ...revPostLinks(editedRevs, await coveredRevs(editedRevs)),
+        ...revPostLinks(editedRevs, postRevs.covered),
       ],
     });
     const publishedRichText = resolveCompatPublishedRichText(
@@ -2784,7 +2799,9 @@ export async function updatePost(
     // Extract hashtags from new text. Packed after the marks so they fit.
     // An encrypted group post keeps them out of its public description.
     const privateEdit = Boolean(post.data.groupId);
-    const hashtagMatches = privateEdit ? [] : (newText.match(/#\w+/g) ?? []);
+    const hashtagMatches = privateEdit
+      ? []
+      : [...(newText.match(/#\w+/g) ?? []), ...postRevs.hashtags];
 
     // An edited SuperLike message stays one, and an edited reply keeps the
     // mark that tells the post's author about it.

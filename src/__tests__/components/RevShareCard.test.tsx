@@ -8,6 +8,7 @@ import {
   within,
 } from '@testing-library/react';
 import { ThemeProvider, createTheme } from '@mui/material/styles';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 
 vi.mock('qapp-core', () =>
   import('../../test/qappCoreMock').then((m) => m.qappCoreModuleMock())
@@ -91,7 +92,18 @@ function revDocument(overrides: Partial<RevDocument> = {}): RevDocument {
   } as RevDocument;
 }
 
-function renderCard(revsHidden = false, onDismiss?: (url: string) => void) {
+function Where() {
+  const location = useLocation();
+  return (
+    <output data-testid="where">{location.pathname + location.search}</output>
+  );
+}
+
+function renderCard(
+  revsHidden = false,
+  onDismiss?: (url: string) => void,
+  routed = false
+) {
   vi.mocked(useGlobal).mockReturnValue(
     makeGlobalMock({ authName: 'viewer' }) as unknown as ReturnType<
       typeof useGlobal
@@ -99,14 +111,30 @@ function renderCard(revsHidden = false, onDismiss?: (url: string) => void) {
   );
   const store = createTestStore([[revsHiddenAtom, revsHidden]]);
   const Wrapper = jotaiWrapper(store);
-  render(
+  const card = (
     <Wrapper>
       <ThemeProvider theme={createTheme()}>
         <CardEmbed url={URL} onDismiss={onDismiss} />
       </ThemeProvider>
     </Wrapper>
   );
+  render(
+    routed ? (
+      <MemoryRouter initialEntries={['/']}>
+        {card}
+        <Where />
+      </MemoryRouter>
+    ) : (
+      card
+    )
+  );
   return store;
+}
+
+function withCaption(text: string) {
+  const document = revDocument();
+  const [layer] = document.layers;
+  return revDocument({ layers: [{ ...layer, text } as typeof layer] });
 }
 
 describe('RevShareCard', () => {
@@ -232,6 +260,40 @@ describe('RevShareCard', () => {
     expect(fetchRevDocument).toHaveBeenCalledTimes(2);
   });
 
+  it('shows @names with their picture and #tags it can open, not playing the Rev', async () => {
+    vi.mocked(fetchRevDocument).mockResolvedValue(
+      withCaption('@{Biohackers Corner}\n#BESTSELLER')
+    );
+    const store = renderCard(false, undefined, true);
+    const caption = await screen.findByTestId('rev-share-caption');
+    expect(caption).not.toHaveTextContent('{');
+    const mention = caption.querySelector(
+      '[data-torq-mention="Biohackers Corner"]'
+    ) as HTMLElement;
+    expect(mention).toHaveTextContent('Biohackers Corner');
+
+    fireEvent.click(
+      within(caption).getByRole('button', { name: '#BESTSELLER' })
+    );
+    expect(screen.getByTestId('where')).toHaveTextContent(
+      '/search/hashtags?q=BESTSELLER'
+    );
+    fireEvent.click(mention);
+    expect(screen.getByTestId('where')).toHaveTextContent(
+      '/user/Biohackers%20Corner'
+    );
+    expect(store.get(revViewerAtom)).toBeNull();
+  });
+
+  it('leaves a post being written alone when a name or tag on it is tapped', async () => {
+    vi.mocked(fetchRevDocument).mockResolvedValue(withCaption('#sunset @ann'));
+    renderCard(false, vi.fn(), true);
+    const caption = await screen.findByTestId('rev-share-caption');
+    fireEvent.click(within(caption).getByRole('button', { name: '#sunset' }));
+    fireEvent.click(caption.querySelector('[data-torq-mention="ann"]')!);
+    expect(screen.getByTestId('where')).toHaveTextContent(/^\/$/);
+  });
+
   it('can be taken off a post being written, leaving the link', async () => {
     const onDismiss = vi.fn();
     const store = renderCard(false, onDismiss);
@@ -247,6 +309,13 @@ describe('RevShareCard', () => {
 });
 
 describe('revShareCaption', () => {
+  it('never cuts a name with spaces in two', () => {
+    const document = withCaption(`${'word '.repeat(34)}@{Biohackers Corner}`);
+    const caption = revShareCaption(document);
+    expect(caption.endsWith('word…')).toBe(true);
+    expect(caption).not.toContain('@{');
+  });
+
   it('joins the captions and shortens a long one', () => {
     expect(revShareCaption(null)).toBe('');
     const long = 'word '.repeat(60).trim();

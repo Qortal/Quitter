@@ -16,11 +16,13 @@ import { useRevDocumentStatus } from '../../hooks/useUserRevArchive';
 import { revOriginOf, revViewerAtom } from '../../state/global/revs';
 import { REV_GOLD, REV_GOLD_LIGHT } from '../../styles/revRing';
 import { compactCount } from '../../utils/compactCount';
+import { useNavigateIfRouted } from '../chain/cardHelpers';
 import type { RevDocument } from '../../utils/revLayers';
 import { revPosterIdentifier } from '../../utils/revQdn';
 import type { RevShareLink } from '../../utils/revShareLinks';
 import { preloadRevViewer } from './revChunks';
 import { RevMark } from './RevMark';
+import { RevWords } from './RevWords';
 import { REV_GOLD_FRAME as GOLD, RevPosterFace } from './RevPosterFace';
 
 const CAPTION_CHARS = 180;
@@ -178,7 +180,8 @@ const AuthorName = styled('span')({
   textShadow: '0 1px 2px rgba(0, 0, 0, 0.4)',
 });
 
-const Caption = styled('p')({
+// A div, not a p: an @name's picture is a div.
+const Caption = styled('div')({
   margin: 0,
   fontSize: 15,
   fontWeight: 600,
@@ -192,6 +195,23 @@ const Caption = styled('p')({
   overflow: 'hidden',
   textShadow: '0 1px 2px rgba(0, 0, 0, 0.35)',
   '@container (max-width: 359px)': { WebkitLineClamp: 3, fontSize: 14 },
+  // @names, #tags and app chips in the card's gold, whatever theme Hub has:
+  // the card is always dark.
+  '& [data-torq-mention], & button': { color: REV_GOLD_LIGHT },
+  '& [data-torq-mention]:hover': { color: '#fff3cf' },
+  '& button': {
+    font: 'inherit',
+    padding: 0,
+    border: 0,
+    background: 'none',
+    cursor: 'pointer',
+    textShadow: 'inherit',
+  },
+  '& button:hover': { textDecoration: 'underline' },
+  '& [data-torq-inline-app]': {
+    color: REV_GOLD_LIGHT,
+    backgroundColor: 'rgba(241, 217, 147, 0.14)',
+  },
 });
 
 const Note = styled('p')({
@@ -282,12 +302,13 @@ export function revShareCaption(document: RevDocument | null): string {
     .filter(Boolean)
     .join('\n');
   const chars = Array.from(text);
-  return chars.length > CAPTION_CHARS
-    ? `${chars
-        .slice(0, CAPTION_CHARS - 1)
-        .join('')
-        .trimEnd()}…`
-    : text;
+  if (chars.length <= CAPTION_CHARS) return text;
+  // A name cut short would show its braces: it goes whole or not at all.
+  const cut = chars
+    .slice(0, CAPTION_CHARS - 1)
+    .join('')
+    .replace(/@\{[^}]*$/, '');
+  return `${cut.trimEnd()}…`;
 }
 
 function RevShareStats({
@@ -344,6 +365,15 @@ export function RevShareCard({
   );
   const caption = revShareCaption(document);
   const video = document?.media.type === 'video';
+  const navigate = useNavigateIfRouted();
+  // In the post box nothing on the card leaves the post being written.
+  const editing = Boolean(onDismiss);
+  const openProfile = (name: string) => {
+    if (!editing) navigate?.(`/user/${encodeURIComponent(name)}`);
+  };
+  const openTag = (tag: string) => {
+    if (!editing) navigate?.(`/search/hashtags?q=${encodeURIComponent(tag)}`);
+  };
 
   const row = {
     name: link.name,
@@ -456,7 +486,13 @@ export function RevShareCard({
               </RetryButton>
             </>
           ) : caption ? (
-            <Caption data-testid="rev-share-caption">{caption}</Caption>
+            <Caption data-testid="rev-share-caption">
+              <RevWords
+                text={caption}
+                onMention={openProfile}
+                onTag={openTag}
+              />
+            </Caption>
           ) : null}
           {near && !missing ? (
             <RevShareStats link={link} likeEmoji={document?.likeEmoji} />
