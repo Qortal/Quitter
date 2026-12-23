@@ -29,6 +29,23 @@ export function releaseSections(release: TorqRelease): TorqReleaseSection[] {
 
 export const TORQ_CHANGELOG: TorqRelease[] = [
   {
+    version: '2.0.6',
+    date: '24 December 2026',
+    title: 'Bookie’s open lines, and Rev replies at a glance',
+    summary:
+      'Bookie’s card shows its open lines again, a Rev post lists its replies under the mouse, and names, tags, links and polls read better.',
+    notes: [
+      'Bookie’s card shows the open lines again. Bookie now publishes a game’s sides together, and the card missed those and said no lines were open.',
+      'On a computer, rest the mouse on the replies button of a post that is one Rev to see its replies, and answer right there. A tap still opens them in the player.',
+      'Names with spaces in a Rev’s caption read as @names instead of raw text. On a Rev’s card in a post, tap a @name for the profile or a #tag for its page.',
+      'A new or edited Rev post can be found by the #tags written on its Revs.',
+      'Q-Apps named after @ in a reply stay small in the sentence once it is posted. Under posts that carry comments from a video or an article, they turned into large cards.',
+      'Take the card off a link and you can edit the link in place, without the card coming back at every letter.',
+      'Long poll choices have room on a phone: the votes move under a choice that needs the width.',
+      'App names stay on one line at the top of link cards.',
+    ],
+  },
+  {
     version: '2.0.5',
     date: '19 December 2026',
     title: 'Polls of pictures',

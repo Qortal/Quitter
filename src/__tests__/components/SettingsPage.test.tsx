@@ -177,13 +177,13 @@ describe('SettingsPage', () => {
     renderSettings();
 
     expect(screen.queryByText('First Torq')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Torq 2.0.5' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Torq 2.0.6' }));
     // Loaded on first open, not with Settings.
     const dialog = await screen.findByRole('dialog', {
       name: /What's new in Torq/,
     });
-    expect(dialog).toHaveTextContent('You are on Torq 2.0.5');
-    expect(screen.getAllByTestId('changelog-release')).toHaveLength(28);
+    expect(dialog).toHaveTextContent('You are on Torq 2.0.6');
+    expect(screen.getAllByTestId('changelog-release')).toHaveLength(29);
     // The logo is part of the code, with nothing to download or fail.
     screen.getAllByTestId('changelog-release').forEach((release) => {
       expect(release.querySelector('img')?.getAttribute('src')).toMatch(
@@ -195,11 +195,12 @@ describe('SettingsPage', () => {
     expect(
       screen.getByText('Cards, side panel, and replies')
     ).toBeInTheDocument();
-    expect(screen.getByText('Latest · 2.0.5')).toBeInTheDocument();
+    expect(screen.getByText('Latest · 2.0.6')).toBeInTheDocument();
     // The newest release is open.
     expect(
-      screen.getByText(/each picture shows as Picture 1, Picture 2/)
+      screen.getByText(/Bookie’s card shows the open lines again/)
     ).toBeInTheDocument();
+    expect(screen.getByText('Polls of pictures')).toBeInTheDocument();
     expect(
       screen.getByText(
         'A new Rev player, comments that come with a link, and tips'
@@ -249,7 +250,7 @@ describe('SettingsPage', () => {
 
   it('keeps older releases short until you open them', async () => {
     renderSettings();
-    fireEvent.click(screen.getByRole('button', { name: 'Torq 2.0.5' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Torq 2.0.6' }));
 
     const note = /Photos that showed in Quitter now load in Torq/;
     const release = (
