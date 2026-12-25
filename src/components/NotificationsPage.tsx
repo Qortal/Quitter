@@ -60,6 +60,7 @@ import {
   notificationIsFresh,
   useSeenNotifications,
 } from '../hooks/useSeenNotifications';
+import { MarkAllReadButton } from './MarkAllReadButton';
 import { NotificationMessageText } from './NotificationMessageText';
 import { RevPendingNotice } from './revs/RevPendingNotice';
 import { PullToRefresh } from './PullToRefresh';
@@ -543,6 +544,7 @@ export function NotificationsPage({
         <Typography variant="h6" fontWeight={700}>
           Notifications
         </Typography>
+        {notifications.length > 0 ? <MarkAllReadButton seen={seen} /> : null}
       </HeaderTop>
       <StyledToggleButtonGroup
         ref={filterRef}

@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render } from '@testing-library/react';
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from '@testing-library/react';
 import { ThemeProvider, createTheme } from '@mui/material/styles';
 import { Provider, createStore } from 'jotai';
 import { NotificationsPage } from '../../components/NotificationsPage';
@@ -70,6 +76,18 @@ function row(name: string) {
   return found;
 }
 
+/** By its text: finding a button by role is slow on a long list. */
+function button(label: string) {
+  const found = screen
+    .getAllByText(label)
+    .map((element) => element.closest('button'))
+    .find((element) => element != null);
+  if (!found) throw new Error(`No button called ${label}`);
+  return found;
+}
+
+const markAll = () => button('Mark all as read');
+
 const readStates = () =>
   ['ann', 'bob', 'cat'].map((name) => row(name).dataset.seen);
 
@@ -112,6 +130,67 @@ describe.each([
     cleanup();
     open(List, list);
     expect(readStates()).toEqual(['false', 'false', 'false']);
+  });
+
+  it('marks them all with the button, also after reopening Torq', () => {
+    open(List, list);
+    expect(markAll()).toBeEnabled();
+
+    fireEvent.click(markAll());
+    expect(readStates()).toEqual(['true', 'true', 'true']);
+    expect(markAll()).toBeDisabled();
+
+    cleanup();
+    open(List, list);
+    expect(readStates()).toEqual(['true', 'true', 'true']);
+    expect(markAll()).toBeDisabled();
+  });
+
+  it('leaves one that comes in after the button was pressed unread', () => {
+    const store = open(List, list.slice(1));
+    fireEvent.click(markAll());
+
+    act(() => {
+      store.set(notificationsAtom, (prev) => [list[0], ...prev]);
+    });
+    expect(readStates()).toEqual(['false', 'true', 'true']);
+    expect(markAll()).toBeEnabled();
+  });
+});
+
+describe('marking all as read', () => {
+  beforeEach(() => localStorage.clear());
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+  });
+
+  it('covers the other filters on the page', () => {
+    vi.useFakeTimers();
+    open(Page, [
+      reply('ann', Date.now() - 1000),
+      { ...reply('bob', Date.now() - 2000), type: 'follower' },
+    ]);
+    fireEvent.click(button('Replies'));
+    fireEvent.click(markAll());
+    fireEvent.click(button('ALL'));
+    expect(row('ann').dataset.seen).toBe('true');
+    expect(row('bob').dataset.seen).toBe('true');
+  });
+
+  it('covers those past the end of the panel', () => {
+    vi.useFakeTimers();
+    const many = Array.from({ length: 60 }, (_, index) =>
+      reply(`user${index}`, Date.now() - (index + 1) * 1000)
+    );
+    const store = open(Preview, many);
+    fireEvent.click(markAll());
+    expect(store.get(notificationsAtom).some(({ unread }) => unread)).toBe(
+      false
+    );
+    cleanup();
+    open(Page, many);
+    expect(document.querySelectorAll('[data-seen="false"]')).toHaveLength(0);
   });
 });
 

@@ -111,6 +111,19 @@ describe('notificationTimestamp', () => {
       ).toBe(false);
     });
 
+    it('keeps an old one read after hundreds of newer ones', () => {
+      const old = { id: 'mention-1', timestamp: 1, unread: true };
+      rememberSeenNotifications(USER, [old]);
+      rememberSeenNotifications(
+        USER,
+        Array.from({ length: 700 }, (_, index) => ({
+          id: `like-${index}`,
+          timestamp: 1000 + index,
+        }))
+      );
+      expect(notificationWasSeen(old, readSeenNotifications(USER))).toBe(true);
+    });
+
     it('treats seconds and milliseconds as the same moment', () => {
       rememberSeenNotifications(USER, [{ id: 'reply-1', timestamp: 1_700_000_000 }]);
       expect(

@@ -25,7 +25,11 @@ export function setLastViewedNotificationsTimestamp(
 }
 
 const SEEN_KEY = 'torq_notifications_seen';
-const SEEN_LIMIT = 400;
+/**
+ * Room for a whole list marked read at once and many newer ones after it: an
+ * old mention can stay listed for months, and is new again once dropped here.
+ */
+const SEEN_LIMIT = 1000;
 
 export type SeenNotificationMap = Record<string, number>;
 

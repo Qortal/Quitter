@@ -31,6 +31,7 @@ import {
   notificationIsFresh,
   useSeenNotifications,
 } from '../hooks/useSeenNotifications';
+import { MarkAllReadButton } from './MarkAllReadButton';
 import { NotificationMessageText } from './NotificationMessageText';
 import { RevPendingNotice } from './revs/RevPendingNotice';
 import { useWarmNotificationPosts } from '../hooks/useWarmNotificationPosts';
@@ -55,6 +56,13 @@ const PreviewList = styled('div')(({ theme }) => ({
     borderRadius: 6,
     backgroundColor: accentWash(theme, 0.42),
   },
+}));
+
+const PreviewActions = styled('div')(({ theme }) => ({
+  display: 'flex',
+  flexShrink: 0,
+  padding: theme.spacing(0.5, 1),
+  borderBottom: `1px solid ${theme.palette.divider}`,
 }));
 
 const PreviewItem = styled('button', {
@@ -195,6 +203,11 @@ export function NotificationsPreview({
   return (
     <PreviewBody>
       <RevPendingNotice dense onOpen={onItemOpen} />
+      {items.length > 0 ? (
+        <PreviewActions>
+          <MarkAllReadButton seen={seen} />
+        </PreviewActions>
+      ) : null}
       {isLoading && items.length === 0 ? (
         <PreviewState>
           <CircularProgress size={22} />
