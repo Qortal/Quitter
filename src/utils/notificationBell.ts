@@ -29,7 +29,7 @@ export function newestNotificationTime(
 
 /**
  * The bell lights for a notification newer than the last visit to the list,
- * unless it was already seen in a preview or as a post on screen.
+ * unless it was already opened or seen as a post on screen.
  */
 export function hasUnreadNotifications(
   notifications: Array<Pick<Notification, 'id' | 'timestamp' | 'unread'>>,

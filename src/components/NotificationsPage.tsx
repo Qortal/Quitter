@@ -58,7 +58,6 @@ import {
 import { useOpenNotification } from '../hooks/useOpenNotification';
 import {
   notificationIsFresh,
-  useMarkNotificationsPreviewed,
   useSeenNotifications,
 } from '../hooks/useSeenNotifications';
 import { NotificationMessageText } from './NotificationMessageText';
@@ -496,8 +495,6 @@ export function NotificationsPage({
 
     return sortNotificationsNewestFirst(filtered);
   }, [notifications, activeTab]);
-
-  useMarkNotificationsPreviewed(auth?.name, filteredNotifications);
 
   const getNotificationIcon = (type: Notification['type']) => {
     switch (type) {
