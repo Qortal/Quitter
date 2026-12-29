@@ -92,6 +92,22 @@ describe('NewPostInput attachments', () => {
     );
   });
 
+  it('turns a pasted Q-Tube album link into its files, with no link card', async () => {
+    renderComposer();
+    const editor = document.querySelector(
+      '[contenteditable="true"]'
+    ) as HTMLElement;
+    editor.textContent =
+      'qortal://APP/NewPipe/music/album/Simon%20James/qshare_file_set_CYaycl_metadata/qshare_file_set_d9ldEA';
+    fireEvent.input(editor);
+
+    expect(
+      await screen.findByLabelText('Edit attachment book.pdf')
+    ).toBeInTheDocument();
+    await waitFor(() => expect(editor.textContent).toBe(''));
+    expect(document.body.textContent).not.toContain('NewPipe');
+  });
+
   it('attaches a zip from Publish Files', async () => {
     renderComposer();
     fireEvent.click(screen.getByLabelText('Add attachment'));
