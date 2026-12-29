@@ -66,7 +66,7 @@ const Footer = styled('div')(({ theme }) => ({
   flexWrap: 'wrap',
   gap: theme.spacing(1.25, 1.5),
   padding: theme.spacing(1.25, 1.75, 1.5),
-  borderTop: `1px solid ${alpha(theme.palette.divider, 0.8)}`,
+  borderTop: `1px solid ${theme.palette.divider}`,
 }));
 
 export function MediaEmbedCard({
