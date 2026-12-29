@@ -36,7 +36,8 @@ export function appBrand(app: QTubeShareApp): {
         accent: SUBSCREEN_ACCENT,
       }
     : {
-        brand: 'Q-Tube',
+        // The new Q-Tube, while it runs under another name.
+        brand: app,
         icon: <QTubeLogo height={20} />,
         accent: QTUBE_RED,
       };
@@ -152,7 +153,11 @@ export function Poster({
   };
   if (loading) {
     return (
-      <Skeleton variant="rectangular" data-testid="qtube-poster" sx={frame} />
+      <Skeleton
+        variant="rectangular"
+        data-testid="qtube-poster"
+        sx={{ ...frame, height: 'auto' }}
+      />
     );
   }
   const inner = (
@@ -438,9 +443,11 @@ export function OpenAppButton({
     });
   };
   const subscreen = app === 'Subscreen';
+  // The logo reads "Q-Tube"; the new one's name is written out.
+  const named = app === 'NewPipe';
   return (
     <Button
-      aria-label={subscreen ? label : `${label} Q-Tube`}
+      aria-label={subscreen ? label : `${label} ${app}`}
       data-testid="qtube-open"
       onClick={open}
       disabled={disabled}
@@ -464,8 +471,8 @@ export function OpenAppButton({
         },
       }}
     >
-      {label}
-      {subscreen ? null : (
+      {named ? `${label} ${app}` : label}
+      {subscreen || named ? null : (
         <Box
           component="img"
           src={qtubeLogo}

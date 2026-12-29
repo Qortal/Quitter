@@ -332,6 +332,8 @@ function ThemedAudioPlayerContent({
   previews,
   onCoverClick,
   renderActions,
+  startIndex = 0,
+  listMaxHeight,
 }: {
   attachment?: PostAttachment;
   compact?: boolean;
@@ -346,13 +348,26 @@ function ThemedAudioPlayerContent({
   onCoverClick?: (track: PostAttachment, index: number) => void;
   /** Controls shown in place of Save, on the player and on each track row. */
   renderActions?: (track: PostAttachment, index: number) => ReactNode;
+  /** The track it opens at. */
+  startIndex?: number;
+  /** A long list scrolls inside this height instead of stretching the post. */
+  listMaxHeight?: number;
 }) {
   const park = useParkAttachment();
   // Bumped when a fetch is handed to the side panel, so it never plays here.
   const fetchRun = useRef(0);
   const list = tracks?.length ? tracks : attachment ? [attachment] : [];
   const audioRef = useRef<HTMLAudioElement | null>(null);
-  const [index, setIndex] = useState(0);
+  const [index, setIndex] = useState(startIndex);
+  const listRef = useRef<HTMLDivElement | null>(null);
+  // A list opened at a later track shows it; the page itself stays put.
+  useEffect(() => {
+    const box = listRef.current;
+    const row = box?.children[startIndex];
+    if (!box || !row || startIndex <= 0) return;
+    box.scrollTop +=
+      row.getBoundingClientRect().top - box.getBoundingClientRect().top;
+  }, [startIndex]);
   const [playing, setPlaying] = useState(false);
   const [buffering, setBuffering] = useState(false);
   const [current, setCurrent] = useState(0);
@@ -1002,7 +1017,21 @@ function ThemedAudioPlayerContent({
         ) : null}
       </Player>
       {list.length > 1 ? (
-        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5 }}>
+        <Box
+          ref={listRef}
+          sx={{
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 0.5,
+            ...(listMaxHeight
+              ? {
+                  maxHeight: listMaxHeight,
+                  overflowY: 'auto',
+                  overscrollBehavior: 'contain',
+                }
+              : {}),
+          }}
+        >
           {list.map((track, trackIndex) => (
             <Box
               key={trackKey(track, trackIndex)}

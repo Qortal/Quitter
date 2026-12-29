@@ -236,11 +236,75 @@ export function loadQTubeVideoDoc(
   );
 }
 
+export interface QTubeSong {
+  name: string;
+  service: string;
+  identifier: string;
+  title: string;
+  artist: string;
+  /** Its picture, which may not be there. */
+  cover?: string;
+}
+
+const SONG_SERVICES = ['AUDIO', 'FILE'];
+
+const thumbnailPath = (service: string, name: string, identifier: string) =>
+  `/arbitrary/${service}/${encodeURIComponent(name)}/${encodeURIComponent(identifier)}`;
+
+/** The songs of a playlist: other people's text, so checked field by field. */
+function readSongs(value: unknown): QTubeSong[] {
+  return (Array.isArray(value) ? value : []).flatMap((item): QTubeSong[] => {
+    if (!item || typeof item !== 'object') return [];
+    const song = item as Record<string, unknown>;
+    const name = text(song.name);
+    const identifier = text(song.identifier);
+    const service = text(song.service).toUpperCase();
+    if (!name || !identifier || !SONG_SERVICES.includes(service)) return [];
+    const made = (song.cover ?? {}) as Record<string, unknown>;
+    const madeName = text(made.name);
+    const madeId = text(made.identifier);
+    const madeService = text(made.service).toUpperCase();
+    // Ear-Bump and Q-Music publish a song's picture under the song's own id.
+    const cover =
+      service === 'AUDIO' && song.source !== 'qshare'
+        ? thumbnailPath('THUMBNAIL', name, identifier)
+        : madeName && madeId && ['THUMBNAIL', 'FILE'].includes(madeService)
+          ? thumbnailPath(madeService, madeName, madeId)
+          : undefined;
+    return [
+      {
+        name,
+        service,
+        identifier,
+        title: text(song.title) || 'Song',
+        artist: text(song.artist),
+        ...(cover ? { cover } : {}),
+      },
+    ];
+  });
+}
+
+/** "12 songs · 3 videos", without the one it has none of. */
+export function playlistCount(
+  playlist: Pick<QTubePlaylistDoc, 'videos' | 'songs'>
+): string {
+  const count = (value: number, one: string) =>
+    value ? `${value} ${value === 1 ? one : `${one}s`}` : '';
+  return [
+    count(playlist.songs.length, 'song'),
+    count(playlist.videos.length, 'video'),
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
 export interface QTubePlaylistDoc {
   title: string;
   description: string;
   image?: string;
   videos: Array<{ name: string; service: string; identifier: string }>;
+  /** Songs the new Q-Tube keeps beside the videos; older ones have none. */
+  songs: QTubeSong[];
   category?: number;
   subcategory?: number;
 }
@@ -263,13 +327,15 @@ export function readQTubePlaylist(
         : null;
     })
     .filter((item): item is NonNullable<typeof item> => item !== null);
+  const songs = readSongs(data.songs);
   const title = text(data.title);
-  if (!title && videos.length === 0) return null;
+  if (!title && videos.length === 0 && songs.length === 0) return null;
   return {
     title: title || 'Playlist',
     description: descriptionOf(data),
     image: picture(data.image),
     videos,
+    songs,
     category: positive(data.category),
     subcategory: positive(data.subcategory),
   };

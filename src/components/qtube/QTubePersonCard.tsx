@@ -106,7 +106,7 @@ export function QTubePersonCard({
       : loadPersonByName(link.person || '')
   );
   const person = loaded?.status === 'ok' ? loaded.data : null;
-  const brand = appBrand('Q-Tube');
+  const brand = appBrand(link.app);
   const gone = loaded !== null && loaded.status !== 'ok';
   const name = person?.displayName || fallbackName;
 
@@ -123,7 +123,7 @@ export function QTubePersonCard({
           <FooterRow>
             <OpenAppButton
               url={link.url}
-              app="Q-Tube"
+              app={link.app}
               label="See films and series on"
               disabled={preview}
             />
@@ -164,7 +164,7 @@ export function QTubePersonCard({
                   <Skeleton height={26} width={150} />
                 )}
                 <Typography sx={{ color: 'text.secondary', fontSize: 13 }}>
-                  In films and series on Q-Tube
+                  In films and series on {link.app}
                 </Typography>
               </Box>
             </Box>

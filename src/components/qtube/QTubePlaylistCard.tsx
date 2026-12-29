@@ -8,6 +8,7 @@ import {
   Tqc1CommentsButton,
   type Tqc1CommentsTarget,
 } from '../tqc1/Tqc1CommentsButton';
+import { ThemedAudioPlayer } from '../ThemedAudioPlayer';
 import { usePostImageUrls } from '../../hooks/usePostImageUrls';
 import { openQortalAppOrWebsite } from '../../utils/qortalAppMetadata';
 import { buildQTubeAppLink } from '../../utils/qtubeLinks';
@@ -18,11 +19,14 @@ import {
 } from '../../utils/qtubeShareLinks';
 import {
   loadQTubePlaylist,
+  playlistCount,
   playlistVideoDoc,
   type QTubePlaylistDoc,
   type QTubeVideoDoc,
 } from '../../utils/qtubeShareData';
+import { songTrack } from '../../utils/qtubeMusicData';
 import { showFailure } from '../../utils/showFailure';
+import { SONG_LIST_HEIGHT } from './QTubeMusicCards';
 import { QTUBE_RED } from './QTubeReactions';
 import {
   CardTitle,
@@ -35,7 +39,6 @@ import {
   OpenAppButton,
   QTubeLogo,
   appBrand,
-  countOf,
   useLoaded,
   useNearScreen,
 } from './QTubeCardParts';
@@ -133,10 +136,13 @@ function StackedCover({
 /** One of the first videos: a small picture, its title and length. */
 function PlaylistRow({
   video,
+  app,
   number,
   active,
 }: {
   video: { name: string; service: string; identifier: string };
+  /** Where it opens: the app of the playlist's link. */
+  app: PlaylistLink['app'];
   number: number;
   active: boolean;
 }) {
@@ -163,9 +169,12 @@ function PlaylistRow({
   const open = (event: React.MouseEvent) => {
     event.stopPropagation();
     void openQortalAppOrWebsite(
-      buildQTubeAppLink({ name: video.name, identifier, service: 'DOCUMENT' })
+      buildQTubeAppLink(
+        { name: video.name, identifier, service: 'DOCUMENT' },
+        app
+      )
     ).catch((error: unknown) => {
-      showFailure(error, "Couldn't open Q-Tube. Try again.", 'Open app');
+      showFailure(error, `Couldn't open ${app}. Try again.`, 'Open app');
     });
   };
   return (
@@ -268,7 +277,8 @@ function PlaylistRow({
 
 /**
  * A Q-Tube playlist: a stacked cover, its title, channel and how many videos,
- * the first three, its comments, and a button that opens it on Q-Tube.
+ * the first three, the songs it has beside them, its comments, and a button
+ * that opens it in the app of its link.
  */
 export function QTubePlaylistCard({
   link,
@@ -299,8 +309,10 @@ export function QTubePlaylistCard({
         : null,
     [link.name, subjectText, title]
   );
-  const brand = appBrand('Q-Tube');
-  const square = playlist?.category === MUSIC;
+  const brand = appBrand(link.app);
+  const square =
+    playlist?.category === MUSIC ||
+    Boolean(playlist?.songs.length && !playlist.videos.length);
   const firstVideo = playlist?.videos[0];
   const firstDoc = useLoaded<QTubeVideoDoc>(
     `cover\u0000${link.url}`,
@@ -312,7 +324,12 @@ export function QTubePlaylistCard({
   );
   const cover =
     playlist?.image ||
-    (firstDoc?.status === 'ok' ? firstDoc.data.poster : undefined);
+    (firstDoc?.status === 'ok' ? firstDoc.data.poster : undefined) ||
+    (firstVideo ? undefined : playlist?.songs[0]?.cover);
+  const songs = useMemo(
+    () => (playlist?.songs ?? []).map(songTrack),
+    [playlist]
+  );
   const missing =
     loaded?.status === 'missing'
       ? 'This playlist was removed, or it isn’t on QDN.'
@@ -347,7 +364,7 @@ export function QTubePlaylistCard({
             </FooterStart>
             <OpenAppButton
               url={link.url}
-              app="Q-Tube"
+              app={link.app}
               label="Open on"
               disabled={preview}
             />
@@ -392,9 +409,7 @@ export function QTubePlaylistCard({
                         <QortalDisplayName name={link.name} />
                       </Box>
                     </>,
-                    playlist && playlist.videos.length
-                      ? countOf(playlist.videos.length, 'video', 'videos')
-                      : '',
+                    playlist ? playlistCount(playlist) : '',
                   ]}
                 />
                 {missing ? <MissingNote>{missing}</MissingNote> : null}
@@ -422,10 +437,20 @@ export function QTubePlaylistCard({
               <PlaylistRow
                 key={`${video.name}:${video.identifier}`}
                 video={video}
+                app={link.app}
                 number={index + 1}
                 active={near}
               />
             ))}
+          </Box>
+        ) : null}
+        {songs.length ? (
+          <Box sx={{ mt: 1 }}>
+            <ThemedAudioPlayer
+              compact
+              tracks={songs}
+              listMaxHeight={SONG_LIST_HEIGHT}
+            />
           </Box>
         ) : null}
       </MediaEmbedCard>
