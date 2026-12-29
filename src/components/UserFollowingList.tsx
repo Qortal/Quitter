@@ -297,6 +297,7 @@ export function UserFollowingList({
         listName={`user-following-${userName}`}
         direction="VERTICAL"
         disableVirtualization
+        disableScrollTracker
         returnType="JSON"
         search={followingSearch}
         listItem={renderUser}

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { MemoryRouter, useNavigate } from 'react-router-dom';
 
@@ -20,22 +20,22 @@ vi.mock('../styles/Layout', () => ({
           Ann's likes
         </button>
         <button onClick={() => navigate('/user/bob')}>Bob</button>
+        <button onClick={() => navigate('/rev/ann/r1')}>Rev link</button>
+        <button onClick={() => navigate(-1)}>Back</button>
+        <button onClick={() => navigate(1)}>Forward</button>
       </>
     );
   },
 }));
 
 import { AppWrapper } from '../AppWrapper';
-import {
-  clearRememberedFeedScroll,
-  rememberFeedScroll,
-} from '../utils/pageScroll';
+import { forgetPagePlace } from '../utils/pagePlaces';
 
 describe('AppWrapper scroll between pages', () => {
   let root: HTMLDivElement;
 
   beforeEach(() => {
-    clearRememberedFeedScroll();
+    forgetPagePlace();
     // Framed in Hub or GO, the page scrolls inside #root.
     root = document.createElement('div');
     root.id = 'root';
@@ -45,7 +45,7 @@ describe('AppWrapper scroll between pages', () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
-    clearRememberedFeedScroll();
+    forgetPagePlace();
     root.remove();
   });
 
@@ -82,21 +82,45 @@ describe('AppWrapper scroll between pages', () => {
     expect(root.scrollTop).toBe(0);
   });
 
-  it('still puts the feed back where it was', () => {
-    vi.useFakeTimers();
-    try {
-      renderApp();
-      root.scrollTop = 2472;
-      rememberFeedScroll();
-      fireEvent.click(screen.getByRole('button', { name: 'Open post' }));
-      expect(root.scrollTop).toBe(0);
-      fireEvent.click(screen.getByRole('button', { name: 'Home' }));
-      act(() => {
-        vi.advanceTimersByTime(100);
-      });
-      expect(root.scrollTop).toBe(2472);
-    } finally {
-      vi.useRealTimers();
-    }
+  const press = (name: string) =>
+    fireEvent.click(screen.getByRole('button', { name }));
+
+  it('puts every page back where it was, however deep the reader went', () => {
+    renderApp();
+    root.scrollTop = 2472;
+    press('Ann');
+    expect(root.scrollTop).toBe(0);
+    root.scrollTop = 900;
+    press('Open post');
+    root.scrollTop = 300;
+    press('Bob');
+    expect(root.scrollTop).toBe(0);
+
+    press('Back');
+    expect(root.scrollTop).toBe(300);
+    press('Back');
+    expect(root.scrollTop).toBe(900);
+    press('Back');
+    expect(root.scrollTop).toBe(2472);
+    press('Forward');
+    expect(root.scrollTop).toBe(900);
+  });
+
+  it('starts a page opened again, not returned to, at its top', () => {
+    renderApp();
+    press('Ann');
+    root.scrollTop = 900;
+    press('Bob');
+    press('Ann');
+    expect(root.scrollTop).toBe(0);
+  });
+
+  it('leaves Home where it is under a Rev opened from a link', () => {
+    renderApp();
+    root.scrollTop = 2472;
+    press('Rev link');
+    expect(root.scrollTop).toBe(2472);
+    press('Home');
+    expect(root.scrollTop).toBe(2472);
   });
 });

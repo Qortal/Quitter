@@ -119,7 +119,6 @@ vi.mock('../../components/NewPostModal', () => ({
 import { AppWrapper } from '../../AppWrapper';
 import { SocialApp } from '../../components/SocialApp';
 import { createTestStore, jotaiWrapper } from '../../test/jotaiTestHelpers';
-import { rememberFeedScroll } from '../../utils/pageScroll';
 import { resetScrollChrome } from '../../utils/scrollChrome';
 
 const originalMatchMedia = window.matchMedia;
@@ -251,7 +250,6 @@ describe('SocialApp floating chrome', () => {
     const menu = () => screen.getByLabelText('Menu', { selector: 'button' });
     // The feed spot the post was opened from.
     setScrollY(2300);
-    rememberFeedScroll();
 
     await act(() => router.navigate('/post/bob/p1'));
     await scrollPage(0);
@@ -260,7 +258,7 @@ describe('SocialApp floating chrome', () => {
     expect(menu()).toHaveAttribute('data-parked', 'true');
 
     // Home goes back to the feed spot, further down than the post was read.
-    await act(() => router.navigate('/'));
+    await act(() => router.navigate(-1));
     expect(window.scrollY).toBe(2300);
     await scrollPage(2300);
     expect(menu()).toHaveAttribute('data-parked', 'false');
@@ -335,7 +333,7 @@ describe('SocialApp floating chrome', () => {
     }
   });
 
-  it('still keeps the feed spot only when a post is opened from Home', async () => {
+  it('goes back through two posts to the feed spot', async () => {
     const router = renderApp(['/']);
     const openPost = app.feedProps[0].onPostClick as (
       postId: string,
@@ -351,7 +349,9 @@ describe('SocialApp floating chrome', () => {
     await act(async () => openPost('p3', 'dave'));
     expect(router.state.location.pathname).toBe('/post/dave/p3');
 
-    await act(() => router.navigate('/'));
+    await act(() => router.navigate(-1));
+    expect(window.scrollY).toBe(50);
+    await act(() => router.navigate(-1));
     expect(window.scrollY).toBe(1234);
   });
 });

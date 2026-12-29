@@ -405,6 +405,7 @@ function GroupPage({
           listName={`private-group-${groupId}`}
           direction="VERTICAL"
           disableVirtualization
+          disableScrollTracker
           returnType="JSON"
           loaderList={loaderList}
           search={search}

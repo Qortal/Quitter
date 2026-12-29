@@ -13,6 +13,7 @@ import {
   type ColorModeChoice,
 } from '../state/global/settings';
 import { resolveQdnBase } from './hubLocation';
+import { withoutHubQuery } from './hubQuery';
 
 // Hub's theme and language for this tab, kept by the boot script in
 // index.html and by the listener for Hub's changes.
@@ -258,25 +259,12 @@ export function applyDocumentChrome(
   }
 }
 
-const HUB_CHROME_QUERY = new Set([
-  'theme',
-  'lang',
-  'identifier',
-  'time',
-  'isManualNavigation',
-]);
-
 /** Drop Hub iframe chrome (`theme`, `lang`, `identifier`, `time`) from the visible URL. */
 export function stripHubChromeSearch(): string {
   if (typeof window === 'undefined') return '';
   try {
     const url = new URL(window.location.href);
-    const kept = new URLSearchParams();
-    url.searchParams.forEach((value, key) => {
-      if (!HUB_CHROME_QUERY.has(key)) kept.append(key, value);
-    });
-    const search = kept.toString();
-    const cleaned = `${url.pathname}${search ? `?${search}` : ''}${url.hash}`;
+    const cleaned = `${url.pathname}${withoutHubQuery(url.search)}${url.hash}`;
     const current = `${window.location.pathname}${window.location.search}${window.location.hash}`;
     if (cleaned !== current) {
       window.history.replaceState(window.history.state, '', cleaned);

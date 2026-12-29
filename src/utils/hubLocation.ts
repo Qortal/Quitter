@@ -1,5 +1,6 @@
 import type { To } from 'react-router-dom';
 import { inHubWebview } from './hubWebview';
+import { withoutHubQuery } from './hubQuery';
 import { TORQ_APP_NAME } from './quitterCompat';
 
 const RENDER_BASE_RE = /^\/render\/(?:APP|WEBSITE)\/[^/]+/i;
@@ -12,6 +13,8 @@ type QdnWindow = Window & {
 };
 
 let historyPaths: string[] = [];
+/** Each entry's query, which Hub's list can't hold (a hashtag's page). */
+let historySearches: string[] = [];
 let historyIndex = -1;
 let skipNextHistoryEntry = false;
 let hubBackIndex: number | null = null;
@@ -129,6 +132,38 @@ export function clearHubNonManualNavigation() {
   hubBackIndex = null;
 }
 
+/** The page about to show is one Back or Forward returns to. */
+export function isReturningInHistory(): boolean {
+  return skipNextHistoryEntry;
+}
+
+/** The entry Back is moving to: Hub's own, or the nearest earlier one. */
+function returningIndex(normalized: string): number {
+  if (hubBackIndex !== null && historyPaths[hubBackIndex] === normalized) {
+    return hubBackIndex;
+  }
+  return historyIndex > 0
+    ? historyPaths.lastIndexOf(normalized, historyIndex - 1)
+    : -1;
+}
+
+/** A page Back returns to, with the query it had. Others stay as asked. */
+export function withHistorySearch(path: To): To {
+  if (typeof path !== 'string' || !skipNextHistoryEntry) return path;
+  return `${path}${historySearches[returningIndex(hubDisplayPath(path))] ?? ''}`;
+}
+
+/** Keeps the query of the page shown, without what Hub adds to it. */
+export function noteHistorySearch(search: string) {
+  if (historyIndex < 0) return;
+  historySearches[historyIndex] = withoutHubQuery(search);
+}
+
+/** The page Back would show, or null on the first one. */
+export function previousHistoryPath(): string | null {
+  return historyIndex > 0 ? historyPaths[historyIndex - 1] || '/' : null;
+}
+
 function hubParentWindow(): Window | null {
   if (typeof window === 'undefined') return null;
   if (window.parent && window.parent !== window) return window.parent;
@@ -169,6 +204,7 @@ export function stepHubHistory(delta: -1 | 1): string | null {
 
 export function resetHubLocationHistory() {
   historyPaths = [];
+  historySearches = [];
   historyIndex = -1;
   skipNextHistoryEntry = false;
   hubBackIndex = null;
@@ -182,7 +218,7 @@ export function resetHubLocationHistory() {
  */
 export function notifyHubDisplayedPath(
   path: string,
-  { replace = false }: { replace?: boolean } = {}
+  { replace = false, pop = false }: { replace?: boolean; pop?: boolean } = {}
 ) {
   const normalized = hubDisplayPath(path);
   const identifier = hubResourceIdentifier();
@@ -199,19 +235,26 @@ export function notifyHubDisplayedPath(
     // Follow Back to the entry Hub or GO shows now. Without its index (or
     // when its list is longer after a reload), the nearest earlier entry
     // with this path is the one.
-    const at = hubBackIndex;
+    const found = returningIndex(normalized);
     hubBackIndex = null;
-    if (at !== null && historyPaths[at] === normalized) {
-      historyIndex = at;
-    } else if (historyIndex > 0) {
-      const found = historyPaths.lastIndexOf(normalized, historyIndex - 1);
-      if (found >= 0) historyIndex = found;
-    }
+    if (found >= 0) historyIndex = found;
     return;
+  }
+
+  // A browser's own Back or Forward, outside Hub: step along the list too.
+  if (pop && historyPaths[historyIndex] !== normalized) {
+    const step = [historyIndex - 1, historyIndex + 1].find(
+      (index) => historyPaths[index] === normalized
+    );
+    if (step !== undefined) {
+      historyIndex = step;
+      return;
+    }
   }
 
   if (historyPaths[historyIndex] !== normalized) {
     historyPaths = historyPaths.slice(0, historyIndex + 1);
+    historySearches = historySearches.slice(0, historyIndex + 1);
     if (
       replace &&
       historyIndex > 0 &&
@@ -220,6 +263,7 @@ export function notifyHubDisplayedPath(
       // Replacing with the page Back would return to leaves that page, not
       // two identical steps in a row.
       historyPaths.pop();
+      historySearches = historySearches.slice(0, historyPaths.length);
     } else if (replace && historyIndex >= 0) {
       historyPaths[historyIndex] = normalized;
     } else {

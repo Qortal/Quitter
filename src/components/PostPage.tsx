@@ -16,6 +16,7 @@ import {
   useState,
 } from 'react';
 import { pageScrollTop, presentOpenedReply } from '../utils/pageScroll';
+import { pageKeepsItsPlace } from '../utils/pagePlaces';
 import { useGlobal } from 'qapp-core';
 import { useRemovalPhase } from '../hooks/useRemovedSnapshot';
 import { LoaderItem } from './LoaderState';
@@ -348,7 +349,7 @@ export function PostPage({
     const main = heroBoxRef.current;
     const box = aboveRef.current;
     if (!hasAncestors || explicitFocus || !main || !box) return;
-    if (pageScrollTop() > 4) return;
+    if (pageKeepsItsPlace() || pageScrollTop() > 4) return;
     // The first card outside the chain is the reply; cards inside it (a
     // quoted post) come after it.
     const hero = Array.from(

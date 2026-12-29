@@ -19,9 +19,11 @@ import { supportedLanguages } from '../i18n/i18n';
 import {
   clearHubNonManualNavigation,
   markHubNavigationAsNonManual,
+  noteHistorySearch,
   notifyHubDisplayedPath,
   stepHubHistory,
   toAppPath,
+  withHistorySearch,
 } from '../utils/hubLocation';
 import {
   readHubFrameTheme,
@@ -51,10 +53,16 @@ export const useIframe = () => {
     // Back step instead of adding one, as it does in the router.
     notifyHubDisplayedPath(location.pathname, {
       replace: navigationType === 'REPLACE',
+      pop: navigationType === 'POP',
     });
     // Only a new path is reported; the type comes with it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [location.pathname]);
+
+  // After the entry above is made. Another hashtag changes only the query.
+  useEffect(() => {
+    noteHistorySearch(location.search);
+  }, [location.pathname, location.search]);
 
   useEffect(() => {
     // Hub doesn't pass the mouse's back and forward buttons on to the app,
@@ -71,7 +79,7 @@ export const useIframe = () => {
         clearHubNonManualNavigation();
         return;
       }
-      navigate(path);
+      navigate(withHistorySearch(path));
     }
 
     window.addEventListener('mousedown', handleMouseHistoryButton, true);
@@ -136,7 +144,7 @@ export const useIframe = () => {
         // The router reports only a new path, so a Back to this one would
         // leave the mark for the next page Torq opens.
         if (path === pathnameRef.current) clearHubNonManualNavigation();
-        navigate(path);
+        navigate(withHistorySearch(path));
 
         // Send a response back to the parent window after navigation is handled
         window.parent.postMessage(

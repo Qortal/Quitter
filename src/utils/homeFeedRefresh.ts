@@ -2,7 +2,8 @@ import {
   LIST_POSTS_FEED,
   LIST_POSTS_FEED_FOLLOWING_SUB,
 } from '../constants/qdn';
-import { clearRememberedFeedScroll, scrollPageToTop } from './pageScroll';
+import { scrollPageToTop } from './pageScroll';
+import { forgetPagePlace } from './pagePlaces';
 import { resetFeedCounts } from './feedCounts';
 
 const listeners = new Set<() => void>();
@@ -39,7 +40,7 @@ export function shouldRefreshFeedAfterIdle(hiddenForMs: number): boolean {
 /** Keep Q-App's saved feed scroll from pulling the page back down after Home. */
 export function scrollFeedToTop(): void {
   if (typeof window === 'undefined') return;
-  clearRememberedFeedScroll();
+  forgetPagePlace({ pathname: '/' });
   for (const listName of HOME_FEED_LISTS) {
     sessionStorage.setItem(`scroll-position-${listName}`, '0');
   }
