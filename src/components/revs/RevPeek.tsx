@@ -95,6 +95,14 @@ const List = styled('div')({
   padding: '4px 0',
 });
 
+/** Scrolls a list, and nothing around it, just enough to show a row. */
+function showInList(list: HTMLElement, row: Element) {
+  const view = list.getBoundingClientRect();
+  const box = row.getBoundingClientRect();
+  if (box.top < view.top) list.scrollTop -= view.top - box.top;
+  else if (box.bottom > view.bottom) list.scrollTop += box.bottom - view.bottom;
+}
+
 const Gold = styled('div')({
   padding: '8px 14px 2px',
   fontSize: 12,
@@ -475,7 +483,9 @@ function Replies({
       ? replyingTo
       : null;
 
-  // What you send shows where it lands.
+  // What you send shows where it lands. Only the list scrolls: over a post
+  // the panel is part of the page and follows its button, so scrollIntoView
+  // would take the page along, away to other posts.
   const sentNewest =
     ordered?.reduce<RevReplyItem | null>(
       (newest, { reply }) =>
@@ -488,10 +498,12 @@ function Replies({
     )?.identifier ?? null;
   useLayoutEffect(() => {
     if (!sentNewest) return;
-    const rows = listRef.current?.querySelectorAll('[data-reply-id]') ?? [];
-    Array.from(rows)
-      .find((row) => row.getAttribute('data-reply-id') === sentNewest)
-      ?.scrollIntoView?.({ block: 'nearest' });
+    const list = listRef.current;
+    if (!list) return;
+    const row = Array.from(list.querySelectorAll('[data-reply-id]')).find(
+      (item) => item.getAttribute('data-reply-id') === sentNewest
+    );
+    if (row) showInList(list, row);
   }, [sentNewest]);
 
   const submit = () => {

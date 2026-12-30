@@ -152,6 +152,41 @@ describe('RevRepliesHover', () => {
     expect((send.mock.calls[0] as unknown[])[0]).toBe('Lovely');
   });
 
+  it('shows the reply you sent by scrolling its list, never the page', async () => {
+    const intoView = vi.fn();
+    const before = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = intoView;
+    // The list shows 100 px; the reply just sent sits below that.
+    const rects = vi
+      .spyOn(Element.prototype, 'getBoundingClientRect')
+      .mockImplementation(function (this: Element) {
+        return this.getAttribute('data-reply-id') === 'pending-1'
+          ? new DOMRect(0, 180, 200, 40)
+          : new DOMRect(0, 0, 200, 100);
+      });
+    try {
+      renderHover({
+        replies: [
+          reply('First!'),
+          reply('Mine', {
+            name: 'viewer',
+            identifier: 'pending-1',
+            pending: true,
+            createdAt: NOW,
+          }),
+        ],
+      });
+      hover();
+      const panel = await screen.findByTestId('rev-peek-replies');
+      const list = panel.querySelector('[data-sheet-scroll]');
+      expect(list?.scrollTop).toBe(120);
+      expect(intoView).not.toHaveBeenCalled();
+    } finally {
+      rects.mockRestore();
+      Element.prototype.scrollIntoView = before;
+    }
+  });
+
   it('goes with Escape or a click elsewhere, even mid-reply', async () => {
     renderHover({ replies: [reply('First!')] });
     hover();
