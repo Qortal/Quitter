@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { styled } from '@mui/system';
 import { Button, CircularProgress, Typography } from '@mui/material';
 import PersonAddIcon from '@mui/icons-material/PersonAdd';
@@ -23,12 +24,14 @@ import {
   formatNotificationTimestamp,
   previewNotifications,
 } from '../utils/notifications';
+import { newestNotificationTime } from '../utils/notificationBell';
+import { setLastViewedNotificationsTimestamp } from '../utils/notificationTimestamp';
 import { useOpenNotification } from '../hooks/useOpenNotification';
 import {
   notificationIsFresh,
-  useMarkNotificationsPreviewed,
   useSeenNotifications,
 } from '../hooks/useSeenNotifications';
+import { MarkAllReadButton } from './MarkAllReadButton';
 import { NotificationMessageText } from './NotificationMessageText';
 import { RevPendingNotice } from './revs/RevPendingNotice';
 import { useWarmNotificationPosts } from '../hooks/useWarmNotificationPosts';
@@ -53,6 +56,13 @@ const PreviewList = styled('div')(({ theme }) => ({
     borderRadius: 6,
     backgroundColor: accentWash(theme, 0.42),
   },
+}));
+
+const PreviewActions = styled('div')(({ theme }) => ({
+  display: 'flex',
+  flexShrink: 0,
+  padding: theme.spacing(0.5, 1),
+  borderBottom: `1px solid ${theme.palette.divider}`,
 }));
 
 const PreviewItem = styled('button', {
@@ -180,12 +190,24 @@ export function NotificationsPreview({
   const items = previewNotifications(notifications);
   useWarmNotificationPosts(items);
   const seen = useSeenNotifications(auth?.name);
-  useMarkNotificationsPreviewed(auth?.name, items);
+  // Listing them rests the bell, also for one that arrives while the panel is
+  // open. Only opening a notification marks it read.
+  const newestShown = newestNotificationTime(items);
+  useEffect(() => {
+    if (auth?.name) {
+      setLastViewedNotificationsTimestamp(auth.name, newestShown);
+    }
+  }, [auth?.name, newestShown]);
   const openNotification = useOpenNotification(onUserClick, onPostClick);
 
   return (
     <PreviewBody>
       <RevPendingNotice dense onOpen={onItemOpen} />
+      {items.length > 0 ? (
+        <PreviewActions>
+          <MarkAllReadButton seen={seen} />
+        </PreviewActions>
+      ) : null}
       {isLoading && items.length === 0 ? (
         <PreviewState>
           <CircularProgress size={22} />

@@ -96,6 +96,17 @@ export function markNotificationRead(
   );
 }
 
+export function markNotificationsRead(
+  notifications: Notification[],
+  ids: ReadonlySet<string>
+): Notification[] {
+  return notifications.map((notification) =>
+    notification.unread && ids.has(notification.id)
+      ? { ...notification, unread: false }
+      : notification
+  );
+}
+
 export type NotificationTextPart = {
   text: string;
   bold?: boolean;

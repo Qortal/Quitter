@@ -78,7 +78,7 @@ describe('NotificationsPage likes', () => {
     expect(onPostClick).toHaveBeenCalledWith('POST_1', 'me');
   });
 
-  it('colors unseen notifications differently from ones already previewed', () => {
+  it('colors unseen notifications differently from ones already seen', () => {
     rememberSeenNotifications('me', [{ id: 'like-seen', timestamp: 20 }]);
     const store = createStore();
     store.set(notificationsAtom, [

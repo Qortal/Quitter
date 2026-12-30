@@ -58,9 +58,9 @@ import {
 import { useOpenNotification } from '../hooks/useOpenNotification';
 import {
   notificationIsFresh,
-  useMarkNotificationsPreviewed,
   useSeenNotifications,
 } from '../hooks/useSeenNotifications';
+import { MarkAllReadButton } from './MarkAllReadButton';
 import { NotificationMessageText } from './NotificationMessageText';
 import { RevPendingNotice } from './revs/RevPendingNotice';
 import { PullToRefresh } from './PullToRefresh';
@@ -497,8 +497,6 @@ export function NotificationsPage({
     return sortNotificationsNewestFirst(filtered);
   }, [notifications, activeTab]);
 
-  useMarkNotificationsPreviewed(auth?.name, filteredNotifications);
-
   const getNotificationIcon = (type: Notification['type']) => {
     switch (type) {
       case 'follower':
@@ -546,6 +544,7 @@ export function NotificationsPage({
         <Typography variant="h6" fontWeight={700}>
           Notifications
         </Typography>
+        {notifications.length > 0 ? <MarkAllReadButton seen={seen} /> : null}
       </HeaderTop>
       <StyledToggleButtonGroup
         ref={filterRef}
