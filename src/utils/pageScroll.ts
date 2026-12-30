@@ -671,49 +671,6 @@ export function glidePageToTop(): () => void {
   return stop;
 }
 
-type RememberedFeed = {
-  top: number;
-  anchor: string;
-};
-
-let rememberedFeed: RememberedFeed | null = null;
-
-/** Remember where the home feed was before opening a post. */
-export function rememberFeedScroll(anchor = ''): void {
-  const top = pageScrollTop();
-  if (anchor) {
-    rememberedFeed = { top, anchor };
-    return;
-  }
-  if (rememberedFeed?.anchor) {
-    rememberedFeed = { ...rememberedFeed, top };
-    return;
-  }
-  if (top > 0) rememberedFeed = { top, anchor: '' };
-}
-
-export function clearRememberedFeedScroll(): void {
-  rememberedFeed = null;
-}
-
-export function rememberedFeedScrollTop(): number | null {
-  return rememberedFeed?.top ?? null;
-}
-
-function feedPostCard(anchor: string): HTMLElement | null {
-  if (
-    !anchor ||
-    typeof CSS === 'undefined' ||
-    typeof CSS.escape !== 'function'
-  ) {
-    return null;
-  }
-  const node = document.querySelector(
-    `[data-feed-anchor="${CSS.escape(anchor)}"]`
-  );
-  return node instanceof HTMLElement ? node : null;
-}
-
 /** Visible band between the sticky feed header and the phone nav. */
 function visibleFrame(): { top: number; bottom: number } {
   const height =
@@ -737,34 +694,6 @@ function visibleFrame(): { top: number; bottom: number } {
   return { top, bottom };
 }
 
-/**
- * Move the opened post into the middle of the visible feed.
- * A post taller than the screen keeps its top just under the header.
- */
-function centerOpenedPost(node: HTMLElement): boolean {
-  const frame = visibleFrame();
-  const rect = node.getBoundingClientRect();
-  if (rect.height === 0 && rect.top === 0) return false;
-  const frameHeight = Math.max(0, frame.bottom - frame.top);
-  const frameMid = frame.top + frameHeight / 2;
-  const focus =
-    rect.height > frameHeight ? rect.top : rect.top + rect.height / 2;
-  const target = rect.height > frameHeight ? frame.top + 8 : frameMid;
-  const delta = focus - target;
-  if (Math.abs(delta) < 12) return true;
-
-  withInstantScroll(() => {
-    const root = document.getElementById('root');
-    if (root && root.scrollHeight > root.clientHeight + 1) {
-      const before = root.scrollTop;
-      root.scrollTop += delta;
-      if (root.scrollTop !== before) return;
-    }
-    window.scrollBy(0, delta);
-  });
-  return true;
-}
-
 const RETURN_HIGHLIGHT_MS = 2000;
 
 /** Blue ring on the post a notification or back-navigation just opened. */
@@ -777,63 +706,6 @@ export function highlightArrivedPost(node: HTMLElement): () => void {
   return () => {
     window.clearTimeout(fade);
     node.removeAttribute('data-feed-return');
-  };
-}
-
-/** Mark the post the reader just came back to. */
-function presentReturnedPost(node: HTMLElement): number {
-  node.setAttribute('data-feed-return', 'true');
-  return window.setTimeout(() => {
-    node.removeAttribute('data-feed-return');
-  }, RETURN_HIGHLIGHT_MS);
-}
-
-/**
- * Put the home feed back on the post that was opened, in the middle of the
- * screen. The list can paint a moment after the route returns.
- */
-export function settleRememberedFeedScroll(): () => void {
-  const place = rememberedFeed;
-  if (place == null || typeof window === 'undefined') return () => {};
-  let tries = 0;
-  let timer = 0;
-  let fadeTimer = 0;
-  let userAt = pageScrollTop();
-  const finish = (card: HTMLElement | null) => {
-    rememberedFeed = null;
-    if (!card) return;
-    fadeTimer = presentReturnedPost(card);
-  };
-  const tick = () => {
-    const current = pageScrollTop();
-    if (tries > 0 && Math.abs(current - userAt) > 80) {
-      rememberedFeed = null;
-      return;
-    }
-    const card = place.anchor ? feedPostCard(place.anchor) : null;
-    if (card) {
-      centerOpenedPost(card);
-      finish(card);
-      return;
-    } else {
-      if (tries === 0) setPageScrollTop(place.top);
-      userAt = pageScrollTop();
-      tries += 1;
-      if ((place.top <= 0 || userAt >= place.top - 4) && !place.anchor) {
-        finish(null);
-        return;
-      }
-      if (tries > 60) {
-        finish(null);
-        return;
-      }
-    }
-    timer = window.setTimeout(tick, 50);
-  };
-  tick();
-  return () => {
-    window.clearTimeout(timer);
-    window.clearTimeout(fadeTimer);
   };
 }
 

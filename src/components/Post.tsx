@@ -245,7 +245,7 @@ import {
   readReplyLocation,
   rememberAncestryNode,
 } from '../utils/replyAncestry';
-import { rememberFeedScroll } from '../utils/pageScroll';
+import { markOpenedCard } from '../utils/pagePlaces';
 import { isPostExpanded, rememberPostExpanded } from '../utils/expandedPosts';
 import { ImageViewer } from './ImageViewer';
 import { PostPhotoPeek, type PostPhotoPeekState } from './PostPhotoPeek';
@@ -1758,7 +1758,7 @@ export function Post({
   };
 
   const markFeedPlace = () => {
-    if (feedAnchor) rememberFeedScroll(feedAnchor);
+    if (feedAnchor) markOpenedCard(feedAnchor);
   };
 
   const handlePostPointerDown = (event: React.PointerEvent) => {

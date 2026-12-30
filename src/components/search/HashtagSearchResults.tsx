@@ -233,6 +233,7 @@ export function HashtagSearchResults({
         listName={hashtagListName(searchQuery)}
         direction="VERTICAL"
         disableVirtualization
+        disableScrollTracker
         disablePagination
         returnType="JSON"
         loaderList={loaderList}

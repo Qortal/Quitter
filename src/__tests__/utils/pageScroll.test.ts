@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  clearRememberedFeedScroll,
   composerKeyboardDelta,
   focusReplyOnPage,
   glideElementToViewportMiddle,
@@ -9,12 +8,9 @@ import {
   holdElementAboveKeyboard,
   placeElementAboveKeyboard,
   presentOpenedReply,
-  rememberFeedScroll,
-  rememberedFeedScrollTop,
   resetKeyboardPlacement,
   scrollElementToViewportMiddle,
   scrollPageToTop,
-  settleRememberedFeedScroll,
 } from '../../utils/pageScroll';
 
 describe('scrollPageToTop', () => {
@@ -179,122 +175,6 @@ describe('scrollElementToViewportMiddle', () => {
     expect(node.scrollIntoView).not.toHaveBeenCalled();
     stop();
     node.remove();
-  });
-});
-
-describe('remembered feed scroll', () => {
-  it('puts the home feed back at the offset from before the post was opened', () => {
-    clearRememberedFeedScroll();
-    Object.defineProperty(window, 'scrollY', {
-      configurable: true,
-      value: 640,
-    });
-    const scrollTo = vi
-      .spyOn(window, 'scrollTo')
-      .mockImplementation((_x, y) => {
-        Object.defineProperty(window, 'scrollY', {
-          configurable: true,
-          value: y,
-        });
-      });
-
-    rememberFeedScroll();
-    Object.defineProperty(window, 'scrollY', { configurable: true, value: 0 });
-    settleRememberedFeedScroll();
-
-    expect(scrollTo).toHaveBeenCalledWith(0, 640);
-    expect(rememberedFeedScrollTop()).toBeNull();
-    scrollTo.mockRestore();
-    clearRememberedFeedScroll();
-  });
-
-  it('lands the opened post in the middle of the screen', () => {
-    clearRememberedFeedScroll();
-    const card = document.createElement('div');
-    card.setAttribute('data-feed-anchor', 'post-1');
-    const rect = {
-      top: 600,
-      height: 200,
-      left: 0,
-      right: 0,
-      bottom: 800,
-      width: 0,
-      x: 0,
-      y: 600,
-      toJSON() {
-        return {};
-      },
-    };
-    card.getBoundingClientRect = () => rect as DOMRect;
-    document.body.appendChild(card);
-    Object.defineProperty(window, 'innerHeight', {
-      configurable: true,
-      value: 800,
-    });
-    Object.defineProperty(window, 'innerWidth', {
-      configurable: true,
-      value: 390,
-    });
-    const scrollBy = vi.spyOn(window, 'scrollBy').mockImplementation(() => {});
-
-    rememberFeedScroll('post-1');
-    const stop = settleRememberedFeedScroll();
-
-    expect(scrollBy).toHaveBeenCalledWith(0, 300);
-    stop();
-    card.remove();
-    scrollBy.mockRestore();
-    clearRememberedFeedScroll();
-  });
-
-  it('highlights the returned post without moving the feed again', () => {
-    clearRememberedFeedScroll();
-    vi.useFakeTimers();
-    const card = document.createElement('div');
-    card.setAttribute('data-feed-anchor', 'post-2');
-    card.getBoundingClientRect = () =>
-      ({
-        top: 300,
-        height: 200,
-        left: 0,
-        right: 0,
-        bottom: 500,
-        width: 0,
-        x: 0,
-        y: 300,
-        toJSON() {
-          return {};
-        },
-      }) as DOMRect;
-    document.body.appendChild(card);
-    Object.defineProperty(window, 'innerHeight', {
-      configurable: true,
-      value: 800,
-    });
-    Object.defineProperty(window, 'innerWidth', {
-      configurable: true,
-      value: 390,
-    });
-    Object.defineProperty(window, 'scrollY', {
-      configurable: true,
-      value: 400,
-    });
-    const scrollBy = vi.spyOn(window, 'scrollBy').mockImplementation(() => {});
-
-    rememberFeedScroll('post-2');
-    const stop = settleRememberedFeedScroll();
-
-    expect(card.getAttribute('data-feed-return')).toBe('true');
-    expect(scrollBy).not.toHaveBeenCalled();
-
-    vi.advanceTimersByTime(2000);
-    expect(scrollBy).not.toHaveBeenCalled();
-    expect(card.getAttribute('data-feed-return')).toBeNull();
-    stop();
-    card.remove();
-    scrollBy.mockRestore();
-    vi.useRealTimers();
-    clearRememberedFeedScroll();
   });
 });
 

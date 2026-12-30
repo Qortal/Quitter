@@ -13,7 +13,13 @@ import { flushSync } from 'react-dom';
 import { useSidePanelContentShift } from '../hooks/useSidePanelsOnScroll';
 import { requestHomeRefresh, scrollFeedToTop } from '../utils/homeFeedRefresh';
 import { installHiddenPublisherListFilter } from '../utils/hiddenFeed';
-import { rememberFeedScroll, scrollPageToTop } from '../utils/pageScroll';
+import { scrollPageToTop } from '../utils/pageScroll';
+import {
+  previousHistoryPath,
+  stepHubHistory,
+  toAppPath,
+  withHistorySearch,
+} from '../utils/hubLocation';
 import { revealScrollChrome, useScrolledPast } from '../utils/scrollChrome';
 import { isStaleChunkError } from '../utils/staleChunks';
 import { markStartupSettled } from '../utils/startupSettled';
@@ -576,9 +582,6 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
   const phoneLayout = usePhoneLayout();
   const [isInputFocused, setIsInputFocused] = useState(false);
 
-  // Track navigation history to determine if we came from another post
-  const previousPathRef = useRef<string>('');
-
   // Fetch the authenticated user's follows when their name becomes available
   // This hook stores the data in Jotai atoms for app-wide access
   const {
@@ -653,7 +656,6 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
     previousNameRef.current = auth?.name;
   }, [auth?.name, setFollowedUsers]);
 
-  // Update previous path when location changes
   const currentPathRef = useRef(location.pathname);
   useEffect(() => {
     const from = currentPathRef.current;
@@ -661,11 +663,8 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
     if (from === location.pathname) return;
     // The open moved on from its first page: nothing waits for that page.
     markStartupSettled();
-    // Profile tabs replace one another in history, so the page before the
-    // profile stays the one Back returns to.
     const profile = profileBasePath(location.pathname);
     if (profile && profile === profileBasePath(from)) return;
-    previousPathRef.current = from;
     // A new page opens with its header and round buttons showing. This runs
     // after the page is placed, so Home put back far down counts from there.
     revealScrollChrome();
@@ -883,48 +882,11 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
     }
   };
 
-  const handleBackToHome = useCallback(() => {
-    // Check if the previous path was a post page, user page, search page, or any user tab page
-    const postPagePattern = /^\/post\/[^/]+\/[^/]+$/;
-    const userPagePattern = /^\/user\/[^/]+$/;
-    const userRepliesPattern = /^\/user\/[^/]+\/replies$/;
-    const userLikesPattern = /^\/user\/[^/]+\/likes$/;
-    const userRevsPattern = /^\/user\/[^/]+\/revs$/;
-    const userFollowersPattern = /^\/user\/[^/]+\/followers$/;
-    const userFollowingPattern = /^\/user\/[^/]+\/following$/;
-    const userGroupPostsPattern = /^\/user\/[^/]+\/group-posts$/;
-    const searchPagePattern = /^\/search\/(creators|users|hashtags)/;
-    const notificationsPagePattern = /^\/notifications$/;
-    const bookmarksPagePattern = /^\/bookmarks$/;
-    const settingsPagePattern = /^\/settings$/;
-    const blockedPagePattern = /^\/blocked$/;
-    const addGroupPagePattern = /^\/add-group$/;
-    const chainPagePattern = /^\/(?:tx|trade|block)\/[^/]+$/;
-    const canGoBack =
-      previousPathRef.current &&
-      (postPagePattern.test(previousPathRef.current) ||
-        userPagePattern.test(previousPathRef.current) ||
-        userRepliesPattern.test(previousPathRef.current) ||
-        userLikesPattern.test(previousPathRef.current) ||
-        userRevsPattern.test(previousPathRef.current) ||
-        userFollowersPattern.test(previousPathRef.current) ||
-        userFollowingPattern.test(previousPathRef.current) ||
-        userGroupPostsPattern.test(previousPathRef.current) ||
-        searchPagePattern.test(previousPathRef.current) ||
-        notificationsPagePattern.test(previousPathRef.current) ||
-        bookmarksPagePattern.test(previousPathRef.current) ||
-        settingsPagePattern.test(previousPathRef.current) ||
-        blockedPagePattern.test(previousPathRef.current) ||
-        addGroupPagePattern.test(previousPathRef.current) ||
-        chainPagePattern.test(previousPathRef.current));
-
-    if (canGoBack) {
-      // Go back in history if we came from another post, user page (any tab), or search page
-      navigate(-1);
-    } else {
-      // Otherwise, go to home
-      navigate('/');
-    }
+  // The round Back buttons and the swipe: the page before this one, by the
+  // list Hub's Back follows, so all of them agree. Home when there is none.
+  const handleBack = useCallback(() => {
+    const step = stepHubHistory(-1);
+    navigate(step === null ? '/' : withHistorySearch(toAppPath(step)));
   }, [navigate]);
 
   const closeComposer = () => {
@@ -1659,7 +1621,6 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
 
   const handlePostClick = useStableCallback(
     (postId: string, postName: string, focusReplyId?: string) => {
-      if (isFeedPage) rememberFeedScroll();
       const hash = focusReplyId
         ? `/reply/${encodeURIComponent(focusReplyId)}`
         : '';
@@ -1866,7 +1827,7 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
               <SwipeBackPage
                 key={pageKey}
                 enabled={phoneLayout}
-                onBack={handleBackToHome}
+                onBack={handleBack}
               >
                 <RenderBoundary
                   resetKey={location.pathname}
@@ -1877,7 +1838,7 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
                       postId={params.postId}
                       postName={params.name}
                       focusReplyId={params.replyId}
-                      onBack={handleBackToHome}
+                      onBack={handleBack}
                       onNewReply={handleNewReply}
                       onLike={handleLike}
                       onRetweet={handleRetweet}
@@ -1898,7 +1859,7 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
                     />
                   ) : isSearchPage ? (
                     <SearchPage
-                      onBack={handleBackToHome}
+                      onBack={handleBack}
                       onUserClick={handleUserClick}
                       onPostClick={handlePostClick}
                       onLike={handleLike}
@@ -1914,13 +1875,13 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
                     />
                   ) : isNotificationsPage ? (
                     <NotificationsPage
-                      onBack={handleBackToHome}
+                      onBack={handleBack}
                       onUserClick={handleUserClick}
                       onPostClick={handlePostClick}
                     />
                   ) : isBookmarksPage ? (
                     <BookmarksPage
-                      onBack={handleBackToHome}
+                      onBack={handleBack}
                       onLike={handleLike}
                       onRetweet={handleRetweet}
                       onReply={handleReply}
@@ -1936,16 +1897,21 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
                     />
                   ) : isSettingsPage ? (
                     <SettingsPage
-                      onBack={handleBackToHome}
+                      onBack={handleBack}
                       onBlockedUsers={() => navigate('/blocked')}
                     />
                   ) : isBlockedUsersPage ? (
                     <BlockedUsersPage
-                      onBack={() => navigate('/settings')}
+                      onBack={() =>
+                        previousHistoryPath() === '/settings'
+                          ? handleBack()
+                          : navigate('/settings')
+                      }
                       onUserClick={handleUserClick}
                     />
                   ) : isGroupsPage ? (
                     <GroupsPage
+                      onBack={handleBack}
                       onLike={handleLike}
                       onRetweet={handleRetweet}
                       onReply={handleReply}
@@ -1962,13 +1928,13 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
                   ) : chainLink ? (
                     <ChainPage
                       link={chainLink}
-                      onBack={handleBackToHome}
+                      onBack={handleBack}
                       onUserClick={handleUserClick}
                     />
                   ) : isUserPage && params.userName ? (
                     <UserFeed
                       userName={params.userName}
-                      onBack={handleBackToHome}
+                      onBack={handleBack}
                       onLike={handleLike}
                       onRetweet={handleRetweet}
                       onReply={handleReply}
@@ -2258,7 +2224,7 @@ export function SocialApp({ userName = 'User', userAvatar }: SocialAppProps) {
           onTweet={handleTweet}
           forceHidden={isFeedPage && isInputFocused}
           showBackButton={!isFeedPage}
-          onBack={handleBackToHome}
+          onBack={handleBack}
           routeKey={location.key}
         />
       </RenderBoundary>

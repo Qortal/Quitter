@@ -41,6 +41,7 @@ import {
   replyDraftKey,
 } from '../utils/composerDrafts';
 import { focusReplyOnPage, glideRevealIntoView } from '../utils/pageScroll';
+import { pageKeepsItsPlace } from '../utils/pagePlaces';
 import {
   isPendingReplyBody,
   isTopLevelConversationReply,
@@ -1282,7 +1283,8 @@ export function ReplyThread(props: ReplyThreadProps) {
   }, [optimisticReplies, rootPosts, thread.branches]);
 
   useEffect(() => {
-    if (!focusId) return;
+    // Back to this page: it stays where the reader left it.
+    if (!focusId || pageKeepsItsPlace()) return;
     return focusReplyOnPage(focusId);
   }, [focusId]);
 

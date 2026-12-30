@@ -1665,6 +1665,7 @@ export function UserFeed({
                 listName={`user-posts-${userName}`}
                 direction="VERTICAL"
                 disableVirtualization
+                disableScrollTracker
                 returnType="JSON"
                 loaderList={loaderList}
                 entityParams={{
@@ -1707,6 +1708,7 @@ export function UserFeed({
                 listName={`user-replies-${userName}`}
                 direction="VERTICAL"
                 disableVirtualization
+                disableScrollTracker
                 returnType="JSON"
                 loaderList={loaderList}
                 search={userRepliesSearch}
@@ -1733,6 +1735,7 @@ export function UserFeed({
                 listName={`user-group-posts-${userName}`}
                 direction="VERTICAL"
                 disableVirtualization
+                disableScrollTracker
                 returnType="JSON"
                 loaderList={loaderList}
                 search={userGroupPostsSearch}

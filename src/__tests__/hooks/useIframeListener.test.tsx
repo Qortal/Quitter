@@ -188,6 +188,27 @@ describe('useIframe', () => {
     });
   });
 
+  it('goes Back to a hashtag with the hashtag it had', () => {
+    const { result } = renderHook(
+      () => ({ app: useIframe(), location: useLocation() }),
+      { wrapper }
+    );
+    act(() => result.current.app.navigate('/search/hashtags?q=one'));
+    act(() =>
+      result.current.app.navigate('/search/hashtags?q=two', { replace: true })
+    );
+    act(() => result.current.app.navigate('/post/ann/p1'));
+    // Hub's list has paths only.
+    expect(lastHistory().customQDNHistoryPaths).toEqual([
+      '',
+      '/search/hashtags',
+      '/post/ann/p1',
+    ]);
+    hubBack(1, '/search/hashtags');
+    expect(result.current.location.pathname).toBe('/search/hashtags');
+    expect(result.current.location.search).toBe('?q=two');
+  });
+
   it('leaves the other mouse buttons alone', () => {
     const { result } = renderHook(
       () => {

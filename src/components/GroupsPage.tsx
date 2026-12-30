@@ -16,7 +16,7 @@ import CloseIcon from '@mui/icons-material/Close';
 import LockIcon from '@mui/icons-material/Lock';
 import SettingsIcon from '@mui/icons-material/Settings';
 import { useCallback, useMemo, useState, useEffect } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 import {
   QortalMetadata,
   QortalSearchParams,
@@ -154,6 +154,7 @@ const EmptyStateMessage = styled(Typography)(({ theme }) => ({
 }));
 
 interface GroupsPageProps {
+  onBack: () => void;
   onLike?: (postId: string, isLiked: boolean) => void;
   onRetweet?: (postId: string, post: PostData) => void;
   onReply?: (postId: string, postName: string) => void;
@@ -169,6 +170,7 @@ interface GroupsPageProps {
 }
 
 export function GroupsPage({
+  onBack,
   onLike = () => {},
   onRetweet = () => {},
   onReply = () => {},
@@ -182,7 +184,6 @@ export function GroupsPage({
   onFollow,
   onUnfollow,
 }: GroupsPageProps) {
-  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const manageOwned = isManageOwnedSubscriptionsSearch(searchParams.toString());
   const { identifierOperations } = useGlobal();
@@ -357,10 +358,6 @@ export function GroupsPage({
     return <LoaderItem status={status} />;
   }, []);
 
-  const handleBack = () => {
-    navigate('/');
-  };
-
   const loadFailed =
     (memberGroups === null && memberGroupsFailed) || prefixFailed;
   const feedWaiting =
@@ -378,7 +375,7 @@ export function GroupsPage({
   return (
     <PageContainer>
       <ScrollAwayHeader header={PageHeader}>
-        <BackButton onClick={handleBack} size="small">
+        <BackButton onClick={onBack} size="small">
           <ArrowBackIcon />
         </BackButton>
         <HeaderTitle>
@@ -575,6 +572,7 @@ export function GroupsPage({
               listName="group-posts-feed"
               direction="VERTICAL"
               disableVirtualization
+              disableScrollTracker
               returnType="JSON"
               loaderList={loaderList}
               search={groupPostsSearch}
