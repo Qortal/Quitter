@@ -14,6 +14,7 @@ import {
   afterPickedMention,
   extractMentionQuery,
   mentionWordAfterCaret,
+  suggestionForEnter,
 } from '../../utils/mentionSearch';
 import { ButtonBase, IconButton, Slider } from '@mui/material';
 import { keyframes, styled } from '@mui/system';
@@ -330,6 +331,8 @@ const Suggestion = styled(ButtonBase)({
   fontWeight: 650,
   color: '#111',
   backgroundColor: '#fff',
+  // The one Enter takes.
+  '&[aria-selected="true"]': { boxShadow: 'inset 0 0 0 2.5px #1d9bf0' },
 });
 
 const ALIGN_ICONS: Record<RevTextAlign, typeof FormatAlignCenterIcon> = {
@@ -373,6 +376,12 @@ export function RevTextTool({
   const [followed, setFollowed] = useState<string[]>([]);
   const { suggestions, search, reset } = useMentionSearch(followed);
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
+  const offered = suggestions.slice(0, 6);
+  // "meet @ home" and then Enter is a new line, not a name.
+  const enterPick =
+    mentionQuery === null || /^\s/.test(mentionQuery)
+      ? null
+      : suggestionForEnter(offered, mentionQuery);
   // Names put in from the list. Followed by a space, one is finished, so
   // the words typed after it aren't looked up as part of a name.
   const pickedRef = useRef(new Set<string>());
@@ -607,6 +616,15 @@ export function RevTextTool({
                   readMention();
                 }}
                 onSelect={readMention}
+                // Enter and Tab take the marked name, as in Torq's other
+                // boxes; with no name on offer they do what they always did.
+                onKeyDown={(event) => {
+                  if (event.key !== 'Enter' && event.key !== 'Tab') return;
+                  if (event.shiftKey || event.nativeEvent.isComposing) return;
+                  if (enterPick === null) return;
+                  event.preventDefault();
+                  insertMention(enterPick);
+                }}
                 style={{
                   ...REV_TEXT_FONTS[draft.style],
                   fontSize: draft.size,
@@ -624,11 +642,11 @@ export function RevTextTool({
 
       {mentionQuery !== null && suggestions.length > 0 && (
         <Suggestions role="listbox" aria-label="Mention suggestions">
-          {suggestions.slice(0, 6).map((name) => (
+          {offered.map((name) => (
             <Suggestion
               key={name}
               role="option"
-              aria-selected={false}
+              aria-selected={name === enterPick}
               onClick={() => insertMention(name)}
             >
               <QortalAvatar

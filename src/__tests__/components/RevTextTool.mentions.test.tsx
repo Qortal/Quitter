@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { createRef } from 'react';
 import { ThemeProvider, createTheme } from '@mui/material/styles';
 
@@ -92,6 +92,42 @@ describe('RevTextTool names', () => {
     type(field, '@Q-Tub');
     expect(list()).not.toBeNull();
     expect(names.search).toHaveBeenLastCalledWith('Q-Tub');
+  });
+
+  it('takes the marked name on Enter or Tab, and keeps Enter otherwise', async () => {
+    const field = renderTool();
+    field.focus();
+
+    type(field, 'hi @q-t');
+    expect(screen.getByRole('option', { name: /Q-Tube/ })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    );
+    expect(fireEvent.keyDown(field, { key: 'Enter' })).toBe(false);
+    expect(field.value).toBe('hi @Q-Tube ');
+    // The caret goes behind the name with the next frame.
+    await waitFor(() => expect(field.selectionStart).toBe(11));
+    // The name is in: Enter is a new line again.
+    expect(fireEvent.keyDown(field, { key: 'Enter' })).toBe(true);
+
+    type(field, 'hi @q-t');
+    expect(fireEvent.keyDown(field, { key: 'Tab' })).toBe(false);
+    expect(field.value).toBe('hi @Q-Tube ');
+
+    // Names still listed for other letters, a word after "@ ", a new line
+    // asked for with Shift, and a word the keyboard is still composing.
+    type(field, 'hi @zed');
+    expect(fireEvent.keyDown(field, { key: 'Enter' })).toBe(true);
+    type(field, 'see you @ q-t');
+    expect(fireEvent.keyDown(field, { key: 'Enter' })).toBe(true);
+    type(field, 'hi @q-t');
+    expect(fireEvent.keyDown(field, { key: 'Enter', shiftKey: true })).toBe(
+      true
+    );
+    expect(fireEvent.keyDown(field, { key: 'Enter', isComposing: true })).toBe(
+      true
+    );
+    expect(field.value).toBe('hi @q-t');
   });
 
   it('looks up a word an @ was put in front of, and puts the pick there', () => {
