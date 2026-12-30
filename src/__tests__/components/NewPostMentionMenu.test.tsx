@@ -1,5 +1,11 @@
 import { describe, it, expect, vi, beforeEach, onTestFinished } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 import { ThemeProvider, createTheme } from '@mui/material/styles';
 
 vi.mock('qapp-core', () => ({
@@ -316,6 +322,9 @@ describe('NewPostInput mention menu', () => {
       { name: 'Mention Simon James as' },
       { timeout: 2000 }
     );
+    // New rows put the marked choice back on the person, just after they
+    // show: let that happen before the arrow keys.
+    await act(async () => {});
     // One row for the name, not a person row plus app rows.
     expect(screen.getAllByRole('option')).toHaveLength(1);
     expect(
@@ -430,9 +439,7 @@ describe('NewPostInput mention menu', () => {
     selection.addRange(range);
     fireEvent.keyDown(below, { key: 'Enter' });
 
-    expect(below.querySelector('.mention')?.textContent).toBe(
-      '@{Simon James}'
-    );
+    expect(below.querySelector('.mention')?.textContent).toBe('@{Simon James}');
     expect(editor.querySelector('.mention')).toBeNull();
     expect(
       screen.queryByRole('listbox', { name: 'Mention suggestions' })
