@@ -705,6 +705,19 @@ export function attachmentQshareLink(attachment: PostAttachment): string {
   );
 }
 
+/** The picture Q-Share makes for a share: a THUMBNAIL, named in its document. */
+function madeThumbnail(value: unknown): AttachmentThumbnail | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const { service, name, identifier } = value as Record<string, unknown>;
+  return service === 'THUMBNAIL' &&
+    typeof name === 'string' &&
+    name.trim() &&
+    typeof identifier === 'string' &&
+    identifier.trim()
+    ? { name, service, identifier }
+    : undefined;
+}
+
 function thumbnailFromHref(href?: string): AttachmentThumbnail | undefined {
   const raw = String(href || '').trim();
   if (!raw || raw.startsWith('data:')) return undefined;
@@ -1004,6 +1017,7 @@ export function parseQshareMetadata(
     videoImage?: unknown;
     coverImage?: unknown;
     thumbnailHref?: unknown;
+    thumbnail?: unknown;
   };
   if (!Array.isArray(doc.files)) return [];
   // The share's title names its one file; several go by their own names.
@@ -1016,6 +1030,7 @@ export function parseQshareMetadata(
     : undefined;
   const shareName = String(share?.name || publisher || '').trim() || undefined;
   const cover =
+    madeThumbnail(doc.thumbnail) ||
     thumbnailFromHref(
       typeof doc.videoImage === 'string' ? doc.videoImage : undefined
     ) ||

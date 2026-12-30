@@ -1,4 +1,14 @@
-import { decodeLinkPart, isQTubeIdentifier } from './qtubeLinks';
+import {
+  decodeLinkPart,
+  isQTubeIdentifier,
+  toMetadataIdentifier,
+} from './qtubeLinks';
+import {
+  QTUBE_APP_PATTERN,
+  SUBWIRE_EPISODE_ID_PREFIX,
+  type QTubeAppName,
+} from './qtubeApps';
+import { qtubePageOf, type QTubePage } from './qtubePages';
 import { subscreenTitleHash } from './subscreenHash';
 import { tqc1Subjects } from './tqc1';
 
@@ -13,11 +23,17 @@ import { tqc1Subjects } from './tqc1';
  * - channel:   qortal://APP/Q-Tube/channel/{name}[?tab=playlists]
  * - person:    qortal://APP/Q-Tube/people/{person's name}, or the older
  *              qortal://APP/Q-Tube/person/{publisher}/{identifier}
+ * - song:      …/music/song/{name}/{identifier}
+ * - album:     …/music/album/{name}/{Q-Share share}[/{the song's file}]
+ * - episode:   …/podcasts/video/{name}/{SubWire episode of only sound}
+ * - page:      any other page of Music or Podcasts (utils/qtubePages)
+ *
+ * The new Q-Tube writes some of them under the name it runs as, NewPipe.
  *
  * A video (/video/) is in qtubeLinks; its moment (?t=) is read here.
  */
 
-export type QTubeShareApp = 'Q-Tube' | 'Subscreen';
+export type QTubeShareApp = QTubeAppName | 'Subscreen';
 
 export interface QTubeResourceRef {
   service: 'DOCUMENT' | 'PLAYLIST';
@@ -55,7 +71,7 @@ export type QTubeShareLink =
     }
   | {
       kind: 'playlist';
-      app: 'Q-Tube';
+      app: QTubeAppName;
       url: string;
       name: string;
       identifier: string;
@@ -63,27 +79,57 @@ export type QTubeShareLink =
     }
   | {
       kind: 'channel';
-      app: 'Q-Tube';
+      app: QTubeAppName;
       url: string;
       name: string;
       tab?: 'playlists';
     }
   | {
       kind: 'person';
-      app: 'Q-Tube';
+      app: QTubeAppName;
       url: string;
       /** The person's name, from /people/. */
       person?: string;
       /** The person's document, from an older /person/ link. */
       doc?: { name: string; identifier: string };
-    };
+    }
+  | {
+      kind: 'song';
+      app: QTubeAppName;
+      url: string;
+      name: string;
+      identifier: string;
+    }
+  | {
+      kind: 'episode';
+      app: QTubeAppName;
+      url: string;
+      name: string;
+      identifier: string;
+    }
+  | {
+      kind: 'album';
+      app: QTubeAppName;
+      url: string;
+      name: string;
+      identifier: string;
+      /** The song it was shared at: the identifier of its file. */
+      track?: string;
+    }
+  | { kind: 'page'; app: QTubeAppName; url: string; page: QTubePage };
 
 export const SUBSCREEN_SERIES_BASE = 'subscreen_series_';
 /** The name a grouped series' /title/ link is written under. */
 const SERIES_PUBLISHER = 'subscreen';
 
-const APP_RE = /^qortal:\/\/APP\/(Q-?Tube|Subscreen)\/(.*)$/i;
-const FIND_RE = /qortal:\/\/APP\/(?:Q-?Tube|Subscreen)\/[^\s<>"']+/gi;
+const APP_RE = new RegExp(
+  `^qortal:\\/\\/APP\\/(${QTUBE_APP_PATTERN}|Subscreen)\\/(.*)$`,
+  'i'
+);
+const FIND_RE = new RegExp(
+  `qortal:\\/\\/APP\\/(?:${QTUBE_APP_PATTERN}|Subscreen)\\/[^\\s<>"']+`,
+  'gi'
+);
 
 function stripTrailing(url: string): string {
   return url.trim().replace(/[.,;:!?)\]]+$/, '');
@@ -110,7 +156,8 @@ export function parseFromRef(raw: string | null): QTubeResourceRef | undefined {
 }
 
 function appName(raw: string): QTubeShareApp {
-  return /^subscreen$/i.test(raw) ? 'Subscreen' : 'Q-Tube';
+  if (/^subscreen$/i.test(raw)) return 'Subscreen';
+  return /^newpipe$/i.test(raw) ? 'NewPipe' : 'Q-Tube';
 }
 
 /** One of the links above, or null for any other Q-Tube page (or a video). */
@@ -141,6 +188,16 @@ export function parseQTubeShareLink(
     if (service === 'DOCUMENT') {
       return { kind: 'film', app, url, name, identifier };
     }
+    // A film named by its file: the document beside it has its details.
+    if (service === 'VIDEO' && isQTubeIdentifier(identifier)) {
+      return {
+        kind: 'film',
+        app,
+        url,
+        name,
+        identifier: toMetadataIdentifier(identifier, true),
+      };
+    }
     if (service !== 'PLAYLIST') return null;
     const episode = wholeNumber(query.get('episode'));
     if (identifier.startsWith(SUBSCREEN_SERIES_BASE)) {
@@ -167,7 +224,7 @@ export function parseQTubeShareLink(
   }
 
   // The rest are Q-Tube's own pages.
-  if (app !== 'Q-Tube') return null;
+  if (app === 'Subscreen') return null;
 
   if (page === 'playlist') {
     const name = decodeLinkPart(parts[1] || '').trim();
@@ -186,7 +243,8 @@ export function parseQTubeShareLink(
   if (page === 'channel') {
     const name = decodeLinkPart(parts[1] || '').trim();
     if (!name) return null;
-    return query.get('tab') === 'playlists'
+    const tab = query.get('tab') || decodeLinkPart(parts[2] || '');
+    return tab === 'playlists'
       ? { kind: 'channel', app, url, name, tab: 'playlists' }
       : { kind: 'channel', app, url, name };
   }
@@ -201,7 +259,47 @@ export function parseQTubeShareLink(
       ? { kind: 'person', app, url, doc: { name, identifier } }
       : null;
   }
+  if (page === 'music' || page === 'podcasts' || page === 'video') {
+    return musicOrPodcastLink(app, url, parts);
+  }
   return null;
+}
+
+/** Pages of the new Q-Tube's Music and Podcasts. Videos have their own card. */
+function musicOrPodcastLink(
+  app: QTubeAppName,
+  url: string,
+  parts: string[]
+): QTubeShareLink | null {
+  const read = parts.map((part) => decodeLinkPart(part).trim());
+  const area = read[0].toLowerCase();
+  const at = area === 'video' ? 0 : 1;
+  const page = (read[at] || '').toLowerCase();
+  const [name, identifier, track] = read.slice(at + 1);
+  if (page === 'video') {
+    return name && identifier?.startsWith(SUBWIRE_EPISODE_ID_PREFIX)
+      ? { kind: 'episode', app, url, name, identifier }
+      : null;
+  }
+  if (area === 'music' && page === 'song') {
+    return name && identifier && !isQTubeIdentifier(identifier)
+      ? { kind: 'song', app, url, name, identifier }
+      : null;
+  }
+  if (area === 'music' && page === 'album') {
+    return name && identifier
+      ? {
+          kind: 'album',
+          app,
+          url,
+          name,
+          identifier,
+          ...(track ? { track } : {}),
+        }
+      : null;
+  }
+  const shown = qtubePageOf(read);
+  return shown ? { kind: 'page', app, url, page: shown } : null;
 }
 
 export function isQTubeShareLink(url: string): boolean {
@@ -233,7 +331,8 @@ export function readQTubeStartTime(
   url: string | null | undefined
 ): number | undefined {
   const raw = String(url || '');
-  const queryAt = raw.indexOf('?');
+  // A moment typed after an & with no ? before it counts too.
+  const queryAt = raw.search(/[?&]/);
   if (queryAt === -1) return undefined;
   const value = new URLSearchParams(
     raw.slice(queryAt + 1).replace(/#.*$/, '')
@@ -313,7 +412,7 @@ export function titleRatingIdentifier(ref: {
 /**
  * The Torq Standard subject of a link's comment thread, and whose hide and
  * pin records count: none for a grouped series, which has no publisher.
- * Null for links without comments (channels and people).
+ * Null for links without comments (channels, people, songs and pages).
  */
 export function qtubeShareSubject(
   link: QTubeShareLink
@@ -334,6 +433,12 @@ export function qtubeShareSubject(
       return {
         subject: tqc1Subjects.app('subscreen', link.identifier),
         publisher: null,
+      };
+    case 'episode':
+      // SubWire's own thread of it, which Q-Tube reads as well.
+      return {
+        subject: tqc1Subjects.qdn('DOCUMENT', link.name, link.identifier),
+        publisher: link.name,
       };
     default:
       return null;

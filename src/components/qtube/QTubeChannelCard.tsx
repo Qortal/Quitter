@@ -10,6 +10,7 @@ import { QortalDisplayName } from '../QortalDisplayName';
 import { useIsFollowingFromList } from '../../hooks/useFollows';
 import { followActionsAtom } from '../../state/global/follows';
 import { openQortalAppOrWebsite } from '../../utils/qortalAppMetadata';
+import { qtubeAppOf } from '../../utils/qtubeApps';
 import { buildQTubeAppLink } from '../../utils/qtubeLinks';
 import { formatQort, formatVideoDuration } from '../../utils/qtubeStats';
 import type { QTubeShareLink } from '../../utils/qtubeShareLinks';
@@ -20,6 +21,7 @@ import {
   loadChannelVideos,
   loadQTubePlaylist,
   loadQTubeVideoDoc,
+  playlistCount,
   type ChannelInfo,
   type ChannelItems,
   type QTubePlaylistDoc,
@@ -34,7 +36,6 @@ import {
   VideoTile,
   VideoTileSkeleton,
   appBrand,
-  countOf,
   useLoaded,
   useLoadedValue,
   useNearScreen,
@@ -44,15 +45,22 @@ type ChannelLink = Extract<QTubeShareLink, { kind: 'channel' }>;
 
 function openLink(url: string) {
   void openQortalAppOrWebsite(url).catch((error: unknown) => {
-    showFailure(error, "Couldn't open Q-Tube. Try again.", 'Open app');
+    showFailure(
+      error,
+      `Couldn't open ${qtubeAppOf(url)}. Try again.`,
+      'Open app'
+    );
   });
 }
 
 function NewestVideo({
   item,
+  app,
   active,
 }: {
   item: ChannelItems['newest'][number];
+  /** Where it opens: the app of the channel's link. */
+  app: ChannelLink['app'];
   active: boolean;
 }) {
   const doc = useLoaded<QTubeVideoDoc>(
@@ -69,11 +77,14 @@ function NewestVideo({
       badge={formatVideoDuration(doc.data.duration) || undefined}
       onOpen={() =>
         openLink(
-          buildQTubeAppLink({
-            name: item.name,
-            identifier: item.identifier,
-            service: 'DOCUMENT',
-          })
+          buildQTubeAppLink(
+            {
+              name: item.name,
+              identifier: item.identifier,
+              service: 'DOCUMENT',
+            },
+            app
+          )
         )
       }
     />
@@ -82,9 +93,11 @@ function NewestVideo({
 
 function NewestPlaylist({
   item,
+  app,
   active,
 }: {
   item: ChannelItems['newest'][number];
+  app: ChannelLink['app'];
   active: boolean;
 }) {
   const playlist = useLoaded<QTubePlaylistDoc>(
@@ -94,15 +107,14 @@ function NewestPlaylist({
   );
   if (!playlist) return <VideoTileSkeleton />;
   if (playlist.status !== 'ok') return null;
-  const count = playlist.data.videos.length;
   return (
     <VideoTile
       title={playlist.data.title}
       poster={playlist.data.image}
-      badge={count ? countOf(count, 'video', 'videos') : undefined}
+      badge={playlistCount(playlist.data) || undefined}
       onOpen={() =>
         openLink(
-          `qortal://APP/Q-Tube/playlist/${encodeURIComponent(item.name)}/${encodeURIComponent(item.identifier)}`
+          `qortal://APP/${app}/playlist/${encodeURIComponent(item.name)}/${encodeURIComponent(item.identifier)}`
         )
       }
     />
@@ -233,7 +245,7 @@ export function QTubeChannelCard({
     near && !gone && videos !== null && playlists !== null,
     () => loadChannelSuperLikes(name)
   );
-  const brand = appBrand('Q-Tube');
+  const brand = appBrand(link.app);
   const data = info?.status === 'ok' ? info.data : null;
   const since = data?.registered
     ? new Date(data.registered).getFullYear()
@@ -255,7 +267,7 @@ export function QTubeChannelCard({
             {gone || preview ? null : <FollowButton name={name} />}
             <OpenAppButton
               url={link.url}
-              app="Q-Tube"
+              app={link.app}
               label="Open channel on"
               disabled={preview}
             />
@@ -381,12 +393,14 @@ export function QTubeChannelCard({
                           <NewestPlaylist
                             key={item.identifier}
                             item={item}
+                            app={link.app}
                             active={near}
                           />
                         ) : (
                           <NewestVideo
                             key={item.identifier}
                             item={item}
+                            app={link.app}
                             active={near}
                           />
                         )

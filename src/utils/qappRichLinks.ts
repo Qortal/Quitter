@@ -923,6 +923,8 @@ export function loadQPodcast(
 function readSongDescription(description?: string): {
   title: string;
   author: string;
+  album: string;
+  genre: string;
 } {
   const fields: Record<string, string> = {};
   for (const part of (description || '').split(';')) {
@@ -934,12 +936,20 @@ function readSongDescription(description?: string): {
       fields[key.trim()] = rest.join('=').trim();
     }
   }
-  return { title: fields.title || '', author: fields.author || '' };
+  return {
+    title: fields.title || '',
+    author: fields.author || fields.artist || '',
+    album: fields.album || '',
+    genre: fields.genre || '',
+  };
 }
 
 export interface MusicSongDetails {
   title: string;
   author: string;
+  /** The album and genre its publisher gave, or empty. */
+  album: string;
+  genre: string;
   cover: string;
   audio: AudioRef;
 }
@@ -955,6 +965,8 @@ export function loadMusicSong(
     return {
       title: meta.title || row.metadata?.title || 'Song',
       author: meta.author || name,
+      album: meta.album,
+      genre: meta.genre,
       cover: `/arbitrary/THUMBNAIL/${encodeURIComponent(name)}/${encodeURIComponent(identifier)}`,
       audio: { name, service: 'AUDIO', identifier },
     };

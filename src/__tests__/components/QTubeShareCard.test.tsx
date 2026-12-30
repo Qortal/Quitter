@@ -368,3 +368,113 @@ describe('person card', () => {
     expectClean();
   });
 });
+
+describe('the new Q-Tube’s cards', () => {
+  const ALBUM = 'qshare_file_live-set_CYaycl_metadata';
+  const file = (id: string, filename: string, mimetype: string) => ({
+    name: 'Test Name',
+    service: 'FILE',
+    identifier: id,
+    filename,
+    mimetype,
+    size: 1024 * 1024,
+  });
+
+  it('shows an album at the song it was shared at, without its other files', async () => {
+    docs[`DOCUMENT/Test%20Name/${ALBUM}`] = {
+      title: 'Live Set',
+      files: [
+        file('qshare_file_1', 'First Song.mp3', 'audio/mpeg'),
+        file('qshare_file_2', 'Second Song.mp3', 'audio/mpeg'),
+        file('qshare_file_3', 'cover.jpg', 'image/jpeg'),
+      ],
+    };
+    const url = `qortal://APP/NewPipe/music/album/Test%20Name/${ALBUM}/qshare_file_2`;
+    renderCard(url);
+    const card = await screen.findByTestId('qtube-album-card');
+    expect(await screen.findByText('Live Set')).toBeInTheDocument();
+    expect(card).toHaveTextContent('2 songs');
+    expect(card).not.toHaveTextContent('cover');
+    expect(screen.getByTestId('qtube-shared-at')).toHaveTextContent(
+      'Shared at Second Song'
+    );
+    // It opens in the app its link names.
+    fireEvent.click(screen.getByRole('button', { name: 'Listen on NewPipe' }));
+    expect(qortalRequest).toHaveBeenCalledWith({
+      action: 'OPEN_NEW_TAB',
+      qortalLink: url,
+    });
+    expectClean();
+  });
+
+  it('says so when an album or a song is gone', async () => {
+    renderCard(`qortal://APP/NewPipe/music/album/a/${ALBUM}`);
+    expect(await screen.findByTestId('qtube-missing')).toHaveTextContent(
+      'This album was removed'
+    );
+    expectClean();
+  });
+
+  it('shows a SubWire episode of only sound, with its show notes', async () => {
+    const id = '7l1NGsWiY0SgPb-eEGFM7-T60ZadsfPsbLTh-abc-v1';
+    const episode = {
+      type: 'episode',
+      title: 'Night Talk 1',
+      name: 'a',
+      content: '**Hello** and welcome.',
+      media: [{ name: 'a', identifier: 'sound', mimeType: 'audio/mpeg' }],
+    };
+    const sound = {
+      title: 'Night Talk 1',
+      audioReference: { name: 'a', service: 'AUDIO', identifier: 'file' },
+    };
+    qortalRequest.mockImplementation((async (request: {
+      action: string;
+      identifier?: string;
+    }) =>
+      request.action === 'FETCH_QDN_RESOURCE'
+        ? request.identifier === id
+          ? episode
+          : sound
+        : []) as never);
+    renderCard(`qortal://APP/NewPipe/podcasts/video/a/${id}?t=65`);
+    const card = await screen.findByTestId('qtube-episode-card');
+    await waitFor(() => expect(card).toHaveTextContent('Night Talk 1'));
+    expect(card).toHaveTextContent('Hello and welcome.');
+    expect(card).toHaveTextContent('Shared at 1:05');
+    expect(card.querySelector('audio')).toBeTruthy();
+    expectClean();
+  });
+
+  it('plays the songs a playlist has, and counts them', async () => {
+    docs['PLAYLIST/a/qtube_playlist_mix'] = {
+      title: 'My mix',
+      videos: [],
+      songs: [1, 2].map((n) => ({
+        at: 0,
+        service: 'AUDIO',
+        name: 'a',
+        identifier: `earbump_song_${n}`,
+        title: `Tune ${n}`,
+        artist: 'Jane',
+        source: 'earbump',
+      })),
+    };
+    renderCard('qortal://APP/NewPipe/playlist/a/qtube_playlist_mix');
+    const card = await screen.findByTestId('qtube-playlist-card');
+    expect(await screen.findByText('My mix')).toBeInTheDocument();
+    expect(card).toHaveTextContent('2 songs');
+    expect(card).toHaveTextContent('Tune 2 · Jane');
+    expectClean();
+  });
+
+  it('says what a page of Music is', () => {
+    renderCard('qortal://APP/Q-Tube/music/artist/jane%20doe');
+    const card = screen.getByTestId('qtube-page-card');
+    expect(card).toHaveTextContent('Jane Doe');
+    expect(card).toHaveTextContent('Songs and albums by this artist');
+    expect(
+      screen.getByRole('button', { name: 'Open on Q-Tube' })
+    ).toBeInTheDocument();
+  });
+});

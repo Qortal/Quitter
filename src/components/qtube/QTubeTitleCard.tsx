@@ -100,11 +100,6 @@ function filmDetails(doc: QTubeVideoDoc): TitleDetails {
   };
 }
 
-/** The app's name in "TV series on …". */
-function onApp(app: QTubeShareApp) {
-  return app === 'Subscreen' ? 'Subscreen' : 'Q-Tube';
-}
-
 /**
  * A film, a series or collection, or a TV series put together from several
  * publications: a tall poster beside its title, what it is, Subscreen's
@@ -185,7 +180,7 @@ export function QTubeTitleCard({
       return {
         status: 'ok',
         data: {
-          title: link.title || `TV series on ${onApp(link.app)}`,
+          title: link.title || `TV series on ${link.app}`,
           description: '',
           poster,
           meta: ['TV series'],
@@ -330,7 +325,9 @@ export function QTubeTitleCard({
                   active={near}
                 />
               ) : null}
-              {link.kind === 'film' && shown?.status !== 'missing' && !carried ? (
+              {link.kind === 'film' &&
+              shown?.status !== 'missing' &&
+              !carried ? (
                 <QTubeReactions
                   channel={link.name}
                   metadataIdentifier={link.identifier}

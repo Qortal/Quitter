@@ -7,6 +7,7 @@ import { categories } from '../constants/Categories';
 import { useIntersectionObserver } from '../hooks/useIntersectionObserver';
 import type { VideoMetadataDocument } from '../hooks/useVideoMetadata';
 import { openQortalAppOrWebsite } from '../utils/qortalAppMetadata';
+import { qtubeAppOf } from '../utils/qtubeApps';
 import { buildQTubeAppLink } from '../utils/qtubeLinks';
 import { formatVideoDuration } from '../utils/qtubeStats';
 import { formatStartTime, readQTubeStartTime } from '../utils/qtubeShareLinks';
@@ -92,7 +93,7 @@ export function QTubeVideoCard(props: QTubeVideoCardProps) {
       <QTubeTitleCard
         link={{
           kind: 'film',
-          app: 'Q-Tube',
+          app: qtubeAppOf(url),
           url,
           name: channel,
           identifier: metadataIdentifier,
@@ -144,6 +145,7 @@ function QTubeVideoCardBody({
       identifier: metadataIdentifier,
       service: 'DOCUMENT',
     });
+  const app = qtubeAppOf(appLink);
   const startAt = readQTubeStartTime(link);
   // The post carries the video's conversation: its row shows the comments,
   // likes and SuperLikes, so the card leaves them out.
@@ -166,7 +168,7 @@ function QTubeVideoCardBody({
     event.stopPropagation();
     if (preview) return;
     void openQortalAppOrWebsite(appLink).catch((error: unknown) => {
-      showFailure(error, "Couldn't open Q-Tube. Try again.", 'Open app');
+      showFailure(error, `Couldn't open ${app}. Try again.`, 'Open app');
     });
   };
 
@@ -174,7 +176,7 @@ function QTubeVideoCardBody({
     <Box ref={rootRef} sx={{ width: '100%' }}>
       <MediaEmbedCard
         testId="qtube-video-card"
-        brand="Q-Tube"
+        brand={app}
         brandIcon={
           <Box
             component="img"
@@ -254,7 +256,7 @@ function QTubeVideoCardBody({
               )}
             </Box>
             <Button
-              aria-label="Watch on Q-Tube"
+              aria-label={`Watch on ${app}`}
               onClick={openQTube}
               disabled={preview}
               variant="contained"
@@ -279,21 +281,24 @@ function QTubeVideoCardBody({
                 },
               }}
             >
-              Watch on
-              {/* The logo stands in for the name, as in the header above. */}
-              <Box
-                component="img"
-                src={qtubeLogo}
-                alt=""
-                aria-hidden
-                sx={{
-                  display: 'block',
-                  height: 18,
-                  ml: 0.75,
-                  width: 'auto',
-                  '@container (max-width: 420px)': { height: 16, ml: 0.4 },
-                }}
-              />
+              {/* The logo stands in for the name, as in the header above. The
+                  new Q-Tube's test name is written out. */}
+              {app === 'Q-Tube' ? 'Watch on' : `Watch on ${app}`}
+              {app === 'Q-Tube' ? (
+                <Box
+                  component="img"
+                  src={qtubeLogo}
+                  alt=""
+                  aria-hidden
+                  sx={{
+                    display: 'block',
+                    height: 18,
+                    ml: 0.75,
+                    width: 'auto',
+                    '@container (max-width: 420px)': { height: 16, ml: 0.4 },
+                  }}
+                />
+              ) : null}
             </Button>
           </Box>
         }

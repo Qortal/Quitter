@@ -1,4 +1,10 @@
 import { QTUBE_VIDEO_BASE } from '../constants/qdn';
+import {
+  QTUBE_APP_PATTERN,
+  SUBWIRE_EPISODE_ID_PREFIX,
+  qtubeAppOf,
+  type QTubeAppName,
+} from './qtubeApps';
 
 declare const qortalRequest: (params: {
   action: string;
@@ -18,20 +24,41 @@ export interface QTubeChannelLink {
   name: string;
 }
 
-const QTUBE_APP_RE =
-  /qortal:\/\/APP\/Q-?Tube\/video\/([^/\s?#]+)\/([^/\s?#]+)/i;
-const QTUBE_WEB_RE =
-  /(?:https?:\/\/[^\s/]+\/(?:render\/)?)?APP\/Q-?Tube\/video\/([^/\s?#]+)\/([^/\s?#]+)/i;
+/**
+ * The pages that show a video: its own, and the same video as a music video,
+ * a podcast or a song of Music.
+ */
+const VIDEO_PAGE = '(?:(?:(?:music|podcasts)\\/)?video|music\\/song)';
+const VIDEO_PATH = `APP\\/(?:${QTUBE_APP_PATTERN})\\/${VIDEO_PAGE}\\/`;
+// A moment is sometimes added with & and no ? before it: not part of the id.
+const NAME_AND_ID = '([^/\\s?#]+)\\/([^/\\s?#&]+)';
+const QTUBE_APP_RE = new RegExp(`qortal:\\/\\/${VIDEO_PATH}${NAME_AND_ID}`, 'i');
+const QTUBE_APP_START_RE = new RegExp(`^qortal:\\/\\/${VIDEO_PATH}`, 'i');
+const QTUBE_WEB_RE = new RegExp(
+  `(?:https?:\\/\\/[^\\s/]+\\/(?:render\\/)?)?${VIDEO_PATH}${NAME_AND_ID}`,
+  'i'
+);
+const SONG_PAGE_RE = /\/music\/song\//i;
 const QTUBE_RESOURCE_RE =
   /qortal:\/\/(?:use-embed\/)?(VIDEO|DOCUMENT)\/([^/\s?#]+)\/([^/\s?#]+)/i;
 const QTUBE_EMBED_QUERY_RE = /^qortal:\/\/use-embed\/VIDEO\?(.+)$/i;
-const QTUBE_LINK_RE =
-  /https?:\/\/[^\s<>"']+\/(?:render\/)?APP\/Q-?Tube\/video\/[^\s<>"']+|\/(?:render\/)?APP\/Q-?Tube\/video\/[^\s<>"']+|qortal:\/\/(?:APP\/Q-?Tube\/video\/[^\s]+|(?:use-embed\/)?(?:VIDEO|DOCUMENT)(?:\/[^\s]+|\?[^\s]+))/gi;
+const QTUBE_LINK_RE = new RegExp(
+  [
+    `https?:\\/\\/[^\\s<>"']+\\/(?:render\\/)?${VIDEO_PATH}[^\\s<>"']+`,
+    `\\/(?:render\\/)?${VIDEO_PATH}[^\\s<>"']+`,
+    `qortal:\\/\\/(?:${VIDEO_PATH}[^\\s]+|(?:use-embed\\/)?(?:VIDEO|DOCUMENT)(?:\\/[^\\s]+|\\?[^\\s]+))`,
+  ].join('|'),
+  'gi'
+);
 const QTUBE_ID_RE = /^(qtube_vid_|MYTEST3_vid_|MYTEST_vid_)/i;
-const QTUBE_CHANNEL_RE =
-  /^qortal:\/\/APP\/Q-?Tube\/channel\/([^/?#\s]+)(?:\/[^\s?#]*)?(?:[?#][^\s]*)?$/i;
-const QTUBE_CHANNEL_FIND_RE =
-  /qortal:\/\/APP\/Q-?Tube\/channel\/[^\s<>"']+/gi;
+const QTUBE_CHANNEL_RE = new RegExp(
+  `^qortal:\\/\\/APP\\/(?:${QTUBE_APP_PATTERN})\\/channel\\/([^/?#\\s]+)(?:\\/[^\\s?#]*)?(?:[?#][^\\s]*)?$`,
+  'i'
+);
+const QTUBE_CHANNEL_FIND_RE = new RegExp(
+  `qortal:\\/\\/APP\\/(?:${QTUBE_APP_PATTERN})\\/channel\\/[^\\s<>"']+`,
+  'gi'
+);
 
 export function decodeLinkPart(value: string): string {
   try {
@@ -97,8 +124,12 @@ function videoRef(name: string, identifier: string, fromVideo = false): QTubeVid
   };
 }
 
-export function buildQTubeAppLink(ref: QTubeVideoRef): string {
-  return `qortal://APP/Q-Tube/video/${encodeURIComponent(ref.name)}/${encodeURIComponent(ref.identifier)}`;
+/** `app` is the one it opens in: the one a card's own link names. */
+export function buildQTubeAppLink(
+  ref: QTubeVideoRef,
+  app: QTubeAppName = 'Q-Tube'
+): string {
+  return `qortal://APP/${app}/video/${encodeURIComponent(ref.name)}/${encodeURIComponent(ref.identifier)}`;
 }
 
 /**
@@ -108,14 +139,17 @@ export function buildQTubeAppLink(ref: QTubeVideoRef): string {
  */
 export function qtubeVideoAppLink(url: string, ref: QTubeVideoRef): string {
   const trimmed = url.trim();
-  if (/^qortal:\/\/APP\/Q-?Tube\/video\//i.test(trimmed)) return trimmed;
+  if (QTUBE_APP_START_RE.test(trimmed)) {
+    // Only what follows a ? is a query: `…&t=90` would open no video.
+    return trimmed.includes('?') ? trimmed : trimmed.replace('&', '?');
+  }
   const queryAt = trimmed.indexOf('?');
   // A use-embed link's query names the video; it isn't a moment to keep.
   const query =
     queryAt === -1 || /^qortal:\/\/use-embed\/VIDEO\?/i.test(trimmed)
       ? ''
       : trimmed.slice(queryAt);
-  return `${buildQTubeAppLink(ref)}${query}`;
+  return `${buildQTubeAppLink(ref, qtubeAppOf(trimmed))}${query}`;
 }
 
 export function parseQTubeChannelLink(
@@ -152,12 +186,21 @@ export function isQTubeChannelLink(url: string): boolean {
   return parseQTubeChannelLink(url) !== null;
 }
 
+/** A song that is a sound file, and a SubWire episode of only sound, are no videos. */
+function isVideoPage(url: string, identifier: string): boolean {
+  const id = decodeLinkPart(identifier);
+  if (id.startsWith(SUBWIRE_EPISODE_ID_PREFIX)) return false;
+  return !SONG_PAGE_RE.test(url) || isQTubeIdentifier(id);
+}
+
 export function parseQTubeLink(url: string): QTubeVideoRef | null {
   const trimmed = url.trim().replace(/[.,;:!?)\]]+$/, '');
 
   const appMatch = trimmed.match(QTUBE_APP_RE);
   if (appMatch) {
-    return videoRef(appMatch[1], appMatch[2]);
+    return isVideoPage(trimmed, appMatch[2])
+      ? videoRef(appMatch[1], appMatch[2])
+      : null;
   }
 
   const resourceMatch = trimmed.match(QTUBE_RESOURCE_RE);
@@ -182,7 +225,7 @@ export function parseQTubeLink(url: string): QTubeVideoRef | null {
   }
 
   const webMatch = trimmed.match(QTUBE_WEB_RE);
-  if (webMatch) {
+  if (webMatch && isVideoPage(trimmed, webMatch[2])) {
     return videoRef(webMatch[1], webMatch[2]);
   }
 
