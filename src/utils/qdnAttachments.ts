@@ -150,6 +150,9 @@ const FILE_ID_RE = /(?:qshare_file|torq_file)_[A-Za-z0-9_-]+/i;
 const FILE_ID_FIND_RE = /(?:qshare_file|torq_file)_[A-Za-z0-9_-]+/gi;
 const QSHARE_SHARE_RE =
   /^qortal:\/\/APP\/Q-Share\/share\/([^/\s?#]+)\/([^/\s?#]+)/i;
+/** An album of the new Q-Tube's Music (NewPipe while it is tested): a share. */
+const QTUBE_ALBUM_RE =
+  /^qortal:\/\/APP\/(?:Q-?Tube|NewPipe)\/music\/album\/([^/\s?#]+)\/([^/\s?#]+)/i;
 const QMANAGER_FILE_RE =
   /^qortal:\/\/APP\/Q-Manager\/file\/([^/\s?#]+)\/([^/\s?#]+)/i;
 const RESOURCE_LINK_RE =
@@ -433,10 +436,23 @@ function presentToken(token: string): string {
   return token.charAt(0).toUpperCase() + token.slice(1);
 }
 
+/**
+ * A name somebody wrote, such as "Live @ Ultra - Oliver Heldens": words with
+ * spaces, and nothing a machine put in. It is shown as it is.
+ */
+function isWrittenName(stem: string): boolean {
+  return (
+    /\s/.test(stem) &&
+    !stem.includes('_') &&
+    !stem.split(/[\s-]+/).some(isNoiseToken)
+  );
+}
+
 /** Turns identifiers and machine filenames into a readable label. */
 export function humanizeAttachmentLabel(filename: string): string {
   const { stem } = attachmentStem(filename);
   if (!stem) return '';
+  if (isWrittenName(stem)) return stem.replace(/\s+/g, ' ').trim();
   const prepared = stripTechnicalPrefix(stem)
     .replace(
       /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi,
@@ -803,6 +819,35 @@ export function parseQshareShareLink(
   return { name, identifier };
 }
 
+/**
+ * The Q-Share share an album link of Q-Tube's Music names. A link copied from
+ * one of its songs ends in that song's file too; it is still the album's.
+ */
+export function parseQTubeAlbumLink(
+  url: string
+): { name: string; identifier: string } | null {
+  const match = stripTrailingPunctuation(String(url || '').trim()).match(
+    QTUBE_ALBUM_RE
+  );
+  if (!match) return null;
+  const name = decodeLinkPart(match[1]).trim();
+  const identifier = decodeLinkPart(match[2]).trim();
+  if (!name || !isQshareMetadataIdentifier(identifier)) return null;
+  return { name, identifier };
+}
+
+/** The album links in a text, for the post box to attach their files. */
+export function findQTubeAlbumRefs(text: string): AttachmentRef[] {
+  const found = new Map<string, AttachmentRef>();
+  for (const raw of String(text || '').match(QORTAL_FIND_RE) || []) {
+    const url = stripTrailingPunctuation(raw);
+    const album = parseQTubeAlbumLink(url);
+    if (!album || found.has(url)) continue;
+    found.set(url, { url, kind: 'qshare', service: 'DOCUMENT', ...album });
+  }
+  return [...found.values()];
+}
+
 export function parseQmanagerFileLink(
   url: string
 ): { name: string; identifier: string } | null {
@@ -930,7 +975,10 @@ export function findAttachmentRefsInText(text: string): AttachmentRef[] {
     }
   }
 
-  for (const raw of source.match(FILE_ID_FIND_RE) || []) {
+  // Only ids written on their own: one inside a link is part of that link, and
+  // taking it out would leave a broken one behind.
+  const outsideLinks = source.replace(QORTAL_FIND_RE, ' ');
+  for (const raw of outsideLinks.match(FILE_ID_FIND_RE) || []) {
     const identifier = raw.trim();
     if (!identifier) continue;
     push({
@@ -958,7 +1006,11 @@ export function parseQshareMetadata(
     thumbnailHref?: unknown;
   };
   if (!Array.isArray(doc.files)) return [];
-  const title = typeof doc.title === 'string' ? doc.title.trim() : '';
+  // The share's title names its one file; several go by their own names.
+  const title =
+    doc.files.length === 1 && typeof doc.title === 'string'
+      ? doc.title.trim()
+      : '';
   const shareIdentifier = isQshareMetadataIdentifier(share?.identifier || '')
     ? String(share?.identifier)
     : undefined;
@@ -1227,7 +1279,7 @@ export async function resolveAttachmentInput(
   const embed = parseAttachmentEmbed(raw);
   if (embed) return [embed];
 
-  const share = parseQshareShareLink(raw);
+  const share = parseQshareShareLink(raw) || parseQTubeAlbumLink(raw);
   if (share) {
     const files = await resolveMetadataDocument(share.name, share.identifier);
     if (files.length) return files;
@@ -1266,6 +1318,28 @@ export async function resolveAttachmentInput(
   return [];
 }
 
+/**
+ * Posts made before each file of a share kept its own name gave them all the
+ * share's title. Without it they go by their file names.
+ */
+function withoutSharedTitles(attachments: PostAttachment[]): PostAttachment[] {
+  const keyOf = (item: PostAttachment) =>
+    item.shareIdentifier && item.title
+      ? `${item.shareName || item.name}\n${item.shareIdentifier}\n${item.title}`
+      : '';
+  const files = new Map<string, Set<string>>();
+  for (const item of attachments) {
+    const key = keyOf(item);
+    if (!key) continue;
+    files.set(key, (files.get(key) || new Set()).add(item.filename));
+  }
+  return attachments.map((item) => {
+    if ((files.get(keyOf(item))?.size ?? 0) < 2) return item;
+    const { title: _shared, ...rest } = item;
+    return rest;
+  });
+}
+
 export function collectPostAttachments(
   ...lists: Array<unknown>
 ): PostAttachment[] {
@@ -1290,7 +1364,7 @@ export function collectPostAttachments(
       });
     });
   });
-  return attachments;
+  return withoutSharedTitles(attachments);
 }
 
 export function attachmentsFromPostSources(options: {

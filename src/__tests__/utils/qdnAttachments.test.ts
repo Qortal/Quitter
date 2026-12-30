@@ -16,6 +16,10 @@ import {
   parseAttachmentEmbed,
   parseQdnResourceLink,
   attachmentQshareLink,
+  collectPostAttachments,
+  createLinkedAttachmentMedia,
+  findQTubeAlbumRefs,
+  parseQTubeAlbumLink,
   parseQshareMetadata,
   parseQshareShareLink,
   resolveAttachmentInput,
@@ -124,6 +128,73 @@ describe('qdnAttachments', () => {
     );
   });
 
+  describe('an album from Q-Tube Music', () => {
+    const SHARE = 'qshare_file_dj-sets-oliver-heldens_CYaycl_metadata';
+    const SONG = 'qshare_file_dj-sets-oliver-heldens_d9ldEA';
+    const LINK = `qortal://APP/NewPipe/music/album/Simon%20James/${SHARE}/${SONG}`;
+    const TRACKS = [
+      'Heldeep Radio #634 - Oliver Heldens',
+      'Live @ Ultra Music Festival Miami 2015 - Oliver Heldens',
+      'Live at A State of Trance 2026 (Saturday, Area 1) - Armin van Buuren, Oliver Heldens & Maddix',
+      'Live at The Edge NYC - 2-Hour Set from Marquee Skydeck - Oliver Heldens',
+    ];
+    const album = {
+      title: 'DJ Sets - Oliver Heldens',
+      files: TRACKS.map((track, index) => ({
+        filename: `${track}.m4a`,
+        identifier: `qshare_file_dj-sets-oliver-heldens_${index}`,
+        name: 'Simon James',
+        service: 'FILE',
+        mimetype: 'audio/mp4',
+      })),
+    };
+
+    it('reads the album, with or without the song it was copied from', () => {
+      const share = { name: 'Simon James', identifier: SHARE };
+      expect(parseQTubeAlbumLink(LINK)).toEqual(share);
+      expect(
+        parseQTubeAlbumLink(
+          `qortal://APP/Q-Tube/music/album/Simon%20James/${SHARE}`
+        )
+      ).toEqual(share);
+      expect(
+        parseQTubeAlbumLink('qortal://APP/NewPipe/music/album/a/other')
+      ).toBeNull();
+    });
+
+    it('finds one whole link in the text, not the ids inside it', () => {
+      expect(findAttachmentRefsInText(`listen ${LINK}`)).toEqual([]);
+      expect(
+        findQTubeAlbumRefs(`listen ${LINK}, and ${LINK}`).map((ref) => ref.url)
+      ).toEqual([LINK]);
+    });
+
+    it('gives every song its own name, as it was written', async () => {
+      qortalRequestMock.mockImplementation(
+        async (request: Record<string, unknown>) =>
+          request.action === 'FETCH_QDN_RESOURCE' ? album : null
+      );
+      const files = await resolveAttachmentInput(LINK);
+      expect(
+        files.map((file) => createLinkedAttachmentMedia(file).attachmentTitle)
+      ).toEqual(TRACKS);
+      expect(files[0].shareIdentifier).toBe(SHARE);
+    });
+
+    it('names the songs of an older post that has the album title on each', () => {
+      const old = parseQshareMetadata(album, 'Simon James', {
+        name: 'Simon James',
+        identifier: SHARE,
+      }).map((file) => ({ ...file, title: album.title }));
+      expect(collectPostAttachments(old).map((file) => file.title)).toEqual(
+        TRACKS.map(() => undefined)
+      );
+      expect(collectPostAttachments(old.slice(0, 1))[0].title).toBe(
+        album.title
+      );
+    });
+  });
+
   it('picks AUDIO for music and FILE for documents', () => {
     expect(
       attachmentServiceForFile({ name: 'track.mp3', type: 'audio/mpeg' })
@@ -170,7 +241,7 @@ describe('qdnAttachments', () => {
     ).toBe('Brighteon Books 835 Pyramids');
     expect(
       humanizeAttachmentFilename('Bugonia - Official Trailer  IMDb.mp4')
-    ).toBe('Bugonia Official Trailer IMDb.mp4');
+    ).toBe('Bugonia - Official Trailer IMDb.mp4');
     expect(humanizeAttachmentFilename('meeting-notes.pdf')).toBe(
       'Meeting Notes.pdf'
     );

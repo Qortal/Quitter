@@ -217,6 +217,7 @@ import {
   fileWithName,
   filterPublishableFiles,
   findAttachmentRefsInText,
+  findQTubeAlbumRefs,
   isVideoFile,
   resolveAttachmentInput,
 } from '../utils/qdnAttachments';
@@ -1330,6 +1331,14 @@ interface NewPostInputProps {
    * reply's words never show the larger size for the chain.
    */
   replyTo?: ReplyTarget;
+}
+
+/**
+ * Links that stay without a card in the post box: those kept as text, and an
+ * album's, which is replaced by its songs once they are found.
+ */
+function linksWithoutCard(text: string, plainLinks: string[]): string[] {
+  return [...plainLinks, ...findQTubeAlbumRefs(text).map((ref) => ref.url)];
 }
 
 export function NewPostInput({
@@ -3018,6 +3027,7 @@ export function NewPostInput({
     if (!text.includes('qortal://')) return;
     if (typingMentionAtCaret(contentEditableRef.current)) return;
 
+    const noCard = linksWithoutCard(text, plainLinks);
     const found = [
       ...findQortalAppOrWebsiteLinks(text),
       ...findQTubeChannelLinks(text),
@@ -3026,7 +3036,7 @@ export function NewPostInput({
       ...findSubwireArticleLinks(text),
     ].filter(
       (link) =>
-        !isPlainQortalLink(link.url, plainLinks) &&
+        !isPlainQortalLink(link.url, noCard) &&
         !isEmbeddableVideoLink(link.url)
     );
     if (!found.length) return;
@@ -3046,9 +3056,9 @@ export function NewPostInput({
             ),
             between: [] as string[],
             after: '',
-            urls: cardEmbedUrls(text, { plainLinks }),
+            urls: cardEmbedUrls(text, { plainLinks: noCard }),
           }
-        : splitBetweenCardEmbeds(text, { plainLinks });
+        : splitBetweenCardEmbeds(text, { plainLinks: noCard });
     if (!split.urls.length) return;
     setDetachedEmbeds((current) => {
       const next = [...current];
@@ -3454,7 +3464,10 @@ export function NewPostInput({
         .filter((item) => item.type === 'file' && item.existingAttachment)
         .map((item) => attachmentKey(item.existingAttachment!))
     );
-    const found = findAttachmentRefsInText(text).find((ref) => {
+    const found = [
+      ...findAttachmentRefsInText(text),
+      ...findQTubeAlbumRefs(text),
+    ].find((ref) => {
       if (isPlainQortalLink(ref.url, plainLinks)) return false;
       if (attemptedFileRefsRef.current.has(ref.url)) return false;
       if (ref.name && ref.service) {
@@ -4310,7 +4323,10 @@ export function NewPostInput({
 
   // What is under the text, in the author's order. See utils/postBlocks.
   const composerCards = useMemo(
-    () => cardEmbedUrls(embedSource, { plainLinks }),
+    () =>
+      cardEmbedUrls(embedSource, {
+        plainLinks: linksWithoutCard(embedSource, plainLinks),
+      }),
     [embedSource, plainLinks]
   );
   const blockKindsKey = [
