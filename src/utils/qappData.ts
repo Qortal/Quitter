@@ -78,9 +78,13 @@ const UNAVAILABLE_RETRIES = [2500, 5000];
 export async function rawJson<T>(
   service: string,
   name: string,
-  identifier: string
+  identifier: string,
+  /** One file of a resource that holds several. */
+  filepath?: string
 ): Promise<T | null> {
-  const url = `/arbitrary/${service}/${encodeURIComponent(name)}/${encodeURIComponent(identifier)}`;
+  const url = `/arbitrary/${service}/${encodeURIComponent(name)}/${encodeURIComponent(identifier)}${
+    filepath ? `?filepath=${encodeURIComponent(filepath)}` : ''
+  }`;
   for (let attempt = 0; ; attempt += 1) {
     const response = await fetch(url);
     const text = await response.text();

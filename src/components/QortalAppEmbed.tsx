@@ -2,29 +2,21 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Box,
   Button,
-  Rating,
   Skeleton,
-  Tooltip,
   Typography,
   useTheme,
 } from '@mui/material';
 import OpenInNewRoundedIcon from '@mui/icons-material/OpenInNewRounded';
 import LanguageRoundedIcon from '@mui/icons-material/LanguageRounded';
 import AppsRoundedIcon from '@mui/icons-material/AppsRounded';
-import CheckRoundedIcon from '@mui/icons-material/CheckRounded';
-import { showError, showSuccess, useGlobal } from 'qapp-core';
+import { showError } from 'qapp-core';
 import { QortalAvatar } from './QortalAvatar';
 import { QortalDisplayName } from './QortalDisplayName';
-import {
-  fetchHubAppRating,
-  rateHubAppOrWebsite,
-  rememberOptimisticHubRating,
-  viewerHasHubRating,
-  viewerOwnsHubRatingPoll,
-  type HubAppRating,
-} from '../utils/hubAppRating';
+import { AppPageCard } from './AppPageCard';
+import { HubAppRatingRow } from './HubAppRatingRow';
 import {
   findQortalAppOrWebsiteLinks,
+  parseAppPageLink,
   type QortalAppOrWebsiteLink,
   type QortalPublishedService,
 } from '../utils/qortalAppLinks';
@@ -56,7 +48,6 @@ import {
   parseRichQAppLink,
   type RichQAppLink,
 } from '../utils/qappRichLinks';
-import { showFailure } from '../utils/showFailure';
 import {
   loadEmbedCard,
   peekEmbedCard,
@@ -69,17 +60,6 @@ function serviceLabel(service: QortalPublishedService) {
   return service === 'WEBSITE' ? 'Website' : 'Q-App';
 }
 
-function formatRatingCount(count: number) {
-  if (count <= 0) return 'No ratings yet';
-  return `${count} ${count === 1 ? 'rating' : 'ratings'}`;
-}
-
-function alreadyRatedLabel(service: QortalPublishedService) {
-  return service === 'WEBSITE'
-    ? 'You already rated this website'
-    : 'You already rated this app';
-}
-
 function AppCard({
   link,
   onDismiss,
@@ -88,37 +68,17 @@ function AppCard({
   onDismiss?: (url: string) => void;
 }) {
   const theme = useTheme();
-  const { auth } = useGlobal();
   const accent =
     link.service === 'WEBSITE' ? SITE_ACCENT : theme.palette.primary.main;
   const [metadata, setMetadata] = useState<QortalAppMetadata | null>(null);
-  const [rating, setRating] = useState<HubAppRating>({
-    average: 0,
-    count: 0,
-    pollExists: false,
-    poll: null,
-  });
   const [loading, setLoading] = useState(true);
-  const [isRating, setIsRating] = useState(false);
-  const [justRated, setJustRated] = useState(false);
-  const userName = (auth as { name?: string } | null)?.name;
-  const publicKey = (auth as { publicKey?: string | null } | null)?.publicKey;
-  const address = (auth as { address?: string } | null)?.address || '';
-  const ownerAddress = address || userName || '';
-  const alreadyRated =
-    justRated ||
-    viewerHasHubRating(rating.votes, publicKey, address) ||
-    viewerOwnsHubRatingPoll(rating.poll, address);
 
   const load = useCallback(async (force = false) => {
     setLoading(true);
     try {
-      const [nextMetadata, nextRating] = await Promise.all([
-        fetchQortalAppMetadata(link.service, link.name, force),
-        fetchHubAppRating(link.service, link.name, force),
-      ]);
-      setMetadata(nextMetadata);
-      setRating(nextRating);
+      setMetadata(
+        await fetchQortalAppMetadata(link.service, link.name, force)
+      );
     } finally {
       setLoading(false);
     }
@@ -135,56 +95,6 @@ function AppCard({
     } catch (error) {
       console.error('Failed to open Qortal app or website:', error);
       showError("Couldn't open this link. Try again.");
-    }
-  };
-
-  const handleRate = async (_event: React.SyntheticEvent, value: number | null) => {
-    const nextValue = value || 0;
-    if (!nextValue || isRating) return;
-    if (!userName) {
-      showError('Sign in with a Qortal name to rate.');
-      return;
-    }
-    setIsRating(true);
-    const previous = rating;
-    const optimistic: HubAppRating = {
-      ...rating,
-      average:
-        rating.count > 0
-          ? (rating.average * rating.count + nextValue) / (rating.count + 1)
-          : nextValue,
-      count: rating.pollExists ? Math.max(rating.count, 1) : rating.count + 1,
-    };
-    setRating(optimistic);
-    rememberOptimisticHubRating(link.service, link.name, optimistic);
-    let published = false;
-    try {
-      await rateHubAppOrWebsite({
-        service: link.service,
-        name: link.name,
-        rating: nextValue,
-        ownerAddress,
-        poll: rating.poll,
-        pollExists: rating.pollExists,
-      });
-      published = true;
-      setJustRated(true);
-      showSuccess('Rating published. Hub will show it after it confirms.');
-      const refreshed = await fetchHubAppRating(link.service, link.name, true);
-      setRating(refreshed.average > 0 ? refreshed : optimistic);
-    } catch (error) {
-      if (!published) {
-        setJustRated(false);
-        setRating(previous);
-        rememberOptimisticHubRating(link.service, link.name, previous);
-        showFailure(
-          error,
-          "Couldn't publish your rating. Try again.",
-          'App rating'
-        );
-      }
-    } finally {
-      setIsRating(false);
     }
   };
 
@@ -313,46 +223,7 @@ function AppCard({
             </>
           )}
 
-          <Box
-            sx={{
-              alignItems: 'center',
-              display: 'flex',
-              flexWrap: 'wrap',
-              gap: 1,
-              mt: 1,
-            }}
-          >
-            <Rating
-              disabled={isRating}
-              name={`hub-rating-${link.service}-${link.name}`}
-              onChange={handleRate}
-              precision={1}
-              size="small"
-              value={rating.average}
-            />
-            <Typography sx={{ color: 'text.secondary', fontSize: 12.5, fontWeight: 650 }}>
-              {rating.average > 0
-                ? `${rating.average.toFixed(1)} · ${formatRatingCount(rating.count)}`
-                : formatRatingCount(rating.count)}
-            </Typography>
-            {alreadyRated ? (
-              <Tooltip title={alreadyRatedLabel(link.service)}>
-                <Box
-                  component="span"
-                  aria-label={alreadyRatedLabel(link.service)}
-                  data-testid="hub-rating-already"
-                  sx={{
-                    alignItems: 'center',
-                    color: 'success.main',
-                    display: 'inline-flex',
-                    opacity: 0.8,
-                  }}
-                >
-                  <CheckRoundedIcon sx={{ fontSize: 15 }} />
-                </Box>
-              </Tooltip>
-            ) : null}
-          </Box>
+          <HubAppRatingRow service={link.service} name={link.name} />
         </Box>
         </Box>
 
@@ -489,6 +360,26 @@ export function QortalAppEmbeds({
         />
       ))}
       {links.map((link) => {
+        // The page Hub's library has about an app, website or widget.
+        const page = parseAppPageLink(link.url);
+        if (page) {
+          const dismiss = onDismiss ? () => onDismiss(link.url) : undefined;
+          return page.identifier ? (
+            <WidgetCard
+              key={`page:${link.url}`}
+              url={page.openUrl}
+              name={page.name}
+              identifier={page.identifier}
+              onDismiss={dismiss}
+            />
+          ) : (
+            <AppPageCard
+              key={`page:${link.url}`}
+              link={page}
+              onDismiss={dismiss}
+            />
+          );
+        }
         // The Torq Standard guide, which opens over the page.
         if (link.service === 'APP' && isTorqStandardLink(link.url)) {
           return (
