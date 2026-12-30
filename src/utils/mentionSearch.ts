@@ -170,6 +170,21 @@ export function splitNameHighlight(
   return parts;
 }
 
+/**
+ * The suggestion Enter takes: the first that holds what is typed. A list can
+ * still show the names for a letter less, so its first row may not.
+ */
+export function suggestionForEnter(
+  suggestions: string[],
+  query: string
+): string | null {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return null;
+  return (
+    suggestions.find((name) => name.toLowerCase().includes(needle)) ?? null
+  );
+}
+
 export type QortalAvatarService = 'THUMBNAIL' | 'IMAGE';
 
 export function qortalAvatarUrl(

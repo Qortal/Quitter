@@ -19,6 +19,7 @@ import { QortalAvatar } from '../QortalAvatar';
 import { useFollowedNamesDB } from '../../hooks/useFollowingListDB';
 import { useLinkPreview } from '../../hooks/useLinkPreview';
 import { useMentionSearch } from '../../hooks/useMentionSearch';
+import { suggestionForEnter } from '../../utils/mentionSearch';
 import { useRevPostCard } from '../../hooks/useRevPostCard';
 import { parseTorqPostLink } from '../../utils/quitterCompat';
 import {
@@ -466,6 +467,8 @@ const NameButton = styled(ButtonBase)({
   fontSize: 16,
   fontWeight: 650,
   '&:hover': { backgroundColor: 'rgba(255, 255, 255, 0.08)' },
+  // The one Enter takes.
+  '&[data-enter-pick]': { backgroundColor: 'rgba(255, 255, 255, 0.14)' },
 });
 
 /** Find a Qortal name for a mention sticker; people you follow come first. */
@@ -485,12 +488,16 @@ export function RevMentionPicker({
     void fetchFollowed().then(setFollowed, () => setFollowed([]));
   }, [fetchFollowed]);
 
-  useEffect(() => {
-    search(query);
-  }, [query, followed, search]);
-
   const typed = query.trim().replace(/^@/, '');
+  useEffect(() => {
+    search(typed);
+  }, [typed, followed, search]);
+
   const names = suggestions.slice(0, 8);
+  const enterPick = suggestionForEnter(names, typed);
+  // What was typed goes on as it is only when no name was found for it, such
+  // as while the node can't be reached: "@esme" would tag nobody.
+  const asTyped = !isSearching && !enterPick && isRevMentionName(typed);
   return (
     <ToolShade title="Mention" onClose={onClose}>
       <Field
@@ -500,7 +507,9 @@ export function RevMentionPicker({
         aria-label="Search names"
         onChange={(event) => setQuery(event.target.value)}
         onKeyDown={(event) => {
-          if (event.key === 'Enter' && isRevMentionName(typed)) onPick(typed);
+          if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
+          if (enterPick) onPick(enterPick);
+          else if (asTyped) onPick(typed);
         }}
       />
       {isSearching && (
@@ -510,7 +519,11 @@ export function RevMentionPicker({
         />
       )}
       {names.map((name) => (
-        <NameButton key={name} onClick={() => onPick(name)}>
+        <NameButton
+          key={name}
+          data-enter-pick={name === enterPick ? '' : undefined}
+          onClick={() => onPick(name)}
+        >
           <QortalAvatar
             name={name}
             alt=""
@@ -522,7 +535,7 @@ export function RevMentionPicker({
           @{name}
         </NameButton>
       ))}
-      {!names.includes(typed) && isRevMentionName(typed) && !isSearching && (
+      {asTyped && (
         <NameButton onClick={() => onPick(typed)}>
           <AlternateEmailIcon />
           Mention @{typed}
