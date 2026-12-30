@@ -29,6 +29,39 @@ export function releaseSections(release: TorqRelease): TorqReleaseSection[] {
 
 export const TORQ_CHANGELOG: TorqRelease[] = [
   {
+    version: '2.0.7',
+    date: '30 December 2026',
+    title: 'App pages, CVs and albums as cards, and Back that keeps your place',
+    summary:
+      'Paste a link to an app’s page and slide through its screenshots. CVs, songs, albums and podcasts get cards of their own, and Back brings you to where you were on every page.',
+    sections: [
+      {
+        title: 'New cards',
+        notes: [
+          'A link to an app’s page in Hub’s library shows its screenshots: swipe or drag through them, and tap one to see it full screen. What the app does, what’s new, its links and its rating are on the card too.',
+          'A link to a widget’s page shows the widget, with Add to Home.',
+          'A CV shared from QCV shows the person’s photo, role, words, pictures and links, with their level, blocks minted, activity and work on QDN. A link to the pinned CVs lists the newest ones.',
+          'Songs, albums, podcast episodes and playlists shared from the new Q-Tube get cards of their own, also from NewPipe, where it is tested.',
+          'A pasted album names each song by its own name instead of the album’s, and its link no longer falls apart into website cards. Older posts show the right names too.',
+        ],
+      },
+      {
+        title: 'Finding your way back',
+        notes: [
+          'Back returns you to the same spot on every page, however many pages later, and not to the top of the feed. Hub’s and GO’s Back, the round Back button, the swipe and the mouse buttons all do the same.',
+          'Replying in the replies list of a posted Rev no longer scrolls the feed away to other posts.',
+        ],
+      },
+      {
+        title: 'Notifications',
+        notes: [
+          'Opening one notification marks only that one as read. Before, looking at the list marked them all.',
+          'Mark all as read clears the rest with one button, on the page and in the side panel.',
+        ],
+      },
+    ],
+  },
+  {
     version: '2.0.6',
     date: '24 December 2026',
     title: 'Bookie’s open lines, and Rev replies at a glance',
