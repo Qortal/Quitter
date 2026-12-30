@@ -19,6 +19,9 @@ export interface QortalAppOrWebsiteLink {
 const APP_OR_SITE_RE = /^qortal:\/\/(APP|WEBSITE)\/([^/\s?#]+)(?:[/?#].*)?$/i;
 /** Hub opens `qortal://Name`, with no service, as that name's website. */
 const BARE_SITE_RE = /^qortal:\/\/(?!use-)([^/\s?#]+)$/i;
+/** Hub's page about an app, website or widget, not the thing itself. */
+const APP_PAGE_RE =
+  /^qortal:\/\/use-app-page\/(APP|WEBSITE)\/([^/\s?#]+)\/?(?:\?identifier=([^&#\s]*))?$/i;
 const APP_OR_SITE_FIND_RE = /qortal:\/\/[^\s<>"']+/gi;
 const QORTAL_POST_RE = /^qortal:\/\/APP\/(?:Torq|Quitter)\/post\//i;
 const EMBED_RESOURCE_RE =
@@ -41,6 +44,37 @@ export function isKnownRichEmbedLink(url: string): boolean {
   );
 }
 
+export interface QortalAppPageLink extends QortalAppOrWebsiteLink {
+  /** A Home widget's own identifier; empty for an app or website. */
+  identifier: string;
+  /** Opens the app, website or widget itself. */
+  openUrl: string;
+}
+
+/**
+ * A link to the page Hub's library has about an app or website:
+ * `qortal://use-app-page/APP/<name>`, and with `?identifier=` a widget's.
+ */
+export function parseAppPageLink(
+  input: string | null | undefined
+): QortalAppPageLink | null {
+  const url = stripTrailingPunctuation(String(input || '').trim());
+  const match = url.match(APP_PAGE_RE);
+  if (!match) return null;
+  // Hub writes a space in a name as %20 or as +.
+  const name = decodeLinkPart(match[2].replace(/\+/g, '%20')).trim();
+  if (!name) return null;
+  const service = match[1].toUpperCase() as QortalPublishedService;
+  const own = decodeLinkPart((match[3] || '').replace(/\+/g, '%20')).trim();
+  // An app is its name's default resource, whatever the link calls that.
+  const identifier =
+    service === 'APP' && !/^(default|null)$/.test(own) ? own : '';
+  const openUrl = `qortal://${service}/${encodeURIComponent(name)}${
+    identifier ? `/${encodeURIComponent(identifier)}` : ''
+  }`;
+  return { url, name, service, identifier, openUrl };
+}
+
 export function parseQortalAppOrWebsiteLink(
   input: string | null | undefined
 ): QortalAppOrWebsiteLink | null {
@@ -48,6 +82,9 @@ export function parseQortalAppOrWebsiteLink(
   if (!url || isKnownRichEmbedLink(url)) {
     return null;
   }
+
+  const page = parseAppPageLink(url);
+  if (page) return { url, name: page.name, service: page.service };
 
   const match = url.match(APP_OR_SITE_RE);
   if (!match) {
