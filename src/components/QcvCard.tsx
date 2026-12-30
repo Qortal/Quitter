@@ -49,27 +49,6 @@ const monthYear = (at: number) =>
 const shortAddress = (address: string) =>
   `${address.slice(0, 6)}…${address.slice(-4)}`;
 
-/** QCV's own mark, drawn here: its picture on QDN may not be on the node. */
-function QcvMark({ size = 22 }: { size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 64 64" aria-hidden>
-      <rect width="64" height="64" rx="14" fill={QCV_BLUE} />
-      <path
-        d="M18 12h20l10 10v30a2 2 0 0 1-2 2H18a2 2 0 0 1-2-2V14a2 2 0 0 1 2-2Z"
-        fill="#f6f2ea"
-      />
-      <path d="M38 12v8a2 2 0 0 0 2 2h8Z" fill={QCV_BLUE_LIGHT} />
-      <circle cx="26" cy="26" r="5" fill={QCV_BLUE} />
-      <path
-        d="M22 38h20M22 44h20M22 50h12"
-        stroke={QCV_BLUE}
-        strokeWidth="2.6"
-        strokeLinecap="round"
-      />
-    </svg>
-  );
-}
-
 const Role = styled('span')(({ theme }) => ({
   color: theme.palette.mode === 'dark' ? QCV_BLUE_LIGHT : QCV_BLUE,
   fontSize: 11,
@@ -618,7 +597,7 @@ function CvCard({
     <MediaEmbedCard
       testId="qcv-card"
       brand="QCV"
-      brandIcon={<QcvMark />}
+      brandIcon={<AppIcon name="QCV" />}
       accent={QCV_BLUE}
       kicker="CV"
       onDismiss={onDismiss}
@@ -714,7 +693,7 @@ function PinnedCard({
     <MediaEmbedCard
       testId="qcv-pinned-card"
       brand="QCV"
-      brandIcon={<QcvMark />}
+      brandIcon={<AppIcon name="QCV" />}
       accent={QCV_BLUE}
       kicker="Pinned CVs"
       onDismiss={onDismiss}

@@ -103,6 +103,10 @@ describe('QCV cards', () => {
     expect(await within(card).findByText('I make small tools.')).toBeVisible();
     expect(within(card).getByRole('heading', { name: 'alice' })).toBeVisible();
     expect(within(card).getByText('Minter')).toBeInTheDocument();
+    // QCV's picture, as its name has it on QDN.
+    expect(
+      card.querySelector('img[src*="/THUMBNAIL/QCV/qortal_avatar"]')
+    ).not.toBeNull();
     expect(await within(card).findByText(/On Qortal since/)).toHaveTextContent(
       '2022'
     );
