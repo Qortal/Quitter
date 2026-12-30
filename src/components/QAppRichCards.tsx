@@ -82,6 +82,7 @@ import { BookieCard } from './BookieCard';
 import { QortalWorldCard } from './QortalWorldCard';
 import { CooperateCard } from './CooperateCard';
 import { QBountyCard } from './QBountyCard';
+import { QcvCard } from './QcvCard';
 import { tqc1Subjects } from '../utils/tqc1';
 
 const APPS = {
@@ -2066,6 +2067,9 @@ function RichQAppCardContent({
       return <CooperateCard link={link} onDismiss={onDismiss} />;
     case 'qbounty':
       return <QBountyCard link={link} onDismiss={onDismiss} />;
+    case 'qcv-cv':
+    case 'qcv-pinned':
+      return <QcvCard link={link} onDismiss={onDismiss} />;
     default:
       return null;
   }
