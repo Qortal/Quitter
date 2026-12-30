@@ -85,7 +85,7 @@ describe('QCV cards', () => {
   it('shows a pinned CV from its saved copy, without the slow reads', async () => {
     account({
       snapshot: {
-        at: 1,
+        at: Date.UTC(2026, 6, 15),
         made: 340,
         days: 41,
         first: Date.UTC(2022, 2, 3),
@@ -111,6 +111,10 @@ describe('QCV cards', () => {
     expect(
       within(card).getByRole('img', { name: /340 transactions on 41/ })
     ).toBeInTheDocument();
+    // The figures are as old as the copy, and the chart ends with it.
+    const activity = within(card).getByTestId('qcv-activity');
+    expect(activity).toHaveTextContent(/as of .*2026/);
+    expect(activity).toHaveTextContent(/Jul 2026$/);
     const paths = fetchMock.mock.calls.map(([url]) => String(url));
     expect(paths.some((path) => path.startsWith('/transactions/'))).toBe(false);
     expect(paths.some((path) => path.includes('?mode=ALL&service='))).toBe(

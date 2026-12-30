@@ -206,6 +206,8 @@ export function qcvWorkList(rows: SearchRow[], capped = false): QcvWorkList {
 // The saved copy
 
 export interface QcvSavedCopy {
+  /** When it was saved: it knows nothing of what came after. */
+  at: number;
   /** Transactions the account made. */
   made: number;
   /** Only the newest ones were read. */
@@ -242,6 +244,7 @@ export function readQcvSavedCopy(value: unknown): QcvSavedCopy | null {
       : [];
   });
   return {
+    at: Math.min(positive(copy.at), Date.now()),
     made: positive(copy.made),
     capped: copy.capped === true,
     days: positive(copy.days),
@@ -279,12 +282,12 @@ export interface QcvPeriod {
   count: number;
 }
 
-/** The activity in equal periods: months, or quarters or years when many. */
+/** The activity up to `until` in equal periods: months, or quarters or years. */
 export function qcvPeriods(
   months: Array<[number, number]>,
-  now = Date.now()
+  until: number
 ): { unit: 'month' | 'quarter' | 'year'; periods: QcvPeriod[] } {
-  const last = monthIndex(now);
+  const last = monthIndex(until);
   const first = Math.min(last, months[0]?.[0] ?? last);
   const span = last - first + 1;
   const [unit, size] =

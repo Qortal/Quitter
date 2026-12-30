@@ -145,7 +145,7 @@ function Figure({ value, label }: { value: ReactNode; label: string }) {
 
 /** Transactions over time, the busiest period the tallest. */
 function Activity({ saved }: { saved: QcvSavedCopy }) {
-  const { unit, periods } = qcvPeriods(saved.months);
+  const { unit, periods } = qcvPeriods(saved.months, saved.at);
   const most = Math.max(...periods.map((period) => period.count));
   if (periods.length < 2 || !most) return null;
   const words = `${plural(saved.made, 'transaction', 'transactions')}${
@@ -159,7 +159,7 @@ function Activity({ saved }: { saved: QcvSavedCopy }) {
     <Box sx={{ mt: 1.5 }} data-testid="qcv-activity">
       <Label>Activity</Label>
       <Typography sx={{ color: 'text.secondary', fontSize: 12.5, mt: 0.25 }}>
-        {words}
+        {words}, as of {formatDate(saved.at)}
       </Typography>
       <Box
         role="img"
@@ -210,8 +210,8 @@ function Activity({ saved }: { saved: QcvSavedCopy }) {
         <span>{when(periods[0])}</span>
         <span>
           {unit === 'year'
-            ? new Date().getUTCFullYear()
-            : monthYear(Date.now())}
+            ? new Date(saved.at).getUTCFullYear()
+            : monthYear(saved.at)}
         </span>
       </Box>
     </Box>
