@@ -13,6 +13,7 @@ import { parseBookieLink, type BookieLink } from './qappBookie';
 import { parseQortalWorldLink, type QortalWorldLink } from './qappQortalWorld';
 import { parseCooperateLink, type CooperateLink } from './qappCooperate';
 import { parseQBountyLink, type QBountyLink } from './qappQBounty';
+import { parseQcvLink, type QcvLink } from './qappQcv';
 import {
   QSHARE_COLLECTION_PREFIX,
   parseQShareCollection,
@@ -98,7 +99,8 @@ export type RichQAppLink =
   | BookieLink
   | QortalWorldLink
   | CooperateLink
-  | QBountyLink;
+  | QBountyLink
+  | QcvLink;
 
 const APP_LINK_RE = /^qortal:\/\/APP\/([^/?#\s]+)(?:\/([^?#\s]*))?/i;
 /** Q-Shop, its Q-Shop+ build, and older names for the same app. */
@@ -284,6 +286,8 @@ export function parseRichQAppLink(input: string): RichQAppLink | null {
   if (app === 'bookie' || app === 'bookie pro') {
     return parseBookieLink(url, app, parts);
   }
+  if (app === 'qcv') return parseQcvLink(url, parts);
+
   // These apps read their place from the query or the hash as well as the
   // path, so they get the whole link after the app's name.
   const rest = url.replace(/^qortal:\/\/APP\/[^/?#\s]+/i, '');
