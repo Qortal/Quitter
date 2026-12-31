@@ -101,6 +101,38 @@ describe('useNameExists', () => {
     expect(checkNameExists).not.toHaveBeenCalled();
   });
 
+  it('starts settled when the name was checked recently', () => {
+    const freshCache = new Map([
+      [
+        'alice',
+        {
+          exists: true,
+          data: mockNameData,
+          timestamp: Date.now(),
+          error: undefined,
+        },
+      ],
+    ]);
+    const store = createTestStore([[nameValidationCacheAtom, freshCache]]);
+    const renders: boolean[] = [];
+
+    const { result } = renderHook(
+      () => {
+        const state = useNameExists('alice');
+        renders.push(state.isChecking);
+        return state;
+      },
+      { wrapper: jotaiWrapper(store) }
+    );
+
+    // Not even the first render shows the check running.
+    expect(renders[0]).toBe(false);
+    expect(renders).not.toContain(true);
+    expect(result.current.nameExists).toBe(true);
+    expect(result.current.nameData).toEqual(mockNameData);
+    expect(checkNameExists).not.toHaveBeenCalled();
+  });
+
   it('ignores expired cache and re-fetches from API', async () => {
     vi.mocked(checkNameExists).mockResolvedValueOnce({
       exists: true,

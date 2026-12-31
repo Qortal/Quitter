@@ -1,51 +1,88 @@
 import { styled } from '@mui/system';
+import { alpha } from '@mui/material/styles';
+import { accentWash, pinnedHeaderFill } from '../styles/theme/theme';
+import { PHONE_LAYOUT_MEDIA, scrollAwayHeader } from '../styles/scrollAway';
+import { HOVER_MEDIA, pressable, pressOnKey } from '../styles/pressable';
 import {
   Typography,
   IconButton,
-  Divider,
   ToggleButton,
   ToggleButtonGroup,
   Box,
-  Switch,
-  FormControlLabel,
+  Button,
 } from '@mui/material';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import PersonAddIcon from '@mui/icons-material/PersonAdd';
+import PersonRemoveIcon from '@mui/icons-material/PersonRemove';
 import ReplyIcon from '@mui/icons-material/Reply';
 import AlternateEmailIcon from '@mui/icons-material/AlternateEmail';
+import FavoriteIcon from '@mui/icons-material/Favorite';
+import AutoAwesomeRoundedIcon from '@mui/icons-material/AutoAwesomeRounded';
+import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutline';
 import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
-import NotificationsActiveIcon from '@mui/icons-material/NotificationsActive';
-import VolumeUpIcon from '@mui/icons-material/VolumeUp';
-import { useCallback, useState, useMemo, useEffect } from 'react';
-import { useAtom } from 'jotai';
+import {
+  useState,
+  useMemo,
+  useEffect,
+  useCallback,
+  useLayoutEffect,
+  useRef,
+} from 'react';
+import { useAtom, useAtomValue, useStore } from 'jotai';
+import { SuperLikeNotificationQuote } from './superlikes/SuperLikeNotificationQuote';
+import { CommentAboutLine } from './tqc1/CommentAboutLine';
+import { SUPER_GOLD } from './superlikes/superLikeStyle';
 import { useGlobal } from 'qapp-core';
 import {
-  notificationsAtom,
+  visibleNotificationsAtom,
   isLoadingNotificationsAtom,
-  notificationSnackbarEnabledAtom,
-  notificationSoundEnabledAtom,
+  notificationsErrorAtom,
 } from '../state/global/notifications';
 import { setLastViewedNotificationsTimestamp } from '../utils/notificationTimestamp';
-import { testNotificationSound } from '../utils/notificationSound';
+import { isPhoneWidth } from '../utils/notificationBell';
+import {
+  pageScrollTop,
+  scrollPageToTop,
+  setPageScrollTop,
+} from '../utils/pageScroll';
+import { requestNotificationRefresh } from '../utils/homeFeedRefresh';
+import { prefersReducedMotion } from '../utils/revMotion';
+import { playTabEnter } from '../utils/tabEnter';
+import { useTabSwipe } from '../hooks/useTabSwipe';
+import { usePhoneLayout } from '../hooks/usePhoneLayout';
+import type { Notification } from '../state/global/notifications';
+import {
+  formatNotificationTimestamp,
+  sortNotificationsNewestFirst,
+} from '../utils/notifications';
+import { useOpenNotification } from '../hooks/useOpenNotification';
+import {
+  notificationIsFresh,
+  useSeenNotifications,
+} from '../hooks/useSeenNotifications';
+import { MarkAllReadButton } from './MarkAllReadButton';
+import { NotificationMessageText } from './NotificationMessageText';
+import { RevPendingNotice } from './revs/RevPendingNotice';
+import { PullToRefresh } from './PullToRefresh';
+import { ScrollAwayHeader } from './ScrollAwayHeader';
+import { useWarmNotificationPosts } from '../hooks/useWarmNotificationPosts';
 
-const PageContainer = styled('div')(({ theme }) => ({
+const PageContainer = styled('div')({
   width: '100%',
   maxWidth: '600px',
-  minHeight: '100vh',
+  margin: '0 auto',
+  minHeight: 'var(--torq-page-min-height)',
   position: 'relative',
   // Expand when right sidebar is hidden
   '@media (max-width: 1300px)': {
     maxWidth: '100%',
   },
-}));
+});
 
 const PageHeader = styled('div')(({ theme }) => ({
   position: 'sticky',
   top: 0,
-  background:
-    theme.palette.mode === 'dark'
-      ? 'rgba(21, 32, 43, 0.85)'
-      : 'rgba(255, 255, 255, 0.85)',
+  ...pinnedHeaderFill(theme),
   backdropFilter: 'blur(20px) saturate(180%)',
   WebkitBackdropFilter: 'blur(20px) saturate(180%)',
   borderBottom: `1px solid ${theme.palette.divider}`,
@@ -63,6 +100,9 @@ const PageHeader = styled('div')(({ theme }) => ({
     padding: theme.spacing(1.5),
     gap: theme.spacing(1.5),
   },
+  // Title and filters take a lot of a phone screen, so they make way while
+  // you read down the list.
+  ...scrollAwayHeader(PHONE_LAYOUT_MEDIA),
 }));
 
 const HeaderTop = styled('div')(({ theme }) => ({
@@ -78,13 +118,15 @@ const HeaderTop = styled('div')(({ theme }) => ({
 const BackButton = styled(IconButton)(({ theme }) => ({
   padding: theme.spacing(1),
   borderRadius: '50%',
-  transition: 'all 0.2s ease',
-  '&:hover': {
-    backgroundColor:
-      theme.palette.mode === 'dark'
-        ? 'rgba(29, 155, 240, 0.15)'
-        : 'rgba(29, 155, 240, 0.1)',
-    transform: 'scale(1.1)',
+  transition: 'background-color 160ms ease, transform 160ms ease',
+  [HOVER_MEDIA]: {
+    '&:hover': {
+      backgroundColor:
+        theme.palette.mode === 'dark'
+          ? 'rgba(29, 155, 240, 0.15)'
+          : 'rgba(29, 155, 240, 0.1)',
+      transform: 'scale(1.1)',
+    },
   },
 }));
 
@@ -93,35 +135,53 @@ const NotificationsList = styled('div')({
   flexDirection: 'column',
 });
 
-const NotificationItem = styled('div')<{ unread?: boolean }>(
-  ({ theme, unread }) => ({
-    display: 'flex',
-    gap: theme.spacing(2),
-    padding: theme.spacing(2.5),
-    borderBottom: `1px solid ${theme.palette.divider}`,
-    cursor: 'pointer',
-    transition: 'all 0.2s ease',
-    backgroundColor: unread
-      ? theme.palette.mode === 'dark'
-        ? 'rgba(29, 155, 240, 0.05)'
-        : 'rgba(29, 155, 240, 0.03)'
-      : 'transparent',
-    '&:hover': {
-      backgroundColor:
-        theme.palette.mode === 'dark'
-          ? 'rgba(255, 255, 255, 0.05)'
-          : 'rgba(0, 0, 0, 0.02)',
-    },
-  })
-);
+// Sideways swipes move between the filters; the page still scrolls up and
+// down. A short list still fills the screen, so it can be swiped.
+const TabPanel = styled('div')({
+  touchAction: 'pan-y pinch-zoom',
+  '@media (max-width: 1000px)': {
+    minHeight: 'calc(var(--torq-page-min-height) - 140px)',
+  },
+});
 
-const NotificationIcon = styled('div')<{
-  type: 'follower' | 'mention' | 'reply';
-}>(({ theme, type }) => {
+const NotificationItem = styled('div', {
+  shouldForwardProp: (prop) => prop !== '$fresh',
+})<{ $fresh?: boolean }>(({ theme, $fresh }) => ({
+  display: 'flex',
+  gap: theme.spacing(2),
+  padding: theme.spacing(2.5),
+  borderBottom: `1px solid ${theme.palette.divider}`,
+  cursor: 'pointer',
+  backgroundColor: $fresh ? accentWash(theme, 0.14) : 'transparent',
+  boxShadow: $fresh ? `inset 3px 0 0 ${theme.palette.primary.main}` : 'none',
+  ...pressable(theme, {
+    hover: {
+      backgroundColor: $fresh
+        ? accentWash(theme, 0.22)
+        : theme.palette.mode === 'dark'
+          ? 'rgba(255, 255, 255, 0.04)'
+          : 'rgba(0, 0, 0, 0.03)',
+    },
+    pressedTint: $fresh ? alpha(theme.palette.primary.main, 0.3) : undefined,
+  }),
+}));
+
+const NotificationIcon = styled('div', {
+  shouldForwardProp: (prop) => prop !== '$fresh' && prop !== 'type',
+})<{
+  type: Notification['type'];
+  $fresh?: boolean;
+}>(({ theme, type, $fresh }) => {
   const colors = {
     follower: theme.palette.primary.main,
+    unfollow: theme.palette.text.secondary,
     mention: theme.palette.warning.main,
+    'rev-mention': theme.palette.warning.main,
     reply: theme.palette.success.main,
+    'rev-reply': theme.palette.success.main,
+    like: '#f91880',
+    superlike: SUPER_GOLD,
+    post: theme.palette.primary.main,
   };
   return {
     width: '48px',
@@ -134,6 +194,7 @@ const NotificationIcon = styled('div')<{
       theme.palette.mode === 'dark' ? `${colors[type]}20` : `${colors[type]}15`,
     color: colors[type],
     flexShrink: 0,
+    opacity: $fresh ? 1 : 0.45,
   };
 });
 
@@ -145,13 +206,16 @@ const NotificationContent = styled('div')({
   gap: '4px',
 });
 
-const NotificationText = styled(Typography)(({ theme }) => ({
+const NotificationText = styled(Typography, {
+  shouldForwardProp: (prop) => prop !== '$fresh',
+})<{ $fresh?: boolean }>(({ theme, $fresh }) => ({
   fontSize: '15px',
   lineHeight: 1.5,
-  color: theme.palette.text.primary,
+  fontWeight: $fresh ? 500 : 400,
+  color: $fresh ? theme.palette.text.primary : theme.palette.text.secondary,
   '& strong': {
     fontWeight: 700,
-    color: theme.palette.text.primary,
+    color: $fresh ? theme.palette.text.primary : theme.palette.text.secondary,
   },
 }));
 
@@ -193,50 +257,66 @@ const EmptyIcon = styled('div')(({ theme }) => ({
 const StyledToggleButtonGroup = styled(ToggleButtonGroup)(({ theme }) => ({
   width: '100%',
   display: 'flex !important',
-  // Mobile adjustments - make scrollable
+  overflowX: 'auto',
+  overflowY: 'hidden',
+  flexWrap: 'nowrap',
+  scrollbarWidth: 'none',
+  '&::-webkit-scrollbar': {
+    display: 'none',
+  },
+  // Six joined buttons do not fit a phone, so it scrolls a row of chips
+  // that runs to the screen edges.
   [theme.breakpoints.down('sm')]: {
-    overflowX: 'auto',
-    overflowY: 'hidden',
-    scrollbarWidth: 'none', // Firefox
-    '&::-webkit-scrollbar': {
-      display: 'none', // Chrome, Safari, Edge
-    },
-    '-ms-overflow-style': 'none', // IE and Edge
-    flexWrap: 'nowrap',
+    width: 'auto',
+    gap: theme.spacing(1),
+    margin: theme.spacing(0, -1.5),
+    padding: theme.spacing(0, 1.5),
+    overscrollBehaviorX: 'contain',
   },
   '& .MuiToggleButton-root': {
     border: `1px solid ${theme.palette.divider}`,
     color: theme.palette.text.secondary,
-    padding: theme.spacing(1, 2),
+    padding: theme.spacing(0.75, 1.25),
     textTransform: 'none',
     fontWeight: 500,
-    gap: theme.spacing(1),
-    flex: '1 1 0',
-    minWidth: 0,
+    fontSize: '0.8125rem',
+    gap: theme.spacing(0.75),
+    flex: '0 0 auto',
     whiteSpace: 'nowrap',
     overflow: 'visible',
     '&.Mui-selected': {
       backgroundColor: theme.palette.primary.main,
       color: '#fff',
+      // Beats MUI's touch hover reset, which would fade the chosen chip.
       '&:hover': {
-        backgroundColor: theme.palette.primary.dark,
+        backgroundColor: theme.palette.primary.main,
+      },
+      [HOVER_MEDIA]: {
+        '&:hover': {
+          backgroundColor: theme.palette.primary.dark,
+        },
       },
     },
-    '&:hover': {
-      backgroundColor:
-        theme.palette.mode === 'dark'
-          ? 'rgba(29, 155, 240, 0.1)'
-          : 'rgba(29, 155, 240, 0.08)',
+    [HOVER_MEDIA]: {
+      '&:hover': {
+        backgroundColor:
+          theme.palette.mode === 'dark'
+            ? 'rgba(29, 155, 240, 0.1)'
+            : 'rgba(29, 155, 240, 0.08)',
+      },
     },
-    // Mobile adjustments
     [theme.breakpoints.down('sm')]: {
-      flex: '0 0 auto !important',
-      minWidth: 'fit-content',
-      padding: theme.spacing(1, 1.5),
-      fontSize: '0.813rem',
-      gap: theme.spacing(0.5),
+      minHeight: 40,
+      marginLeft: 0,
+      padding: theme.spacing(0.75, 1.75),
+      borderRadius: 999,
+      fontSize: '13.5px',
+      gap: '6px',
       '& .MuiSvgIcon-root': {
-        fontSize: '1.1rem',
+        fontSize: '17px',
+      },
+      '&.Mui-selected': {
+        borderColor: theme.palette.primary.main,
       },
     },
   },
@@ -260,76 +340,29 @@ const InfoBanner = styled(Box)(({ theme }) => ({
   }`,
 }));
 
-const SettingsSection = styled(Box)(({ theme }) => ({
-  padding: theme.spacing(2),
-  borderBottom: `1px solid ${theme.palette.divider}`,
-  backgroundColor:
-    theme.palette.mode === 'dark'
-      ? 'rgba(29, 155, 240, 0.03)'
-      : 'rgba(29, 155, 240, 0.02)',
-}));
-
-const SettingItem = styled(Box)(({ theme }) => ({
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'space-between',
-  padding: theme.spacing(1.5, 2),
-  borderRadius: theme.spacing(1),
-  transition: 'all 0.2s ease',
-  '&:hover': {
-    backgroundColor:
-      theme.palette.mode === 'dark'
-        ? 'rgba(29, 155, 240, 0.08)'
-        : 'rgba(29, 155, 240, 0.05)',
-  },
-}));
-
-const SettingInfo = styled(Box)(({ theme }) => ({
-  display: 'flex',
-  flexDirection: 'column',
-  gap: theme.spacing(0.5),
-}));
-
-const SettingTitle = styled(Typography)(({ theme }) => ({
-  fontSize: '15px',
-  fontWeight: 600,
-  color: theme.palette.text.primary,
-  display: 'flex',
-  alignItems: 'center',
-  gap: theme.spacing(1),
-}));
-
-const SettingDescription = styled(Typography)(({ theme }) => ({
-  fontSize: '13px',
-  color: theme.palette.text.secondary,
-}));
-
-import type { Notification } from '../state/global/notifications';
-
 interface NotificationsPageProps {
   onBack?: () => void;
   onUserClick?: (userName: string) => void;
   onPostClick?: (postId: string, postName: string) => void;
 }
 
-type NotificationTab = 'all' | 'followers' | 'mentions' | 'replies';
+type NotificationTab =
+  | 'all'
+  | 'followers'
+  | 'unfollowed'
+  | 'mentions'
+  | 'replies'
+  | 'likes';
 
-// Format timestamp to relative time string
-const formatTimestamp = (timestamp: number): string => {
-  const now = Date.now();
-  const diff = now - timestamp;
-  const seconds = Math.floor(diff / 1000);
-  const minutes = Math.floor(seconds / 60);
-  const hours = Math.floor(minutes / 60);
-  const days = Math.floor(hours / 24);
-  const weeks = Math.floor(days / 7);
-
-  if (weeks > 0) return `${weeks}w`;
-  if (days > 0) return `${days}d`;
-  if (hours > 0) return `${hours}h`;
-  if (minutes > 0) return `${minutes}m`;
-  return 'now';
-};
+/** In the order they appear, which is also the order a swipe moves through. */
+const NOTIFICATION_TABS: readonly { tab: NotificationTab; label: string }[] = [
+  { tab: 'all', label: 'All' },
+  { tab: 'followers', label: 'Followers' },
+  { tab: 'unfollowed', label: 'Unfollowed' },
+  { tab: 'mentions', label: 'Mentions' },
+  { tab: 'replies', label: 'Replies' },
+  { tab: 'likes', label: 'Likes' },
+];
 
 export function NotificationsPage({
   onBack = () => {},
@@ -337,13 +370,16 @@ export function NotificationsPage({
   onPostClick,
 }: NotificationsPageProps) {
   const { auth } = useGlobal();
-  const [notifications, setNotifications] = useAtom(notificationsAtom);
+  const [notifications] = useAtom(visibleNotificationsAtom);
   const [isLoading] = useAtom(isLoadingNotificationsAtom);
+  const loadError = useAtomValue(notificationsErrorAtom);
+  useWarmNotificationPosts(notifications);
   const [activeTab, setActiveTab] = useState<NotificationTab>('all');
-  const [snackbarEnabled, setSnackbarEnabled] = useAtom(
-    notificationSnackbarEnabledAtom
-  );
-  const [soundEnabled, setSoundEnabled] = useAtom(notificationSoundEnabledAtom);
+  const openNotification = useOpenNotification(onUserClick, onPostClick);
+  const seen = useSeenNotifications(auth?.name);
+  const phone = usePhoneLayout();
+  const store = useStore();
+  const filterRef = useRef<HTMLDivElement>(null);
 
   // Update last viewed timestamp when page mounts
   useEffect(() => {
@@ -351,6 +387,45 @@ export function NotificationsPage({
       setLastViewedNotificationsTimestamp(auth.name);
     }
   }, [auth?.name]);
+
+  useEffect(() => {
+    if (!isPhoneWidth()) return;
+    scrollPageToTop();
+    const frame = window.requestAnimationFrame(() => scrollPageToTop());
+    const later = window.setTimeout(scrollPageToTop, 250);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.clearTimeout(later);
+    };
+  }, []);
+
+  // Keep the chosen chip in view, centred so its neighbours show the row
+  // scrolls on.
+  useEffect(() => {
+    const row = filterRef.current;
+    const chip = row?.querySelector<HTMLElement>('.Mui-selected');
+    if (!row || !chip || row.scrollWidth <= row.clientWidth) return;
+    const rowBox = row.getBoundingClientRect();
+    const chipBox = chip.getBoundingClientRect();
+    row.scrollBy({
+      left: chipBox.left + chipBox.width / 2 - (rowBox.left + rowBox.width / 2),
+      behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+    });
+  }, [activeTab]);
+
+  const pullRefresh = useCallback(() => {
+    requestNotificationRefresh();
+    // Loading is only flagged while the list is empty; the spinner waits
+    // for that. A list already on screen updates in place.
+    if (!store.get(isLoadingNotificationsAtom)) return;
+    return new Promise<void>((resolve) => {
+      const stop = store.sub(isLoadingNotificationsAtom, () => {
+        if (store.get(isLoadingNotificationsAtom)) return;
+        stop();
+        resolve();
+      });
+    });
+  }, [store]);
 
   const handleTabChange = (
     _event: React.MouseEvent<HTMLElement>,
@@ -361,6 +436,35 @@ export function NotificationsPage({
     }
   };
 
+  // Swipe the list sideways for the filter beside this one.
+  const tabIndex = NOTIFICATION_TABS.findIndex(
+    (entry) => entry.tab === activeTab
+  );
+  const [panel, setPanel] = useState<HTMLDivElement | null>(null);
+  const { settle } = useTabSwipe(panel, {
+    canGo: (direction) => NOTIFICATION_TABS[tabIndex + direction] != null,
+    onCommit: (direction) => {
+      const next = NOTIFICATION_TABS[tabIndex + direction];
+      if (next) setActiveTab(next.tab);
+    },
+    label: (direction) => NOTIFICATION_TABS[tabIndex + direction]?.label,
+  });
+
+  // Another filter starts at its newest notification, and comes in from
+  // the side it was swiped or tapped from.
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const shownTabRef = useRef(activeTab);
+  useLayoutEffect(() => {
+    settle();
+    const from = NOTIFICATION_TABS.findIndex(
+      (entry) => entry.tab === shownTabRef.current
+    );
+    if (shownTabRef.current === activeTab) return;
+    shownTabRef.current = activeTab;
+    if (pageScrollTop() > 0) setPageScrollTop(0);
+    if (from >= 0) playTabEnter(bodyRef.current, tabIndex - from);
+  }, [activeTab, settle, tabIndex]);
+
   const filteredNotifications = useMemo(() => {
     let filtered = notifications;
 
@@ -369,225 +473,253 @@ export function NotificationsPage({
         switch (activeTab) {
           case 'followers':
             return notification.type === 'follower';
+          case 'unfollowed':
+            return notification.type === 'unfollow';
           case 'mentions':
-            return notification.type === 'mention';
+            return (
+              notification.type === 'mention' ||
+              notification.type === 'rev-mention'
+            );
           case 'replies':
-            return notification.type === 'reply';
+            return (
+              notification.type === 'reply' || notification.type === 'rev-reply'
+            );
+          case 'likes':
+            return (
+              notification.type === 'like' || notification.type === 'superlike'
+            );
           default:
             return true;
         }
       });
     }
 
-    // Sort by timestamp (newest first)
-    return [...filtered].sort((a, b) => b.timestamp - a.timestamp);
+    return sortNotificationsNewestFirst(filtered);
   }, [notifications, activeTab]);
 
-  const handleNotificationClick = useCallback(
-    (notification: Notification) => {
-      // Mark notification as read
-      setNotifications((prev) =>
-        prev.map((n) =>
-          n.id === notification.id ? { ...n, unread: false } : n
-        )
-      );
-
-      // Navigate to the appropriate page
-      if (notification.type === 'follower') {
-        onUserClick?.(notification.userName);
-      } else if (notification.postId && notification.postName) {
-        onPostClick?.(notification.postId, notification.postName);
-      }
-    },
-    [onUserClick, onPostClick, setNotifications]
-  );
-
-  const getNotificationIcon = (type: 'follower' | 'mention' | 'reply') => {
+  const getNotificationIcon = (type: Notification['type']) => {
     switch (type) {
       case 'follower':
         return <PersonAddIcon />;
+      case 'unfollow':
+        return <PersonRemoveIcon />;
       case 'mention':
+      case 'rev-mention':
         return <AlternateEmailIcon />;
       case 'reply':
+      case 'rev-reply':
         return <ReplyIcon />;
+      case 'like':
+        return <FavoriteIcon />;
+      case 'superlike':
+        return <AutoAwesomeRoundedIcon />;
+      case 'post':
+        return <ChatBubbleOutlineIcon />;
     }
   };
 
-  const formatNotificationMessage = (notification: Notification) => {
-    const { type, userName, message } = notification;
-    return (
-      <>
-        <strong>@{userName}</strong> {message}
-      </>
-    );
+  const emptyMessage = (tab: NotificationTab) => {
+    switch (tab) {
+      case 'followers':
+        return "When someone follows you, you'll see it here.";
+      case 'unfollowed':
+        return "When someone unfollows you, you'll see it here.";
+      case 'mentions':
+        return "When someone mentions you, your Q-App or your website, you'll see it here.";
+      case 'replies':
+        return "When someone replies to your posts or Revs, you'll see it here.";
+      case 'likes':
+        return "When someone likes or SuperLikes your posts, you'll see it here.";
+      default:
+        return "When someone follows you, unfollows you, mentions you, replies, or likes your posts, you'll see it here.";
+    }
   };
+
+  const header = (
+    <ScrollAwayHeader header={PageHeader} data-testid="notifications-header">
+      <HeaderTop>
+        <BackButton onClick={onBack} size="small">
+          <ArrowBackIcon />
+        </BackButton>
+        <Typography variant="h6" fontWeight={700}>
+          Notifications
+        </Typography>
+        {notifications.length > 0 ? <MarkAllReadButton seen={seen} /> : null}
+      </HeaderTop>
+      <StyledToggleButtonGroup
+        ref={filterRef}
+        value={activeTab}
+        exclusive
+        onChange={handleTabChange}
+      >
+        <ToggleButton value="all">ALL</ToggleButton>
+        <ToggleButton value="followers">
+          <PersonAddIcon fontSize="small" />
+          <Box component="span" sx={{ display: { xs: 'none', sm: 'inline' } }}>
+            New Followers
+          </Box>
+          <Box component="span" sx={{ display: { xs: 'inline', sm: 'none' } }}>
+            Followers
+          </Box>
+        </ToggleButton>
+        <ToggleButton value="unfollowed">
+          <PersonRemoveIcon fontSize="small" />
+          Unfollowed
+        </ToggleButton>
+        <ToggleButton value="mentions">
+          <AlternateEmailIcon fontSize="small" />
+          Mentions
+        </ToggleButton>
+        <ToggleButton value="replies">
+          <ReplyIcon fontSize="small" />
+          Replies
+        </ToggleButton>
+        <ToggleButton value="likes">
+          <FavoriteIcon fontSize="small" />
+          Likes
+        </ToggleButton>
+      </StyledToggleButtonGroup>
+    </ScrollAwayHeader>
+  );
 
   return (
     <PageContainer>
-      <PageHeader>
-        <HeaderTop>
-          <BackButton onClick={onBack} size="small">
-            <ArrowBackIcon />
-          </BackButton>
-          <Typography variant="h6" fontWeight={700}>
-            Notifications
-          </Typography>
-        </HeaderTop>
-        <StyledToggleButtonGroup
-          value={activeTab}
-          exclusive
-          onChange={handleTabChange}
-        >
-          <ToggleButton value="all">ALL</ToggleButton>
-          <ToggleButton value="followers">
-            <PersonAddIcon fontSize="small" />
-            New Followers
-          </ToggleButton>
-          <ToggleButton value="mentions">
-            <AlternateEmailIcon fontSize="small" />
-            Mentions
-          </ToggleButton>
-          <ToggleButton value="replies">
-            <ReplyIcon fontSize="small" />
-            Replies
-          </ToggleButton>
-        </StyledToggleButtonGroup>
-      </PageHeader>
+      <PullToRefresh
+        enabled={phone}
+        onRefresh={pullRefresh}
+        header={header}
+        label="Refreshing notifications"
+      >
+        <TabPanel ref={setPanel} data-testid="notifications-tab-panel">
+          <div ref={bodyRef}>
+            <RevPendingNotice />
 
-      <SettingsSection>
-        <SettingItem>
-          <SettingInfo>
-            <SettingTitle>
-              <NotificationsActiveIcon fontSize="small" />
-              Notification Alerts
-            </SettingTitle>
-            <SettingDescription>
-              Show a popup alert when you receive new notifications
-            </SettingDescription>
-          </SettingInfo>
-          <FormControlLabel
-            control={
-              <Switch
-                checked={snackbarEnabled}
-                onChange={(e) => setSnackbarEnabled(e.target.checked)}
-                color="primary"
-              />
-            }
-            label=""
-            sx={{ m: 0 }}
-          />
-        </SettingItem>
-        <SettingItem>
-          <SettingInfo>
-            <SettingTitle>
-              <VolumeUpIcon fontSize="small" />
-              Notification Sound
-            </SettingTitle>
-            <SettingDescription>
-              Play a sound when new notifications arrive{' '}
-              <span
-                style={{
-                  textDecoration: 'underline',
-                  cursor: 'pointer',
-                  color: 'inherit',
-                }}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  testNotificationSound();
-                }}
-              >
-                (test sound)
-              </span>
-            </SettingDescription>
-          </SettingInfo>
-          <FormControlLabel
-            control={
-              <Switch
-                checked={soundEnabled}
-                onChange={(e) => setSoundEnabled(e.target.checked)}
-                color="primary"
-              />
-            }
-            label=""
-            sx={{ m: 0 }}
-          />
-        </SettingItem>
-      </SettingsSection>
+            {/* A refresh that failed leaves the list as it was. */}
+            {loadError && notifications.length > 0 ? (
+              <InfoBanner role="status">
+                <Typography
+                  variant="body2"
+                  sx={{ flex: 1, fontSize: '13px', color: 'text.secondary' }}
+                >
+                  Couldn&apos;t refresh notifications.
+                </Typography>
+                <Button size="small" onClick={requestNotificationRefresh}>
+                  Retry
+                </Button>
+              </InfoBanner>
+            ) : null}
 
-      {(activeTab === 'mentions' || activeTab === 'replies') && (
-        <InfoBanner>
-          <InfoOutlinedIcon
-            sx={{
-              color: 'primary.main',
-              fontSize: '20px',
-              flexShrink: 0,
-            }}
-          />
-          <Typography
-            variant="body2"
-            sx={{
-              fontSize: '13px',
-              lineHeight: 1.5,
-              color: 'text.secondary',
-            }}
-          >
-            Only notifications from users you are following will appear here.
-          </Typography>
-        </InfoBanner>
-      )}
+            {(activeTab === 'mentions' || activeTab === 'replies') && (
+              <InfoBanner>
+                <InfoOutlinedIcon
+                  sx={{
+                    color: 'primary.main',
+                    fontSize: '20px',
+                    flexShrink: 0,
+                  }}
+                />
+                <Typography
+                  variant="body2"
+                  sx={{
+                    fontSize: '13px',
+                    lineHeight: 1.5,
+                    color: 'text.secondary',
+                  }}
+                >
+                  {/* Every search leaves out names you've blocked. */}
+                  {activeTab === 'mentions' ? 'Mentions' : 'Replies'} from
+                  anyone show here, except from people you&apos;ve blocked.
+                </Typography>
+              </InfoBanner>
+            )}
 
-      {isLoading && filteredNotifications.length === 0 ? (
-        <EmptyState>
-          <EmptyIcon>⏳</EmptyIcon>
-          <Typography variant="h5" fontWeight={700} sx={{ mb: 1 }}>
-            Loading notifications...
-          </Typography>
-        </EmptyState>
-      ) : filteredNotifications.length === 0 ? (
-        <EmptyState>
-          <EmptyIcon>🔔</EmptyIcon>
-          <Typography variant="h5" fontWeight={700} sx={{ mb: 1 }}>
-            No notifications yet
-          </Typography>
-          <Typography
-            variant="body1"
-            color="text.secondary"
-            sx={{ lineHeight: 1.6 }}
-          >
-            {activeTab === 'all'
-              ? "When someone follows you, mentions you, or replies to your posts, you'll see it here."
-              : activeTab === 'followers'
-                ? "When someone follows you, you'll see it here."
-                : activeTab === 'mentions'
-                  ? "When someone you follow mentions you in a post, you'll see it here."
-                  : "When someone you follow replies to your posts, you'll see it here."}
-          </Typography>
-        </EmptyState>
-      ) : (
-        <NotificationsList>
-          {filteredNotifications.map((notification, index) => (
-            <div key={notification.id}>
-              <NotificationItem
-                unread={notification.unread}
-                onClick={() => handleNotificationClick(notification)}
-              >
-                <NotificationIcon type={notification.type}>
-                  {getNotificationIcon(notification.type)}
-                </NotificationIcon>
-                <NotificationContent>
-                  <NotificationText>
-                    {formatNotificationMessage(notification)}
-                  </NotificationText>
-                  <NotificationTime>
-                    {formatTimestamp(notification.timestamp)}
-                  </NotificationTime>
-                </NotificationContent>
-              </NotificationItem>
-              {index < filteredNotifications.length - 1 && <Divider />}
-            </div>
-          ))}
-        </NotificationsList>
-      )}
+            {isLoading && filteredNotifications.length === 0 ? (
+              <EmptyState>
+                <EmptyIcon>⏳</EmptyIcon>
+                <Typography variant="h5" fontWeight={700} sx={{ mb: 1 }}>
+                  Loading notifications...
+                </Typography>
+              </EmptyState>
+            ) : loadError && notifications.length === 0 ? (
+              <EmptyState role="alert">
+                <EmptyIcon>⚠️</EmptyIcon>
+                <Typography variant="h5" fontWeight={700} sx={{ mb: 1 }}>
+                  Couldn&apos;t load notifications
+                </Typography>
+                <Typography
+                  variant="body1"
+                  color="text.secondary"
+                  sx={{ lineHeight: 1.6 }}
+                >
+                  Torq couldn&apos;t reach your Qortal node. Check the
+                  connection, then try again.
+                </Typography>
+                <Button
+                  variant="contained"
+                  onClick={requestNotificationRefresh}
+                >
+                  Retry
+                </Button>
+              </EmptyState>
+            ) : filteredNotifications.length === 0 ? (
+              <EmptyState>
+                <EmptyIcon>🔔</EmptyIcon>
+                <Typography variant="h5" fontWeight={700} sx={{ mb: 1 }}>
+                  No notifications yet
+                </Typography>
+                <Typography
+                  variant="body1"
+                  color="text.secondary"
+                  sx={{ lineHeight: 1.6 }}
+                >
+                  {emptyMessage(activeTab)}
+                </Typography>
+              </EmptyState>
+            ) : (
+              <NotificationsList>
+                {filteredNotifications.map((notification) => {
+                  const fresh = notificationIsFresh(notification, seen);
+                  const open = () => openNotification(notification);
+                  return (
+                    <NotificationItem
+                      key={notification.id}
+                      role="button"
+                      tabIndex={0}
+                      $fresh={fresh}
+                      data-seen={fresh ? 'false' : 'true'}
+                      onClick={open}
+                      onKeyDown={pressOnKey(open)}
+                    >
+                      <NotificationIcon type={notification.type} $fresh={fresh}>
+                        {getNotificationIcon(notification.type)}
+                      </NotificationIcon>
+                      <NotificationContent>
+                        <NotificationText $fresh={fresh}>
+                          <NotificationMessageText
+                            notification={notification}
+                          />
+                        </NotificationText>
+                        {notification.type === 'superlike' ? (
+                          <SuperLikeNotificationQuote
+                            notification={notification}
+                          />
+                        ) : null}
+                        {notification.type === 'reply' ||
+                        notification.type === 'mention' ? (
+                          <CommentAboutLine notification={notification} />
+                        ) : null}
+                        <NotificationTime>
+                          {formatNotificationTimestamp(notification.timestamp)}
+                        </NotificationTime>
+                      </NotificationContent>
+                    </NotificationItem>
+                  );
+                })}
+              </NotificationsList>
+            )}
+          </div>
+        </TabPanel>
+      </PullToRefresh>
     </PageContainer>
   );
 }

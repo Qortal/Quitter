@@ -1,0 +1,9 @@
+{
+  "extends": "./tsconfig.app.json",
+  "compilerOptions": {
+    "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.test.tsbuildinfo",
+    "types": ["qapp-core/global", "vitest/globals"]
+  },
+  "include": ["src"],
+  "exclude": []
+}

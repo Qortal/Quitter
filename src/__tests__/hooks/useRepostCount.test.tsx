@@ -61,23 +61,22 @@ describe('useRepostCount', () => {
     expect(mock.lists.fetchResourcesResultsOnly).not.toHaveBeenCalled();
   });
 
-  it('resets and refetches when originalAuthor changes', async () => {
-    const mock = makeGlobalMock({ listResults: [{ name: 'bob' }] });
+  it('reuses the cached search when only the original author filter changes', async () => {
+    const mock = makeGlobalMock({
+      listResults: [{ name: 'bob' }, { name: 'carol' }],
+    });
     vi.mocked(useGlobal).mockReturnValue(mock as any);
 
-    const { rerender } = renderHook(
+    const { result, rerender } = renderHook(
       ({ author }: { author: string }) => useRepostCount('post-1', author),
       { initialProps: { author: 'alice' } }
     );
 
-    await waitFor(() =>
-      expect(mock.lists.fetchResourcesResultsOnly).toHaveBeenCalledTimes(1)
-    );
+    await waitFor(() => expect(result.current).toBe(2));
 
     rerender({ author: 'carol' });
 
-    await waitFor(() =>
-      expect(mock.lists.fetchResourcesResultsOnly).toHaveBeenCalledTimes(2)
-    );
+    await waitFor(() => expect(result.current).toBe(1));
+    expect(mock.lists.fetchResourcesResultsOnly).toHaveBeenCalledTimes(1);
   });
 });

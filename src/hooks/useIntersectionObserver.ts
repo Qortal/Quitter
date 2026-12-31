@@ -23,6 +23,11 @@ export function useIntersectionObserver(
     const element = ref.current;
     if (!element) return;
 
+    if (typeof IntersectionObserver === 'undefined') {
+      setIsVisible(true);
+      return;
+    }
+
     // If already visible and triggerOnce is true, don't create observer
     if (isVisible && triggerOnce) return;
 

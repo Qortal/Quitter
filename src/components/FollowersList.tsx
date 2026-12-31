@@ -1,6 +1,9 @@
 import { styled } from '@mui/system';
 import { useFollowersList } from '../hooks/useFollowersList';
-import { CircularProgress, Typography, Avatar, Box } from '@mui/material';
+import { CircularProgress, Typography } from '@mui/material';
+import { WithRevRing } from './WithRevRing';
+import { QortalAvatar } from './QortalAvatar';
+import { pressable, pressOnKey } from '../styles/pressable';
 
 const Container = styled('div')(({ theme }) => ({
   padding: theme.spacing(2, 0),
@@ -13,16 +16,17 @@ const UserItem = styled('div')(({ theme }) => ({
   padding: theme.spacing(2, 3),
   borderBottom: `1px solid ${theme.palette.divider}`,
   cursor: 'pointer',
-  transition: 'background-color 0.2s',
-  '&:hover': {
-    backgroundColor:
-      theme.palette.mode === 'dark'
-        ? 'rgba(255, 255, 255, 0.05)'
-        : 'rgba(0, 0, 0, 0.03)',
-  },
+  ...pressable(theme, {
+    hover: {
+      backgroundColor:
+        theme.palette.mode === 'dark'
+          ? 'rgba(255, 255, 255, 0.05)'
+          : 'rgba(0, 0, 0, 0.03)',
+    },
+  }),
 }));
 
-const UserAvatar = styled(Avatar)(({ theme }) => ({
+const UserAvatar = styled(QortalAvatar)(({ theme }) => ({
   width: 48,
   height: 48,
   border: `2px solid ${theme.palette.primary.main}`,
@@ -91,27 +95,37 @@ export function FollowersList({ userName, onUserClick }: FollowersListProps) {
 
   return (
     <Container>
-      {followers.map((follower) => (
-        <UserItem
-          key={follower.followIdentifier}
-          onClick={() => onUserClick?.(follower.userName)}
-        >
-          <UserAvatar
-            src={`/arbitrary/THUMBNAIL/${follower.userName}/qortal_avatar?async=true`}
-            alt={`${follower.userName} avatar`}
+      {followers.map((follower) => {
+        const open = () => onUserClick?.(follower.userName);
+        return (
+          <UserItem
+            key={follower.followIdentifier}
+            role="button"
+            tabIndex={0}
+            onClick={open}
+            onKeyDown={pressOnKey(open)}
           >
-            {follower.userName[0]}
-          </UserAvatar>
-          <UserInfo>
-            <Typography variant="body1" fontWeight={600}>
-              {follower.userName}
-            </Typography>
-            <Typography variant="body2" color="text.secondary">
-              @{follower.userName}
-            </Typography>
-          </UserInfo>
-        </UserItem>
-      ))}
+            <WithRevRing name={follower.userName}>
+              <UserAvatar
+                name={follower.userName}
+                revRing={false}
+                lazy
+                alt={`${follower.userName} avatar`}
+              >
+                {follower.userName[0]}
+              </UserAvatar>
+            </WithRevRing>
+            <UserInfo>
+              <Typography variant="body1" fontWeight={600}>
+                {follower.userName}
+              </Typography>
+              <Typography variant="body2" color="text.secondary">
+                @{follower.userName}
+              </Typography>
+            </UserInfo>
+          </UserItem>
+        );
+      })}
     </Container>
   );
 }

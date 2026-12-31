@@ -1,23 +1,20 @@
 import { styled } from '@mui/system';
+import { fadeEdge, pinnedHeaderFill } from '../styles/theme/theme';
+import { PHONE_LAYOUT_MEDIA } from '../styles/scrollAway';
 import { Typography, CircularProgress, Box, Chip } from '@mui/material';
-import { useEffect, useState } from 'react';
-import { useGlobal } from 'qapp-core';
-import { ENTITY_POST, ENTITY_ROOT } from '../constants/qdn';
 import TagIcon from '@mui/icons-material/Tag';
+import { useHashtagTrends } from '../hooks/useHashtagTrends';
+import { HOVER_MEDIA } from '../styles/pressable';
 
 const TrendingBarContainer = styled('div')(({ theme }) => ({
   display: 'none',
-  backgroundColor: theme.palette.background.paper,
   borderBottom: `1px solid ${theme.palette.divider}`,
   padding: theme.spacing(2, 2), // Increased top/bottom padding
   position: 'sticky',
   top: 0,
   zIndex: 9,
   backdropFilter: 'blur(20px)',
-  background:
-    theme.palette.mode === 'dark'
-      ? 'rgba(21, 32, 43, 0.95)'
-      : 'rgba(255, 255, 255, 0.95)',
+  ...pinnedHeaderFill(theme, 'chromeStrong'),
   boxShadow:
     theme.palette.mode === 'dark'
       ? '0 1px 0 rgba(255, 255, 255, 0.05), 0 2px 8px rgba(0, 0, 0, 0.3)'
@@ -27,6 +24,11 @@ const TrendingBarContainer = styled('div')(({ theme }) => ({
   },
   '@media (min-width: 1301px)': {
     display: 'none',
+  },
+  // On a phone it scrolls with the posts. Pinned, it stayed on screen after
+  // the Home header above it had slipped away.
+  [PHONE_LAYOUT_MEDIA]: {
+    position: 'relative',
   },
 }));
 
@@ -55,10 +57,7 @@ const TrendingContent = styled('div')(({ theme }) => ({
     right: 0,
     bottom: 0,
     width: '40px',
-    background:
-      theme.palette.mode === 'dark'
-        ? 'linear-gradient(to left, rgba(21, 32, 43, 0.95), transparent)'
-        : 'linear-gradient(to left, rgba(255, 255, 255, 0.95), transparent)',
+    background: fadeEdge(theme),
     pointerEvents: 'none',
     '@media (max-width: 1000px)': {
       width: '20px',
@@ -80,37 +79,47 @@ const TrendingLabel = styled('div')(({ theme }) => ({
   },
 }));
 
-const TrendChip = styled(Chip)(({ theme }) => ({
-  fontSize: '14px',
-  fontWeight: 500,
-  cursor: 'pointer',
-  transition: 'all 0.2s ease',
-  flexShrink: 0, // Prevent chips from shrinking
-  backgroundColor:
+const TrendChip = styled(Chip)(({ theme }) => {
+  const fill =
     theme.palette.mode === 'dark'
       ? 'rgba(29, 155, 240, 0.15)'
-      : 'rgba(29, 155, 240, 0.1)',
-  color: theme.palette.primary.main,
-  border: `1px solid ${theme.palette.primary.main}40`,
-  '&:hover': {
-    backgroundColor:
-      theme.palette.mode === 'dark'
-        ? 'rgba(29, 155, 240, 0.25)'
-        : 'rgba(29, 155, 240, 0.2)',
-    transform: 'scale(1.05)', // Scale instead of translateY to avoid clipping
-    boxShadow: '0 2px 8px rgba(29, 155, 240, 0.3)',
-  },
-  '& .MuiChip-label': {
-    padding: '6px 12px',
-  },
-  // Slightly smaller on mobile
-  '@media (max-width: 1000px)': {
-    fontSize: '13px',
-    '& .MuiChip-label': {
-      padding: '5px 10px',
+      : 'rgba(29, 155, 240, 0.1)';
+  return {
+    fontSize: '14px',
+    fontWeight: 500,
+    cursor: 'pointer',
+    transition:
+      'background-color 0.2s ease, transform 0.2s ease, box-shadow 0.2s ease',
+    flexShrink: 0, // Prevent chips from shrinking
+    backgroundColor: fill,
+    color: theme.palette.primary.main,
+    border: `1px solid ${theme.palette.primary.main}40`,
+    // Beats MUI's grey chip hover, which a tap leaves stuck on touch.
+    '&:hover': {
+      backgroundColor: fill,
     },
-  },
-}));
+    [HOVER_MEDIA]: {
+      '&:hover': {
+        backgroundColor:
+          theme.palette.mode === 'dark'
+            ? 'rgba(29, 155, 240, 0.25)'
+            : 'rgba(29, 155, 240, 0.2)',
+        transform: 'scale(1.05)', // Scale instead of translateY to avoid clipping
+        boxShadow: '0 2px 8px rgba(29, 155, 240, 0.3)',
+      },
+    },
+    '& .MuiChip-label': {
+      padding: '6px 12px',
+    },
+    // Slightly smaller on mobile
+    '@media (max-width: 1000px)': {
+      fontSize: '13px',
+      '& .MuiChip-label': {
+        padding: '5px 10px',
+      },
+    },
+  };
+});
 
 const LoadingState = styled(Box)({
   display: 'flex',
@@ -119,107 +128,12 @@ const LoadingState = styled(Box)({
   flexShrink: 0,
 });
 
-interface Trend {
-  topic: string;
-  posts: number;
-}
-
 interface TrendingBarProps {
   onTrendClick?: (trend: string) => void;
 }
 
 export function TrendingBar({ onTrendClick = () => {} }: TrendingBarProps) {
-  const { identifierOperations } = useGlobal();
-  const [trends, setTrends] = useState<Trend[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
-
-  useEffect(() => {
-    let isMounted = true;
-
-    const fetchTrendingData = async () => {
-      if (!identifierOperations?.buildSearchPrefix) {
-        return;
-      }
-
-      try {
-        setIsLoading(true);
-
-        const prefix = await identifierOperations.buildSearchPrefix(
-          ENTITY_POST,
-          ENTITY_ROOT
-        );
-        const res = await fetch(
-          `/arbitrary/resources/search?service=DOCUMENT&identifier=${prefix}&description=~%23&prefix=true&includemetadata=true&limit=100&reverse=true&mode=ALL`
-        );
-        if (!res?.ok) return;
-        const response = await res.json();
-        if (!isMounted) return;
-
-        if (!response || !Array.isArray(response)) {
-          setTrends([]);
-          return;
-        }
-
-        const topicCounts = new Map<string, number>();
-
-        for (const resource of response) {
-          try {
-            if (!resource.metadata?.description) continue;
-
-            const description = resource.metadata.description;
-            const hashtagRegex = /~#(\w+)~/g;
-            let match;
-
-            while ((match = hashtagRegex.exec(description)) !== null) {
-              const hashtag = `#${match[1]}`;
-              const normalizedTag = hashtag.toLowerCase();
-              topicCounts.set(
-                normalizedTag,
-                (topicCounts.get(normalizedTag) || 0) + 1
-              );
-            }
-          } catch (err) {
-            // Continue processing other posts
-          }
-        }
-
-        if (!isMounted) return;
-
-        const sortedTrends = Array.from(topicCounts.entries())
-          .sort((a, b) => b[1] - a[1])
-          .slice(0, 5) // Show top 5 trends to match desktop view
-          .map(([topic, count]) => ({
-            topic,
-            posts: count,
-          }));
-
-        setTrends(sortedTrends);
-      } catch (err) {
-        console.error('Error fetching trending data:', err);
-        if (isMounted) {
-          setTrends([]);
-        }
-      } finally {
-        if (isMounted) {
-          setIsLoading(false);
-        }
-      }
-    };
-
-    fetchTrendingData();
-
-    const interval = setInterval(
-      () => {
-        fetchTrendingData();
-      },
-      15 * 60 * 1000
-    );
-
-    return () => {
-      isMounted = false;
-      clearInterval(interval);
-    };
-  }, [identifierOperations.buildSearchPrefix]);
+  const { trends, isLoading } = useHashtagTrends();
 
   return (
     <TrendingBarContainer>
@@ -242,10 +156,10 @@ export function TrendingBar({ onTrendClick = () => {} }: TrendingBarProps) {
           </Typography>
         ) : (
           <>
-            {trends.map((trend, index) => (
+            {trends.map((trend) => (
               <TrendChip
-                key={index}
-                label={trend.topic}
+                key={trend.topic}
+                label={`${trend.topic} · ${trend.posts}`}
                 size="small"
                 onClick={() => onTrendClick(trend.topic)}
               />

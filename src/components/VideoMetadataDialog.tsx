@@ -18,7 +18,9 @@ import CloseIcon from '@mui/icons-material/Close';
 import CheckIcon from '@mui/icons-material/Check';
 import AddPhotoAlternateIcon from '@mui/icons-material/AddPhotoAlternate';
 import LockIcon from '@mui/icons-material/Lock';
+import { showError } from 'qapp-core';
 import { generateVideoExtracts, compressImage } from '../utils/videoUtils';
+import { recordError } from '../utils/errorLog';
 import { categories, subCategories } from '../constants/Categories';
 import { TextEditor } from './common/TextEditor';
 import qtubeLogoImg from '../assets/images/qtube.webp';
@@ -85,12 +87,12 @@ const StyledDialogContent = styled(DialogContent)(({ theme }) => ({
   flexDirection: 'column',
   gap: theme.spacing(2.5),
   overflow: 'auto',
-  maxHeight: '80vh',
+  maxHeight: 'calc(var(--torq-app-height) * 0.8)',
   // Mobile adjustments
   '@media (max-width: 1000px)': {
     padding: theme.spacing(2),
     gap: theme.spacing(2),
-    maxHeight: 'calc(100vh - 120px)', // Account for header and buttons
+    maxHeight: 'calc(var(--torq-app-height) - 120px)', // Account for header and buttons
   },
 }));
 
@@ -377,27 +379,22 @@ export function VideoMetadataDialog({
     event: React.ChangeEvent<HTMLInputElement>
   ) => {
     const file = event.target.files?.[0];
-    if (!file) return;
-
-    try {
-      // Read file as data URL
-      const reader = new FileReader();
-      reader.onload = async (e) => {
-        const dataUrl = e.target?.result as string;
-
-        // Compress the custom thumbnail
-        const compressed = await compressImage(dataUrl);
-        setCustomThumbnail(compressed);
-        setSelectedThumbnailIndex(-1); // -1 indicates custom thumbnail
-      };
-      reader.readAsDataURL(file);
-    } catch (error) {
-      console.error('Error processing custom thumbnail:', error);
-    }
 
     // Reset file input
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
+    }
+    if (!file) return;
+
+    try {
+      // Compress the custom thumbnail
+      const compressed = await compressImage(file);
+      setCustomThumbnail(compressed);
+      setSelectedThumbnailIndex(-1); // -1 indicates custom thumbnail
+    } catch (error) {
+      // A damaged image, or a kind the browser can't read.
+      recordError(error, 'Video thumbnail');
+      showError("Couldn't use that image. Try another one.");
     }
   };
 
@@ -710,7 +707,11 @@ export function VideoMetadataDialog({
         </ThumbnailSection>
 
         <ButtonContainer>
-          <ActionButton variant="secondary" onClick={handleCancel}>
+          <ActionButton
+            variant="secondary"
+            onClick={handleCancel}
+            data-close-x="icon"
+          >
             <CloseIcon fontSize="small" />
             Cancel
           </ActionButton>

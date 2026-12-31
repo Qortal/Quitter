@@ -59,9 +59,10 @@ describe('useLikeCount', () => {
     await waitFor(() => {
       expect(mock.lists.fetchResourcesResultsOnly).toHaveBeenCalledWith(
         expect.objectContaining({
-          identifier: 'HH', // likeHash + postHash, both return 'H'
+          identifier: 'HlikeHpost-xyz',
           service: 'DOCUMENT',
           limit: 0,
+          mode: 'LATEST',
         })
       );
     });

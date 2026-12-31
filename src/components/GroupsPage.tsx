@@ -1,12 +1,22 @@
 import { styled } from '@mui/system';
-import { Typography, IconButton, Box, Modal } from '@mui/material';
+import { pinnedHeaderFill, primarySoft } from '../styles/theme/theme';
+import { PHONE_LAYOUT_MEDIA, scrollAwayHeader } from '../styles/scrollAway';
+import {
+  Typography,
+  IconButton,
+  Box,
+  Button,
+  Dialog,
+  DialogContent,
+  DialogTitle,
+} from '@mui/material';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
 import CloseIcon from '@mui/icons-material/Close';
 import LockIcon from '@mui/icons-material/Lock';
 import SettingsIcon from '@mui/icons-material/Settings';
 import { useCallback, useMemo, useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 import {
   QortalMetadata,
   QortalSearchParams,
@@ -14,21 +24,29 @@ import {
   useGlobal,
   LoaderListStatus,
 } from 'qapp-core';
-import { PostData } from './Post';
+import type { PostData } from './Post';
+import { openSubscriptionsApp } from './ProfileSubscribeButtons';
+import { isManageOwnedSubscriptionsSearch } from '../utils/manageOwnedSubscriptions';
 import { PostWrapper } from './PostWrapper';
 import { GROUP_PRIVATE } from '../constants/qdn';
 import { LoaderState, LoaderItem } from './LoaderState';
 import { AddGroupPage } from './AddGroupPage';
-import { useAtomValue } from 'jotai';
+import { ScrollAwayHeader } from './ScrollAwayHeader';
+import { useAtomValue, useSetAtom } from 'jotai';
 import {
   groupOwnerPrimaryNamesAtom,
   memberGroupsAtom,
+  memberGroupsFailedAtom,
+  memberGroupsReloadAtom,
 } from '../state/global/profile';
+import { LoadFailed } from './LoadFailed';
+import { recordError } from '../utils/errorLog';
 
 const PageContainer = styled('div')({
   width: '100%',
-  maxWidth: '650px',
-  minHeight: '100vh',
+  maxWidth: 'var(--torq-center-max, 650px)',
+  margin: '0 auto',
+  minHeight: 'var(--torq-app-height)',
   position: 'relative',
   // Expand when right sidebar is hidden
   '@media (max-width: 1300px)': {
@@ -39,10 +57,7 @@ const PageContainer = styled('div')({
 const PageHeader = styled('div')(({ theme }) => ({
   position: 'sticky',
   top: 0,
-  background:
-    theme.palette.mode === 'dark'
-      ? 'rgba(21, 32, 43, 0.85)'
-      : 'rgba(255, 255, 255, 0.85)',
+  ...pinnedHeaderFill(theme),
   backdropFilter: 'blur(20px) saturate(180%)',
   WebkitBackdropFilter: 'blur(20px) saturate(180%)',
   borderBottom: `1px solid ${theme.palette.divider}`,
@@ -55,17 +70,16 @@ const PageHeader = styled('div')(({ theme }) => ({
     theme.palette.mode === 'dark'
       ? '0 1px 0 rgba(255, 255, 255, 0.05), 0 2px 8px rgba(0, 0, 0, 0.3)'
       : '0 1px 0 rgba(0, 0, 0, 0.05), 0 2px 8px rgba(0, 0, 0, 0.08)',
+  // On a phone it makes way while you read down the page, as on Home.
+  ...scrollAwayHeader(PHONE_LAYOUT_MEDIA),
 }));
 
 const BackButton = styled(IconButton)(({ theme }) => ({
   padding: theme.spacing(1),
   borderRadius: '50%',
-  transition: 'all 0.2s ease',
+  transition: 'background-color 160ms ease, transform 160ms ease',
   '&:hover': {
-    backgroundColor:
-      theme.palette.mode === 'dark'
-        ? 'rgba(29, 155, 240, 0.15)'
-        : 'rgba(29, 155, 240, 0.1)',
+    backgroundColor: theme.palette.action.hover,
     transform: 'scale(1.1)',
   },
 }));
@@ -76,8 +90,21 @@ const HeaderTitle = styled('div')({
 });
 
 const PostsContainer = styled('div')(({ theme }) => ({
-  minHeight: 'calc(100vh - 64px)',
+  minHeight: 'calc(var(--torq-app-height) - 64px)',
   marginTop: theme.spacing(2),
+}));
+
+const SubscriptionDialog = styled(Dialog)(({ theme }) => ({
+  '& .MuiDialog-paper': {
+    [theme.breakpoints.down('sm')]: {
+      borderRadius: 0,
+      height: '100%',
+      margin: 0,
+      maxHeight: '100%',
+      maxWidth: '100%',
+      width: '100%',
+    },
+  },
 }));
 
 const InfoButton = styled('button')(({ theme }) => ({
@@ -94,45 +121,7 @@ const InfoButton = styled('button')(({ theme }) => ({
   transition: 'all 0.2s ease',
   color: theme.palette.primary.main,
   '&:hover': {
-    backgroundColor:
-      theme.palette.mode === 'dark'
-        ? 'rgba(29, 155, 240, 0.1)'
-        : 'rgba(29, 155, 240, 0.05)',
-  },
-}));
-
-const ModalContent = styled(Box)(({ theme }) => ({
-  position: 'absolute',
-  top: '50%',
-  left: '50%',
-  transform: 'translate(-50%, -50%)',
-  width: '90%',
-  maxWidth: '600px',
-  maxHeight: '90vh',
-  overflowY: 'auto',
-  backgroundColor: theme.palette.background.paper,
-  borderRadius: '16px',
-  boxShadow:
-    theme.palette.mode === 'dark'
-      ? '0 8px 32px rgba(0, 0, 0, 0.5)'
-      : '0 8px 32px rgba(0, 0, 0, 0.15)',
-  padding: theme.spacing(3),
-}));
-
-const ModalHeader = styled(Box)(({ theme }) => ({
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'space-between',
-  marginBottom: theme.spacing(3),
-}));
-
-const CloseButton = styled(IconButton)(({ theme }) => ({
-  color: theme.palette.text.secondary,
-  '&:hover': {
-    backgroundColor:
-      theme.palette.mode === 'dark'
-        ? 'rgba(255, 255, 255, 0.1)'
-        : 'rgba(0, 0, 0, 0.05)',
+    backgroundColor: theme.palette.action.hover,
   },
 }));
 
@@ -165,19 +154,23 @@ const EmptyStateMessage = styled(Typography)(({ theme }) => ({
 }));
 
 interface GroupsPageProps {
+  onBack: () => void;
   onLike?: (postId: string, isLiked: boolean) => void;
   onRetweet?: (postId: string, post: PostData) => void;
   onReply?: (postId: string, postName: string) => void;
   onShare?: (postId: string, postName: string) => void;
   onEdit?: (postId: string, post: PostData) => void;
   onDelete?: (post: PostData) => void;
-  onPin?: (postId: string) => void;
+  onPin?: (postId: string, postName: string) => void;
   onPostClick?: (postId: string, postName: string) => void;
   onUserClick?: (userName: string) => void;
   onHashtagClick?: (hashtag: string) => void;
+  onFollow?: (userName: string) => void;
+  onUnfollow?: (userName: string) => void;
 }
 
 export function GroupsPage({
+  onBack,
   onLike = () => {},
   onRetweet = () => {},
   onReply = () => {},
@@ -188,8 +181,11 @@ export function GroupsPage({
   onPostClick = () => {},
   onUserClick,
   onHashtagClick,
+  onFollow,
+  onUnfollow,
 }: GroupsPageProps) {
-  const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const manageOwned = isManageOwnedSubscriptionsSearch(searchParams.toString());
   const { identifierOperations } = useGlobal();
   const groupOwnerNames = useAtomValue(groupOwnerPrimaryNamesAtom);
   const [groupPostsPrefix, setGroupPostsPrefix] = useState<string>('');
@@ -197,8 +193,24 @@ export function GroupsPage({
     null
   );
   const [showInfoModal, setShowInfoModal] = useState(false);
-  const [showManageModal, setShowManageModal] = useState(false);
+  const [showManageModal, setShowManageModal] = useState(manageOwned);
+
+  useEffect(() => {
+    if (manageOwned) setShowManageModal(true);
+  }, [manageOwned]);
+
+  const closeManageModal = () => {
+    setShowManageModal(false);
+    if (!manageOwned) return;
+    const next = new URLSearchParams(searchParams);
+    next.delete('manage');
+    setSearchParams(next, { replace: true });
+  };
   const memberGroups = useAtomValue(memberGroupsAtom);
+  const memberGroupsFailed = useAtomValue(memberGroupsFailedAtom);
+  const reloadMemberGroups = useSetAtom(memberGroupsReloadAtom);
+  const [prefixFailed, setPrefixFailed] = useState(false);
+  const [prefixAttempt, setPrefixAttempt] = useState(0);
 
   const [secondaryDataSources, setSecondaryDataSources] = useState<
     any[] | undefined | null
@@ -267,8 +279,10 @@ export function GroupsPage({
   // Build search prefix for group posts
   useEffect(() => {
     const buildPrefix = async () => {
-      if (!identifierOperations || !memberGroups) return;
+      // No groups is the empty state below, not a failure.
+      if (!identifierOperations || !memberGroups?.size) return;
 
+      setPrefixFailed(false);
       try {
         const groupId = Array.from(memberGroups.keys())[0];
         const prefix = await identifierOperations.buildSearchPrefix(
@@ -282,11 +296,14 @@ export function GroupsPage({
         }
       } catch (error) {
         console.error('Error building group posts prefix:', error);
+        recordError(error, 'Subscriptions');
+        setPrefixFailed(true);
       }
     };
 
     buildPrefix();
-  }, [identifierOperations, memberGroups]);
+    // groupOwnerNames: the owners' names can arrive after the groups.
+  }, [identifierOperations, memberGroups, groupOwnerNames, prefixAttempt]);
 
   // Search for group posts by group owners
   const groupPostsSearch = useMemo((): QortalSearchParams => {
@@ -316,6 +333,8 @@ export function GroupsPage({
           onClick={onPostClick}
           onUserClick={onUserClick}
           onHashtagClick={onHashtagClick}
+          onFollow={onFollow}
+          onUnfollow={onUnfollow}
         />
       );
     },
@@ -330,21 +349,33 @@ export function GroupsPage({
       onPostClick,
       onUserClick,
       onHashtagClick,
+      onFollow,
+      onUnfollow,
     ]
   );
 
-  const loaderItem = useCallback(() => {
-    return <LoaderItem />;
+  const loaderItem = useCallback((status?: string) => {
+    return <LoaderItem status={status} />;
   }, []);
 
-  const handleBack = () => {
-    navigate('/');
+  const loadFailed =
+    (memberGroups === null && memberGroupsFailed) || prefixFailed;
+  const feedWaiting =
+    !loadFailed &&
+    (memberGroups === null ||
+      (memberGroups.size > 0 &&
+        (!groupPostsPrefix ||
+          !primaryNamesGroup ||
+          secondaryDataSources === null)));
+  const retryLoad = () => {
+    if (memberGroups === null) reloadMemberGroups((count) => count + 1);
+    setPrefixAttempt((count) => count + 1);
   };
 
   return (
     <PageContainer>
-      <PageHeader>
-        <BackButton onClick={handleBack} size="small">
+      <ScrollAwayHeader header={PageHeader}>
+        <BackButton onClick={onBack} size="small">
           <ArrowBackIcon />
         </BackButton>
         <HeaderTitle>
@@ -355,7 +386,7 @@ export function GroupsPage({
             Posts published by group owners
           </Typography>
         </HeaderTitle>
-      </PageHeader>
+      </ScrollAwayHeader>
 
       {/* Info Button */}
       <InfoButton onClick={() => setShowInfoModal(true)}>
@@ -373,98 +404,127 @@ export function GroupsPage({
         </Typography>
       </InfoButton>
 
-      {/* Info Modal */}
-      <Modal
+      <SubscriptionDialog
         open={showInfoModal}
         onClose={() => setShowInfoModal(false)}
         aria-labelledby="subscriptions-info-modal"
+        fullWidth
+        maxWidth="sm"
       >
-        <ModalContent>
-          <ModalHeader>
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-              <LockIcon color="primary" />
-              <Typography variant="h6" fontWeight={700}>
-                How Subscriptions Work
-              </Typography>
+        <IconButton
+          aria-label="Close"
+          data-close-x="plain"
+          onClick={() => setShowInfoModal(false)}
+          size="small"
+          sx={{ position: 'absolute', right: 8, top: 8 }}
+        >
+          <CloseIcon />
+        </IconButton>
+        <DialogTitle id="subscriptions-info-modal" sx={{ pr: 5 }}>
+          <Box sx={{ alignItems: 'flex-start', display: 'flex', gap: 1, minWidth: 0 }}>
+            <LockIcon color="primary" sx={{ flexShrink: 0, mt: '2px' }} />
+            <Box component="span" sx={{ minWidth: 0 }}>
+              How Subscriptions Work
             </Box>
-            <CloseButton onClick={() => setShowInfoModal(false)} size="small">
-              <CloseIcon />
-            </CloseButton>
-          </ModalHeader>
+          </Box>
+        </DialogTitle>
+        <DialogContent>
 
           <Typography variant="body2" color="text.secondary" paragraph>
             <strong>What are Subscriptions?</strong>
             <br />
-            Subscriptions are powered by Qortal private groups. When group
-            owners attach private groups to their profile, they can create
-            encrypted posts that only members of those groups can decrypt and
-            read.
+            Subscriptions use a private group you own. Attach that group to
+            your profile to publish encrypted posts in Torq. People subscribe
+            and join the group in the Subscriptions app. Only members can
+            decrypt and read those posts.
           </Typography>
 
           <Typography variant="body2" color="text.secondary" paragraph>
             <strong>For Group Owners (Publishers):</strong>
             <br />
-            • Attach private groups you own to enable posting encrypted content
+            • Attach a private group you own in Manage Owned Subscriptions
             <br />
-            • Create private posts visible only to your group members
-            <br />• Share exclusive content with your subscribers
+            • Open the Subscriptions app so people can subscribe and join
+            <br />• Publish encrypted posts in Torq for those members
           </Typography>
 
           <Typography variant="body2" color="text.secondary" paragraph>
             <strong>For Group Members (Subscribers):</strong>
             <br />
-            • Join private groups owned by content creators
-            <br />
-            • View encrypted posts from group owners you've subscribed to
-            <br />• Access exclusive content in this Subscriptions feed
+            • Subscribe to a creator in the Subscriptions app
+            <br />• Read their encrypted posts in this Torq Subscriptions feed
           </Typography>
 
           <Box
             sx={{
-              mt: 3,
+              bgcolor: (theme) => primarySoft(theme),
+              borderRadius: 1,
+              mt: 1,
               p: 2,
-              borderRadius: '8px',
-              backgroundColor: (theme) =>
-                theme.palette.mode === 'dark'
-                  ? 'rgba(29, 155, 240, 0.1)'
-                  : 'rgba(29, 155, 240, 0.05)',
             }}
           >
             <Typography variant="body2" color="text.secondary">
-              <strong>To see posts in this feed:</strong> Join groups owned by
-              content creators you want to follow.
+              <strong>To see posts in this feed:</strong> Subscribe in the
+              Subscriptions app to the creators you want to follow.
               <br />
-              <strong>To post to this feed:</strong> Own a group and attach it
-              to your profile using the section below.
+              <strong>To post to this feed:</strong> Own a private group,
+              attach it in Manage Owned Subscriptions, and publish encrypted
+              posts in Torq.
             </Typography>
           </Box>
-        </ModalContent>
-      </Modal>
+        </DialogContent>
+      </SubscriptionDialog>
 
-      {/* Manage Subscriptions Modal */}
-      <Modal
+      <SubscriptionDialog
         open={showManageModal}
-        onClose={() => setShowManageModal(false)}
+        onClose={closeManageModal}
         aria-labelledby="manage-subscriptions-modal"
+        fullWidth
+        maxWidth="sm"
       >
-        <ModalContent>
-          <ModalHeader>
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-              <SettingsIcon color="primary" />
-              <Typography variant="h6" fontWeight={700}>
-                Manage Owned Subscriptions
-              </Typography>
+        <IconButton
+          aria-label="Close"
+          data-close-x="plain"
+          onClick={closeManageModal}
+          size="small"
+          sx={{ position: 'absolute', right: 8, top: 8 }}
+        >
+          <CloseIcon />
+        </IconButton>
+        <DialogTitle id="manage-subscriptions-modal" sx={{ pr: 5 }}>
+          <Box sx={{ alignItems: 'flex-start', display: 'flex', gap: 1, minWidth: 0 }}>
+            <SettingsIcon color="primary" sx={{ flexShrink: 0, mt: '2px' }} />
+            <Box component="span" sx={{ minWidth: 0 }}>
+              Manage Owned Subscriptions
             </Box>
-            <CloseButton onClick={() => setShowManageModal(false)} size="small">
-              <CloseIcon />
-            </CloseButton>
-          </ModalHeader>
+          </Box>
+        </DialogTitle>
+        <DialogContent>
+          <Button
+            variant="contained"
+            data-testid="manage-subscriptions-app"
+            onClick={() => {
+              void openSubscriptionsApp();
+            }}
+            sx={{ mb: 2, maxWidth: '100%', whiteSpace: 'normal' }}
+          >
+            Manage Subscriptions
+          </Button>
           <AddGroupPage embedded />
-        </ModalContent>
-      </Modal>
+        </DialogContent>
+      </SubscriptionDialog>
 
       {/* Group Posts Feed */}
       <PostsContainer>
+        {loadFailed ? (
+          <LoadFailed
+            title="Couldn't load your subscriptions"
+            onRetry={retryLoad}
+          />
+        ) : feedWaiting ? (
+          <LoaderState status="LOADING" />
+        ) : null}
+
         {/* Show empty state when user has no subscriptions */}
         {memberGroups &&
           myPrivateSubscriptions &&
@@ -481,14 +541,11 @@ export function GroupsPage({
               </EmptyStateMessage>
               <Box
                 sx={{
+                  bgcolor: (theme) => primarySoft(theme),
+                  borderRadius: 1,
+                  maxWidth: '400px',
                   mt: 2,
                   p: 2,
-                  borderRadius: '8px',
-                  backgroundColor: (theme) =>
-                    theme.palette.mode === 'dark'
-                      ? 'rgba(29, 155, 240, 0.1)'
-                      : 'rgba(29, 155, 240, 0.05)',
-                  maxWidth: '400px',
                 }}
               >
                 <Typography variant="body2" color="text.secondary">
@@ -515,6 +572,7 @@ export function GroupsPage({
               listName="group-posts-feed"
               direction="VERTICAL"
               disableVirtualization
+              disableScrollTracker
               returnType="JSON"
               loaderList={loaderList}
               search={groupPostsSearch}

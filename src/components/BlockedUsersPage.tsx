@@ -1,4 +1,6 @@
 import { styled } from '@mui/system';
+import { pinnedHeaderFill } from '../styles/theme/theme';
+import { PHONE_LAYOUT_MEDIA, scrollAwayHeader } from '../styles/scrollAway';
 import {
   Typography,
   IconButton,
@@ -13,14 +15,17 @@ import { useState, useMemo } from 'react';
 import { useGlobal } from 'qapp-core';
 import { useBlockedNames } from '../hooks/useBlockedNames';
 import { useBlockedNames as useBlockedNamesQapp } from 'qapp-core';
-import { LIST_POSTS_FEED } from '../constants/qdn';
+import { dropHomeFeedList } from '../utils/homeFeedRefresh';
+import { changeBlock } from '../utils/blockActions';
 import { useAtomValue } from 'jotai';
 import { userNamesAtom } from '../state/global/userNames';
+import { ScrollAwayHeader } from './ScrollAwayHeader';
 
-const PageContainer = styled('div')(({ theme }) => ({
+const PageContainer = styled('div')(() => ({
   width: '100%',
   maxWidth: '600px',
-  minHeight: '100vh',
+  margin: '0 auto',
+  minHeight: 'var(--torq-page-min-height)',
   position: 'relative',
   // Expand when right sidebar is hidden
   '@media (max-width: 1300px)': {
@@ -31,10 +36,7 @@ const PageContainer = styled('div')(({ theme }) => ({
 const PageHeader = styled('div')(({ theme }) => ({
   position: 'sticky',
   top: 0,
-  background:
-    theme.palette.mode === 'dark'
-      ? 'rgba(21, 32, 43, 0.85)'
-      : 'rgba(255, 255, 255, 0.85)',
+  ...pinnedHeaderFill(theme),
   backdropFilter: 'blur(20px) saturate(180%)',
   WebkitBackdropFilter: 'blur(20px) saturate(180%)',
   borderBottom: `1px solid ${theme.palette.divider}`,
@@ -47,12 +49,14 @@ const PageHeader = styled('div')(({ theme }) => ({
     theme.palette.mode === 'dark'
       ? '0 1px 0 rgba(255, 255, 255, 0.05), 0 2px 8px rgba(0, 0, 0, 0.3)'
       : '0 1px 0 rgba(0, 0, 0, 0.05), 0 2px 8px rgba(0, 0, 0, 0.08)',
+  // On a phone it makes way while you read down the page, as on Home.
+  ...scrollAwayHeader(PHONE_LAYOUT_MEDIA),
 }));
 
 const BackButton = styled(IconButton)(({ theme }) => ({
   padding: theme.spacing(1),
   borderRadius: '50%',
-  transition: 'all 0.2s ease',
+  transition: 'background-color 160ms ease, transform 160ms ease',
   '&:hover': {
     backgroundColor:
       theme.palette.mode === 'dark'
@@ -209,41 +213,31 @@ export function BlockedUsersPage({
     if (selectedUsers.size === 0 || !auth?.name) return;
 
     setIsUnblocking(true);
-    try {
-      const usersToUnblock = Array.from(selectedUsers);
-      await removeFromBlockedList(usersToUnblock);
+    const usersToUnblock = Array.from(selectedUsers);
+    // The names leave the list at once: Torq's copy of it changes with Hub's.
+    if (await changeBlock(usersToUnblock, false, removeFromBlockedList)) {
       // Delete the posts feed list after unblocking to refresh the feed
-      lists.deleteList(LIST_POSTS_FEED);
-
+      dropHomeFeedList(lists);
       setSelectedUsers(new Set());
-    } catch (error) {
-      console.error('Error unblocking users:', error);
-    } finally {
-      setIsUnblocking(false);
     }
+    setIsUnblocking(false);
   };
 
   const handleUnblockSingle = async (userName: string) => {
     if (!auth?.name) return;
 
     setIsUnblocking(true);
-    try {
-      await removeFromBlockedList([userName]);
+    if (await changeBlock([userName], false, removeFromBlockedList)) {
       // Delete the posts feed list after unblocking to refresh the feed
-      lists.deleteList(LIST_POSTS_FEED);
-      // Refetch blocked names to update the UI
-      await refetchBlockedNames();
+      dropHomeFeedList(lists);
       // Remove from selection if it was selected
       setSelectedUsers((prev) => {
         const newSet = new Set(prev);
         newSet.delete(userName);
         return newSet;
       });
-    } catch (error) {
-      console.error('Error unblocking user:', error);
-    } finally {
-      setIsUnblocking(false);
     }
+    setIsUnblocking(false);
   };
 
   const hasSelection = selectedUsers.size > 0;
@@ -253,7 +247,7 @@ export function BlockedUsersPage({
 
   return (
     <PageContainer>
-      <PageHeader>
+      <ScrollAwayHeader header={PageHeader}>
         <BackButton onClick={onBack} size="small">
           <ArrowBackIcon />
         </BackButton>
@@ -272,6 +266,7 @@ export function BlockedUsersPage({
               checked={allSelected}
               indeterminate={hasSelection && !allSelected}
               onChange={handleSelectAll}
+              inputProps={{ 'aria-label': 'Select everyone' }}
               sx={{ padding: 1 }}
             />
             <UnblockButton
@@ -293,7 +288,7 @@ export function BlockedUsersPage({
             </UnblockButton>
           </HeaderActions>
         )}
-      </PageHeader>
+      </ScrollAwayHeader>
 
       {!hasFetched && !isLoading ? (
         <FetchPrompt>
@@ -353,6 +348,7 @@ export function BlockedUsersPage({
                 checked={selectedUsers.has(userName)}
                 onChange={() => handleSelectUser(userName)}
                 onClick={(e) => e.stopPropagation()}
+                inputProps={{ 'aria-label': `Select ${userName}` }}
                 sx={{ padding: 1 }}
               />
               <UserInfo

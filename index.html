@@ -2,8 +2,156 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
+    <script>
+      (function () {
+        var match = location.pathname.match(/^\/render\/(?:APP|WEBSITE)\/[^/]+/i);
+        var base = (window._qdnBase || (match && match[0]) || '').replace(/\/$/, '');
+        if (base) {
+          var tag = document.createElement('base');
+          tag.href = base + '/';
+          document.head.insertBefore(tag, document.head.firstChild);
+        }
+        var params = new URLSearchParams(location.search);
+        // Hub passes its theme and language in the URL. Without them (a
+        // reload after Torq tidied its URL) the node sets _qdnTheme "light"
+        // and _qdnLang "en" whatever Hub shows, so use what this tab last had
+        // from Hub, else what Hub last gave Torq on this device. Keep in sync
+        // with readHubFrameTheme() and readHubLang() in src/utils/hubBoot.ts.
+        var isLang = /^[\w-]{1,20}$/;
+        var remembered = {};
+        var last = {};
+        try {
+          remembered.theme = sessionStorage.getItem('torq-hub-theme');
+          remembered.lang = sessionStorage.getItem('torq-hub-lang');
+        } catch (e) {}
+        try {
+          last.theme = localStorage.getItem('torq-hub-theme-last');
+          last.lang = localStorage.getItem('torq-hub-lang-last');
+        } catch (e) {}
+        if (!isLang.test(last.lang || '')) last.lang = null;
+        var urlMode = params.get('theme');
+        if (urlMode !== 'light' && urlMode !== 'dark') urlMode = null;
+        var urlLang = params.get('lang');
+        var mode = urlMode || remembered.theme;
+        if (mode !== 'light' && mode !== 'dark') mode = last.theme;
+        if (mode !== 'light' && mode !== 'dark') mode = 'dark';
+        var lang =
+          urlLang || remembered.lang || last.lang || window._qdnLang || 'en';
+        window.__torqHubTheme = window._qdnTheme = mode;
+        window.__torqHubLang = window._qdnLang = lang;
+        window.__torqHubIdentifier = params.has('identifier')
+          ? params.get('identifier')
+          : null;
+        try {
+          sessionStorage.setItem('torq-hub-theme', mode);
+          sessionStorage.setItem('torq-hub-lang', lang);
+        } catch (e) {}
+        try {
+          if (urlMode) localStorage.setItem('torq-hub-theme-last', urlMode);
+          if (urlLang && isLang.test(urlLang)) {
+            localStorage.setItem('torq-hub-lang-last', urlLang);
+          }
+        } catch (e) {}
+        var ui = 'hub30';
+        var choice = null;
+        try {
+          choice = JSON.parse(localStorage.getItem('torq-color-mode'));
+        } catch (e) {}
+        try {
+          var stored = localStorage.getItem('torq-ui-theme-v2');
+          if (stored) {
+            var parsed = JSON.parse(stored);
+            if (
+              parsed === 'quitter' ||
+              parsed === 'hub30' ||
+              parsed === 'x' ||
+              parsed === 'white'
+            ) {
+              ui = parsed;
+            }
+          }
+        } catch (e) {}
+        // White is always light, then the light or dark chosen in Settings,
+        // then Hub's. Keep in sync with paintedMode() and bootBackground() in
+        // src/utils/hubBoot.ts.
+        if (ui === 'white') mode = 'light';
+        else if (choice === 'light' || choice === 'dark') mode = choice;
+        var bg;
+        if (ui === 'white') bg = '#ffffff';
+        else if (ui === 'x') bg = mode === 'light' ? '#ffffff' : '#000000';
+        else if (mode === 'light') bg = ui === 'quitter' ? '#f7f9fc' : '#EEE7DC';
+        else bg = ui === 'quitter' ? '#15202b' : '#0E0F14';
+        document.documentElement.setAttribute('data-theme', mode);
+        document.documentElement.setAttribute('data-ui-theme', ui);
+        document.documentElement.style.colorScheme = mode;
+        document.documentElement.style.background = bg;
+        var framed = false;
+        try {
+          framed = window.parent !== window;
+        } catch (e) {
+          framed = true;
+        }
+        if (framed) {
+          document.documentElement.classList.add('torq-framed');
+          document.documentElement.style.setProperty('--torq-app-height', '100%');
+          document.documentElement.style.height = '100%';
+        }
+        document.documentElement.style.minHeight = framed ? '100%' : '100dvh';
+        document.addEventListener('DOMContentLoaded', function () {
+          document.body.style.background = bg;
+        });
+        if (document.body) document.body.style.background = bg;
+        try {
+          var keep = new URLSearchParams();
+          params.forEach(function (value, key) {
+            if (
+              key !== 'theme' &&
+              key !== 'lang' &&
+              key !== 'identifier' &&
+              key !== 'time' &&
+              key !== 'isManualNavigation'
+            ) {
+              keep.append(key, value);
+            }
+          });
+          var search = keep.toString();
+          var next =
+            location.pathname + (search ? '?' + search : '') + location.hash;
+          if (next !== location.pathname + location.search + location.hash) {
+            history.replaceState(history.state, '', next);
+          }
+        } catch (e) {}
+        try {
+          if (window.parent && window.parent !== window) {
+            var rawPath = location.pathname.replace(
+              /^\/render\/(?:APP|WEBSITE)\/[^/]+/i,
+              ''
+            );
+            if (!rawPath || rawPath === '/') rawPath = '';
+            else if (rawPath.charAt(0) !== '/') rawPath = '/' + rawPath;
+            var service = String(window._qdnService || 'APP').toUpperCase();
+            if (service !== 'WEBSITE') service = 'APP';
+            var nameParts = (match && match[0].split('/')) || [];
+            var name = window._qdnName || nameParts[nameParts.length - 1] || 'Torq';
+            window.parent.postMessage(
+              {
+                requestedHandler: 'UI',
+                action: 'QDN_RESOURCE_DISPLAYED',
+                service: service,
+                name: name,
+                path: rawPath,
+              },
+              '*'
+            );
+          }
+        } catch (e) {}
+      })();
+    </script>
     <link rel="icon" type="image/x-icon" href="/favicon.ico" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, viewport-fit=cover"
+    />
     <title>Qortal Q-App</title>
   </head>
   <body>

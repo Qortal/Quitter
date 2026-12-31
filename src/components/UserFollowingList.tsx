@@ -1,6 +1,6 @@
-import { styled } from '@mui/system';
+import { keyframes, styled } from '@mui/system';
 import { useFollowingList } from '../hooks/useFollowingList';
-import { Typography, Avatar, Box, Skeleton } from '@mui/material';
+import { Typography, Box, Skeleton } from '@mui/material';
 import { useCallback, useMemo } from 'react';
 import {
   QortalMetadata,
@@ -8,6 +8,8 @@ import {
   ResourceListDisplay,
   LoaderListStatus,
 } from 'qapp-core';
+import { WithRevRing } from './WithRevRing';
+import { QortalAvatar } from './QortalAvatar';
 
 const Container = styled('div')(({ theme }) => ({
   padding: theme.spacing(2, 0),
@@ -29,7 +31,7 @@ const UserItem = styled('div')(({ theme }) => ({
   },
 }));
 
-const UserAvatar = styled(Avatar)(({ theme }) => ({
+const UserAvatar = styled(QortalAvatar)(({ theme }) => ({
   width: 48,
   height: 48,
   border: `2px solid ${theme.palette.primary.main}`,
@@ -45,6 +47,12 @@ const EmptyState = styled('div')(({ theme }) => ({
   color: theme.palette.text.secondary,
 }));
 
+// A generated name, so another 'pulse' elsewhere cannot replace it.
+const followingPulse = keyframes({
+  '0%, 100%': { opacity: 1 },
+  '50%': { opacity: 0.85 },
+});
+
 const SkeletonUserContainer = styled(Box)(({ theme }) => ({
   display: 'flex',
   alignItems: 'center',
@@ -52,15 +60,7 @@ const SkeletonUserContainer = styled(Box)(({ theme }) => ({
   padding: theme.spacing(2, 3),
   borderBottom: `1px solid ${theme.palette.divider}`,
   width: '100%',
-  animation: 'pulse 1.5s ease-in-out infinite',
-  '@keyframes pulse': {
-    '0%, 100%': {
-      opacity: 1,
-    },
-    '50%': {
-      opacity: 0.85,
-    },
-  },
+  animation: `${followingPulse} 1.5s ease-in-out infinite`,
 }));
 
 interface UserFollowingListProps {
@@ -84,6 +84,8 @@ export function UserFollowingList({
     return {
       service: 'DOCUMENT',
       name: userName,
+      // Otherwise Core also lists follows by names containing this one.
+      exactMatchNames: true,
       identifier: followHashIdentifier,
       limit: 20,
       reverse: true,
@@ -108,12 +110,16 @@ export function UserFollowingList({
             width: '100%',
           }}
         >
-          <UserAvatar
-            src={`/arbitrary/THUMBNAIL/${followedUserName}/qortal_avatar?async=true`}
-            alt={`${followedUserName} avatar`}
-          >
-            {followedUserName[0].toUpperCase()}
-          </UserAvatar>
+          <WithRevRing name={followedUserName}>
+            <UserAvatar
+              name={followedUserName}
+              revRing={false}
+              lazy
+              alt={`${followedUserName} avatar`}
+            >
+              {followedUserName[0].toUpperCase()}
+            </UserAvatar>
+          </WithRevRing>
           <UserInfo>
             <Typography variant="body1" fontWeight={600}>
               {followedUserName}
@@ -291,6 +297,7 @@ export function UserFollowingList({
         listName={`user-following-${userName}`}
         direction="VERTICAL"
         disableVirtualization
+        disableScrollTracker
         returnType="JSON"
         search={followingSearch}
         listItem={renderUser}

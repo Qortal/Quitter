@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { useAtom, useSetAtom } from 'jotai';
 import { useGlobal } from 'qapp-core';
 import {
@@ -6,73 +6,111 @@ import {
   declinedNotificationPermissionAtom,
   hubNotificationSupportedAtom,
 } from '../state/global/notifications';
+import { nextHubNotificationState } from '../utils/hubNotificationPermission';
 
 declare const qortalRequest: (params: any) => Promise<any>;
 
+async function readHubNotificationPermission(): Promise<{
+  supported: boolean;
+  hasPermission: boolean | null;
+}> {
+  try {
+    const actions: string[] = await qortalRequest({ action: 'SHOW_ACTIONS' });
+    const list = Array.isArray(actions) ? actions : [];
+    const supported = list.includes('NOTIFICATION_PERMISSION');
+    if (!supported || !list.includes('NOTIFICATION_HAS_PERMISSION')) {
+      return { supported, hasPermission: null };
+    }
+    const has = await qortalRequest({ action: 'NOTIFICATION_HAS_PERMISSION' });
+    return { supported, hasPermission: has === true };
+  } catch {
+    return { supported: false, hasPermission: null };
+  }
+}
+
 /**
- * Checks SHOW_ACTIONS once on mount to set hubNotificationSupportedAtom.
- * Then, when the user is authenticated, auto-prompts for NOTIFICATION_PERMISSION
- * unless they have already declined (persisted by address in localStorage).
- * On accept, clears the address from declinedMap in case it was set previously.
+ * Reads Hub's saved notification permission before showing the Discover card.
+ * A previous decline does not override a permission that is already on.
+ * Coming back to Torq reads the permission again, so a settings change is picked up.
  */
 export const useInitializeNotificationPermission = () => {
   const { auth } = useGlobal();
   const setNotificationPermission = useSetAtom(notificationPermissionAtom);
   const setHubNotificationSupported = useSetAtom(hubNotificationSupportedAtom);
   const [declinedMap, setDeclinedMap] = useAtom(declinedNotificationPermissionAtom);
-
-  // Check once on mount whether the client supports NOTIFICATION_PERMISSION
-  useEffect(() => {
-    const checkSupport = async () => {
-      try {
-        const actions: string[] = await qortalRequest({ action: 'SHOW_ACTIONS' });
-        if (Array.isArray(actions) && actions.includes('NOTIFICATION_PERMISSION')) {
-          setHubNotificationSupported(true);
-        }
-      } catch {
-        // Client doesn't support SHOW_ACTIONS — treat as unsupported
-      }
-    };
-    checkSupport();
-  }, [setHubNotificationSupported]);
+  const declinedRef = useRef(declinedMap);
+  declinedRef.current = declinedMap;
 
   useEffect(() => {
     const address = auth?.address;
     if (!address) return;
+    let cancelled = false;
 
-    // Already declined — skip the auto-prompt, let the sidebar button handle it
-    if (declinedMap[address]) return;
-
-    const executeNotificationPermission = async () => {
-      let supported = false;
-      try {
-        const actions: string[] = await qortalRequest({ action: 'SHOW_ACTIONS' });
-        supported = Array.isArray(actions) && actions.includes('NOTIFICATION_PERMISSION');
-        setHubNotificationSupported(supported);
-      } catch {
-        // Not supported
+    const sync = async (allowPrompt: boolean) => {
+      const { supported, hasPermission } = await readHubNotificationPermission();
+      if (cancelled) return;
+      setHubNotificationSupported(supported);
+      const next = nextHubNotificationState({
+        hasPermission,
+        declined: Boolean(declinedRef.current[address]),
+        allowPrompt,
+      });
+      if (next.granted === true) {
+        // Hub saves the permission, but NOTIFICATION_ADD also needs this
+        // session's grant, which only NOTIFICATION_PERMISSION gives. With the
+        // permission saved, Hub grants it without asking again.
+        try {
+          await qortalRequest({ action: 'NOTIFICATION_PERMISSION' });
+        } catch (error) {
+          // Not a decline, so nothing is saved; coming back to Torq retries.
+          if (!cancelled) {
+            console.error('Could not resume notification permission:', error);
+          }
+          return;
+        }
+        if (cancelled) return;
+        setNotificationPermission(true);
+        setDeclinedMap((prev) => {
+          if (!prev[address]) return prev;
+          const copy = { ...prev };
+          delete copy[address];
+          return copy;
+        });
+        return;
       }
-
-      if (!supported) return;
+      if (next.granted !== null) setNotificationPermission(next.granted);
+      if (!next.prompt || !supported) return;
 
       try {
         const result = await qortalRequest({ action: 'NOTIFICATION_PERMISSION' });
+        if (cancelled) return;
         if (result) {
           setNotificationPermission(true);
           setDeclinedMap((prev) => {
-            const next = { ...prev };
-            delete next[address];
-            return next;
+            const copy = { ...prev };
+            delete copy[address];
+            return copy;
           });
+        } else {
+          setNotificationPermission(false);
         }
       } catch (error) {
-        // Declined — persist so we never auto-prompt again
+        if (cancelled) return;
+        setNotificationPermission(false);
         setDeclinedMap((prev) => ({ ...prev, [address]: true }));
         console.error('Notification permission declined or errored:', error);
       }
     };
 
-    executeNotificationPermission();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [auth?.address]);
+    void sync(true);
+    const onVisible = () => {
+      if (document.hidden) return;
+      void sync(false);
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [auth?.address, setDeclinedMap, setHubNotificationSupported, setNotificationPermission]);
 };

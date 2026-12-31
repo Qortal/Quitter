@@ -5,40 +5,67 @@ import {
   Menu,
   MenuItem,
   CircularProgress,
-  Avatar,
   Box,
   Chip,
+  Divider,
+  TextField,
 } from '@mui/material';
 import PersonIcon from '@mui/icons-material/Person';
-import KeyboardArrowDownIcon from '@mui/icons-material/KeyboardArrowDown';
+import KeyboardArrowUpIcon from '@mui/icons-material/KeyboardArrowUp';
 import CheckIcon from '@mui/icons-material/Check';
 import StarIcon from '@mui/icons-material/Star';
 import { useGlobal, showError, showSuccess, useAuth } from 'qapp-core';
-import { useNavigate } from 'react-router-dom';
-import { useAtom, useSetAtom } from 'jotai';
-import { preferredNamesMapAtom } from '../state/global/profile';
+import { useAtom, useSetAtom, useStore } from 'jotai';
+import {
+  preferredNamesMapAtom,
+  recentNamesByAddressAtom,
+} from '../state/global/profile';
 import {
   userNamesAtom,
   isLoadingUserNamesAtom,
 } from '../state/global/userNames';
-import { LIST_POSTS_FEED } from '../constants/qdn';
+import { dropHomeFeedList } from '../utils/homeFeedRefresh';
+import { prefetchQortalAvatars } from '../utils/prefetchQortalAvatars';
+import { fetchOwnNames } from '../utils/ownNames';
+import { HOVER_MEDIA } from '../styles/pressable';
+import { QortalAvatar } from './QortalAvatar';
+import { orderNamesByRecent, rememberRecentName } from '../utils/recentNames';
 
-const NameSwitcherContainer = styled('div')(({ theme }) => ({
-  padding: theme.spacing(2),
-  borderTop: `1px solid ${theme.palette.divider}`,
-  // Only use marginTop: auto on desktop sidebar
-  '@media (min-width: 1001px)': {
-    marginTop: 'auto',
-  },
-}));
+const NAME_SEARCH_MIN = 6;
+// Avatars fetched ahead of an open: about what the menu shows at first. The
+// rest load as they scroll in.
+const PREFETCH_ROWS = 12;
+
+type NameSwitcherVariant = 'panel' | 'settings' | 'drawer';
+
+const NameSwitcherContainer = styled('div', {
+  shouldForwardProp: (prop) => prop !== '$variant',
+})<{ $variant: NameSwitcherVariant }>(({ theme, $variant }) => {
+  if ($variant === 'drawer') {
+    // The phone side bar's header holds it beside the close button.
+    return { flex: 1, minWidth: 0 };
+  }
+  const settings = $variant === 'settings';
+  return {
+    padding: settings ? 0 : theme.spacing(2),
+    borderTop: settings ? 'none' : `1px solid ${theme.palette.divider}`,
+    width: settings ? 'min(520px, 100%)' : 'auto',
+    marginLeft: settings ? 'auto' : undefined,
+    marginRight: settings ? 'auto' : undefined,
+    '@media (min-width: 1001px)': {
+      marginTop: settings ? 0 : 'auto',
+    },
+  };
+});
 
 const NameSwitcherButton = styled('button')(({ theme }) => ({
   width: '100%',
   display: 'flex',
   alignItems: 'center',
   justifyContent: 'space-between',
-  gap: theme.spacing(2),
-  padding: theme.spacing(1.5, 2),
+  gap: theme.spacing(1),
+  padding: theme.spacing(1.25, 1.5),
+  minWidth: 0,
   borderRadius: '28px',
   border: 'none',
   backgroundColor:
@@ -46,66 +73,102 @@ const NameSwitcherButton = styled('button')(({ theme }) => ({
       ? 'rgba(255, 255, 255, 0.08)'
       : 'rgba(0, 0, 0, 0.05)',
   cursor: 'pointer',
-  transition: 'all 0.3s cubic-bezier(0.4, 0, 0.2, 1)',
-  '&:hover': {
+  transition:
+    'background-color 0.2s ease, transform 0.3s cubic-bezier(0.4, 0, 0.2, 1), box-shadow 0.3s ease',
+  // A mouse only: after a tap, Android would leave it lifted.
+  [HOVER_MEDIA]: {
+    '&:hover': {
+      backgroundColor:
+        theme.palette.mode === 'dark'
+          ? 'rgba(255, 255, 255, 0.12)'
+          : 'rgba(0, 0, 0, 0.08)',
+      transform: 'translateY(-2px)',
+      boxShadow:
+        theme.palette.mode === 'dark'
+          ? '0 4px 12px rgba(0, 0, 0, 0.3)'
+          : '0 4px 12px rgba(0, 0, 0, 0.1)',
+    },
+  },
+  '&:active': {
     backgroundColor:
       theme.palette.mode === 'dark'
-        ? 'rgba(255, 255, 255, 0.12)'
-        : 'rgba(0, 0, 0, 0.08)',
-    transform: 'translateY(-2px)',
-    boxShadow:
-      theme.palette.mode === 'dark'
-        ? '0 4px 12px rgba(0, 0, 0, 0.3)'
-        : '0 4px 12px rgba(0, 0, 0, 0.1)',
+        ? 'rgba(255, 255, 255, 0.14)'
+        : 'rgba(0, 0, 0, 0.1)',
   },
 }));
 
 const NameInfo = styled('div')({
   display: 'flex',
   alignItems: 'center',
-  gap: '12px',
+  gap: '10px',
   flex: 1,
+  minWidth: 0,
 });
 
 const NameAvatar = styled('div')(({ theme }) => ({
   width: '40px',
   height: '40px',
   borderRadius: '50%',
-  background: `linear-gradient(135deg, ${theme.palette.primary.main}, ${theme.palette.secondary.main})`,
+  background: 'transparent',
   display: 'flex',
   alignItems: 'center',
   justifyContent: 'center',
-  color: '#fff',
+  color: theme.palette.text.secondary,
   fontSize: '18px',
   fontWeight: 700,
-  boxShadow:
-    theme.palette.mode === 'dark'
-      ? '0 2px 8px rgba(0, 0, 0, 0.3)'
-      : '0 2px 8px rgba(0, 0, 0, 0.15)',
+  flexShrink: 0,
+  overflow: 'hidden',
 }));
 
-const NameDetails = styled('div')(({ theme }) => ({
+const NameDetails = styled('div')({
   display: 'flex',
   flexDirection: 'column',
   alignItems: 'flex-start',
+  minWidth: 0,
+  flex: 1,
+  overflow: 'hidden',
+});
+
+const CurrentName = styled(Typography)(({ theme }) => ({
+  fontSize: 15,
+  fontWeight: 700,
+  lineHeight: 1.25,
+  color: theme.palette.text.primary,
+  textAlign: 'left',
+  maxWidth: '100%',
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
+  whiteSpace: 'nowrap',
 }));
 
-const ArrowIcon = styled(KeyboardArrowDownIcon)(({ theme }) => ({
+const ArrowIcon = styled(KeyboardArrowUpIcon)({
+  flexShrink: 0,
   transition: 'transform 0.2s ease',
-}));
+});
 
 const StyledMenuItem = styled(MenuItem)(({ theme }) => ({
   display: 'flex',
   alignItems: 'center',
   justifyContent: 'space-between',
-  padding: theme.spacing(1.5, 2),
-  minWidth: '240px',
+  padding: theme.spacing(1.25, 2),
+  minWidth: '280px',
   '&:hover': {
     backgroundColor:
       theme.palette.mode === 'dark'
         ? 'rgba(29, 155, 240, 0.15)'
         : 'rgba(29, 155, 240, 0.1)',
   },
+}));
+
+const MenuNameAvatar = styled(QortalAvatar, {
+  shouldForwardProp: (prop) => prop !== '$solid',
+})<{ $solid?: boolean }>(({ theme, $solid }) => ({
+  width: 32,
+  height: 32,
+  flexShrink: 0,
+  fontSize: 14,
+  fontWeight: 700,
+  backgroundColor: $solid ? theme.palette.background.paper : 'transparent',
 }));
 
 const PrimaryBadge = styled(Chip)(({ theme }) => ({
@@ -125,21 +188,43 @@ const PrimaryBadge = styled(Chip)(({ theme }) => ({
   },
 }));
 
-export function NameSwitcher() {
+export function NameSwitcher({
+  variant = 'panel',
+  open = true,
+}: {
+  /** 'drawer' sits in the phone side bar's header, which stays built. */
+  variant?: NameSwitcherVariant;
+  /** False while the side bar holding it is closed; its menu closes too. */
+  open?: boolean;
+} = {}) {
   const { auth, lists } = useGlobal();
   const { switchName } = useAuth();
-  const navigate = useNavigate();
-
   const [preferredNamesMap, setPreferredNamesMap] = useAtom(
     preferredNamesMapAtom
+  );
+  const [recentNamesByAddress, setRecentNamesByAddress] = useAtom(
+    recentNamesByAddressAtom
   );
   const [names] = useAtom(userNamesAtom);
   const [isLoading] = useAtom(isLoadingUserNamesAtom);
   const setUserNames = useSetAtom(userNamesAtom);
   const setIsLoadingUserNames = useSetAtom(isLoadingUserNamesAtom);
+  const store = useStore();
   const [anchorEl, setAnchorEl] = useState<null | HTMLElement>(null);
   const [isSwitching, setIsSwitching] = useState(false);
+  const [nameQuery, setNameQuery] = useState('');
+  // The side bar can close under its open menu (Back in GO, a notification
+  // tapped), and stays built: the menu would float over the next page.
+  if (!open && anchorEl) {
+    setAnchorEl(null);
+    setNameQuery('');
+  }
   const menuOpen = Boolean(anchorEl);
+  const settingsLayout = variant === 'settings';
+  // See-through avatars suit the glass corner of the desktop panel only.
+  const seeThrough = variant === 'panel';
+  // The side bar's switcher opens downward from the header, like settings.
+  const opensDown = variant !== 'panel';
 
   // Fetch names when component mounts or address changes
   useEffect(() => {
@@ -152,24 +237,24 @@ export function NameSwitcher() {
 
       setIsLoadingUserNames(true);
       try {
-        const response = await fetch(`/names/address/${auth.address}`);
-        if (!response.ok) {
-          throw new Error('Failed to fetch names');
-        }
-        const data = await response.json();
-        const fetchedNames = data?.map((item: any) => item?.name) || [];
-        setUserNames(fetchedNames);
+        // One request for both switchers and the preferred-name check.
+        setUserNames(await fetchOwnNames(auth.address));
       } catch (error) {
         console.error('Error fetching names:', error);
-        showError('Failed to load names');
-        setUserNames([]);
+        // Names already known stay shown, so only a switcher with none says
+        // so. Another switcher (the side bar's is always built) may have
+        // loaded them while this request was out, so they are read now. The
+        // side bar loads out of sight: no toast for what isn't shown.
+        if (store.get(userNamesAtom).length === 0 && variant !== 'drawer') {
+          showError("Couldn't load your names. Try again.");
+        }
       } finally {
         setIsLoadingUserNames(false);
       }
     };
 
     fetchNames();
-  }, [auth?.address, setUserNames, setIsLoadingUserNames]);
+  }, [auth?.address, setUserNames, setIsLoadingUserNames, store, variant]);
 
   const handleMenuClick = (event: React.MouseEvent<HTMLElement>) => {
     setAnchorEl(event.currentTarget);
@@ -177,6 +262,7 @@ export function NameSwitcher() {
 
   const handleMenuClose = () => {
     setAnchorEl(null);
+    setNameQuery('');
   };
 
   const handleNameSwitch = async (name: string) => {
@@ -188,28 +274,29 @@ export function NameSwitcher() {
     setIsSwitching(true);
     try {
       await switchName(name);
-      lists.deleteList(LIST_POSTS_FEED);
-      // Save the preferred name for this address
+      dropHomeFeedList(lists);
+      // Save the preferred name for this address, and keep the name it
+      // left near the top of the list with the one it chose.
       if (auth?.address) {
+        const address = auth.address;
         setPreferredNamesMap({
           ...preferredNamesMap,
-          [auth.address]: name,
+          [address]: name,
+        });
+        setRecentNamesByAddress((saved) => {
+          let recent = saved[address];
+          if (auth.name) recent = rememberRecentName(recent, auth.name);
+          return { ...saved, [address]: rememberRecentName(recent, name) };
         });
       }
 
       showSuccess(`Switched to ${name}`);
       handleMenuClose();
-
-      // The profile check will happen automatically via useInitializeProfile
-      // when auth.name changes. If the name has no profile, Layout will
-      // show CreateProfile. If they have a profile, navigate to it.
-      // Small delay to let the profile check start
-      setTimeout(() => {
-        navigate(`/user/${name}`);
-      }, 100);
+      // The page stays where it is. A name without a profile still gets
+      // CreateProfile from Layout once the profile check runs.
     } catch (error) {
       console.error('Error switching name:', error);
-      showError('Failed to switch name');
+      showError("Couldn't switch names. Try again.");
     } finally {
       setIsSwitching(false);
     }
@@ -221,21 +308,34 @@ export function NameSwitcher() {
     setIsSwitching(true);
     try {
       await auth.authenticateUser();
-      lists.deleteList(LIST_POSTS_FEED);
+      dropHomeFeedList(lists);
 
       showSuccess('Authentication successful');
     } catch (error) {
       console.error('Authentication failed:', error);
-      showError('Failed to authenticate');
+      showError("Couldn't sign in. Try again.");
     } finally {
       setIsSwitching(false);
     }
   };
 
   // If user is not authenticated, show Authenticate button
+  const query = nameQuery.trim().toLowerCase();
+  const ordered = orderNamesByRecent(
+    names,
+    auth?.address ? recentNamesByAddress[auth.address] : undefined,
+    auth?.name
+  );
+  const matches = (name: string) =>
+    !query || name.toLowerCase().includes(query);
+  const recentNames = ordered.recent.filter(matches);
+  const otherNames = ordered.rest.filter(matches);
+  const visibleNames = [...recentNames, ...otherNames];
+  const showNameSearch = names.length >= NAME_SEARCH_MIN;
+
   if (!auth?.address) {
     return (
-      <NameSwitcherContainer>
+      <NameSwitcherContainer $variant={variant}>
         <NameSwitcherButton
           onClick={handleAuthenticate}
           disabled={isSwitching || auth?.isLoadingUser}
@@ -278,7 +378,7 @@ export function NameSwitcher() {
   // If user is authenticated but has no name, show message about needing a name
   if (!auth?.name) {
     return (
-      <NameSwitcherContainer>
+      <NameSwitcherContainer $variant={variant}>
         <NameSwitcherButton
           onClick={async () => {
             try {
@@ -329,31 +429,36 @@ export function NameSwitcher() {
   }
 
   const currentName = auth.name;
+  // Only once the switcher is about to open (hover, focus or press), not on
+  // every start: someone with many names paid for every avatar each time.
+  // Most of those names have no avatar, so the node is asked which do first.
+  const prefetchMenuAvatars = () =>
+    prefetchQortalAvatars(visibleNames.slice(0, PREFETCH_ROWS), {
+      askFirst: true,
+    });
 
   return (
-    <NameSwitcherContainer>
-      <NameSwitcherButton onClick={handleMenuClick} disabled={isSwitching}>
+    <NameSwitcherContainer $variant={variant}>
+      <NameSwitcherButton
+        onClick={handleMenuClick}
+        onPointerEnter={prefetchMenuAvatars}
+        onPointerDown={prefetchMenuAvatars}
+        onFocus={prefetchMenuAvatars}
+        disabled={isSwitching}
+      >
         <NameInfo>
           <NameAvatar>
-            <Avatar
-              src={`/arbitrary/THUMBNAIL/${currentName}/qortal_avatar?async=true`}
+            <QortalAvatar
+              name={currentName}
               alt={`${currentName} avatar`}
+              transparentBackground={seeThrough}
+              sx={{ width: 40, height: 40 }}
             >
               <PersonIcon sx={{ fontSize: '20px' }} />
-            </Avatar>
+            </QortalAvatar>
           </NameAvatar>
           <NameDetails>
-            <Typography
-              variant="body1"
-              fontWeight={700}
-              sx={{
-                fontSize: '15px',
-                color: 'text.primary',
-                textAlign: 'left',
-              }}
-            >
-              @{currentName}
-            </Typography>
+            <CurrentName title={`@${currentName}`}>@{currentName}</CurrentName>
             <Typography
               variant="body2"
               sx={{
@@ -361,7 +466,7 @@ export function NameSwitcher() {
                 color: 'text.secondary',
               }}
             >
-              {isLoading
+              {isLoading && names.length === 0
                 ? 'Loading...'
                 : names.length > 1
                   ? `${names.length} names`
@@ -374,7 +479,13 @@ export function NameSwitcher() {
         ) : (
           <ArrowIcon
             sx={{
-              transform: menuOpen ? 'rotate(180deg)' : 'rotate(0deg)',
+              transform: opensDown
+                ? menuOpen
+                  ? 'rotate(0deg)'
+                  : 'rotate(180deg)'
+                : menuOpen
+                  ? 'rotate(180deg)'
+                  : 'rotate(0deg)',
             }}
           />
         )}
@@ -385,25 +496,57 @@ export function NameSwitcher() {
         open={menuOpen}
         onClose={handleMenuClose}
         anchorOrigin={{
-          vertical: 'top',
+          vertical: opensDown ? 'bottom' : 'top',
           horizontal: 'center',
         }}
         transformOrigin={{
-          vertical: 'bottom',
+          vertical: opensDown ? 'top' : 'bottom',
           horizontal: 'center',
         }}
-        PaperProps={{
-          sx: {
-            borderRadius: '16px',
-            boxShadow: (theme) =>
-              theme.palette.mode === 'dark'
-                ? '0 8px 24px rgba(0, 0, 0, 0.4)'
-                : '0 8px 24px rgba(0, 0, 0, 0.15)',
-            mt: -1,
+        slotProps={{
+          paper: {
+            sx: {
+              borderRadius: '16px',
+              maxHeight: settingsLayout ? 440 : 360,
+              width: settingsLayout
+                ? 'min(520px, calc(100vw - 32px))'
+                : undefined,
+              minWidth: settingsLayout ? 320 : undefined,
+              overflowY: 'auto',
+              boxShadow: (theme) =>
+                theme.palette.mode === 'dark'
+                  ? '0 8px 24px rgba(0, 0, 0, 0.4)'
+                  : '0 8px 24px rgba(0, 0, 0, 0.15)',
+              mt: opensDown ? 1 : -1,
+            },
           },
         }}
       >
-        {isLoading ? (
+        {showNameSearch ? (
+          <Box
+            sx={{
+              position: 'sticky',
+              top: 0,
+              zIndex: 1,
+              px: 1.5,
+              pt: 1.25,
+              pb: 1,
+              backgroundColor: 'background.paper',
+            }}
+          >
+            <TextField
+              autoFocus
+              fullWidth
+              size="small"
+              placeholder="Search names"
+              value={nameQuery}
+              onChange={(event) => setNameQuery(event.target.value)}
+              onKeyDown={(event) => event.stopPropagation()}
+              inputProps={{ 'aria-label': 'Search names' }}
+            />
+          </Box>
+        ) : null}
+        {isLoading && names.length === 0 ? (
           <StyledMenuItem>
             <CircularProgress size={20} />
           </StyledMenuItem>
@@ -413,12 +556,25 @@ export function NameSwitcher() {
               No names found
             </Typography>
           </StyledMenuItem>
+        ) : visibleNames.length === 0 ? (
+          <StyledMenuItem disabled>
+            <Typography variant="body2" color="text.secondary">
+              No matching names
+            </Typography>
+          </StyledMenuItem>
         ) : (
-          names.map((name) => {
+          visibleNames.flatMap((name, index) => {
             const isPrimary = name === auth?.primaryName;
             const isCurrent = name === currentName;
 
-            return (
+            // A line between the names used last and the rest of the list.
+            const divider =
+              index === recentNames.length &&
+              recentNames.length > 0 &&
+              otherNames.length > 0 ? (
+                <Divider key="recent-divider" sx={{ my: 0.5 }} />
+              ) : null;
+            const item = (
               <StyledMenuItem
                 key={name}
                 onClick={() => handleNameSwitch(name)}
@@ -428,14 +584,33 @@ export function NameSwitcher() {
                   sx={{
                     display: 'flex',
                     alignItems: 'center',
-                    gap: 1,
+                    gap: 1.25,
                     flex: 1,
+                    minWidth: 0,
                   }}
                 >
+                  <MenuNameAvatar
+                    name={name}
+                    alt={`${name} avatar`}
+                    $solid={!seeThrough}
+                    transparentBackground={seeThrough}
+                    lazy
+                  >
+                    {name[0]?.toUpperCase() || (
+                      <PersonIcon sx={{ fontSize: 18 }} />
+                    )}
+                  </MenuNameAvatar>
                   <Typography
                     variant="body1"
                     fontWeight={isCurrent ? 700 : 400}
-                    sx={{ fontSize: '15px' }}
+                    title={`@${name}`}
+                    sx={{
+                      fontSize: '15px',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                      minWidth: 0,
+                    }}
                   >
                     @{name}
                   </Typography>
@@ -452,6 +627,7 @@ export function NameSwitcher() {
                 )}
               </StyledMenuItem>
             );
+            return divider ? [divider, item] : [item];
           })
         )}
       </Menu>

@@ -11,12 +11,14 @@
  *   });
  */
 import React from 'react';
-import { createStore, atom as jotaiAtom } from 'jotai';
+import { createStore, type WritableAtom } from 'jotai';
 import { Provider } from 'jotai';
 
 export { createStore };
 
-type AnyWritableAtom = ReturnType<typeof jotaiAtom>;
+// Any atom a test can seed, whatever its value and setter take.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type AnyWritableAtom = WritableAtom<any, any, any>;
 type AtomSeed = [AnyWritableAtom, unknown];
 
 /**

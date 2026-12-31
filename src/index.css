@@ -1,23 +1,33 @@
+/* Inter 3.19 (rsms/inter release, "Inter Web"), the weights Torq uses. */
 @font-face {
   font-family: 'Inter';
-  src: url('./styles/fonts/Inter-SemiBold.ttf') format('truetype');
-  font-weight: 600;
-}
-
-@font-face {
-  font-family: 'Inter';
-  src: url('./styles/fonts/Inter-ExtraBold.ttf') format('truetype');
-  font-weight: 800;
-}
-@font-face {
-  font-family: 'Inter';
-  src: url('./styles/fonts/Inter-Bold.ttf') format('truetype');
-  font-weight: 700;
-}
-@font-face {
-  font-family: 'Inter';
-  src: url('./styles/fonts/Inter-Regular.ttf') format('truetype');
+  src: url('./styles/fonts/Inter-Regular.woff2') format('woff2');
   font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Inter';
+  src: url('./styles/fonts/Inter-Medium.woff2') format('woff2');
+  font-weight: 500;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Inter';
+  src: url('./styles/fonts/Inter-SemiBold.woff2') format('woff2');
+  font-weight: 600;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Inter';
+  src: url('./styles/fonts/Inter-Bold.woff2') format('woff2');
+  font-weight: 700;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Inter';
+  src: url('./styles/fonts/Inter-ExtraBold.woff2') format('woff2');
+  font-weight: 800;
+  font-display: swap;
 }
 
 :root {
@@ -26,6 +36,49 @@
   margin: 0px;
   box-sizing: border-box;
   font-family: 'Inter';
+  /* Phones have no bottom bar now; the pages are in the side bar. */
+  --torq-mobile-nav-height: 0px;
+  --torq-safe-bottom: env(safe-area-inset-bottom, 0px);
+  /* Standalone. GO 3.0's iframe is shorter than the device, so boot swaps this to 100%. */
+  --torq-app-height: 100dvh;
+  /* The least a page fills: the screen, less what sits under it (below). */
+  --torq-page-min-height: var(--torq-app-height);
+}
+
+/* On a phone the centre column pads 70px under each page for the bottom
+   nav, so a page one screen tall would always scroll by that much. */
+@media (max-width: 1000px) {
+  :root {
+    --torq-page-min-height: calc(
+      var(--torq-app-height) - 70px - var(--torq-safe-bottom)
+    );
+  }
+}
+
+html,
+body,
+#root {
+  min-height: var(--torq-app-height);
+}
+
+/* Fallbacks only: the boot script and applyDocumentChrome paint html and body
+   in the chosen theme's colour. #root has no background, so that colour shows
+   until React mounts instead of Hub 3.0's; the app then paints its own. */
+html,
+body {
+  background: #0E0F14;
+}
+
+html.torq-framed,
+html.torq-framed body,
+html.torq-framed #root {
+  height: 100%;
+  min-height: 100%;
+}
+
+html[data-theme='light'],
+html[data-theme='light'] body {
+  background: #EEE7DC;
 }
 
 /* Ensure all children respect viewport width */
@@ -37,6 +90,96 @@ img,
 video {
   max-width: 100%;
   height: auto;
+}
+
+/* video.js takes the picture out of flow once the QDN file is ready.
+   height:auto above then collapses the player to nothing. */
+.video-js.video-js,
+.video-js video.vjs-tech {
+  max-width: none;
+  width: 100%;
+  height: 100%;
+}
+
+/* The player hides the pointer once its controls fade. Keep it visible in the feed. */
+[data-testid='inline-video'] video {
+  cursor: auto !important;
+}
+
+/* A fullscreen picture must stay under the player's own buttons. */
+:fullscreen .video-js,
+:fullscreen video,
+:-webkit-full-screen .video-js,
+:-webkit-full-screen video {
+  z-index: 0 !important;
+}
+
+/* Nothing but the picture once the controls have gone from a fullscreen video. */
+[data-player-key][data-controls-idle='true'],
+[data-player-key][data-controls-idle='true'] * {
+  cursor: none !important;
+}
+
+/* The player sizes its time readout for a small frame. Fullscreen has room to read it. */
+:fullscreen [data-torq-video-time],
+:-webkit-full-screen [data-torq-video-time],
+[data-portrait-stage='true'] [data-torq-video-time] {
+  font-size: 18px !important;
+  font-weight: 600 !important;
+  line-height: 1.4 !important;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.7);
+}
+
+@media (hover: none), (pointer: coarse), (max-width: 1000px) {
+  :fullscreen [data-torq-video-time],
+  :-webkit-full-screen [data-torq-video-time],
+  [data-portrait-stage='true'] [data-torq-video-time] {
+    font-size: 15px !important;
+  }
+}
+
+/* The player fades its bar with inline styles. Hold it open while the pointer stays. */
+:fullscreen [data-torq-utility-hold~='opacity'],
+:-webkit-full-screen [data-torq-utility-hold~='opacity'] {
+  opacity: 1 !important;
+  pointer-events: auto !important;
+}
+
+:fullscreen [data-torq-utility-hold~='display'],
+:-webkit-full-screen [data-torq-utility-hold~='display'] {
+  display: block !important;
+}
+
+:fullscreen [data-torq-utility-hold~='visibility'],
+:-webkit-full-screen [data-torq-utility-hold~='visibility'] {
+  visibility: visible !important;
+}
+
+/* GO 3.0 is an Android WebView. Blur, tap delay, and scroll chaining make the iframe feel sticky. */
+@media (pointer: coarse) {
+  html {
+    overscroll-behavior-y: contain;
+  }
+
+  button,
+  a,
+  [role='button'],
+  input,
+  textarea {
+    touch-action: manipulation;
+  }
+
+  * {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+}
+
+/* Touch screens tint whatever was tapped, even on laptops and tablets whose
+ * main pointer is a mouse or trackpad (Hub on a touch screen). Torq shows its
+ * own feedback instead. */
+* {
+  -webkit-tap-highlight-color: transparent;
 }
 
 /* Prevent horizontal scroll on mobile only */
@@ -76,7 +219,7 @@ video {
   --scrollbar-track-color: rgba(0, 0, 0, 0.03);
   --scrollbar-thumb-color: rgba(0, 0, 0, 0.15);
   --scrollbar-thumb-hover-color: rgba(0, 0, 0, 0.25);
-  --scrollbar-thumb-active-color: rgba(29, 155, 240, 0.4);
+  --scrollbar-thumb-active-color: var(--torq-accent, rgba(29, 155, 240, 0.4));
 }
 
 /* Webkit browsers (Chrome, Safari, Edge) - Dark Mode */
@@ -84,7 +227,7 @@ video {
   --scrollbar-track-color: rgba(255, 255, 255, 0.03);
   --scrollbar-thumb-color: rgba(255, 255, 255, 0.15);
   --scrollbar-thumb-hover-color: rgba(255, 255, 255, 0.25);
-  --scrollbar-thumb-active-color: rgba(29, 155, 240, 0.4);
+  --scrollbar-thumb-active-color: var(--torq-accent, rgba(29, 155, 240, 0.4));
 }
 
 /* Webkit Scrollbar */
@@ -117,9 +260,126 @@ video {
   scrollbar-color: var(--scrollbar-thumb-color) var(--scrollbar-track-color);
 }
 
-/* Smooth scrolling */
-html {
-  scroll-behavior: smooth;
+[data-feed-return='true'] {
+  animation: torq-feed-return 2s ease forwards;
+}
+
+@keyframes torq-feed-return {
+  0%,
+  55% {
+    box-shadow: 0 0 0 1px rgba(132, 175, 240, 0.7);
+  }
+  100% {
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
+  }
+}
+
+/* The reply a post page was opened on, under what it answers. */
+[data-reply-arrived='true'] {
+  animation: torq-reply-arrived 3.2s ease forwards;
+}
+
+@keyframes torq-reply-arrived {
+  0%,
+  60% {
+    box-shadow:
+      0 0 0 2px rgba(132, 175, 240, 0.85),
+      inset 0 0 0 9999px rgba(132, 175, 240, 0.1);
+  }
+  100% {
+    box-shadow:
+      0 0 0 0 rgba(132, 175, 240, 0),
+      inset 0 0 0 9999px rgba(132, 175, 240, 0);
+  }
+}
+
+/*
+ * Feed cards off screen skip layout and paint. The feed is not virtualized,
+ * so otherwise each scroll-position read lays out every card loaded so far.
+ */
+[data-torq-post-card][data-feed-anchor] {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 480px;
+}
+
+/*
+ * An open post and its replies are read top to bottom as they arrive.
+ * Skipping their paint showed replies on screen as tall empty shells until
+ * the browser caught up. Very long threads keep the saving, with a size
+ * closer to a reply card.
+ */
+[data-post-hero] [data-torq-post-card][data-feed-anchor],
+[data-testid='reply-thread']:not([data-long-thread])
+  [data-torq-post-card][data-feed-anchor] {
+  content-visibility: visible;
+}
+
+[data-testid='reply-thread'][data-long-thread]
+  [data-torq-post-card][data-feed-anchor] {
+  contain-intrinsic-size: auto 200px;
+}
+
+/*
+ * Containment would clip the likes hover panel and hold the full-window
+ * portrait video inside the card, so a card in use renders normally.
+ * Separate rules: a browser without :has() drops only the second one.
+ */
+[data-torq-post-card][data-feed-anchor]:hover,
+[data-torq-post-card][data-feed-anchor]:focus-within {
+  content-visibility: visible;
+}
+
+[data-torq-post-card][data-feed-anchor]:has([data-portrait-stage='true']) {
+  content-visibility: visible;
+}
+
+/*
+ * A windowed feed mounts only the cards near the screen, so they render in
+ * full. A card that came back is a new element with no remembered size:
+ * skipped, it sat at the 480px guess and grew as it reached the screen,
+ * pushing the feed while scrolling up.
+ */
+[data-feed-slot] [data-torq-post-card][data-feed-anchor] {
+  content-visibility: visible;
+}
+
+/* Smooth scrolling on a mouse. WebView keyboard and route jumps stay instant. */
+@media (pointer: fine) {
+  html {
+    scroll-behavior: smooth;
+  }
+}
+
+/* A shrinking Discover bar must not yank the scroll position back open. */
+html[data-torq-header-collapsing],
+html[data-torq-header-collapsing] * {
+  overflow-anchor: none !important;
+  scroll-behavior: auto !important;
+}
+
+@media (pointer: coarse) {
+  html {
+    scroll-behavior: auto;
+    scroll-padding-bottom: calc(
+      var(--torq-mobile-nav-height) + var(--torq-safe-bottom) + 16px
+    );
+  }
+}
+
+/* qapp-core rows stay in the 20px column gap unless the row itself leaves the flow. */
+[data-torq-hidden-row],
+div[style*='justify-content: center']:has([data-torq-hidden-post]),
+div[style*='justify-content:center']:has([data-torq-hidden-post]) {
+  display: none !important;
+  position: absolute !important;
+  height: 0 !important;
+  min-height: 0 !important;
+  max-height: 0 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  overflow: hidden !important;
+  pointer-events: none !important;
 }
 
 .hashtag-highlight {

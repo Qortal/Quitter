@@ -1,7 +1,7 @@
 {
   "name": "quitter",
   "private": true,
-  "version": "0.0.5",
+  "version": "2.0.7",
   "type": "module",
   "scripts": {
     "build": "vite build",
@@ -12,9 +12,11 @@
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "preview": "vite preview",
+    "qortal": "rm -rf dist && npm run build && node scripts/zip-qortal.js",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:ui": "vitest --ui"
+    "test:ui": "vitest --ui",
+    "typecheck": "tsc -p tsconfig.app.json --noEmit"
   },
   "dependencies": {
     "@emotion/react": "^11.14.0",
@@ -27,6 +29,7 @@
     "jotai": "^2.12.4",
     "localforage": "^1.10.0",
     "mediainfo.js": "^0.3.6",
+    "pdfjs-dist": "^4.10.38",
     "qapp-core": "^1.0.79",
     "quill-image-resize-module-react": "^3.0.0",
     "react": "^19.0.0",
@@ -58,7 +61,6 @@
     "typescript": "~5.7.2",
     "typescript-eslint": "^8.24.1",
     "vite": "^6.3.5",
-    "vite-plugin-compression": "^0.5.1",
     "vitest": "^4.0.18"
   }
 }

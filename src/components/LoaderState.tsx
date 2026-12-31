@@ -1,13 +1,19 @@
 import { Box, CircularProgress } from '@mui/material';
-import { styled } from '@mui/system';
+import { keyframes, styled } from '@mui/system';
 import { LoaderListStatus } from 'qapp-core';
-import { memo } from 'react';
+import { memo, useEffect, type ReactNode } from 'react';
+import { HiddenPostRow } from './HiddenPostRow';
+import { FeedWindowSlot } from './FeedWindowSlot';
+import { useNearInFeedWindow } from '../hooks/useFeedWindowNear';
+import { requestFeedBody, type FeedBodyItem } from '../utils/feedBodies';
 
 interface LoaderStateProps {
   status: LoaderListStatus;
   emptyIcon?: string;
   emptyTitle?: string;
   emptyMessage?: string;
+  /** Shown under the message when there are no results, e.g. a button. */
+  action?: ReactNode;
 }
 
 export function LoaderState({
@@ -15,6 +21,7 @@ export function LoaderState({
   emptyIcon = '📭',
   emptyTitle = 'No results',
   emptyMessage = 'Check back later for new content.',
+  action,
 }: LoaderStateProps) {
   if (status === 'NO_RESULTS') {
     return (
@@ -71,6 +78,7 @@ export function LoaderState({
             {emptyMessage}
           </Box>
         </Box>
+        {action}
       </Box>
     );
   }
@@ -89,6 +97,12 @@ export function LoaderState({
   );
 }
 
+// A generated name, so another 'pulse' elsewhere cannot replace it.
+const skeletonPulse = keyframes({
+  '0%, 100%': { opacity: 1 },
+  '50%': { opacity: 0.7 },
+});
+
 const SkeletonPostContainer = styled(Box)(({ theme }) => ({
   display: 'flex',
   padding: theme.spacing(2.5),
@@ -99,15 +113,7 @@ const SkeletonPostContainer = styled(Box)(({ theme }) => ({
   // Performance optimizations
   contain: 'layout style paint', // Isolate rendering
   willChange: 'opacity', // Hint browser for animation optimization
-  animation: 'pulse 2s ease-in-out infinite', // Slower animation for smoother performance
-  '@keyframes pulse': {
-    '0%, 100%': {
-      opacity: 1,
-    },
-    '50%': {
-      opacity: 0.7,
-    },
-  },
+  animation: `${skeletonPulse} 2s ease-in-out infinite`, // Slower animation for smoother performance
 }));
 
 // Optimized skeleton bar component - uses pure CSS instead of MUI Skeleton for better performance
@@ -138,9 +144,24 @@ const SkeletonCircle = styled('div')<{ size: number }>(({ theme, size }) => ({
 }));
 
 // Memoize to prevent unnecessary re-renders during scrolling
-export const LoaderItem = memo(function LoaderItem() {
-  // Simplified skeleton structure for better performance
-  // Removed randomization to reduce complexity
+export const LoaderItem = memo(function LoaderItem({
+  status,
+  item,
+}: {
+  status?: string;
+  /** The row's post, in a feed that fetches a body once its row is near. */
+  item?: FeedBodyItem;
+}) {
+  const waiting = status !== 'ERROR';
+  const near = useNearInFeedWindow();
+  useEffect(() => {
+    if (waiting && near) requestFeedBody(item);
+  }, [item, near, waiting]);
+
+  // qapp-core passes ERROR when the body was refused (often a blocked name).
+  // A loading skeleton there never resolves.
+  if (!waiting) return <HiddenPostRow />;
+
   return (
     <SkeletonPostContainer>
       {/* Avatar */}
@@ -180,3 +201,16 @@ export const LoaderItem = memo(function LoaderItem() {
     </SkeletonPostContainer>
   );
 });
+
+/**
+ * A feed row whose post is not in yet. In a feed window slot like the cards,
+ * it asks for its post's body once it comes near the screen (feedBodies).
+ * For a list in `fetchesBodiesWhenNear`, the rows' only way to get a body.
+ */
+export function renderFeedLoaderItem(status?: string, item?: FeedBodyItem) {
+  return (
+    <FeedWindowSlot>
+      <LoaderItem status={status} item={item} />
+    </FeedWindowSlot>
+  );
+}

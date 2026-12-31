@@ -123,6 +123,28 @@ describe('notificationStorageDB', () => {
       expect(result.filter((id) => id === 'id-1')).toHaveLength(1);
     });
 
+    it('keeps the time each ID was first shown, so old ones still expire', async () => {
+      const key = getShownNotificationsKey(USER);
+      const shownLongAgo = Date.now() - STALE_THRESHOLD + 60_000;
+      const store = makeStore();
+      store[key] = [{ id: 'old-id', timestamp: shownLongAgo }];
+
+      await addShownNotifications(USER, ['new-id']);
+      await saveShownNotifications(USER, ['old-id', 'new-id']);
+
+      const stored = store[key] as ShownNotification[];
+      expect(stored.find((entry) => entry.id === 'old-id')?.timestamp).toBe(
+        shownLongAgo
+      );
+
+      vi.spyOn(Date, 'now').mockReturnValue(shownLongAgo + STALE_THRESHOLD + 1);
+      try {
+        expect(await loadShownNotifications(USER)).toEqual(['new-id']);
+      } finally {
+        vi.mocked(Date.now).mockRestore();
+      }
+    });
+
     it('does nothing when all provided IDs already exist', async () => {
       await saveShownNotifications(USER, ['id-1', 'id-2']);
       const callsBefore = vi.mocked(localforage.setItem).mock.calls.length;

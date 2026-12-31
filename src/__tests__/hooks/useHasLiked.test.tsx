@@ -1,5 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { renderHook, waitFor } from '@testing-library/react';
+import { getDefaultStore } from 'jotai';
+import {
+  optimisticLikesAtom,
+  setOptimisticLike,
+} from '../../state/global/likes';
 
 // Must mock qapp-core before importing the hook to avoid the dayjs ESM issue
 vi.mock('qapp-core', () => ({
@@ -22,6 +27,25 @@ const setupGlobal = (listResults: unknown[] = [], authName = 'alice') => {
 describe('useHasLiked', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    getDefaultStore().set(optimisticLikesAtom, {});
+  });
+
+  it('shows a like immediately, before the like list includes the user', async () => {
+    setupGlobal([]);
+    getDefaultStore().set(
+      optimisticLikesAtom,
+      setOptimisticLike({}, {
+        postId: 'post-123',
+        userName: 'alice',
+        liked: true,
+      })
+    );
+
+    const { result } = renderHook(() => useHasLiked('post-123'));
+
+    expect(result.current.hasLiked).toBe(true);
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(result.current.hasLiked).toBe(true);
   });
 
   it('returns hasLiked=false when list is empty (no likes)', async () => {

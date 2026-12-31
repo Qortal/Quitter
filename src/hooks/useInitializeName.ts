@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useAtom } from 'jotai';
 import { useGlobal, useAuth } from 'qapp-core';
 import { preferredNamesMapAtom } from '../state/global/profile';
+import { fetchOwnNames } from '../utils/ownNames';
 
 /**
  * Hook to initialize the user's name from persistent storage before the app loads
@@ -16,7 +17,7 @@ export const useInitializeName = () => {
   const [preferredNamesMap, setPreferredNamesMap] = useAtom(
     preferredNamesMapAtom
   );
-  const [isCheckingName, setIsCheckingName] = useState(true);
+  const [isCheckingName, setIsCheckingName] = useState(false);
   const [hasChecked, setHasChecked] = useState(false);
 
   // Get preferred name for current address
@@ -46,14 +47,12 @@ export const useInitializeName = () => {
         return;
       }
 
+      setIsCheckingName(true);
+
       try {
-        // Fetch the user's registered names to validate the preferred name
-        const response = await fetch(`/names/address/${auth.address}`);
-        if (!response.ok) {
-          throw new Error('Failed to fetch names');
-        }
-        const data = await response.json();
-        const userNames: string[] = data?.map((item: any) => item?.name) || [];
+        // The user's registered names, to validate the preferred name (the
+        // name switchers share this request)
+        const userNames = await fetchOwnNames(auth.address);
 
         // Check if the preferred name is in the user's list of names
         if (userNames.includes(preferredName) && switchName) {

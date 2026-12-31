@@ -1,5 +1,5 @@
-import { useEffect } from 'react';
-import { useGlobal, EnumCollisionStrength } from 'qapp-core';
+import { useCallback, useEffect, useRef } from 'react';
+import { useGlobal } from 'qapp-core';
 import { useAtom } from 'jotai';
 import {
   followedUsersAtom,
@@ -7,6 +7,7 @@ import {
   followsErrorAtom,
   FollowedUser,
 } from '../state/global/follows';
+import { fetchOwnFollowResources } from '../utils/followResources';
 
 // Re-export the type for convenience
 export type { FollowedUser } from '../state/global/follows';
@@ -30,7 +31,9 @@ export function useFollowsList(): {
   const [isLoading, setIsLoading] = useAtom(isLoadingFollowsAtom);
   const [error, setError] = useAtom(followsErrorAtom);
 
-  const fetchFollows = async () => {
+  // `fresh` after a follow or unfollow; at startup the device list's search
+  // (useFollowingStorage) answers both.
+  const fetchFollows = async (fresh = false) => {
     try {
       if (!auth?.name || !identifierOperations) {
         setFollowedUsers([]);
@@ -40,24 +43,13 @@ export function useFollowsList(): {
       setIsLoading(true);
       setError(null);
 
-      // Get the follow hash prefix
-      const followHash = await identifierOperations.hashString(
-        'follow',
-        EnumCollisionStrength.HIGH
+      // Every follow resource the current user has published
+      const followResources = await fetchOwnFollowResources(
+        lists,
+        identifierOperations,
+        auth.name,
+        { fresh }
       );
-
-      if (!followHash) {
-        throw new Error('Failed to create follow hash');
-      }
-
-      // Search for all resources published by the current user that start with the follow hash
-      // This will return all the follow resources the user has created
-      const followResources = await lists.fetchResourcesResultsOnly({
-        identifier: followHash, // This will match resources starting with followHash
-        service: 'DOCUMENT',
-        name: auth.name,
-        limit: 0, // Adjust limit as needed
-      });
 
       // Extract the user names from the follow data
       const users: FollowedUser[] = [];
@@ -69,7 +61,7 @@ export function useFollowsList(): {
             users.push({
               userName: resource.name,
               followIdentifier: resource.identifier,
-              timestamp: resource.updated || resource.created,
+              timestamp: resource.updated || resource.created || 0,
             });
           }
         } catch (parseError) {
@@ -91,10 +83,16 @@ export function useFollowsList(): {
     fetchFollows();
   }, [auth?.name, identifierOperations]);
 
+  // One refetch for the life of the component. A new function on every
+  // render changed the follow handlers, and with them every feed card.
+  const fetchFollowsRef = useRef(fetchFollows);
+  fetchFollowsRef.current = fetchFollows;
+  const refetch = useCallback(() => fetchFollowsRef.current(true), []);
+
   return {
     followedUsers,
     isLoading,
     error,
-    refetch: fetchFollows,
+    refetch,
   };
 }

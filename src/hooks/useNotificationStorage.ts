@@ -1,7 +1,9 @@
 import { useEffect, useRef } from 'react';
 import { useAtom, useSetAtom } from 'jotai';
-import { useGlobal } from 'qapp-core';
+import { showError, useGlobal } from 'qapp-core';
+import { recordError } from '../utils/errorLog';
 import {
+  notificationPrefsLoadedForAtom,
   notificationSnackbarEnabledAtom,
   notificationSoundEnabledAtom,
   shownNotificationIdsAtom,
@@ -34,19 +36,28 @@ export function useNotificationStorage(): void {
   const [soundEnabled, setSoundEnabled] = useAtom(
     notificationSoundEnabledAtom
   );
+  const setPrefsLoadedFor = useSetAtom(notificationPrefsLoadedForAtom);
   
-  const previousNameRef = useRef<string | undefined>(auth?.name);
+  // Starts empty, so the first run loads even when the name is already known.
+  const previousNameRef = useRef<string | null | undefined>(undefined);
   const isInitializedRef = useRef(false);
   const isSavingRef = useRef(false);
+  // The alert and sound choices as last read or saved, or null before they
+  // are read. A change from these is the viewer's, so it's saved.
+  const savedSnackbarRef = useRef<boolean | null>(null);
+  const savedSoundRef = useRef<boolean | null>(null);
 
   // Load data from IndexedDB on mount or when user changes
   useEffect(() => {
     const loadData = async () => {
       if (!auth?.name) {
         // Clear data if no user is authenticated
+        savedSnackbarRef.current = null;
+        savedSoundRef.current = null;
         setShownNotificationIds([]);
         setSnackbarEnabled(true);
         setSoundEnabled(true);
+        setPrefsLoadedFor(null);
         isInitializedRef.current = false;
         return;
       }
@@ -65,19 +76,22 @@ export function useNotificationStorage(): void {
         // Load shown notifications (automatically cleans up stale entries)
         const ids = await loadShownNotifications(auth.name);
         setShownNotificationIds(ids);
-
-        // Load snackbar preference
-        const snackbarPref = await loadSnackbarEnabled();
-        setSnackbarEnabled(snackbarPref);
-
-        // Load sound preference
-        const soundPref = await loadSoundEnabled();
-        setSoundEnabled(soundPref);
-
         isInitializedRef.current = true;
       } catch (error) {
         console.error('Error loading notification storage:', error);
       }
+
+      // Apart from the list above, so a failure there can't stop these
+      // from loading, or later changes to them from being saved.
+      const [snackbarPref, soundPref] = await Promise.all([
+        loadSnackbarEnabled(),
+        loadSoundEnabled(),
+      ]);
+      savedSnackbarRef.current = snackbarPref;
+      savedSoundRef.current = soundPref;
+      setSnackbarEnabled(snackbarPref);
+      setSoundEnabled(soundPref);
+      setPrefsLoadedFor(auth.name);
     };
 
     // Load on mount or when user changes
@@ -85,7 +99,13 @@ export function useNotificationStorage(): void {
       loadData();
       previousNameRef.current = auth?.name;
     }
-  }, [auth?.name, setShownNotificationIds, setSnackbarEnabled, setSoundEnabled]);
+  }, [
+    auth?.name,
+    setPrefsLoadedFor,
+    setShownNotificationIds,
+    setSnackbarEnabled,
+    setSoundEnabled,
+  ]);
 
   // Save shown notification IDs to IndexedDB when they change
   useEffect(() => {
@@ -116,38 +136,27 @@ export function useNotificationStorage(): void {
     saveIds();
   }, [auth?.name, shownNotificationIds]);
 
-  // Save snackbar preference to IndexedDB when it changes
+  // Save the alert and sound choices when the viewer changes them
   useEffect(() => {
-    const savePreference = async () => {
-      if (!isInitializedRef.current) {
-        return;
-      }
-
-      try {
-        await saveSnackbarEnabled(snackbarEnabled);
-      } catch (error) {
-        console.error('Error saving snackbar preference:', error);
-      }
-    };
-
-    savePreference();
+    savePreference(savedSnackbarRef, snackbarEnabled, saveSnackbarEnabled);
   }, [snackbarEnabled]);
 
-  // Save sound preference to IndexedDB when it changes
   useEffect(() => {
-    const savePreference = async () => {
-      if (!isInitializedRef.current) {
-        return;
-      }
-
-      try {
-        await saveSoundEnabled(soundEnabled);
-      } catch (error) {
-        console.error('Error saving sound preference:', error);
-      }
-    };
-
-    savePreference();
+    savePreference(savedSoundRef, soundEnabled, saveSoundEnabled);
   }, [soundEnabled]);
 }
 
+function savePreference(
+  savedRef: { current: boolean | null },
+  value: boolean,
+  save: (value: boolean) => Promise<void>
+): void {
+  const saved = savedRef.current;
+  if (saved === null || saved === value) return;
+  savedRef.current = value;
+  save(value).catch((error: unknown) => {
+    if (savedRef.current === value) savedRef.current = saved;
+    recordError(error, 'Notification settings');
+    showError("Couldn't save that on this device. Try again.");
+  });
+}

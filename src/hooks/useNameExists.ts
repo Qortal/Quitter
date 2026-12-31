@@ -22,10 +22,20 @@ interface UseNameExistsReturn {
  */
 export function useNameExists(name: string): UseNameExistsReturn {
   const [cache, setCache] = useAtom(nameValidationCacheAtom);
-  const [nameExists, setNameExists] = useState(true); // Assume exists by default
-  const [isChecking, setIsChecking] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [nameData, setNameData] = useState<NameValidationData | null>(null);
+  // A name checked recently starts settled, so going back to a profile never
+  // shows its loading page first.
+  const [seed] = useState(() => {
+    const cached = name ? cache.get(name) : undefined;
+    return cached && Date.now() - cached.timestamp < NAME_CACHE_EXPIRY_MS
+      ? cached
+      : null;
+  });
+  const [nameExists, setNameExists] = useState(seed?.exists ?? true); // Assume exists by default
+  const [isChecking, setIsChecking] = useState(!seed);
+  const [error, setError] = useState<string | null>(seed?.error || null);
+  const [nameData, setNameData] = useState<NameValidationData | null>(
+    seed?.data ?? null
+  );
 
   useEffect(() => {
     const checkName = async () => {

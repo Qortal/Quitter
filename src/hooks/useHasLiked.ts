@@ -1,5 +1,14 @@
 import { useState, useEffect } from 'react';
+import { useSearchRetry } from './useSearchRetry';
+import { useAtomEntry } from './useAtomEntry';
 import { useGlobal, EnumCollisionStrength, useListReturn } from 'qapp-core';
+import { sameShownLike, shownLikesAtom } from '../state/global/likes';
+import {
+  cachedHashString,
+  searchQdnResources,
+} from '../utils/qdnResourceSearch';
+import { peekLikeSnapshot, writeLikeSnapshot } from '../utils/qdnMemoryCache';
+import { feedCountsReady } from '../utils/feedCounts';
 
 // Declare qortalRequest as a global function
 
@@ -11,20 +20,34 @@ import { useGlobal, EnumCollisionStrength, useListReturn } from 'qapp-core';
  */
 export function useHasLiked(postIdentifier: string, shouldFetch: boolean = true): {
   hasLiked: boolean;
+  /** Shown already, while Hub is still publishing the like or unlike. */
+  likePending: boolean;
   isLoading: boolean;
 } {
   const { identifierOperations, auth, lists } = useGlobal();
-  const [likeIdentifier, setLikeIdentifier] = useState<string | null>(null);
-  const [isLoading, setIsLoading] = useState<boolean>(true);
+  const optimistic = useAtomEntry(
+    shownLikesAtom,
+    postIdentifier,
+    sameShownLike
+  );
+  const cachedLikes = peekLikeSnapshot(postIdentifier);
+  const [likeIdentifier, setLikeIdentifier] = useState<string | null>(
+    cachedLikes?.identifier ?? null
+  );
+  const [isLoading, setIsLoading] = useState<boolean>(!cachedLikes);
   const [hasFetched, setHasFetched] = useState<boolean>(false);
   const listReturn = useListReturn(likeIdentifier || null);
+  const { attempt, retryLater } = useSearchRetry(postIdentifier);
 
   useEffect(() => {
-    // Reset hasFetched when postIdentifier changes
+    const cached = peekLikeSnapshot(postIdentifier);
     setHasFetched(false);
-    setLikeIdentifier(null);
-    setIsLoading(true);
-  }, [postIdentifier]);
+    setLikeIdentifier(cached?.identifier ?? null);
+    setIsLoading(!cached);
+    if (cached) {
+      lists.addList(cached.identifier, cached.resources);
+    }
+  }, [lists, postIdentifier]);
 
   useEffect(() => {
     // Only fetch if shouldFetch is true and we haven't fetched yet
@@ -35,7 +58,9 @@ export function useHasLiked(postIdentifier: string, shouldFetch: boolean = true)
     
     const checkIfLiked = async () => {
       try {
-        setIsLoading(true);
+        if (!peekLikeSnapshot(postIdentifier)) {
+          setIsLoading(true);
+        }
         if (!postIdentifier || !identifierOperations || !auth?.name) {
           setIsLoading(false);
           setHasFetched(true);
@@ -43,11 +68,13 @@ export function useHasLiked(postIdentifier: string, shouldFetch: boolean = true)
         }
 
         // Create the like identifier by hashing separately and concatenating
-        const likeHash = await identifierOperations.hashString(
+        const likeHash = await cachedHashString(
+          identifierOperations,
           'like',
           EnumCollisionStrength.HIGH
         );
-        const postHash = await identifierOperations.hashString(
+        const postHash = await cachedHashString(
+          identifierOperations,
           postIdentifier,
           EnumCollisionStrength.HIGH
         );
@@ -60,26 +87,52 @@ export function useHasLiked(postIdentifier: string, shouldFetch: boolean = true)
         }
 
         const likeIdentifier = likeHash + postHash;
-        setLikeIdentifier(`${likeIdentifier}-${auth.name}`);
+        setLikeIdentifier(likeIdentifier);
 
-        // Try to fetch the like resource
-        const res = await lists.fetchResourcesResultsOnly({
+        await feedCountsReady();
+        const res = await searchQdnResources(lists, {
           identifier: likeIdentifier,
           service: 'DOCUMENT',
-          name: auth.name,
           limit: 0,
+          mode: 'LATEST',
         });
-        lists.addList(`${likeIdentifier}-${auth.name}`, res);
+        lists.addList(likeIdentifier, res);
+        writeLikeSnapshot(postIdentifier, {
+          identifier: likeIdentifier,
+          resources: res,
+        });
         setIsLoading(false);
         setHasFetched(true);
-      } catch (error) {
+      } catch {
         setIsLoading(false);
-        setHasFetched(true);
+        if (!retryLater()) setHasFetched(true);
       }
     };
 
     checkIfLiked();
-  }, [postIdentifier, identifierOperations, auth?.name, shouldFetch, hasFetched, lists]);
+  }, [
+    postIdentifier,
+    identifierOperations,
+    auth?.name,
+    shouldFetch,
+    hasFetched,
+    lists,
+    attempt,
+    retryLater,
+  ]);
 
-  return { hasLiked: listReturn?.length > 0, isLoading };
+  const remoteLiked = Boolean(
+    auth?.name &&
+      (listReturn || []).some((entry: { name?: string; qortalMetadata?: { name?: string } }) => {
+        const name = entry?.name || entry?.qortalMetadata?.name || '';
+        return name === auth.name;
+      })
+  );
+  const mine = Boolean(
+    optimistic && auth?.name && optimistic.userName === auth.name
+  );
+  const hasLiked = mine ? Boolean(optimistic?.liked) : remoteLiked;
+  const likePending = mine && Boolean(optimistic?.pending);
+
+  return { hasLiked, likePending, isLoading };
 }

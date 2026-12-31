@@ -13,7 +13,7 @@ describe('checkNameExists', () => {
   });
 
   it('returns { exists: false } for an empty name without calling fetch', async () => {
-    const fetchSpy = vi.spyOn(global, 'fetch');
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
     const result = await checkNameExists('');
     expect(result.exists).toBe(false);
     expect(result.data).toBeNull();
@@ -30,7 +30,9 @@ describe('checkNameExists', () => {
       registered: 1700000000,
       isForSale: false,
     };
-    vi.spyOn(global, 'fetch').mockResolvedValueOnce(makeResponse(200, nameData));
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      makeResponse(200, nameData)
+    );
 
     const result = await checkNameExists('alice');
 
@@ -40,7 +42,7 @@ describe('checkNameExists', () => {
   });
 
   it('returns { exists: false } with an error message on 404', async () => {
-    vi.spyOn(global, 'fetch').mockResolvedValueOnce(makeResponse(404, {}));
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(makeResponse(404, {}));
 
     const result = await checkNameExists('nobody');
 
@@ -50,7 +52,7 @@ describe('checkNameExists', () => {
   });
 
   it('returns { exists: false } when the response name does not match', async () => {
-    vi.spyOn(global, 'fetch').mockResolvedValueOnce(
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
       makeResponse(200, { name: 'different' })
     );
 
@@ -61,7 +63,9 @@ describe('checkNameExists', () => {
   });
 
   it('returns { exists: true } (safe default) when fetch throws a network error', async () => {
-    vi.spyOn(global, 'fetch').mockRejectedValueOnce(new Error('Network error'));
+    vi.spyOn(globalThis, 'fetch').mockRejectedValueOnce(
+      new Error('Network error')
+    );
 
     const result = await checkNameExists('alice');
 
@@ -72,7 +76,7 @@ describe('checkNameExists', () => {
 
   it('calls /names/<name> endpoint with the correct URL', async () => {
     const fetchSpy = vi
-      .spyOn(global, 'fetch')
+      .spyOn(globalThis, 'fetch')
       .mockResolvedValueOnce(makeResponse(200, { name: 'bob' }));
 
     await checkNameExists('bob');

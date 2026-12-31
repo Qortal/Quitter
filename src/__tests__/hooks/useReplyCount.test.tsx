@@ -9,10 +9,12 @@ vi.mock('qapp-core', () => ({
 import { useGlobal } from 'qapp-core';
 import { useReplyCount } from '../../hooks/useReplyCount';
 import { makeGlobalMock } from '../../test/qappCoreMock';
+import { resetQdnResourceCaches } from '../../utils/qdnResourceSearch';
 
 describe('useReplyCount', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    resetQdnResourceCaches();
   });
 
   it('returns 0 with no replies', async () => {
@@ -56,10 +58,10 @@ describe('useReplyCount', () => {
       expect(mock.identifierOperations.buildSearchPrefix).toHaveBeenCalled()
     );
 
-    // The first argument to buildSearchPrefix should be the ENTITY_REPLY_PRIVATE constant
+    // Group replies are private whether or not Subscriptions are switched
+    // on (they are off by default).
     const firstArg = mock.identifierOperations.buildSearchPrefix.mock.calls[0][0];
-    // ENTITY_REPLY_PRIVATE is imported from constants; we just check it's different from no-group path
-    expect(firstArg).toBeDefined();
+    expect(firstArg).toBe('REPLY_PRIVATE');
     expect(mock.lists.fetchResourcesResultsOnly).toHaveBeenCalledWith(
       expect.objectContaining({ prefix: true })
     );

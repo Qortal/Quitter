@@ -1,6 +1,19 @@
 import { useState, useEffect } from 'react';
+import { useSearchRetry } from './useSearchRetry';
+import { useAtomEntry } from './useAtomEntry';
 import { useGlobal } from 'qapp-core';
 import { ENTITY_REPOST } from '../constants/qdn';
+import { optimisticRepostsAtom } from '../state/global/reposts';
+import {
+  cachedSearchPrefix,
+  searchQdnResources,
+} from '../utils/qdnResourceSearch';
+import { feedCountsReady } from '../utils/feedCounts';
+
+export interface RepostResourceRef {
+  name: string;
+  identifier: string;
+}
 
 // Declare qortalRequest as a global function
 
@@ -15,16 +28,28 @@ export function useHasReposted(
   postId: string,
   originalAuthor: string,
   shouldFetch: boolean = true
-): { hasReposted: boolean; isLoading: boolean } {
+): {
+  hasReposted: boolean;
+  isLoading: boolean;
+  repostResource: RepostResourceRef | null;
+} {
   const [hasReposted, setHasReposted] = useState<boolean>(false);
+  const [repostResource, setRepostResource] = useState<RepostResourceRef | null>(
+    null
+  );
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [hasFetched, setHasFetched] = useState<boolean>(false);
   const { auth, identifierOperations, lists } = useGlobal();
+  const { attempt, retryLater } = useSearchRetry(
+    `${postId}:${originalAuthor}:${auth?.name ?? ''}`
+  );
+  const optimistic = useAtomEntry(optimisticRepostsAtom, postId);
 
   useEffect(() => {
     // Reset hasFetched when postId or originalAuthor changes
     setHasFetched(false);
     setHasReposted(false);
+    setRepostResource(null);
     setIsLoading(true);
   }, [postId, originalAuthor]);
 
@@ -42,6 +67,7 @@ export function useHasReposted(
         setIsLoading(true);
         if (!postId || !auth?.name || !originalAuthor) {
           setHasReposted(false);
+          setRepostResource(null);
           setIsLoading(false);
           setHasFetched(true);
           return;
@@ -55,31 +81,58 @@ export function useHasReposted(
           return;
         }
 
-        const repostIdentifier = await identifierOperations.buildSearchPrefix(
+        const repostIdentifier = await cachedSearchPrefix(
+          identifierOperations,
           ENTITY_REPOST,
           postId
         );
-        const response = await lists.fetchResourcesResultsOnly({
+        if (!repostIdentifier) {
+          setIsLoading(false);
+          setHasFetched(true);
+          return;
+        }
+        await feedCountsReady();
+        const response = await searchQdnResources(lists, {
           service: 'DOCUMENT',
           identifier: repostIdentifier,
-          name: auth.name, // Search only for resources published by current user
-          limit: 1,
           prefix: true,
+          limit: 0,
+          mode: 'LATEST',
         });
 
         if (isMounted && Array.isArray(response)) {
-          // If we find a resource with this identifier under the current user's name,
-          // they have reposted it
-          setHasReposted(response.length > 0);
+          const mine = response.find((entry) => {
+            const resource = entry as {
+              name?: string;
+              identifier?: string;
+              qortalMetadata?: { name?: string; identifier?: string };
+            };
+            const name = resource.name || resource.qortalMetadata?.name || '';
+            return name === auth.name;
+          }) as
+            | {
+                name?: string;
+                identifier?: string;
+                qortalMetadata?: { name?: string; identifier?: string };
+              }
+            | undefined;
+          const name = mine?.name || mine?.qortalMetadata?.name || '';
+          const identifier =
+            mine?.identifier || mine?.qortalMetadata?.identifier || '';
+          setHasReposted(Boolean(mine));
+          setRepostResource(name && identifier ? { name, identifier } : null);
           setIsLoading(false);
           setHasFetched(true);
         }
       } catch (error) {
         console.error('Error checking if user has reposted:', error);
         if (isMounted) {
-          setHasReposted(false);
           setIsLoading(false);
-          setHasFetched(true);
+          if (!retryLater()) {
+            setHasReposted(false);
+            setRepostResource(null);
+            setHasFetched(true);
+          }
         }
       }
     };
@@ -97,7 +150,20 @@ export function useHasReposted(
     hasFetched,
     identifierOperations,
     lists,
+    attempt,
+    retryLater,
   ]);
 
-  return { hasReposted, isLoading };
+  const override =
+    optimistic && auth?.name && optimistic.userName === auth.name
+      ? optimistic
+      : null;
+  const viewerRepost = override ? override.reposted : hasReposted;
+  const resource = override
+    ? override.reposted
+      ? override.resource || repostResource
+      : null
+    : repostResource;
+
+  return { hasReposted: viewerRepost, isLoading, repostResource: resource };
 }

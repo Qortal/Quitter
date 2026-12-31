@@ -1,43 +1,62 @@
 import { styled } from '@mui/system';
-import { Typography, IconButton, Divider } from '@mui/material';
+import { headerFill } from '../styles/theme/theme';
+import { HOVER_MEDIA } from '../styles/pressable';
+import { Button, Divider, IconButton, Typography } from '@mui/material';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
-import { Post, PostData } from './Post';
+import { PostData } from './Post';
 import { PostWrapper } from './PostWrapper';
 import { NewPostInput, PostContent } from './NewPostInput';
-import { useCallback, useMemo, useState } from 'react';
 import {
-  QortalMetadata,
-  QortalSearchParams,
-  ResourceListDisplay,
-  useGlobal,
-  usePublish,
-} from 'qapp-core';
-import {
-  DISABLE_SUBSCRIPTIONS,
-  ENTITY_POST,
-  ENTITY_REPLY,
-  ENTITY_REPLY_PRIVATE,
-} from '../constants/qdn';
-import { LoaderState, LoaderItem } from './LoaderState';
+  Fragment,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { pageScrollTop, presentOpenedReply } from '../utils/pageScroll';
+import { pageKeepsItsPlace } from '../utils/pagePlaces';
+import { useGlobal } from 'qapp-core';
+import { useRemovalPhase } from '../hooks/useRemovedSnapshot';
+import { LoaderItem } from './LoaderState';
+import { isOwnName } from '../utils/contentFilters';
+import { useOwnNames } from '../hooks/useOwnNames';
+import { useConversationRoot } from '../hooks/useConversationRoot';
+import { useConversationThread } from '../hooks/useConversationThread';
+import { ReplyThread } from './ReplyThread';
+import { PollChoicePost } from './PollChoiceMark';
+import { expandParentsForPreview } from '../hooks/replyThread';
+import { replyDraftKey } from '../utils/composerDrafts';
+import { loneRevOf } from '../utils/revPost';
+import { RevPostReplies } from './revs/RevPostReplies';
 
-const PageContainer = styled('div')(({ theme }) => ({
+function hashReplyId(): string | null {
+  if (typeof window === 'undefined') return null;
+  const raw = window.location.hash.replace(/^#/, '').trim();
+  if (!raw) return null;
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
+const PageContainer = styled('div')({
   width: '100%',
-  maxWidth: '650px',
-  minHeight: '100vh',
+  maxWidth: 'var(--torq-center-max, 650px)',
+  margin: '0 auto',
+  minHeight: 'var(--torq-page-min-height)',
   position: 'relative',
-  // Expand when right sidebar is hidden
   '@media (max-width: 1300px)': {
     maxWidth: '100%',
   },
-}));
+});
 
 const PageHeader = styled('div')(({ theme }) => ({
   position: 'sticky',
   top: 0,
-  background:
-    theme.palette.mode === 'dark'
-      ? 'rgba(21, 32, 43, 0.85)'
-      : 'rgba(255, 255, 255, 0.85)',
+  background: headerFill(theme),
   backdropFilter: 'blur(20px) saturate(180%)',
   WebkitBackdropFilter: 'blur(20px) saturate(180%)',
   borderBottom: `1px solid ${theme.palette.divider}`,
@@ -50,10 +69,8 @@ const PageHeader = styled('div')(({ theme }) => ({
     theme.palette.mode === 'dark'
       ? '0 1px 0 rgba(255, 255, 255, 0.05), 0 2px 8px rgba(0, 0, 0, 0.3)'
       : '0 1px 0 rgba(0, 0, 0, 0.05), 0 2px 8px rgba(0, 0, 0, 0.08)',
-  // Mobile adjustments
-  [theme.breakpoints.down('sm')]: {
-    padding: theme.spacing(1.5),
-    gap: theme.spacing(1.5),
+  '@media (max-width: 1000px)': {
+    display: 'none',
   },
 }));
 
@@ -61,30 +78,65 @@ const BackButton = styled(IconButton)(({ theme }) => ({
   padding: theme.spacing(1),
   borderRadius: '50%',
   transition: 'all 0.2s ease',
-  '&:hover': {
-    backgroundColor:
-      theme.palette.mode === 'dark'
-        ? 'rgba(29, 155, 240, 0.15)'
-        : 'rgba(29, 155, 240, 0.1)',
-    transform: 'scale(1.1)',
+  [HOVER_MEDIA]: {
+    '&:hover': {
+      backgroundColor:
+        theme.palette.mode === 'dark'
+          ? 'rgba(29, 155, 240, 0.15)'
+          : 'rgba(29, 155, 240, 0.1)',
+      transform: 'scale(1.1)',
+    },
   },
 }));
+
+const PageBody = styled('div')({
+  position: 'relative',
+});
 
 const MainPostContainer = styled('div')(({ theme }) => ({
   padding: theme.spacing(3),
   borderBottom: `1px solid ${theme.palette.divider}`,
-  // Mobile adjustments
-  [theme.breakpoints.down('sm')]: {
-    padding: theme.spacing(2),
+  '@media (max-width: 1000px)': {
+    padding: theme.spacing(1.5, 1, 0),
   },
 }));
+
+/** What the opened reply answers, from the first post down, above it. */
+const ConversationAbove = styled('div')({
+  display: 'flex',
+  flexDirection: 'column',
+});
+
+/** The line from one post to the reply under it. */
+const ThreadLine = styled('div')(({ theme }) => ({
+  width: 2,
+  height: 14,
+  marginLeft: 44,
+  borderRadius: 1,
+  backgroundColor: theme.palette.divider,
+  '@media (max-width: 1000px)': {
+    marginLeft: 26,
+  },
+}));
+
+const ShowEarlierButton = styled(Button)(({ theme }) => ({
+  alignSelf: 'flex-start',
+  marginLeft: theme.spacing(3),
+  textTransform: 'none',
+  fontWeight: 600,
+}));
+
+/** Posts above the reply before the middle ones fold away. */
+const MAX_SHOWN_ABOVE = 3;
 
 const ReplyInputContainer = styled('div')(({ theme }) => ({
   padding: theme.spacing(2),
   borderBottom: `1px solid ${theme.palette.divider}`,
-  // Mobile adjustments
   [theme.breakpoints.down('sm')]: {
     padding: theme.spacing(1.5),
+  },
+  '@media (max-width: 1000px)': {
+    padding: '8px 2px 4px',
   },
 }));
 
@@ -92,7 +144,7 @@ const RepliesContainer = styled('div')(({ theme }) => ({
   display: 'flex',
   flexDirection: 'column',
   padding: theme.spacing(2, 0),
-  overflowAnchor: 'auto', // CSS scroll anchoring to prevent jumps during content loading
+  overflowAnchor: 'auto',
 }));
 
 const PostNotFoundContainer = styled('div')(({ theme }) => ({
@@ -135,7 +187,7 @@ const NotFoundIcon = styled('div')(({ theme }) => ({
   },
 }));
 
-const NotFoundContent = styled('div')(({ theme }) => ({
+const NotFoundContent = styled('div')({
   textAlign: 'center',
   maxWidth: 400,
   animation: 'slideUp 0.5s ease-out 0.2s both',
@@ -149,7 +201,7 @@ const NotFoundContent = styled('div')(({ theme }) => ({
       transform: 'translateY(0)',
     },
   },
-}));
+});
 
 const FetchErrorIcon = styled('div')(({ theme }) => ({
   width: 120,
@@ -181,16 +233,10 @@ const FetchErrorIcon = styled('div')(({ theme }) => ({
   },
 }));
 
-const LoadingContainer = styled('div')(({ theme }) => ({
-  display: 'flex',
-  justifyContent: 'center',
-  alignItems: 'center',
-  padding: theme.spacing(4),
-}));
-
 interface PostPageProps {
   postId: string;
   postName: string;
+  focusReplyId?: string;
   onBack?: () => void;
   onNewReply?: (
     postId: string,
@@ -204,10 +250,16 @@ interface PostPageProps {
   onShare?: (postId: string, postName: string) => void;
   onEdit?: (postId: string, post: PostData) => void;
   onDelete?: (post: PostData) => void;
-  onPin?: (postId: string) => void;
-  onPostClick?: (postId: string, postName: string) => void;
+  onPin?: (postId: string, postName: string) => void;
+  onPostClick?: (
+    postId: string,
+    postName: string,
+    focusReplyId?: string
+  ) => void;
   onUserClick?: (userName: string) => void;
   onHashtagClick?: (hashtag: string) => void;
+  onFollow?: (userName: string) => void;
+  onUnfollow?: (userName: string) => void;
   userAvatar?: string;
   userName?: string;
   isPublishing?: boolean;
@@ -217,6 +269,7 @@ interface PostPageProps {
 export function PostPage({
   postId,
   postName,
+  focusReplyId,
   onBack = () => {},
   onNewReply = () => {},
   onLike = () => {},
@@ -229,215 +282,346 @@ export function PostPage({
   onPostClick = () => {},
   onUserClick,
   onHashtagClick,
+  onFollow,
+  onUnfollow,
   userAvatar,
   userName = 'User',
   isPublishing = false,
   isPinned = false,
 }: PostPageProps) {
   const { auth } = useGlobal();
-  const { resource, isLoading, hasResource } = usePublish(2, 'JSON', {
-    service: 'DOCUMENT',
-    name: postName,
-    identifier: postId,
+  const conversation = useConversationRoot(postName, postId);
+  const [hashFocus, setHashFocus] = useState<string | null>(hashReplyId);
+  const [focusOverride, setFocusOverride] = useState<string | null>(null);
+  const [overridePostId, setOverridePostId] = useState(postId);
+  if (overridePostId !== postId) {
+    setOverridePostId(postId);
+    setFocusOverride(null);
+  }
+
+  useEffect(() => {
+    const read = () => setHashFocus(hashReplyId());
+    read();
+    window.addEventListener('hashchange', read);
+    return () => window.removeEventListener('hashchange', read);
+  }, [postId, postName]);
+
+  const openReply = useCallback((replyId: string) => {
+    setFocusOverride(replyId);
+  }, []);
+
+  // A long chain shows its first post and the reply's parent; the ones
+  // between open on a tap.
+  const [allAboveFor, setAllAboveFor] = useState<string | null>(null);
+  const ancestors = conversation.ancestors;
+  const foldedAbove =
+    allAboveFor !== postId && ancestors.length > MAX_SHOWN_ABOVE
+      ? ancestors.length - 2
+      : 0;
+  const openAncestor = useCallback(
+    (clickedId?: string, clickedName?: string) => {
+      const name = clickedName?.trim() || '';
+      if (clickedId && name) onPostClick(clickedId, name);
+    },
+    [onPostClick]
+  );
+
+  const heroPost = conversation.opened;
+  const heroId = heroPost?.qortalMetadata.identifier || postId;
+  const heroName = heroPost?.qortalMetadata.name || postName;
+  const heroRemoved = useRemovalPhase(heroName, heroId) === 'gone';
+  const explicitFocus = focusOverride || hashFocus || focusReplyId || null;
+  const focusId =
+    explicitFocus && explicitFocus !== heroId ? explicitFocus : null;
+  const expandParentIds = useMemo(
+    () => (focusId ? expandParentsForPreview(focusId) : []),
+    [focusId]
+  );
+
+  // A reply opens at the first post of its chain, then the page glides down
+  // to the reply and it glows, so the reader sees which one an alert meant.
+  // Only once per opened reply, and only on a page that opened at the top:
+  // one the browser scrolled back to (a reload, Back) stays where it is.
+  const heroBoxRef = useRef<HTMLDivElement>(null);
+  const aboveRef = useRef<HTMLDivElement>(null);
+  const hasAncestors = ancestors.length > 0;
+  useLayoutEffect(() => {
+    const main = heroBoxRef.current;
+    const box = aboveRef.current;
+    if (!hasAncestors || explicitFocus || !main || !box) return;
+    if (pageKeepsItsPlace() || pageScrollTop() > 4) return;
+    // The first card outside the chain is the reply; cards inside it (a
+    // quoted post) come after it.
+    const hero = Array.from(
+      main.querySelectorAll<HTMLElement>('[data-torq-post-card]')
+    ).find((card) => !box.contains(card));
+    if (!hero) return;
+    return presentOpenedReply(hero, main);
+  }, [explicitFocus, hasAncestors, postId]);
+
+  // A group post's replies are encrypted to the group too.
+  const groupId = heroPost?.data?.groupId;
+  const ownNames = useOwnNames();
+  const showHiddenRepliesOnMyPost = isOwnName(heroName, ownNames);
+
+  // A post that is one Rev has the Rev's replies, not a thread of its own.
+  const heroRev = useMemo(
+    () =>
+      heroPost?.data
+        ? loneRevOf({
+            ...heroPost.data,
+            name: heroPost.data.repostMetadata?.originalPostName || heroName,
+          })
+        : null,
+    [heroPost?.data, heroName]
+  );
+
+  const thread = useConversationThread(heroId, groupId, {
+    enabled: Boolean(heroPost && conversation.hasResource && !heroRev),
+    focusId,
+    expandParentIds,
   });
-
-  const currentPost = resource?.data;
-
-  const loaderItem = useCallback(() => {
-    return <LoaderItem />;
-  }, []);
-
-  const loaderList = useCallback((status, context) => {
-    // Check if this is for the main post or replies based on context
-    const isMainPost = context?.listName?.includes('post-');
-
-    return (
-      <LoaderState
-        status={status}
-        emptyIcon={isMainPost ? '🔍' : '💬'}
-        emptyTitle={isMainPost ? 'Post not found' : 'No replies yet'}
-        emptyMessage={
-          isMainPost
-            ? 'This post may have been deleted or is not available.'
-            : 'Be the first to reply to this post!'
-        }
-      />
-    );
-  }, []);
-
-  // Search for replies to this post
-  // If the post is encrypted (has groupId), also search for encrypted replies
-  const repliesSearch = useMemo((): QortalSearchParams => {
-    return {
-      service: 'DOCUMENT',
-      identifier: ``,
-      limit: 20,
-      reverse: true,
-      // Search for replies by using a prefix that matches REPLY identifiers
-      // The buildIdentifier function creates identifiers like: REPLY_<replyToPostIdentifier>_<uniqueId>
-    };
-  }, [postId]);
 
   const handleReplySubmit = useCallback(
     async (content: PostContent) => {
-      if (!resource) {
+      if (!heroPost) {
         console.error('Cannot reply: post data not available');
         return;
       }
 
       await onNewReply(
-        resource.qortalMetadata.identifier,
-        resource.qortalMetadata.name,
+        heroPost.qortalMetadata.identifier,
+        heroPost.qortalMetadata.name,
         content,
-        DISABLE_SUBSCRIPTIONS ? undefined : resource.data?.groupId
+        groupId
       );
     },
-    [resource, onNewReply]
+    [groupId, heroPost, onNewReply]
   );
 
-  const renderReply = useCallback(
-    (item: { qortalMetadata: QortalMetadata; data: any }, _index: number) => {
-      return (
-        <PostWrapper
-          post={item}
-          onLike={onLike}
-          onRetweet={onRetweet}
-          onReply={onReply}
-          onShare={onShare}
-          onEdit={onEdit}
-          onDelete={onDelete}
-          onClick={onPostClick}
-          onUserClick={onUserClick}
-          onHashtagClick={onHashtagClick}
-          isReplyInThread={true}
-        />
-      );
+  const handleHeroClick = useCallback(
+    (clickedId?: string, clickedName?: string, quotedFocusId?: string) => {
+      const name = clickedName?.trim() || '';
+      if (!clickedId || !name) return;
+      if (clickedId === heroId && !quotedFocusId) return;
+      onPostClick(clickedId, name, quotedFocusId);
     },
-    [
-      onLike,
-      onRetweet,
-      onReply,
-      onShare,
-      onEdit,
-      onDelete,
-      onPostClick,
-      onUserClick,
-    ]
+    [heroId, onPostClick]
+  );
+
+  const focusPageReply = useCallback(() => {
+    const field = document.querySelector<HTMLElement>(
+      '[data-post-reply-composer] [data-testid="new-post-composer"]'
+    );
+    if (!field) {
+      if (!heroPost) return;
+      onReply(heroPost.qortalMetadata.identifier, heroPost.qortalMetadata.name);
+      return;
+    }
+    field.focus({ preventScroll: true });
+  }, [heroPost, onReply]);
+
+  const header = (
+    <PageHeader data-post-page-header>
+      <BackButton onClick={onBack} size="small" aria-label="Back">
+        <ArrowBackIcon />
+      </BackButton>
+      <Typography variant="h6" fontWeight={700}>
+        Post
+      </Typography>
+    </PageHeader>
   );
 
   return (
     <PageContainer>
-      <PageHeader>
-        <BackButton onClick={onBack} size="small">
-          <ArrowBackIcon />
-        </BackButton>
-        <Typography variant="h6" fontWeight={700}>
-          Post
-        </Typography>
-      </PageHeader>
+      {header}
 
-      <MainPostContainer>
-        {isLoading ? (
-          <LoaderItem />
-        ) : resource ? (
-          <PostWrapper
-            post={resource}
-            onLike={onLike}
-            onRetweet={onRetweet}
-            onReply={onReply}
-            onShare={onShare}
-            onEdit={onEdit}
-            onDelete={onDelete}
-            onPin={onPin}
-            onClick={onPostClick}
-            onUserClick={onUserClick}
-            onHashtagClick={onHashtagClick}
-            isPinned={isPinned}
-          />
-        ) : hasResource === false ? (
-          <PostNotFoundContainer>
-            <NotFoundIcon>🔍</NotFoundIcon>
-            <NotFoundContent>
-              <Typography variant="h5" fontWeight={700} sx={{ mb: 1 }}>
-                Post Not Found
-              </Typography>
-              <Typography
-                variant="body1"
-                color="text.secondary"
-                sx={{ lineHeight: 1.6 }}
-              >
-                This post may have been deleted, or the link you followed is
-                incorrect.
-              </Typography>
-            </NotFoundContent>
-          </PostNotFoundContainer>
-        ) : (
-          <PostNotFoundContainer>
-            <FetchErrorIcon>⚠️</FetchErrorIcon>
-            <NotFoundContent>
-              <Typography variant="h5" fontWeight={700} sx={{ mb: 1 }}>
-                Couldn't Fetch Post
-              </Typography>
-              <Typography
-                variant="body1"
-                color="text.secondary"
-                sx={{ lineHeight: 1.6 }}
-              >
-                We're having trouble loading this post. Please try again later
-                or check your connection.
-              </Typography>
-            </NotFoundContent>
-          </PostNotFoundContainer>
-        )}
-      </MainPostContainer>
+      {/* Loading shows where it happens: ghost replies in the thread. */}
+      <PageBody>
+        <MainPostContainer ref={heroBoxRef} data-post-hero>
+          {heroPost && !heroRemoved && ancestors.length > 0 ? (
+            <ConversationAbove ref={aboveRef} data-post-above>
+              {ancestors.map((ancestor, index) => {
+                const folded =
+                  foldedAbove > 0 && index > 0 && index < ancestors.length - 1;
+                if (folded && index > 1) return null;
+                return (
+                  <Fragment key={ancestor.qortalMetadata.identifier}>
+                    {index > 0 ? <ThreadLine /> : null}
+                    {folded ? (
+                      <ShowEarlierButton
+                        size="small"
+                        onClick={() => setAllAboveFor(postId)}
+                      >
+                        {foldedAbove === 1
+                          ? 'Show 1 more reply'
+                          : `Show ${foldedAbove} more replies`}
+                      </ShowEarlierButton>
+                    ) : (
+                      <div>
+                        <PostWrapper
+                          post={ancestor}
+                          isReplyInThread
+                          onLike={onLike}
+                          onRetweet={onRetweet}
+                          onReply={onReply}
+                          onShare={onShare}
+                          onEdit={onEdit}
+                          onDelete={onDelete}
+                          onClick={openAncestor}
+                          onUserClick={onUserClick}
+                          onHashtagClick={onHashtagClick}
+                          onFollow={onFollow}
+                          onUnfollow={onUnfollow}
+                          wide
+                        />
+                      </div>
+                    )}
+                  </Fragment>
+                );
+              })}
+              <ThreadLine />
+            </ConversationAbove>
+          ) : null}
+          {heroPost && !heroRemoved ? (
+            <PostWrapper
+              post={heroPost}
+              parentShownAbove={ancestors.length > 0}
+              ignoreContentFilter
+              onLike={onLike}
+              onRetweet={onRetweet}
+              onReply={focusPageReply}
+              onShare={onShare}
+              onEdit={onEdit}
+              onDelete={onDelete}
+              onPin={onPin}
+              onClick={handleHeroClick}
+              onUserClick={onUserClick}
+              onHashtagClick={onHashtagClick}
+              onFollow={onFollow}
+              onUnfollow={onUnfollow}
+              onOpenReply={openReply}
+              isPinned={isPinned}
+              repliesBelow
+              wide
+            />
+          ) : conversation.isLoading ? (
+            <LoaderItem />
+          ) : heroRemoved ? (
+            <PostNotFoundContainer>
+              <NotFoundIcon>🔍</NotFoundIcon>
+              <NotFoundContent>
+                <Typography variant="h5" fontWeight={700} sx={{ mb: 1 }}>
+                  Post deleted
+                </Typography>
+                <Typography
+                  variant="body1"
+                  color="text.secondary"
+                  sx={{ lineHeight: 1.6 }}
+                >
+                  This post was removed.
+                </Typography>
+              </NotFoundContent>
+            </PostNotFoundContainer>
+          ) : conversation.hasResource === false ? (
+            <PostNotFoundContainer>
+              <NotFoundIcon>🔍</NotFoundIcon>
+              <NotFoundContent>
+                <Typography variant="h5" fontWeight={700} sx={{ mb: 1 }}>
+                  Post Not Found
+                </Typography>
+                <Typography
+                  variant="body1"
+                  color="text.secondary"
+                  sx={{ lineHeight: 1.6 }}
+                >
+                  This post may have been deleted, or the link you followed is
+                  incorrect.
+                </Typography>
+              </NotFoundContent>
+            </PostNotFoundContainer>
+          ) : (
+            <PostNotFoundContainer>
+              <FetchErrorIcon>⚠️</FetchErrorIcon>
+              <NotFoundContent>
+                <Typography variant="h5" fontWeight={700} sx={{ mb: 1 }}>
+                  Couldn't Fetch Post
+                </Typography>
+                <Typography
+                  variant="body1"
+                  color="text.secondary"
+                  sx={{ lineHeight: 1.6 }}
+                >
+                  We're having trouble loading this post. Please try again later
+                  or check your connection.
+                </Typography>
+                <Button
+                  variant="outlined"
+                  onClick={conversation.retry}
+                  sx={{ mt: 2, minHeight: 44 }}
+                >
+                  Try again
+                </Button>
+              </NotFoundContent>
+            </PostNotFoundContainer>
+          )}
+        </MainPostContainer>
 
-      {auth?.name && (
-        <ReplyInputContainer>
-          <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-            Reply to this post
+        {heroRev && !heroRemoved ? <RevPostReplies rev={heroRev} /> : null}
+
+        {auth?.name && heroPost && !heroRemoved && !heroRev ? (
+          <ReplyInputContainer data-post-reply-composer="">
+            <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+              Reply to this post
+            </Typography>
+            <NewPostInput
+              onPost={handleReplySubmit}
+              userAvatar={userAvatar}
+              userName={userName}
+              isPublishing={isPublishing}
+              placeholder="Post your reply..."
+              replyingToGroupId={groupId}
+              isReplying={true}
+              replyTo={{ name: heroName, identifier: heroId }}
+              draftKey={replyDraftKey(heroId)}
+            />
+          </ReplyInputContainer>
+        ) : null}
+
+        {heroRev ? null : <Divider />}
+
+        <RepliesContainer style={heroRev ? { display: 'none' } : undefined}>
+          <Typography variant="h6" fontWeight={700} sx={{ px: 2, mb: 2 }}>
+            Replies
           </Typography>
-          <NewPostInput
-            onPost={handleReplySubmit}
-            userAvatar={userAvatar}
-            userName={userName}
-            isPublishing={isPublishing}
-            placeholder="Post your reply..."
-            replyingToGroupId={
-              DISABLE_SUBSCRIPTIONS ? undefined : currentPost?.groupId
-            }
-            isReplying={true}
-          />
-        </ReplyInputContainer>
-      )}
-
-      <Divider />
-
-      <RepliesContainer>
-        <Typography variant="h6" fontWeight={700} sx={{ px: 2, mb: 2 }}>
-          Replies
-        </Typography>
-        <ResourceListDisplay
-          styles={{
-            gap: 20,
-          }}
-          retryAttempts={3}
-          listName={`replies-${postId}`}
-          direction="VERTICAL"
-          disableVirtualization
-          disablePagination
-          returnType="JSON"
-          loaderList={loaderList}
-          entityParams={{
-            entityType: !DISABLE_SUBSCRIPTIONS && currentPost?.groupId
-              ? ENTITY_REPLY_PRIVATE
-              : ENTITY_REPLY,
-            parentId: postId,
-          }}
-          search={repliesSearch}
-          listItem={renderReply}
-          loaderItem={loaderItem}
-        />
-      </RepliesContainer>
+          {heroPost && !heroRemoved ? (
+            <PollChoicePost postId={heroId}>
+              <ReplyThread
+                rootId={heroId}
+                groupId={groupId}
+                thread={thread}
+                focusId={focusId}
+                showHiddenRepliesOnMyPost={showHiddenRepliesOnMyPost}
+                onNewReply={onNewReply}
+                onLike={onLike}
+                onRetweet={onRetweet}
+                onShare={onShare}
+                onEdit={onEdit}
+                onDelete={onDelete}
+                onUserClick={onUserClick}
+                onHashtagClick={onHashtagClick}
+                onFollow={onFollow}
+                onUnfollow={onUnfollow}
+                onPostClick={onPostClick}
+                onOpenReply={openReply}
+                userAvatar={userAvatar}
+                userName={userName}
+                isPublishing={isPublishing}
+              />
+            </PollChoicePost>
+          ) : null}
+        </RepliesContainer>
+      </PageBody>
     </PageContainer>
   );
 }

@@ -1,7 +1,7 @@
 import { atom } from 'jotai';
 
 // Atom to store the list of blocked user names
-export const blockedNamesAtom = atom<Set<string>>(new Set());
+export const blockedNamesAtom = atom<Set<string>>(new Set<string>());
 
 // Atom to track if blocked names are currently being loaded
 export const isLoadingBlockedNamesAtom = atom<boolean>(false);

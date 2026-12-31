@@ -87,8 +87,49 @@ describe('ConfirmDialog', () => {
     expect(onCancel).toHaveBeenCalled();
   });
 
+  it('makes the confirm button red, or primary for going ahead', () => {
+    const { unmount } = renderDialog({ confirmText: 'Discard' });
+    expect(screen.getByRole('button', { name: 'Discard' })).toHaveStyle({
+      backgroundColor: theme.palette.error.main,
+    });
+    unmount();
+
+    renderDialog({ confirmText: 'Share', confirmColor: 'primary' });
+    expect(screen.getByRole('button', { name: 'Share' })).toHaveStyle({
+      backgroundColor: theme.palette.primary.main,
+    });
+  });
+
+  it('focuses the confirm button, or Cancel when asked', () => {
+    const { unmount } = renderDialog({ confirmText: 'Discard' });
+    expect(screen.getByRole('button', { name: 'Discard' })).toHaveFocus();
+    unmount();
+
+    // Enter or Space straight after opening must not lose anything for good.
+    renderDialog({ confirmText: 'Discard', initialFocus: 'cancel' });
+    expect(screen.getByRole('button', { name: 'Cancel' })).toHaveFocus();
+  });
+
   it('does not call onConfirm without user interaction', () => {
     const { onConfirm } = renderDialog();
     expect(onConfirm).not.toHaveBeenCalled();
+  });
+
+  it('offers a second way to go ahead when given one', async () => {
+    const onSecondary = vi.fn();
+    const { onConfirm, onCancel } = renderDialog({
+      confirmText: 'Repost',
+      secondaryText: 'Quote',
+      onSecondary,
+    });
+    await userEvent.click(screen.getByRole('button', { name: 'Quote' }));
+    expect(onSecondary).toHaveBeenCalledTimes(1);
+    expect(onConfirm).not.toHaveBeenCalled();
+    expect(onCancel).not.toHaveBeenCalled();
+  });
+
+  it('shows no second button by default', () => {
+    renderDialog();
+    expect(screen.getAllByRole('button')).toHaveLength(2);
   });
 });
